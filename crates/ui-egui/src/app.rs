@@ -185,6 +185,13 @@ impl DiacraftApp {
     }
 
     #[cfg(target_arch = "wasm32")]
+    pub fn open_workspace_file(&mut self, name: &str) -> diacraft_engine::Result<()> {
+        let result = self.execute("file.open", &serde_json::json!({"path":name}))?;
+        self.began_opened_drawing(&result);
+        Ok(())
+    }
+
+    #[cfg(target_arch = "wasm32")]
     pub fn confirm_workspace_save(&mut self, save: diacraft_engine::cmd::WorkspaceSave) -> diacraft_engine::Result<bool> {
         self.commit_pending_text();
         save.confirm(&mut self.session)

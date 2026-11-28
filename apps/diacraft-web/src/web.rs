@@ -40,9 +40,9 @@ pub fn open_drawing(name: &str, bytes: Vec<u8>) -> Result<(), JsValue> {
     memfs::admit(bytes.len() as u64).map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
     with_app(|a| {
         memfs::put(path, bytes, memfs::Keep::Once).map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
-        let result = a.execute("file.open", &json!({"path":name})).map_err(message);
+        let result = a.open_workspace_file(name).map_err(message);
         memfs::remove(path);
-        result.map(|_| ())
+        result
     })
 }
 
