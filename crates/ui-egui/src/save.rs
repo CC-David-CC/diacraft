@@ -123,6 +123,7 @@ impl DiacraftApp {
 
     /// Save: writes the drawing to its file, or asks for one if it has none (Ctrl+S, the Quick Access Toolbar, the File view).
     pub fn save(&mut self, ctx: &Context) {
+        if self.workspace_action("save") { return; }
         self.commit_pending_text();
         if !self.can_save() {
             return;
@@ -136,6 +137,7 @@ impl DiacraftApp {
 
     /// Save As: asks for a file with the dialog and writes the drawing there (Ctrl+Shift+S).
     pub fn save_as(&mut self, ctx: &Context) {
+        if self.workspace_action("save-as") { return; }
         self.commit_pending_text();
         // (A drawing that came from a flat `.fodg` is saved as any drawing is, made `file.save_as` usable for it, so nothing here is its own.)
         if self.command_enabled("file.save_as").is_err() || self.save_dialog_open() || self.name_card_for(crate::file_host::Purpose::Save) {

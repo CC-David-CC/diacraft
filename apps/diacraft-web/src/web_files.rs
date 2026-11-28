@@ -429,7 +429,22 @@ fn send<T>(tx: &Sender<T>, value: T) {
     wake();
 }
 
+thread_local! {
+    static WORKSPACE_ACTION: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn take_workspace_action() -> String {
+    WORKSPACE_ACTION.with(|request| request.replace("").to_owned())
+}
+
 impl FileHost for WebFiles {
+    fn workspace_action(&self, action: &'static str) -> bool {
+        let enabled = window().is_some_and(|w| Reflect::get(&w, &"diacraftWorkspace".into()).ok().and_then(|v| v.as_bool()) == Some(true));
+        if enabled { WORKSPACE_ACTION.with(|request| request.set(action)); }
+        enabled
+    }
+
     fn choose(&self, ctx: &egui::Context, want: Want) -> Receiver<Option<PathBuf>> {
         let (tx, rx) = channel();
         let _ = with(|s| s.ctx = Some(ctx.clone()));

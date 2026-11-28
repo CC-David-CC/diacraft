@@ -250,6 +250,7 @@ impl DiacraftApp {
 
     /// Shows the open dialog on a thread of its own, and opens what it chooses. The File view closes when a file is chosen.
     pub fn pick_and_open(&mut self, ctx: &Context) {
+        if self.workspace_action("open") { return; }
         // With a host (the browser) the page chooses the file, and answers later with a path in the engine's memory (`file_host.rs`).
         if self.has_file_host() {
             if self.can_pick_file() {

@@ -184,6 +184,12 @@ impl DiacraftApp {
         app
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn confirm_workspace_save(&mut self, save: diacraft_engine::cmd::WorkspaceSave) -> diacraft_engine::Result<bool> {
+        self.commit_pending_text();
+        save.confirm(&mut self.session)
+    }
+
     /// The session the window shows.
     pub fn session(&self) -> &Session {
         &self.session
@@ -603,6 +609,9 @@ impl DiacraftApp {
 }
 
 impl eframe::App for DiacraftApp {
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> { Some(self) }
+
     /// Answers the control channel, and moves a screenshot or a quit along. Runs before every frame, and
     /// also while the window is hidden, so the channel still answers a minimised window.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

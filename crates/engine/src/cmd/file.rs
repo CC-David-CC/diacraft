@@ -346,6 +346,37 @@ pub(crate) struct Made {
     settle: Settle,
 }
 
+/// A native-format save waiting for the user's Files workspace to confirm the write.
+pub struct WorkspaceSave {
+    made: Made,
+    model: std::sync::Weak<Document>,
+    document_id: Option<u64>,
+}
+
+impl WorkspaceSave {
+    pub fn prepare(session: &Session, path: &Path) -> Result<Self> {
+        let model = session.model_handle().ok_or_else(|| failed("file.save_as", "no drawing open"))?;
+        let made = make_save(session, "file.save_as", path, true, true, Options::default())?;
+        Ok(Self { made, model, document_id: session.document_id() })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.made.bytes
+    }
+
+    pub fn confirm(self, session: &mut Session) -> Result<bool> {
+        if self.document_id != session.document_id() || !session.model_handle().is_some_and(|m| m.ptr_eq(&self.model)) {
+            return Ok(false);
+        }
+        let path = self.made.path.clone();
+        self.made.commit(session, "file.save_as")?;
+        if crate::memfs::active() {
+            crate::memfs::remove(&path);
+        }
+        Ok(true)
+    }
+}
+
 impl Made {
     fn new(writer: Writer, format: FileFormat, result: Value, bytes: Vec<u8>, path: &Path, target: std::path::PathBuf, settle: Settle) -> Made {
         crate::file::note_save_made();

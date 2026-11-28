@@ -52,6 +52,9 @@ pub enum Delivered {
 /// The page's side of the window's files. Every call returns at once: an answer that needs the person or the browser comes later, on the channel, and the host wakes the window (`Context::request_repaint`)
 /// when it has sent it.
 pub trait FileHost: Send + Sync {
+    /// A workspace with its own revisioned file store can handle native menu requests.
+    fn workspace_action(&self, _action: &'static str) -> bool { false }
+
     /// Asks the person to choose a file for `want`. The answer is the path in the engine's memory the file was put at ([`place`]), or `None` when nothing was chosen. A file that cannot be
     /// taken (it is past what a read may hold, it could not be read) is told in words through [`FileHost::refusals`] and is `None`.
     fn choose(&self, ctx: &Context, want: Want) -> Receiver<Option<PathBuf>>;
@@ -245,6 +248,10 @@ impl DiacraftApp {
     }
 
     /// Asks the host to choose a file for `want`. `None` when the window has no host.
+    pub(crate) fn workspace_action(&self, action: &'static str) -> bool {
+        self.hosting.host.as_ref().is_some_and(|host| host.workspace_action(action))
+    }
+
     pub(crate) fn host_choose(&self, ctx: &Context, want: Want) -> Option<Receiver<Option<PathBuf>>> {
         self.hosting.host.as_ref().map(|host| host.choose(ctx, want))
     }

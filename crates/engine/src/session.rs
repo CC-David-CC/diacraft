@@ -36,6 +36,7 @@ const MAX_NESTING: u32 = 8;
 /// The open document and its undo history, and the file it was read from when it was opened from one.
 #[derive(Clone)]
 struct State {
+    document_id: u64,
     doc: Arc<Document>,
     history: History,
     /// The file's path and bytes, shared by every snapshot of this state: `None` for a document made by `file.new`, and until
@@ -570,6 +571,15 @@ impl Session {
         Some(held_bytes_of(docs, u64::MAX))
     }
 
+    /// Stable across edits and saves, replaced with the drawing and its undo history.
+    pub fn document_id(&self) -> Option<u64> {
+        self.state.as_ref().map(|s| s.document_id)
+    }
+
+    pub(crate) fn model_handle(&self) -> Option<std::sync::Weak<Document>> {
+        self.state.as_ref().map(|s| Arc::downgrade(&s.doc))
+    }
+
     /// The open document.
     pub fn document(&self) -> Option<&Document> {
         self.state.as_ref().map(|s| &*s.doc)
@@ -944,6 +954,7 @@ impl Session {
         // The drawing is counted whole once, as it is opened: no edit after it counts the drawing.
         let held = Held::of([&*doc]);
         self.state = Some(State {
+            document_id: self.revision.saturating_add(1),
             doc: Arc::clone(&doc),
             history: History::default(),
             source: None,

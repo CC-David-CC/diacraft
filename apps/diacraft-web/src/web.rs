@@ -5,6 +5,78 @@
 //! failure is logged to the console and, where there is a page to show it on, shown there.
 
 use js_sys::Error;
+use diacraft_ui_egui::DiacraftApp;
+use diacraft_engine::{cmd::WorkspaceSave, memfs};
+use serde_json::json;
+use std::{cell::RefCell, path::Path};
+use wasm_bindgen::prelude::wasm_bindgen;
+
+thread_local! {
+    static RUNNER: eframe::WebRunner = eframe::WebRunner::new();
+    static PENDING: RefCell<Option<WorkspaceSave>> = const { RefCell::new(None) };
+}
+
+fn with_app<T>(f: impl FnOnce(&mut DiacraftApp) -> Result<T, JsValue>) -> Result<T, JsValue> {
+    RUNNER.with(|runner| {
+        let mut app = runner.app_mut::<DiacraftApp>().ok_or_else(|| JsValue::from_str("DiaCraft is starting."))?;
+        f(&mut app)
+    })
+}
+
+fn message(error: impl std::fmt::Display) -> JsValue { JsValue::from_str(&error.to_string()) }
+
+#[wasm_bindgen]
+pub fn workspace_ready() -> bool { RUNNER.with(|r| r.app_mut::<DiacraftApp>().is_some()) }
+
+#[wasm_bindgen]
+pub fn drawing_id() -> Result<u64, JsValue> { with_app(|a| Ok(a.session().document_id().unwrap_or_default())) }
+
+#[wasm_bindgen]
+pub fn drawing_dirty() -> Result<bool, JsValue> { with_app(|a| { a.commit_pending_text(); Ok(a.session().is_dirty()) }) }
+
+#[wasm_bindgen]
+pub fn open_drawing(name: &str, bytes: Vec<u8>) -> Result<(), JsValue> {
+    let path = Path::new(name);
+    memfs::admit(bytes.len() as u64).map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
+    with_app(|a| {
+        memfs::put(path, bytes, memfs::Keep::Once).map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
+        let result = a.execute("file.open", &json!({"path":name})).map_err(message);
+        memfs::remove(path);
+        result.map(|_| ())
+    })
+}
+
+#[wasm_bindgen]
+pub fn snapshot(name: &str) -> Result<js_sys::Uint8Array, JsValue> {
+    with_app(|a| {
+        a.commit_pending_text();
+        let save = WorkspaceSave::prepare(a.session(), Path::new(name)).map_err(message)?;
+        let bytes = js_sys::Uint8Array::from(save.bytes());
+        PENDING.with(|p| p.replace(Some(save)));
+        Ok(bytes)
+    })
+}
+
+#[wasm_bindgen]
+pub fn forget_snapshot() { PENDING.with(|p| p.take()); }
+
+#[wasm_bindgen]
+pub fn confirm_save() -> Result<bool, JsValue> {
+    with_app(|a| match PENDING.with(|p| p.take()) {
+        Some(save) => a.confirm_workspace_save(save).map_err(message),
+        None => Ok(false),
+    })
+}
+
+#[wasm_bindgen]
+pub fn drawing_svg() -> Result<Vec<u8>, JsValue> {
+    with_app(|a| {
+        let name = "WebOS-export.svg";
+        a.execute("file.export", &json!({"path":name})).map_err(message)?;
+        memfs::take(Path::new(name)).ok_or_else(|| JsValue::from_str("The SVG exporter produced no file."))
+    })
+}
+
 use wasm_bindgen::{JsCast as _, JsValue};
 use web_sys::{Document, Element, HtmlCanvasElement};
 
@@ -28,7 +100,8 @@ pub fn start() {
 /// Starts the app on `canvas` and returns once the runner has started (the browser's events keep the app going from
 /// there), or once it has failed to start and the page says why.
 async fn run(canvas: HtmlCanvasElement) {
-    let started = eframe::WebRunner::new()
+    let runner = RUNNER.with(Clone::clone);
+    let started = runner
         .start(
             canvas,
             eframe::WebOptions::default(),

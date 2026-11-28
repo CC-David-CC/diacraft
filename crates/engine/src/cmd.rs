@@ -59,6 +59,7 @@ mod draw_tools;
 mod edit;
 mod effects;
 mod file;
+pub use file::WorkspaceSave;
 mod find;
 mod format;
 mod group;
