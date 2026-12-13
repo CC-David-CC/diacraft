@@ -1,7 +1,6 @@
 //! `cargo fuzz run clipboard_fragment`: the shapes format of the clipboard, which is pasted data and another program's. The first byte picks what
-//! the rest is: the whole input as it is; the meta block of a good fragment of version 2 (which names the drawing it came from) or of version 1
-//! (which names none); the package of either. In all but the first the lengths and the checksum are made right, so that the reader past the header is
-//! explored. The properties: the part the header delimits is a part of the input; a read ends in an error in words or in a fragment that holds the format's
+//! the rest is: the whole input as it is; the meta block of a good fragment (which names the drawing it came from); its package. In all but the
+//! first the lengths and the checksum are made right, so that the reader past the header is explored. The properties: the part the header delimits is a part of the input; a read ends in an error in words or in a fragment that holds the format's
 //! caps, that writes (or is refused for a limit) and reads back equal, source and all; the source alone (`source_of`) is what the whole read names; the copy a
 //! web page takes (`without_source`) names none and reads as the same shapes. Nothing panics, and nothing is read that the header does not name.
 //!
@@ -15,12 +14,11 @@ use diacraft_native::Limits;
 use diacraft_native::fragment::{self, Entry, Fragment, HEADER_BYTES, Lifted, MasterIdentity};
 use libfuzzer_sys::fuzz_target;
 
-/// The path the version-2 seed names.
+/// The path the seed names.
 const SOURCE: &str = "/home/a/plan.diacraft";
 
-/// A fragment of a master, two shapes that show one picture, and a lifted entry, of version 2 and naming [`SOURCE`]; with `version_one` the same shapes as
-/// version 1 writes them, with no source.
-fn seed(version_one: bool) -> Vec<u8> {
+/// A fragment of a master, two shapes that show one picture, and a lifted entry, naming [`SOURCE`].
+fn seed() -> Vec<u8> {
     let bytes: Arc<[u8]> = Arc::from(vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
     let media = Arc::new(Media { part: Arc::from("media/image1.png"), content_type: Arc::from("image/png"), bytes });
     let picture = |id| {
@@ -44,14 +42,7 @@ fn seed(version_one: bool) -> Vec<u8> {
         masters: vec![MasterIdentity { id: 3, unique_is_unique: true, base_is_unique: false }],
         source: Some(SOURCE.to_owned()),
     };
-    let two = fragment::encode(&made).expect("the seed is written");
-    if !version_one {
-        return two;
-    }
-    // Version 1's meta block ends with the masters: the source's length and bytes go, and the header says 1.
-    let meta_length = u32::from_le_bytes([two[12], two[13], two[14], two[15]]) as usize;
-    let meta = &two[HEADER_BYTES..HEADER_BYTES + meta_length - 4 - SOURCE.len()];
-    build(1, meta, &two[HEADER_BYTES + meta_length..])
+    fragment::encode(&made).expect("the seed is written")
 }
 
 /// A fragment of `version` holding `meta` and `package`, the lengths and the checksum right.
@@ -68,13 +59,13 @@ fn build(version: u16, meta: &[u8], package: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The seed of version 1 or 2 with `meta` or `package` in place of its own, the lengths and the checksum right.
-fn with(version_one: bool, meta: Option<&[u8]>, package: Option<&[u8]>) -> Vec<u8> {
-    let seed = seed(version_one);
+/// The seed with `meta` or `package` in place of its own, the lengths and the checksum right.
+fn with(meta: Option<&[u8]>, package: Option<&[u8]>) -> Vec<u8> {
+    let seed = seed();
     let meta_length = u32::from_le_bytes([seed[12], seed[13], seed[14], seed[15]]) as usize;
     let own_meta = &seed[HEADER_BYTES..HEADER_BYTES + meta_length];
     let own_package = &seed[HEADER_BYTES + meta_length..];
-    build(if version_one { 1 } else { fragment::VERSION }, meta.unwrap_or(own_meta), package.unwrap_or(own_package))
+    build(fragment::VERSION, meta.unwrap_or(own_meta), package.unwrap_or(own_package))
 }
 
 fn small() -> Limits {
@@ -88,12 +79,10 @@ fn small() -> Limits {
 
 fuzz_target!(|data: &[u8]| {
     let Some((first, rest)) = data.split_first() else { return };
-    let bytes = match first % 5 {
+    let bytes = match first % 3 {
         0 => rest.to_vec(),
-        1 => with(false, Some(rest), None),
-        2 => with(false, None, Some(rest)),
-        3 => with(true, Some(rest), None),
-        _ => with(true, None, Some(rest)),
+        1 => with(Some(rest), None),
+        _ => with(None, Some(rest)),
     };
     if let Ok(held) = fragment::delimited(&bytes) {
         assert!(held.len() <= bytes.len() && bytes.starts_with(held));

@@ -39,32 +39,39 @@
 #![forbid(unsafe_code)]
 
 pub mod alt_text;
+pub mod bevel;
 mod catalogue;
 mod cell;
 mod comments;
+pub mod data_sets;
 mod diacraft_data;
 mod document;
 pub mod formula_glue;
 pub mod lang;
 mod name;
 pub mod odf;
+mod order;
 pub mod package;
 mod page_names;
 mod part;
 mod places;
+pub mod print_header_footer;
 mod raw;
 mod resolve;
 pub mod root_text;
 mod shape;
+mod shape_data_sets;
 mod shared;
 mod sheet;
 mod sheet_ref;
 mod snap_words;
+mod splitmix;
 pub mod stamp;
 pub mod standin;
 mod string_unit;
 pub use string_unit::units_are_ours_to_state;
 mod theme_data;
+mod validation;
 mod value;
 mod window_flags;
 pub mod work;
@@ -78,44 +85,54 @@ pub use catalogue::{
     cell_info, direct_cell_spelling, display_group, display_section, ix_to_row_number, keying, listed_cells, next_row_number, row_number_to_ix,
     rows_inherit_type, section_class, section_for_spelling, section_rules, section_spelling,
 };
-pub use cell::{Cell, CellExtra, FormulaSlot, INHERIT_MARKER, NO_FORMULA_MARKER, Origin};
+pub use cell::{Cell, CellExtra, FormulaSlot, INHERIT_MARKER, NO_FORMULA_MARKER, Origin, TEXT_VALUE_CELL};
 pub use comments::{
     Comment, CommentAuthor, CommentError, Comments, MAX_COMMENT_AUTHORS, MAX_COMMENT_TEXT_BYTES, MAX_COMMENTS, MAX_COMMENTS_TEXT_BYTES, NewComment,
 };
-pub use diacraft_data::{
-    DIACRAFT_URN, DIACRAFT_URN_LEGACY, DIACRAFT_VERSION, DataChild, PAGE_BREAKS_CHILD, current_namespace, declare_inherited_namespace,
-    is_diacraft_urn, use_current_namespace,
-};
+pub use diacraft_data::{DIACRAFT_URN, DIACRAFT_VERSION, DataChild, PAGE_BREAKS_CHILD};
 pub use diacraft_formula::Formula;
 pub use document::{ColorEntry, DocProps, Document, FaceName};
 pub use name::{CellName, SectionName};
 pub use odf::{
-    DefFamily, Definition, Held, HeldGroup, HeldStyleValue, KeptStyle, MAX_DEFINITIONS, MAX_LIST_LEVELS, OdfDoc, OdfListLevel, OdfPage, OdfParagraph,
-    OdfRow, OdfRun, OdfShape, OdfStyle, OdfText, OdfTextStyle, TextGroup,
+    DefFamily, Definition, FILL_STYLE_CELLS, FILL_STYLE_SECTIONS, Held, HeldGroup, HeldStyleValue, KeptStyle, MAX_DEFINITIONS, MAX_LIST_LEVELS,
+    OWN_GRADIENT_PREFIX, OdfDoc, OdfListLevel, OdfPage, OdfParagraph, OdfRow, OdfRun, OdfShape, OdfStyle, OdfText, OdfTextStyle, TextGroup,
+    fill_style_stamp, held_fill_attr,
 };
+pub use order::{CellPlace, Cells, first_ten_rank, new_cell_order};
 pub use package::{ContentTypeRow, CustomProp, DIACRAFT_APPLICATION, Ext, ExtData, Format, Kept, MAX_PARTS, Part, PartRole, Rel, VsdxHeld, VsdxRest};
 pub use page_names::{is_page_and_digits, page_name_key};
 pub use part::{Connect, Connects, Master, Page, SchemeId, Style, Theme};
-pub use places::{Counted, cell_names, cells_changed, owner_places_after, owner_places_after_where};
+pub use places::{Counted, cell_names, cells_changed, owner_places_after, owner_places_after_where, places_as_new};
 pub use raw::{Passthrough, Placed, RawAttrs, RawElement, RawNode};
 pub use resolve::{
-    DefaultSpec, EffectiveRow, Located, MAX_STYLE_STEPS, MasterStep, Member, Rebind, Resolved, Resolver, ResolverStats, RowShape, Source, Warnings,
-    resolve,
+    DefaultSpec, EffectiveRow, INSTANCE_ANSWERED_CALLS, Located, MAX_STYLE_STEPS, MasterStep, Member, Rebind, Resolved, Resolver, ResolverStats,
+    RowShape, Source, Warnings, resolve,
 };
 pub use shape::{ForeignData, MAX_SHAPE_DEPTH, Media, Shape, ShapeList, ShapeType, Text, TextPart};
+pub use shape_data_sets::{
+    ChangeLog, LOG_LISTS, LogItem, LogList, MAX_FIELD_CELLS, MAX_LOG_ITEMS, MAX_SET_FIELDS, MAX_SET_NAME_CHARS, MAX_SHAPE_DATA_SET_BYTES,
+    MAX_SHAPE_DATA_SETS, SET_CELLS, SHAPE_DATA_SETS_ELEMENT, SHAPE_DATA_SETS_VERSION, SetCell, SetField, ShapeDataSet, ShapeDataSets,
+    ShapeDataSetsError,
+};
 pub use shared::{CHUNK, Iter as SharedIter, OutOfRange, SharedVec};
 pub use sheet::{
-    CellAddr, Cells, Links, Lookup, MAX_CELLS_PER_CONTAINER, MAX_NAME_BYTES, MAX_ROWS_PER_SECTION, MAX_SECTIONS_PER_SHEET, ROW_SCAN_LIMIT, Row,
-    RowKey, Rows, Section, SectionKey, Sheet,
+    CellAddr, Links, Lookup, MAX_CELLS_PER_CONTAINER, MAX_NAME_BYTES, MAX_ROWS_PER_SECTION, MAX_SECTIONS_PER_SHEET, ROW_SCAN_LIMIT, Row, RowKey,
+    Rows, Section, SectionKey, Sheet, cells_of,
 };
 pub use sheet_ref::{Owner, ShapeRef, SheetRef};
 pub use snap_words::{SnapWords, is_other_namespace, namespace_attribute};
+pub use splitmix::splitmix64;
 pub use stamp::{
     Digest, Stamp, stamp_all, stamp_cells, stamp_row, stamp_rows_named, stamp_section, stamp_sections, stamp_text_group, stamp_text_row,
 };
 pub use theme_data::{
-    ColourVariant, EffectEntry, FillEntry, FillProps, FillToRect, FontProps, GradientEntry, GradientKind, LineEntry, LineEx, MAX_THEME_ENTRIES,
-    MAX_THEME_MODIFIERS, MAX_THEME_STOPS, ShadowEntry, StyleLists, StyleVariant, ThemeBase, ThemeColour, ThemeEntries, ThemeStop, VarStyle,
+    BevelEntry, CameraEntry, ColourVariant, EffectEntry, FillEntry, FillProps, FillToRect, FontProps, GlowEntry, GradientEntry, GradientKind,
+    LightRigEntry, LineEntry, LineEx, MAX_THEME_ENTRIES, MAX_THEME_MODIFIERS, MAX_THEME_STOPS, ReflectionEntry, Rotation3d, Scene3dEntry,
+    ShadowEntry, Shape3dEntry, SketchEntry, StyleLists, StyleVariant, ThemeBase, ThemeColour, ThemeEntries, ThemeStop, VarStyle,
+};
+pub use validation::{
+    Issue, MAX_EXPRESSION_BYTES, MAX_ISSUES, MAX_RULE_SETS, MAX_RULES, MAX_VALIDATION_TEXT_BYTES, Properties, Rule, RuleSet, Validation,
+    ValidationError,
 };
 pub use value::{Reading, Value, ValueKind};
 pub use window_flags::{WindowFlags, with_drawing_window};

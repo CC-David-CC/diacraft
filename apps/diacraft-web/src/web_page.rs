@@ -8,6 +8,9 @@
 //! Space and the arrow keys only. So a handler on the window, in the capture phase (it runs before eframe's, which is on the canvas), calls it for each chord of the command key and each function key
 //! that a command of the window has, except the clipboard's own ([`diacraft_ui_egui::shortcuts::keys_to_take`]), and stops nothing: the key reaches eframe, and the window runs the command.
 //!
+//! **KeyTips** (keyboard shortcuts). The same handler takes Alt+Period, Control+Period on a Mac, so that neither the browser nor the page's text types the period. Alt and F10 alone are taken too, on the
+//! press and on the release (a browser opens its menu when Alt is let go), but only in a browser and kind of window measured safe ([`diacraft_ui_egui::ALT_KEYS_SAFE`], which has no row yet).
+//!
 //! **Asking before the page is left**. A tab that is closed or reloaded loses a drawing that has unsaved changes with no word, and the web runner's own handler for it never runs (it listens for
 //! `onbeforeunload`, an event name no browser fires; the event is `beforeunload`, and that handler only offers the app a chance to save to storage, which this build has none of). While the window says
 //! the drawing has unsaved changes ([`PageHost::guard_leaving`]), a handler of ours for `beforeunload` is on the page, and it cancels the event and sets `returnValue`, which makes the browser show its own
@@ -19,8 +22,8 @@
 
 use std::cell::RefCell;
 
-use diacraft_ui_egui::shortcuts::KeyTaker;
-use diacraft_ui_egui::{Browser, PageHost, browser_of};
+use diacraft_ui_egui::shortcuts::{KeyTaker, is_alt_or_f10_alone};
+use diacraft_ui_egui::{ALT_KEYS_SAFE, Browser, PageHost, alt_keys_safe_in, browser_of};
 use js_sys::{Object, Reflect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -157,6 +160,21 @@ fn in_full_screen() -> bool {
     document().is_some_and(|document| property(&document, "fullscreenElement").is_some())
 }
 
+/// Whether the page is in a window of its own: what the browser says now, and in full screen, where it says `fullscreen` whatever the window is, what it said before.
+fn own_window_now() -> bool {
+    if in_full_screen() {
+        return with(|s| s.own_window).unwrap_or(false);
+    }
+    let own = display_is_own_window();
+    let _ = with(|s| s.own_window = own);
+    own
+}
+
+/// Whether Alt and F10 are the page's in `browser`, as the window is now.
+fn page_alt_keys_safe(browser: Browser) -> bool {
+    alt_keys_safe_in(ALT_KEYS_SAFE, browser, own_window_now())
+}
+
 /// Calls `handler` for each `event` that reaches `target`, in the capture phase when `capture`.
 pub(crate) fn listen(target: &JsValue, event: &str, capture: bool, handler: impl FnMut(JsValue) + 'static) {
     let closure = Closure::<dyn FnMut(JsValue)>::new(handler);
@@ -182,10 +200,23 @@ impl WebPage {
         });
         if let Some(window) = window().map(JsValue::from) {
             let taker = KeyTaker::for_user_agent(&user_agent);
+            let browser = browser_of(&user_agent);
             // The first listener of the window: it runs before eframe's, which is on the canvas. It never stops the event, so the key reaches the window.
             listen(&window, "keydown", true, move |event| {
                 let Some(event) = event.dyn_ref::<KeyboardEvent>() else { return };
-                if taker.takes(&event.key(), &event.code(), event.ctrl_key(), event.meta_key(), event.shift_key(), event.alt_key()) {
+                let (key, code, ctrl, meta, shift) = (event.key(), event.code(), event.ctrl_key(), event.meta_key(), event.shift_key());
+                if taker.takes(&key, &code, ctrl, meta, shift, event.alt_key())
+                    || (is_alt_or_f10_alone(&key, &code, ctrl, meta, shift) && page_alt_keys_safe(browser))
+                {
+                    event.prevent_default();
+                }
+            });
+            // A browser may act on Alt when it is let go, so the release is taken where the press is.
+            listen(&window, "keyup", true, move |event| {
+                let Some(event) = event.dyn_ref::<KeyboardEvent>() else { return };
+                if is_alt_or_f10_alone(&event.key(), &event.code(), event.ctrl_key(), event.meta_key(), event.shift_key())
+                    && page_alt_keys_safe(browser)
+                {
                     event.prevent_default();
                 }
             });
@@ -261,12 +292,7 @@ impl PageHost for WebPage {
     }
 
     fn own_window(&self) -> bool {
-        if in_full_screen() {
-            return with(|s| s.own_window).unwrap_or(false);
-        }
-        let own = display_is_own_window();
-        let _ = with(|s| s.own_window = own);
-        own
+        own_window_now()
     }
 
     fn can_prompt(&self) -> bool {

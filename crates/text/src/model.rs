@@ -2,10 +2,10 @@
 //! block's own format.
 //!
 //! **Resolved values, not cells.** Everything here is a value as the ShapeSheet cell holds it after the caller has done the
-//! resolving: a theme marker is already a face name or a colour, a `Font` of 0 is already
-//! the root style's name. Lengths are paper inches, as the cells hold them: text
-//! ignores the drawing scale, so the caller multiplies a block's drawing-unit width by `PageScale` over `DrawingScale` once,
-//! and nothing here ever sees the scale.
+//! resolving: a theme marker is already a face name or a colour, and a `Font` of 0 is already
+//! the empty name, which asks for the default face. Lengths are paper inches, as the cells hold them
+//! Text ignores the drawing scale, so the caller multiplies a block's drawing-unit width by
+//! `PageScale` over `DrawingScale` once, and nothing here ever sees the scale.
 //!
 //! **Defaults** are the root style's values, which every file's root holds (of both batches), so a format built with
 //! `Default` draws as a shape with no cell of its own does: 12 points, centred, lines at 120%.

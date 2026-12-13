@@ -9,6 +9,8 @@
 //! A picture is drawn on a **canvas** of any size and fitted into its master's box with one scale in both directions, centred, so that a circle is a circle at the size the master is dropped at.
 //! What the pen records is a list of [`Part`]s, each one `Geometry` section: a filled closed path, or one or more strokes. The builder ([`super::build`]) makes the members from them.
 
+use crate::stencil::maths::SameMaths;
+
 /// A point of a canvas, `x` to the right and `y` up.
 pub(in crate::stencil) type At = (f64, f64);
 
@@ -307,10 +309,10 @@ pub(in crate::stencil) fn round_path(x: f64, y: f64, w: f64, h: f64, r: f64) -> 
 fn radius_through((ax, ay): At, (bx, by): At, (cx, cy): At) -> f64 {
     let twice = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
     if twice.abs() < 1e-9 {
-        return ((cx - ax).hypot(cy - ay)) / 2.0;
+        return ((cx - ax).same_hypot(cy - ay)) / 2.0;
     }
     let (a, b, c) = (ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy);
     let ux = (a * (by - cy) + b * (cy - ay) + c * (ay - by)) / twice;
     let uy = (a * (cx - bx) + b * (ax - cx) + c * (bx - ax)) / twice;
-    (ax - ux).hypot(ay - uy)
+    (ax - ux).same_hypot(ay - uy)
 }

@@ -13,6 +13,7 @@
 //! inches or EMUs for items; from twips, not rounded), each with its type: a start, the end of a line, or a point of a cubic, the
 //! last point of a closed figure flagged.
 
+use diacraft_sort::SharedSort as _;
 use kurbo::{Affine, BezPath, PathEl, Point};
 
 use crate::limits::{MAX_CURVE_POINTS, MAX_LINE_POINTS, MAX_TWIPS};
@@ -623,7 +624,7 @@ pub(crate) fn fixed(figures: Vec<Vec<[i32; 2]>>) -> Vec<Vec<[i32; 2]>> {
             f
         })
         .collect();
-    out.sort_by(|a, b| by_first(a, b));
+    out.shared_sort_by(|a, b| by_first(a, b));
     let mut largest: Option<(i128, i128)> = None;
     for f in &out {
         let a = area2(f);
@@ -637,7 +638,7 @@ pub(crate) fn fixed(figures: Vec<Vec<[i32; 2]>>) -> Vec<Vec<[i32; 2]>> {
                 rest.reverse();
             }
         }
-        out.sort_by(|a, b| by_first(a, b));
+        out.shared_sort_by(|a, b| by_first(a, b));
     }
     out
 }
@@ -857,3 +858,6 @@ mod tests {
         assert_eq!(plan(q.iter(), Affine::IDENTITY), None);
     }
 }
+
+#[cfg(kani)]
+mod kani_k10;

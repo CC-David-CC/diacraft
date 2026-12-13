@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::cards::paint_box;
 use super::rows::Op;
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, paint_button_bg};
 
@@ -132,7 +133,7 @@ fn item(ui: &mut egui::Ui, t: &Tokens, label: &str, state: (Option<bool>, bool),
     ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, theme::font(size::LABEL), widgets::label_colour(t, enabled));
     let pressed = enabled && resp.clicked();
     if let Some(why) = why {
-        resp.on_hover_text(format!("{label} ({why})"));
+        resp.menu_tip(format!("{label} ({why})"));
     }
     (pressed, rect)
 }

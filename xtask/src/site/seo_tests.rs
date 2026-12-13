@@ -1081,8 +1081,8 @@ fn a_duration_is_hours_minutes_and_seconds_after_pt() {
         assert!(seo::valid_duration(good), "{good}");
     }
     for bad in [
-        "", "P", "PT", "6:53", "P6M", "P1D", "PT6M53", "pt6m53s", "PT53S6M", "PT6M6M", "", "PT-1S", "PT+1S", "PT６M", "PT10000H", " PT1S", "PT1S ",
-        "PTM", "PT1HS",
+        "", "P", "PT", "6:53", "P6M", "P1D", "PT6M53", "pt6m53s", "PT53S6M", "PT6M6M", "PT6.5S", "PT-1S", "PT+1S", "PT６M", "PT10000H", " PT1S",
+        "PT1S ", "PTM", "PT1HS",
     ] {
         assert!(!seo::valid_duration(bad), "{bad:?}");
     }

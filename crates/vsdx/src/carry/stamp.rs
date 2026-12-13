@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use diacraft_doc::stamp::{Digest, Stamp};
 use diacraft_doc::{
-    Cell, Comment, Comments, Connect, Connects, Document, Ext, FormulaSlot, Kept, Master, Page, Passthrough, RawAttrs, RawNode, Row, Section, Shape,
-    Sheet, Style, Text, TextPart,
+    Cell, Comments, Connect, Connects, Document, Ext, FormulaSlot, Kept, Master, Page, Passthrough, RawAttrs, RawNode, Row, Section, Shape, Sheet,
+    Style, Text, TextPart,
 };
 
 use crate::work;
@@ -38,6 +38,16 @@ pub(crate) fn steps() -> u64 {
 fn bump(n: usize) {
     STEPS.with(|c| c.set(c.get().saturating_add(n as u64)));
     work::carry_stamped(n);
+}
+
+/// What a data set's connection says in the file: the connection string, the file name and the command (the stamp of a data set's item).
+pub(crate) fn data_source_stamp(texts: &[String; 3]) -> Stamp {
+    let mut d = Digest::new("carry/data-source");
+    for text in texts {
+        bump(1);
+        opt(&mut d, Some(text));
+    }
+    d.finish()
 }
 
 /// A page's attributes that say how it is looked at and not what it holds.
@@ -434,20 +444,11 @@ pub(crate) fn style_stamp(s: &Style, sheets: &mut SheetStamps) -> Stamp {
 /// anchor, as the part is written (`comments::written`), whatever the order of the list. **The thread is no part of it**, since the file has none: the writer stamps the model it
 /// writes, whose replies have parents, and the reader the model it read from the file, whose have not.
 pub(crate) fn comments_stamp(comments: &Comments) -> Stamp {
-    stamp_comment_entries(comments, crate::comments::written(comments))
-}
-
-/// The 0.2.4 stamp, checked while the classic entries still have the anchors and order read from the part.
-pub(super) fn comments_stamp_in_file_order(comments: &Comments) -> Stamp {
-    stamp_comment_entries(comments, comments.iter().map(|c| (c.as_ref(), c.page, c.shape)))
-}
-
-fn stamp_comment_entries<'a>(comments: &Comments, entries: impl IntoIterator<Item = (&'a Comment, u32, Option<u32>)>) -> Stamp {
     let mut d = Digest::new("carry/comments");
     let names: HashMap<u32, (&str, &str)> = comments.authors().map(|a| (a.id, (&*a.name, &*a.initials))).collect();
     bump(comments.len().saturating_add(1));
     count(&mut d, comments.len());
-    for (c, page, shape) in entries {
+    for (c, page, shape) in crate::comments::written(comments) {
         d.bytes(&c.id.to_le_bytes());
         d.bytes(&page.to_le_bytes());
         number(&mut d, shape);

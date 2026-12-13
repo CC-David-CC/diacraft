@@ -32,18 +32,21 @@ pub fn new_app_with_files(host: std::sync::Arc<dyn diacraft_ui_egui::FileHost>) 
     new_app().with_file_host(host)
 }
 
-/// [`new_app_with_files`] with a host for the assets the module does not carry (`AssetHost`: the splash picture, the cover, the licence list), which the page fetches, and a host for the window's place
-/// in the page (`PageHost`: a window of its own, the keys the browser keeps, full screen). The page makes this one in the browser, and the tests make theirs.
+/// [`new_app_with_files`] with a host for the assets the module does not carry (`AssetHost`: the splash picture, the cover, the licence list), which the page fetches, a host for the window's place
+/// in the page (`PageHost`: a window of its own, the keys the browser keeps, full screen), and a host for the stencil files the window needs when a person opens a stencil or a command needs a
+/// master of one (`StencilHost`). The page makes this one in the browser, and the tests make theirs.
 pub fn new_app_in_browser(
     files: std::sync::Arc<dyn diacraft_ui_egui::FileHost>,
     assets: std::sync::Arc<dyn diacraft_ui_egui::AssetHost>,
     page: std::sync::Arc<dyn diacraft_ui_egui::PageHost>,
+    stencils: std::sync::Arc<dyn diacraft_ui_egui::StencilHost>,
 ) -> DiacraftApp {
-    new_app_with_files(files).with_asset_host(assets).with_page_host(page)
+    new_app_with_files(files).with_asset_host(assets).with_page_host(page).with_stencil_host(stencils)
 }
 
 /// `app` with the person's settings opened in `host`, which in the browser is the page's `localStorage` (`prefs::StorageHost`): the window saves what changes. With them it
-/// shows what the person's start shows (`with_launch_page`), so the page calls this last. The system's
+/// shows what the person's start shows (`with_launch_page`), so the page calls this last, and says once that DiaCraft was updated where settings were stored already
+/// (`with_update_notice`): a person who has stored nothing keeps nothing until they change a setting, as the privacy page says. The system's
 /// language, as the browser's languages say it, is the first editing language of a profile that has none. What is wrong with the settings (a text that is broken, too big or from a newer build,
 /// a storage that is full or forbidden) is logged and is the status bar's notice, once. The page makes this one in the browser, and the tests make theirs with a host of their own.
 pub fn with_prefs_in_browser(app: DiacraftApp, host: std::sync::Arc<dyn diacraft_ui_egui::prefs_host::PrefsHost>) -> DiacraftApp {
@@ -57,8 +60,9 @@ pub fn with_prefs_in_browser(app: DiacraftApp, host: std::sync::Arc<dyn diacraft
         Some(sentence) => app.with_notice(sentence),
         None => app,
     };
-    // Last: with Show New screen on launch on, the page starts on the File view's Home page, with the new drawing behind it.
-    app.with_launch_page()
+    // Last: with Show New screen on launch on, the page starts on the File view's Home page, with the new drawing behind it, and after every other
+    // notice the status bar says once that DiaCraft was updated.
+    app.with_launch_page().with_update_notice()
 }
 
 /// The lines shown when the page has no canvas to draw on.

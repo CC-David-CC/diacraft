@@ -9,7 +9,7 @@ use diacraft_doc::{Document, ForeignData, RowKey, ShapeType};
 use diacraft_render::limits::{
     MAX_METAFILE_ITEMS_PER_FRAME, PIXELS_PER_WORK, PREVIEW_MAX_WORK, WORK_PER_DRAWN_SHAPE, WORK_PER_GLYPH, WORK_PER_SHAPE,
 };
-use diacraft_render::{Clock, Limits, Parallel, Renderer, SkipKind};
+use diacraft_render::{Clock, Limits, Parallel, Rendered, Renderer, SkipKind, View};
 use diacraft_testkit::build::ShapeBuilder;
 
 use crate::meta_build::*;
@@ -210,6 +210,43 @@ fn snapping_a_thin_staircase_is_charged_before_its_stroke_is_drawn() {
     assert_eq!((exact.r, spent), (full.r, work));
     let (longer, longer_work, _) = draw(&staircase(6, "0.001"), 128);
     assert!(longer_work > work && longer.r.count(SkipKind::WorkLimit) == 0);
+}
+
+#[test]
+fn a_large_sketched_page_keeps_every_shape_in_its_thumbnail() {
+    // A sketch's stroke is curves, and snap_subpath moves only straight sub-paths. With snap work charged for its curves, a page of
+    // 12,000 sketched boxes goes past PREVIEW_MAX_WORK and the thumbnail leaves shapes out; charged only for what snapping can move, all fit.
+    // A 24 by 24 inch page holds all 12,000 boxes (100 across and 120 down).
+    let mut p = page(24.0, 24.0);
+    for i in 0..12_000u32 {
+        p = p.shape(sketched_box(i + 1, f64::from(i % 100) * 0.2, f64::from(i / 100) * 0.2));
+    }
+    let doc = base().page(1, p).build();
+    let (rendered, work) = thumbnail(&doc);
+    assert_eq!(rendered.count(SkipKind::WorkLimit), 0, "{work} units: {:?}", rendered.skipped);
+    assert!(work <= PREVIEW_MAX_WORK, "{work} units");
+    assert!(rendered.skipped.is_empty(), "{:?}", rendered.skipped);
+}
+
+/// The first page as the picture a saved file holds draws it: 255 pixels on its long side, held to [`Limits::preview`], and the work it was charged.
+fn thumbnail(doc: &Document) -> (Rendered, u64) {
+    let (w, h) = diacraft_render::page_paper_size(doc, 1).expect("the page has a size");
+    let view = View::fit_page(doc, 1, 255.0 / w.max(h)).expect("the page has a size");
+    let mut renderer = Renderer::new();
+    renderer.set_limits(Limits::preview());
+    renderer.set_clock(Clock::system());
+    let rendered = renderer.render(doc, 1, &view);
+    (rendered, renderer.work_done())
+}
+
+/// A box 0.15 inches square at `(x, y)` with the hand-drawn look on, its stroke and its fill outline five-point curves.
+fn sketched_box(id: u32, x: f64, y: f64) -> ShapeBuilder {
+    rect(id, x, y, 0.15, 0.15)
+        .cell("SketchEnabled", "1")
+        .cell("SketchAmount", "5")
+        .cell("SketchLineChange", "0.2")
+        .cell("SketchFillChange", "0.2")
+        .cell("SketchLineWeight", "0")
 }
 
 #[test]

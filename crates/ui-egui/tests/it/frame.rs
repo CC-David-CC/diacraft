@@ -4,7 +4,7 @@
 
 use diacraft_engine::Session;
 use diacraft_ui_egui::{DiacraftApp, WindowButtons};
-use egui::{CursorIcon, ResizeDirection, ViewportCommand, pos2, vec2};
+use egui::{CursorIcon, Pos2, ResizeDirection, ViewportCommand, pos2, vec2};
 use egui_kittest::kittest::Queryable;
 
 use crate::support::{Window, button, click, drag, fast_window, fast_window_at, move_to, window};
@@ -27,6 +27,12 @@ fn resize_directions(sent: &[ViewportCommand]) -> Vec<ResizeDirection> {
     sent.iter().filter_map(|c| if let ViewportCommand::BeginResize(d) = c { Some(*d) } else { None }).collect()
 }
 
+/// A point of the title bar's empty part: in the gap between the drawing's name and the search box, which takes the pointer for itself (it is a text field).
+fn empty_bar(window: &Window) -> Pos2 {
+    let name = window.state().element("titlebar.name").expect("the title bar names the drawing").rect;
+    pos2(name.right() + 12.0, 18.0)
+}
+
 /// The empty part of the title bar moves the window.
 #[test]
 fn dragging_the_empty_title_bar_moves_the_window() {
@@ -34,12 +40,13 @@ fn dragging_the_empty_title_bar_moves_the_window() {
         let mut window = fast_window_at(app_frame(), SIZE, scale);
         // The row and the margin above and below it all move the window.
         for y in [6.0, 18.0, 30.0] {
-            let sent = drag(&mut window, pos2(300.0, y), vec2(0.0, 40.0));
+            let x = empty_bar(&window).x;
+            let sent = drag(&mut window, pos2(x, y), vec2(0.0, 40.0));
             assert_eq!(starts_drag(&sent), 1, "at scale {scale}, y {y}: {sent:?}");
         }
         window.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(true);
         window.step();
-        let point = pos2(400.0, 18.0);
+        let point = empty_bar(&window);
         assert_eq!(starts_drag(&drag(&mut window, point, vec2(40.0, 0.0))), 0, "fullscreen at scale {scale}");
         click(&mut window, point);
         assert!(!click(&mut window, point).contains(&ViewportCommand::Maximized(true)), "fullscreen at scale {scale}");
@@ -77,9 +84,10 @@ fn clicking_each_window_button_still_works() {
 #[test]
 fn double_clicking_the_empty_title_bar_maximizes_the_window() {
     let mut window = fast_window(app_frame(), SIZE);
-    let first = click(&mut window, pos2(400.0, 18.0));
+    let empty = empty_bar(&window);
+    let first = click(&mut window, empty);
     assert!(!first.contains(&ViewportCommand::Maximized(true)), "one click does not: {first:?}");
-    let second = click(&mut window, pos2(400.0, 18.0));
+    let second = click(&mut window, empty);
     assert!(second.contains(&ViewportCommand::Maximized(true)), "{second:?}");
     // On a button, a double click is two clicks of the button and not a maximise by the bar.
     let mut window = fast_window(app_frame(), SIZE);
@@ -93,7 +101,7 @@ fn double_clicking_the_empty_title_bar_maximizes_the_window() {
 #[test]
 fn double_clicking_an_app_frame_uses_the_hosts_action() {
     let mut window = fast_window(app_frame().with_title_bar_double_click(|_| Some(ViewportCommand::Minimized(true))), SIZE);
-    let empty = pos2(400.0, 18.0);
+    let empty = empty_bar(&window);
     click(&mut window, empty);
     let sent = click(&mut window, empty);
     assert!(sent.contains(&ViewportCommand::Minimized(true)) && !sent.contains(&ViewportCommand::Maximized(true)), "{sent:?}");
@@ -198,14 +206,15 @@ fn press_and_drag_without_release(window: &mut Window, from: egui::Pos2, by: egu
 #[test]
 fn a_second_title_bar_drag_works_after_the_window_manager_took_the_first() {
     let mut window = window(app_frame(), SIZE);
-    let first = press_and_drag_without_release(&mut window, pos2(400.0, 18.0), vec2(40.0, 20.0));
+    let empty = empty_bar(&window);
+    let first = press_and_drag_without_release(&mut window, empty, vec2(40.0, 20.0));
     assert_eq!(starts_drag(&first), 1, "{first:?}");
     // The hand-over itself: egui no longer holds the first press, though no release ever reached it. The second drag
     // below starts with or without the hand-over under kittest (measured: all nine tests here passed with it removed),
     // so only this line tells the two apart. On the real window, the held press made the second drag do nothing.
     assert!(!window.ctx.input(|i| i.pointer.any_down()), "egui still holds the first press after the window manager took it");
     // The window moved under the pointer; the next press is somewhere else on the bar, and no release came in between.
-    let second = press_and_drag_without_release(&mut window, pos2(300.0, 18.0), vec2(-40.0, 20.0));
+    let second = press_and_drag_without_release(&mut window, pos2(empty.x - 20.0, 18.0), vec2(-40.0, 20.0));
     assert_eq!(starts_drag(&second), 1, "the second drag did nothing: {second:?}");
 }
 
@@ -217,6 +226,7 @@ fn a_resize_works_again_after_the_window_manager_took_the_first() {
     let second = press_and_drag_without_release(&mut window, pos2(2.0, 250.0), vec2(-40.0, 0.0));
     assert_eq!(resize_directions(&second), [ResizeDirection::West], "the second resize did nothing: {second:?}");
     // And a title-bar drag after a resize.
-    let third = press_and_drag_without_release(&mut window, pos2(400.0, 18.0), vec2(40.0, 20.0));
+    let empty = empty_bar(&window);
+    let third = press_and_drag_without_release(&mut window, empty, vec2(40.0, 20.0));
     assert_eq!(starts_drag(&third), 1, "{third:?}");
 }

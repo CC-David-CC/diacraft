@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::TempDir;
-use crate::packaging::{elf, names, program, programs, say, stand_in_cli, write_script};
+use crate::packaging::{elf, index_of, names, program, programs, say, stand_in_cli, stencil_files, write_script};
 
 fn has(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok()
@@ -29,6 +29,7 @@ fn can_build() -> bool {
 fn make_rpm_with(name: &str, out: &Path, bin: &Path, env: &[(&str, &str)]) -> Output {
     Command::new("bash")
         .env("PATH", "/usr/bin:/bin")
+        .env("DIACRAFT_STENCIL_INDEX", index_of(bin))
         .envs(env.iter().copied())
         .args([xtask::root().join("packaging/linux/make-rpm.sh").to_str().unwrap(), name])
         .arg(out)
@@ -117,6 +118,7 @@ fn make_rpm_listing(dir: &TempDir, name: &str, env: &[(&str, &str)]) -> Output {
     stand_in_rpmbuild(dir);
     Command::new("bash")
         .env("PATH", format!("{}:/usr/bin:/bin", dir.path().join("tools").display()))
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .envs(env.iter().copied())
         .arg(xtask::root().join("packaging/linux/make-rpm.sh"))
         .arg(name)
@@ -350,6 +352,7 @@ fn an_rpm_is_refused_for_programs_that_name_a_library_it_does_not_cover() {
     stand_in_rpmbuild(&dir);
     let out = Command::new("bash")
         .env("PATH", format!("{}:/usr/bin:/bin", dir.path().join("tools").display()))
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .arg(xtask::root().join("packaging/linux/make-rpm.sh"))
         .args(["0.2.0"])
         .arg(dir.path().join("out"))
@@ -405,6 +408,7 @@ fn every_library_the_programs_load_by_name_is_known_and_a_build_on_fedora_that_r
         stand_in_rpmbuild(&dir);
         let out = Command::new("bash")
             .env("PATH", format!("{}:/usr/bin:/bin", dir.path().join("tools").display()))
+            .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
             .arg(xtask::root().join("packaging/linux/make-rpm.sh"))
             .arg("0.2.0")
             .arg(dir.path().join("out"))
@@ -422,6 +426,7 @@ fn script_with_spec(dir: &TempDir, spec: &str) -> std::path::PathBuf {
     let root = xtask::root();
     for file in [
         "packaging/common.sh",
+        "packaging/stencils.sh",
         "packaging/linux/make-rpm.sh",
         "packaging/linux/documents",
         "packaging/linux/app.diacraft.desktop",
@@ -468,6 +473,7 @@ fn a_library_the_spec_names_is_found_however_long_the_list_of_names_is() {
     stand_in_rpmbuild(&dir);
     let out = Command::new("bash")
         .env("PATH", format!("{}:/usr/bin:/bin", dir.path().join("tools").display()))
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .arg(&script)
         .arg("0.2.0")
         .arg(dir.path().join("out"))
@@ -482,6 +488,7 @@ fn a_library_the_spec_names_is_found_however_long_the_list_of_names_is() {
     programs(&dir, &unknown, &unknown, "");
     let out = Command::new("bash")
         .env("PATH", format!("{}:/usr/bin:/bin", dir.path().join("tools").display()))
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .arg(&script)
         .arg("0.2.0")
         .arg(dir.path().join("out2"))
@@ -545,4 +552,66 @@ fn the_fedora_image_comes_from_the_variable_and_a_tag_is_said_to_move() {
     // A digest of the wrong length is no digest.
     let short = run(Some("docker.io/library/fedora@sha256:abc"));
     assert!(say(&short).contains("is not pinned by a digest"), "{}", say(&short));
+}
+
+/// The stencil files of the build go in `/usr/share/diacraft/stencils/`, where a program of `/usr/bin` looks for them (the third folder), and the package owns the two folders, so
+/// that removing it leaves nothing of its own behind.
+#[test]
+fn an_rpm_holds_the_stencil_files_in_the_share_folder_and_owns_its_folders() {
+    if !can_build() || own().is_none() {
+        return;
+    }
+    let (_dir, rpm) = built("0.2.0");
+    let listing = query(&rpm, &["-l"]);
+    let paths: Vec<&str> = listing.lines().collect();
+    for (name, _) in stencil_files() {
+        let path = format!("/usr/share/diacraft/stencils/{name}");
+        assert!(paths.contains(&path.as_str()), "{path} is not in the package: {paths:?}");
+    }
+    for folder in ["/usr/share/diacraft", "/usr/share/diacraft/stencils"] {
+        assert!(paths.contains(&folder), "the package does not own {folder}: {paths:?}");
+    }
+    let modes = query(&rpm, &["--qf", "[%{FILENAMES} %{FILEMODES:perms}\\n]"]);
+    for (name, _) in stencil_files() {
+        assert!(modes.lines().any(|l| l == format!("/usr/share/diacraft/stencils/{name} -rw-r--r--")), "{name}: {modes}");
+    }
+}
+
+/// The same on every machine: the script puts the files in the tree the stand-in `rpmbuild` lists, and refuses files that are not the build's.
+#[test]
+fn an_rpm_made_with_no_rpm_on_the_machine_holds_the_stencil_files_and_refuses_files_that_are_not_the_builds() {
+    let other = match std::env::consts::ARCH {
+        "x86_64" => 0xb7,
+        _ => 0x3e,
+    };
+    let arch = if other == 0xb7 { "aarch64" } else { "x86_64" };
+    let dir = TempDir::new("make-rpm-stencils");
+    programs(&dir, &elf(other), &elf(other), "");
+    let out = make_rpm_listing(&dir, "0.2.0", &[]);
+    assert!(out.status.success(), "{}", say(&out));
+    let files = std::fs::read_to_string(dir.path().join(format!("out/diacraft-0.2.0-linux-{arch}.rpm"))).unwrap();
+    for (name, _) in stencil_files() {
+        assert!(files.lines().any(|l| l == format!("./usr/share/diacraft/stencils/{name}")), "{name} is not in the tree: {files}");
+    }
+    for (case, said) in
+        [("changed", "another size or SHA-256 than the index says"), ("extra", "1 that the index does not name"), ("none", "has no stencil files")]
+    {
+        let dir = TempDir::new("make-rpm-stencils-refused");
+        programs(&dir, &elf(other), &elf(other), "");
+        let folder = dir.path().join("bin/stencils");
+        match case {
+            "changed" => std::fs::write(folder.join(&stencil_files()[0].0), b"changed").unwrap(),
+            "extra" => std::fs::write(folder.join("other.3333333333333333.diacraft-stencil"), b"x").unwrap(),
+            _ => std::fs::remove_dir_all(&folder).unwrap(),
+        }
+        let out = make_rpm_listing(&dir, "0.2.0", &[]);
+        assert!(!out.status.success() && say(&out).contains(said) && say(&out).contains("cargo xtask stencils"), "{case}: {}", say(&out));
+    }
+}
+
+/// The spec lists the folder of the stencil files, so that the package owns it and what is under it.
+#[test]
+fn the_spec_lists_the_stencil_folder() {
+    let spec = std::fs::read_to_string(xtask::root().join("packaging/linux/diacraft.spec")).unwrap();
+    assert!(spec.lines().any(|l| l.trim() == "%{_datadir}/diacraft"), "the %files section names %{{_datadir}}/diacraft");
 }

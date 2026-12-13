@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::controls::{self, Cx};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, size};
 use crate::widgets::{self, label_colour, paint_button_bg, text_width};
 
@@ -98,7 +99,7 @@ fn row(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, page: u32, id: u32, item: &Sh
     painter.text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, &item.label, font, label_colour(&cx.t, item.enabled));
     app.note(format!("menu.ShapeAction.{}", item.row), rect, item.enabled);
     if !item.enabled {
-        resp.on_hover_text(item.why.clone());
+        resp.menu_tip(item.why.clone());
     } else if resp.clicked() {
         run(app, page, id, &item.row);
         controls::chosen(app, ui);

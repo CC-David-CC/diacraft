@@ -6268,7 +6268,7 @@ pub(super) static VALUE_STREAM: [MasterSpec; 30] = [
         name: names::in_table(&NAMES, "value-stream.pull-arrow-2"),
         width: 35.355 / 25.4,
         height: 0.0 / 25.4,
-        outline: Outline::Fixed1D { look: lines::look(0, 2, 23, 2.16), paths: &lines::BEND_RIGHT },
+        outline: Outline::Fixed1D { look: lines::look(0, 2, 23, 2.16), paths: &lines::CORNER },
         points: &[],
     },
     MasterSpec {
@@ -6288,7 +6288,7 @@ pub(super) static VALUE_STREAM: [MasterSpec; 30] = [
         name: names::in_table(&NAMES, "value-stream.pull-arrow-4"),
         width: 17.678 / 25.4,
         height: 0.0 / 25.4,
-        outline: Outline::Fixed1D { look: lines::look(0, 2, 23, 2.16), paths: &lines::BEND_LEFT },
+        outline: Outline::Fixed1D { look: lines::look(0, 2, 23, 2.16), paths: &lines::CORNER },
         points: &[],
     },
     MasterSpec {

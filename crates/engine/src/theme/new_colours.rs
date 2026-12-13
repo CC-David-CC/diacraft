@@ -4,7 +4,8 @@
 //! A shape dropped from it into a drawing whose page has a theme inherits that colour, and **follows the theme** only once it is linked to the `Theme` style
 //! ([`super::apply::follow_page_theme`]): the theme then answers the formula, and the instance must be given what it answers or it shows the default until something recalculated it. So after the
 //! links are made, the cells of the shape's masters that ask the theme are worked out for the instance and the members it lists (and nothing else is), and each result that differs from the
-//! master's cached colour is written to the instance as the result of an evaluation (`Inh`), as a recalculation writes it.
+//! colour the instance reads is written to it as the result of an evaluation (`Inh`), as a recalculation writes it. A shape made while Apply Theme to New Shapes
+//! is off is worked out the same way and finds no theme, so the formula's default is what it reads.
 //!
 //! **What is not a colour** (a line pattern, a line weight: the UML classifier's parts) is worked out by the recalculation of the cells themselves, which writes a unit and leaves a `Themed` value
 //! as the file's, as it does after any edit. A cell that asks the theme by `THEMEPROP` alone (the Embellishment picks a branch) is worked out as one that calls `THEMEVAL`.
@@ -72,19 +73,19 @@ fn places(at: &ShapeRef, shape: &Shape) -> Vec<ShapeRef> {
     out
 }
 
-/// Works out for the new shape `id` of `page`, and the members it lists, what its masters give by a formula that asks the theme, now that the shape follows the page's theme.
+/// Works out for the new shape `id` of `page`, and the members it lists, what its masters give by a formula that asks the theme, now that what the shape reads of the page's theme is set.
 pub(super) fn settle(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
     let Some(top) = crate::draw::page_index::find_shape(doc, page, id) else { return Ok(()) };
     let Some(shape) = doc.shape(&top) else { return Ok(()) };
     // First the cells that read the theme, by the masters alone: a shape whose masters have none (nearly every shape) costs no evaluator.
-    let reading: Vec<(ShapeRef, ShapeRef, Vec<CellAddr>)> = {
+    let reading: Vec<(ShapeRef, Vec<CellAddr>)> = {
         let res = Resolver::new(doc);
         places(&top, shape)
             .into_iter()
             .filter_map(|at| {
                 let step = res.master_step(&at).ok().flatten()?;
                 let cells = cells_that_read_the_theme(&doc.shape(&step.shape)?.sheet);
-                (!cells.is_empty()).then_some((at, step.shape, cells))
+                (!cells.is_empty()).then_some((at, cells))
             })
             .collect()
     };
@@ -98,9 +99,9 @@ pub(super) fn settle(doc: &mut Document, page: u32, id: u32) -> Result<(), Probl
     {
         let res = Resolver::new(doc);
         let mut ev = Evaluator::new(doc, &mut ctx);
-        for (at, source, cells) in reading {
+        for (at, cells) in reading {
             for addr in cells {
-                let held = res.resolve(&SheetRef::Shape(source.clone()), &addr).and_then(|found| found.value.cell?.value.clone());
+                let held = res.resolve(&SheetRef::Shape(at.clone()), &addr).and_then(|found| found.value.cell?.value.clone());
                 let Calc::Color(rgb) = ev.evaluate(&CellAddress::new(SheetRef::Shape(at.clone()), addr.clone())) else {
                     // A number saved as the theme's marker stays the file's: whatever draws the cell works it out.
                     if !held.is_some_and(|held| held.is_themed()) {

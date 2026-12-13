@@ -55,7 +55,7 @@ fn tab_order(window: &Window) -> Vec<String> {
 }
 
 /// Steps until `done` holds, or fails after `secs`.
-fn step_until(window: &mut Window, secs: u64, what: &str, done: impl Fn(&Window) -> bool) {
+pub(crate) fn step_until(window: &mut Window, secs: u64, what: &str, done: impl Fn(&Window) -> bool) {
     let start = Instant::now();
     while !done(window) {
         assert!(start.elapsed() < Duration::from_secs(secs), "{what} did not happen in {secs} s");

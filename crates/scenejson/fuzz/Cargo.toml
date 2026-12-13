@@ -1,0 +1,60 @@
+[package]
+name = "diacraft-scenejson-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[lints]
+workspace = true
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+arbitrary = "=1.5.0"
+diacraft-scenejson = { path = ".." }
+diacraft-doc = { path = "../../doc" }
+serde_json = "1.0.154"
+
+[workspace]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+# Kani proof harnesses (`cargo kani`) sit behind `cfg(kani)`; ordinary builds never see them.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[workspace.lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+# DiaCraft never crashes: shipped code returns `Result` or `Option` instead of panicking (AGENTS.md, Never
+# crash). Tests may unwrap (clippy.toml).
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+
+
+[lib]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scenejson_read"
+path = "fuzz_targets/scenejson_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scenejson_relationships"
+path = "fuzz_targets/scenejson_relationships.rs"
+test = false
+doc = false
+bench = false

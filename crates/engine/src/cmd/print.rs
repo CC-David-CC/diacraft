@@ -10,19 +10,53 @@
 
 use std::path::Path;
 
+use diacraft_color::Rgba;
+use diacraft_doc::Document;
+use diacraft_doc::print_header_footer::{HeaderFooterEdit, MAX_FACE_CHARS, MAX_FONT_POINTS, MAX_MARGIN, MAX_SLOT_CHARS, PrintHeaderFooter, rgb_hex};
 use diacraft_pdf::PrintOptions;
 use diacraft_render::Renderer;
 use serde_json::{Value, json};
 
 use super::file::is_the_open_drawing;
+use super::params::{optional_bool, optional_number, optional_whole};
 use super::{CommandSpec, has_document, optional_text, required_text};
 use crate::error::{bad, failed, shown};
 use crate::file::{save_target, write_target};
-use crate::print::{Pages, PrintColor, TextMode, describe, failure_words, pdf, plan};
+use crate::print::{Pages, PrintColor, PrintOrigin, TextMode, describe, failure_words, pdf, plan_with_origin};
 use crate::{Result, Session};
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
+        cmd!(
+            query "file.print_header_footer",
+            "Read Print Header and Footer",
+            ["File"],
+            None,
+            "none",
+            has_document,
+            header_footer
+        ),
+        cmd!(
+            "file.set_print_header_footer",
+            "Edit Print Header and Footer",
+            ["File"],
+            None,
+            "header_left: text, optional, the left text of a printed header (empty clears it, as with the other five texts); \
+             header_center: text, optional, the centre header text; \
+             header_right: text, optional, the right header text; \
+             footer_left: text, optional, the left footer text; \
+             footer_center: text, optional, the centre footer text; \
+             footer_right: text, optional, the right footer text; \
+             header_margin: number, optional, the distance from the top of the paper in inches; \
+             footer_margin: number, optional, the distance from the bottom of the paper in inches; \
+             font_family: text, optional, the shared font family (empty for the default); \
+             font_points: whole number, optional, the shared font size in points; \
+             bold: true or false, optional, use the bold face; \
+             italic: true or false, optional, use the italic face; \
+             color: text, optional, the text colour as #rrggbb",
+            has_document,
+            set_header_footer
+        ),
         cmd!(
             query "file.print_preview",
             "Print Preview",
@@ -58,6 +92,74 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+const SLOT_PARAMS: [[&str; 3]; 2] = [["header_left", "header_center", "header_right"], ["footer_left", "footer_center", "footer_right"]];
+const MARGIN_PARAMS: [&str; 2] = ["header_margin", "footer_margin"];
+
+fn header_footer_json(value: PrintHeaderFooter) -> Value {
+    let [header, footer] = value.text;
+    let [header_margin, footer_margin] = value.margins;
+    json!({
+        "header": header,
+        "footer": footer,
+        "header_margin": header_margin,
+        "footer_margin": footer_margin,
+        "font_family": value.font_family,
+        "font_points": value.font_points,
+        "bold": value.bold,
+        "italic": value.italic,
+        "color": rgb_hex(value.color)
+    })
+}
+
+fn header_footer(s: &mut Session, _: &Value) -> Result<Value> {
+    let doc = s.document().ok_or_else(|| failed("file.print_header_footer", "no document open"))?;
+    Ok(header_footer_json(doc.print_header_footer()))
+}
+
+fn header_footer_text(p: &Value, name: &str, max_chars: usize, cmd: &str) -> Result<Option<String>> {
+    let Some(text) = optional_text(p, name, cmd)? else { return Ok(None) };
+    if text.chars().take(max_chars + 1).count() > max_chars {
+        return Err(bad(cmd, format!("the {name} field can hold at most {max_chars} characters")));
+    }
+    if text.chars().any(crate::draw::unfit_char) {
+        return Err(bad(cmd, format!("the {name} field contains a character not allowed in document XML")));
+    }
+    Ok(Some(text.to_owned()))
+}
+
+fn set_header_footer(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "file.set_print_header_footer";
+    let mut edit = HeaderFooterEdit::default();
+    for (keys, row) in SLOT_PARAMS.iter().zip(&mut edit.text) {
+        for (key, value) in keys.iter().zip(row) {
+            *value = header_footer_text(p, key, MAX_SLOT_CHARS, ID)?;
+        }
+    }
+    for (name, value) in MARGIN_PARAMS.into_iter().zip(&mut edit.margins) {
+        *value = optional_number(p, name, ID)?;
+        if value.is_some_and(|v| !(0.0..=MAX_MARGIN).contains(&v)) {
+            return Err(bad(ID, format!("the {name} must be from 0 to {MAX_MARGIN} inches")));
+        }
+    }
+    edit.font_family = header_footer_text(p, "font_family", MAX_FACE_CHARS, ID)?;
+    edit.font_points = optional_whole(p, "font_points", ID)?;
+    if edit.font_points.is_some_and(|v| !(1..=MAX_FONT_POINTS).contains(&v)) {
+        return Err(bad(ID, format!("font_points must be from 1 to {MAX_FONT_POINTS}")));
+    }
+    edit.bold = optional_bool(p, "bold", ID)?;
+    edit.italic = optional_bool(p, "italic", ID)?;
+    if let Some(text) = optional_text(p, "color", ID)? {
+        edit.color = Some(
+            Rgba::from_hex(text).filter(|_| text.len() == 7 && text.starts_with('#')).ok_or_else(|| bad(ID, "color must be written as #rrggbb"))?,
+        );
+    }
+    edit.unit = s.document().map(|doc| crate::draw::drawing_length_code(doc).to_owned());
+    s.edit_if("Print header and footer", |doc| {
+        let changed = doc.edit_print_header_footer(&edit);
+        Ok((header_footer_json(doc.print_header_footer()), changed))
+    })
+}
+
 /// The pages the params choose: `scope` and its own params.
 fn pages_of(p: &Value, cmd: &str) -> Result<Pages> {
     Pages::from_params(p, cmd)
@@ -70,7 +172,7 @@ fn preview(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "file.print_preview";
     let which = pages_of(p, ID)?;
     let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
-    let planned = plan(doc, which).map_err(|e| failed(ID, e.to_string()))?;
+    let planned = plan_with_origin(doc, which, &PrintOrigin::from_session(s)).map_err(|e| failed(ID, e.to_string()))?;
     Ok(describe(&planned))
 }
 
@@ -85,6 +187,13 @@ fn print(s: &mut Session, p: &Value) -> Result<Value> {
     if s.in_group() {
         return Err(failed(ID, format!("`{ID}` cannot run inside a batch or other undo group")));
     }
+    let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
+    print_snapshot(doc, &PrintOrigin::from_session(s), p)
+}
+
+/// The file.print operation on a snapshot, also used by the window's print-to-PDF worker.
+pub fn print_snapshot(doc: &Document, origin: &PrintOrigin, p: &Value) -> Result<Value> {
+    const ID: &str = "file.print";
     let path = Path::new(required_text(p, "path", ID)?);
     let which = pages_of(p, ID)?;
     let text = match optional_text(p, "text", ID)? {
@@ -97,15 +206,14 @@ fn print(s: &mut Session, p: &Value) -> Result<Value> {
         Some("grayscale") => PrintColor::Grayscale,
         Some(_) => return Err(bad(ID, "`color` must be `color` or `grayscale`")),
     };
-    let target = save_target(path, s.path()).map_err(|e| failed(ID, format!("the print could not be saved: {e}")))?;
+    let target = save_target(path, origin.source.as_deref()).map_err(|e| failed(ID, format!("the print could not be saved: {e}")))?;
     if target.extension().and_then(|e| e.to_str()).is_none_or(|e| !e.eq_ignore_ascii_case("pdf")) {
         return Err(bad(ID, "the file name must end in .pdf"));
     }
-    if is_the_open_drawing(&target, s.path()) {
+    if is_the_open_drawing(&target, origin.source.as_deref()) {
         return Err(failed(ID, "the print could not be saved: that is the drawing's own file, which a print never writes"));
     }
-    let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
-    let planned = plan(doc, which).map_err(|e| failed(ID, e.to_string()))?;
+    let planned = plan_with_origin(doc, which, origin).map_err(|e| failed(ID, e.to_string()))?;
     // The machine's faces first, as the window lays text out, so that a print is set in the faces the person sees.
     let mut renderer = Renderer::with_shared_fonts(crate::measure::renderer_fonts());
     let title = (!doc.title.trim().is_empty()).then(|| doc.title.to_string());

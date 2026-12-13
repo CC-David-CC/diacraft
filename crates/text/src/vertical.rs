@@ -146,7 +146,7 @@ fn turn_run(run: &GlyphRun, source: &[char], centre: f64, height: f64, out: &mut
 /// The glyph `g` at another place: its glyph, advance and characters are the same.
 fn placed(g: &PlacedGlyph, x: f64, y: f64) -> PlacedGlyph {
     work::glyph_copy(1);
-    PlacedGlyph { gid: g.gid, x, y, advance: g.advance, chars: g.chars.clone() }
+    PlacedGlyph { gid: g.gid, x, y, advance: g.advance, chars: g.chars.clone(), drawn: g.drawn }
 }
 
 /// A run with the face, size, colour and everything else of `run` and no glyphs, turned or not. **Built field by field**, not as `GlyphRun { .. , ..run.clone() }`:

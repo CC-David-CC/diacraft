@@ -4,9 +4,11 @@
 //! **What is measured.** The shape's runs, with the character and paragraph formats the evaluator reads from their cells, are laid out in a
 //! block as wide as `maximumWidth` (or with no limit when it is left out), and the answer is the layout's, in drawing units:
 //!
-//! * `TEXTWIDTH` is the widest line without its trailing spaces, plus both margins, plus the width of one space where the text ends in a line
-//!   feed (the final line feed measures as a space, the font's own at the size of the run that holds it; empty text is the margins
-//!   alone);
+//! * `TEXTWIDTH` is the widest line without its trailing spaces, plus both margins, plus the width of one space for the end of the text
+//!   (the end of a text that holds a character measures as a space, the font's own at the size of the run that holds the last
+//!   character, whether a line feed ends the text or not; empty text is the margins alone). The text typed in DiaCraft ends in no line feed, and
+//!   the reference's measure of typed text has the space all the same: "Customers" in Calibri Bold 12 pt with margins of 4 pt measures 0.8856 inch,
+//!   which is the margins, the advances and Calibri's space of 463 units to the 2,048;
 //! * `TEXTHEIGHT` is the stack of lines (`SpLine` and size, with `SpBefore` and `SpAfter` between paragraphs only), plus both margins;
 //!   empty text takes one line.
 //!
@@ -53,7 +55,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use diacraft_doc::lang::{self, Tag};
-use diacraft_doc::{CellAddr, CellName, Owner, RowKey, SectionKey, ShapeRef, SheetRef, Text, TextPart};
+use diacraft_doc::{CellAddr, CellName, Owner, Reading, RowKey, SectionKey, ShapeRef, SheetRef, Text, TextPart};
 use diacraft_fonts::{FontDb, FontStyle, MatchKind, standin};
 use diacraft_text::{BlockFormat, CharFormat, Laid, Note, ParaFormat, Run, TabStop, lay_out, limits};
 use diacraft_units::{Quantity, Unit};
@@ -186,8 +188,8 @@ struct Formats {
 /// The runs of a text, and what the measure needs of its end.
 struct Built {
     runs: Vec<Run>,
-    /// The format of the run that holds the last character, and whether that character is a line feed.
-    last: Option<(Arc<CharFormat>, bool)>,
+    /// The format of the run that holds the last character: the end of the text measures as its space.
+    last: Option<Arc<CharFormat>>,
     /// The bytes the formats are holding: the caller lets them go when it is done with the runs.
     held: u64,
     /// The characters held, line feeds included.
@@ -263,6 +265,17 @@ impl Evaluator<'_, '_> {
         Ok(if name == "0" { String::new() } else { name })
     }
 
+    /// The face a run's `Font` cell names, read as the renderer reads it (`diacraft_render`'s `face.rs`): empty for 0 or empty, which name no face
+    /// And the root style's for a theme marker that gets no face from a theme.
+    fn run_face(&mut self, sheet: &SheetRef, addr: &CellAddr) -> Result<String, Value> {
+        let font = self.face_name(sheet, addr)?;
+        if !font.is_empty() {
+            return Ok(font);
+        }
+        let held = self.res.resolve_or_root(sheet, addr).and_then(|found| found.value.cell?.value.as_ref());
+        if held.is_some_and(|v| v.reading() == Reading::Themed) { self.face_name(&SheetRef::Style(0), addr) } else { Ok(font) }
+    }
+
     /// The drawing's language, which a run with no `LangID` anywhere is in: found the first time a run needs it, once for the evaluator.
     fn document_language(&self) -> &Tag {
         self.document_language.get_or_init(|| lang::document_language(self.doc, None))
@@ -286,20 +299,10 @@ impl Evaluator<'_, '_> {
 
     fn char_format(&mut self, sheet: &SheetRef, ix: u32) -> Result<CharFormat, Value> {
         let cell = |name: &str| row_cell("Character", ix, name);
-        let mut font = self.face_name(sheet, &cell("Font"))?;
-        if font.is_empty() {
-            // `Font` of 0 takes the root style's.
-            let root = self.read_cell(&SheetRef::Style(0), &cell("Font"));
-            if let Value::Text(t) = &root.view {
-                font = capped(t).to_string();
-            }
-            if font == "0" {
-                font.clear();
-            }
-        }
         let d = CharFormat::default();
         Ok(CharFormat {
-            font,
+            // An empty name, as for a `Font` of 0, is measured in the database's default, as it is drawn.
+            font: self.run_face(sheet, &cell("Font"))?,
             asian_font: self.face_name(sheet, &cell("AsianFont"))?,
             complex_font: self.face_name(sheet, &cell("ComplexScriptFont"))?,
             size: self.format_number(sheet, &cell("Size"), d.size)?,
@@ -431,7 +434,7 @@ impl Evaluator<'_, '_> {
         let (mut cp, mut pp, mut tp) = (None::<u32>, None::<u32>, None::<u32>);
         let mut runs: Vec<Run> = Vec::new();
         let mut used: Vec<Arc<CharFormat>> = Vec::new();
-        let mut last: Option<(Arc<CharFormat>, bool)> = None;
+        let mut last: Option<Arc<CharFormat>> = None;
         let mut chars = 0usize;
         // The formats of the first markers, for empty text and for text with no marker before its first characters.
         let first_marker = |text: &Text, pick: fn(&TextPart) -> Option<u32>| text.parts.iter().find_map(pick);
@@ -479,7 +482,7 @@ impl Evaluator<'_, '_> {
             if !used.iter().any(|u| Arc::ptr_eq(u, &char_fmt)) {
                 used.push(Arc::clone(&char_fmt));
             }
-            last = Some((Arc::clone(&char_fmt), body.ends_with('\n')));
+            last = Some(Arc::clone(&char_fmt));
             runs.push(Run::new(body, char_fmt, para_fmt));
         }
         if runs.is_empty() {
@@ -677,13 +680,10 @@ pub(crate) fn measure(ev: &mut Evaluator<'_, '_>, sheet: &SheetRef, maximum_widt
         if differs && (which == Measure::Width || wrapped(&laid)) {
             ev.ctx.stand_in_touched = true;
         }
-        // The mark of a final line feed is a space at the end of the last line: along the line, so in the width.
+        // The end of a text that holds a character measures as a space, with or without a final line feed: along the line, so in the width.
         let paper = match which {
             Measure::Width => {
-                let space = match &built.last {
-                    Some((format, true)) => ev.space_width(&db, format),
-                    _ => 0.0,
-                };
+                let space = built.last.as_ref().map_or(0.0, |format| ev.space_width(&db, format));
                 block.left_margin + block.right_margin + laid.size.width + space
             }
             Measure::Height => block.top_margin + block.bottom_margin + laid.size.height,

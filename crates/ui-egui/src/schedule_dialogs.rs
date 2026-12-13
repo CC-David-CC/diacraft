@@ -318,6 +318,7 @@ impl DiacraftApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "schedule", None);
                 for (label, key, is_ok) in [("OK", "schedule.ok", true), ("Cancel", "schedule.cancel", false)] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));

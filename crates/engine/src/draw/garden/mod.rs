@@ -19,8 +19,8 @@ use diacraft_doc::{Cell, CellAddr, Document, Owner, Shape, ShapeList, ShapeRef, 
 use diacraft_units::Unit;
 use serde::Serialize;
 
-use crate::draw::{Problem, Reader, route_recalculated, units_per_inch};
-use crate::schedule::parts::{Writes, user};
+use crate::draw::{Problem, Reader, require_shape_indexed, route_recalculated, shape_mut, units_per_inch};
+use crate::schedule::parts::{Writes, prop, user};
 use crate::session::Followed;
 
 pub mod art;
@@ -33,6 +33,43 @@ mod repeat;
 mod varieties;
 
 pub(crate) use repeat::repeat;
+
+/// The id of the built-in Raised Bed master.
+pub const BED_MASTER: &str = "garden-planning.raised-bed";
+
+/// Whether the shape `id` of `page` is a Raised Bed: `User.DiaCraftPart` says `bed`, on the shape or its master. No connector joins a bed, so it has no AutoConnect arrows
+/// A page or shape that is not there is no bed.
+pub fn is_bed(doc: &Document, page: u32, id: u32) -> bool {
+    require_shape_indexed(doc, page, id).is_ok_and(|at| is_bed_at(&Reader::new(doc), &at))
+}
+
+/// [`is_bed`] for a shape a caller has found.
+pub(crate) fn is_bed_at(reader: &Reader<'_>, at: &ShapeRef) -> bool {
+    parts::kind_of(reader, &SheetRef::Shape(at.clone())) == Some(parts::Kind::Bed)
+}
+
+/// A plant dropped on a page of metric units has its spacing in centimetres. The crop masters hold it in inches (`0`, `IN`: not set), so only a spacing never set takes the page's unit:
+/// a stencil's own number keeps the unit it was written in. The drop's edit holds the write, and a page of US units keeps the master's.
+pub(crate) fn spacing_in_page_units(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
+    if crate::stencil::Units::of_page(doc, page) != crate::stencil::Units::Metric {
+        return Ok(());
+    }
+    let Ok(at) = require_shape_indexed(doc, page, id) else { return Ok(()) };
+    let spacing = prop("Spacing");
+    let unset = {
+        let reader = Reader::new(doc);
+        let sheet = SheetRef::Shape(at.clone());
+        parts::kind_of(&reader, &sheet) == Some(parts::Kind::Plant)
+            && parts::held(&reader, &sheet, &spacing)
+                .is_some_and(|held| held.number() == Some(0.0) && held.unit.as_deref().is_some_and(|unit| unit.eq_ignore_ascii_case("IN")))
+    };
+    if !unset {
+        return Ok(());
+    }
+    let shape = shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed("the new plant went away"))?;
+    shape.counted_sheet().set_cell(&spacing, Cell::constant(Value::from_text("0")).with_unit("CM")).map_err(|e| Problem::failed(e.to_string()))?;
+    Ok(())
+}
 
 /// The word the Shape Data row of a part holds, which a menu row is bound by.
 pub const PLANT_PART: &str = "plant";

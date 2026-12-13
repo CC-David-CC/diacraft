@@ -1,8 +1,8 @@
 ---
 id: reopen-drawings
 title: Open a recent drawing
-summary: Reopen a drawing you worked on lately from Home or the Open page, with the mouse or the keyboard, and see where DiaCraft keeps the list.
-keywords: recent, open, reopen, drawings, list, history, home, favorites, browse, file, moved, missing, keyboard, privacy
+summary: Reopen a drawing you worked on lately from Home or the Open page, with the mouse or the keyboard, and recover a drawing after an unexpected close.
+keywords: recent, open, reopen, drawings, list, history, home, favorites, browse, file, moved, missing, keyboard, privacy, recover, autorecover, crash, unsaved, recovery copy
 site: no
 ---
 DiaCraft remembers the drawings you open and save in its window, newest first, so that one click opens one again.
@@ -56,3 +56,17 @@ A portable copy of DiaCraft keeps it beside its settings, and so does a run with
 DiaCraft writes to no list of the operating system. A system file dialog may remember the files it chose on its own.
 
 > The browser version keeps no list of recent drawings, and Home says so. Open there is the browser's own file chooser.
+
+## Edit the drawing's properties {#properties}
+
+In the File view, choose **Info**. The page shows the drawing's title, subject, author, manager, company, category, keywords and comments, and you edit each one in place. Leaving a box applies what you typed as one undo step, and Escape in a box puts back what the drawing has.
+
+**Custom Properties...** opens a dialog for the custom list, which accepts text, numbers, dates and yes/no values. An unsupported custom property is shown read-only. OK applies the edits in one undo step; Cancel leaves the drawing unchanged.
+
+Saving a drawing keeps its properties. Automation can read them with [document.properties](cmd:document.properties), change them with [document.set_properties](cmd:document.set_properties) and open the dialog with [window.customProperties](cmd:window.customProperties).
+
+## Recover work after an unexpected close {#recovery}
+
+The desktop app writes local recovery copies of drawings with unsaved changes, ten minutes apart by default. In File > Options > Save, [Save AutoRecover information every n minutes](cmd:window.recoveryInterval) changes the number of minutes, from 1 to 120, and clearing its check box turns the copies off. A recovery copy never changes your drawing file.
+
+After an unexpected close, a list shows each copy with its drawing's name, its file and when the copy was written. Choose **Open** to recover a copy as an unsaved drawing, **Discard** to remove a copy or **Later** to review the list afterward in File > [Recover Drawings](cmd:window.recover). Save As to give the recovered drawing its own file. Saving normally or intentionally closing a drawing retires its recovery copy. The browser does not write these copies.

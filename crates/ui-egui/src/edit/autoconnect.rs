@@ -24,7 +24,8 @@
 //!   key opens that arrow's flyout with the keyboard**: the arrow keys move between the masters, Enter drops the one that has the keyboard, Escape closes it.
 //! * **A drag let go over bare page makes nothing**, and a drag from an arrow ignores the Glue switch (it is a command of its own, not a connector end dropped).
 //! * **Which shapes have arrows**: a shape (not a group, not a connector) whose layers allow glue, with the Pointer Tool on and nothing being dragged. A shape with no connection point
-//!   has them too: the engine glues a connector to the whole of such a shape, so a click on one of its arrows is no longer refused.
+//!   has them too: the engine glues a connector to the whole of such a shape, so a click on one of its arrows is no longer refused. **A Raised Bed has none**
+//!   No connector joins one, and a drag from another shape's arrow takes no bed either.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +39,8 @@ use super::geom::P;
 use super::scene::{Item, Kind};
 use super::{Cx, HIT_REACH, Tool};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
+use crate::stencil_host::PersonDrop;
 use crate::stencils::{Art, Figure, MasterInfo, StencilInfo};
 use crate::theme::Tokens;
 
@@ -424,8 +427,16 @@ impl DiacraftApp {
         if !over_page {
             return None;
         }
-        // A shape whose layers allow no glue has no arrows: no connector is glued to it.
-        scene.hit(cx.page_at(at), cx.reach(HIT_REACH)).filter(|i| i.kind == Kind::Shape && !scene.standing(i.id).no_glue).map(|item| item.id)
+        // A shape whose layers allow no glue has no arrows: no connector is glued to it. Nor has a Raised Bed.
+        scene
+            .hit(cx.page_at(at), cx.reach(HIT_REACH))
+            .filter(|i| i.kind == Kind::Shape && !scene.standing(i.id).no_glue && self.auto_takes(cx.page, i.id))
+            .map(|item| item.id)
+    }
+
+    /// Whether AutoConnect takes shape `id` of `page`: not a Raised Bed, which no connector joins.
+    pub(crate) fn auto_takes(&self, page: u32, id: u32) -> bool {
+        !self.session.document().is_some_and(|doc| diacraft_engine::draw::garden::is_bed(doc, page, id))
     }
 
     /// Whether `at` is on the open flyout: a press there is the flyout's.
@@ -622,7 +633,7 @@ impl DiacraftApp {
             let response = ui.interact(*rect, ui.scope_id().with(("autoconnect_tile", i)), Sense::click_and_drag());
             let name = names.get(i).map_or("", String::as_str);
             crate::widgets::name_button(&response, true, name);
-            let response = response.on_hover_text(name);
+            let response = response.screen_tip(name);
             if response.hovered() {
                 hovered = Some(i);
             }
@@ -724,9 +735,15 @@ impl DiacraftApp {
         self.auto_run(page, &params);
     }
 
-    /// Runs one `connector.autoconnect`, and leaves the shape it made selected (a join leaves the connector).
+    /// Runs one `connector.autoconnect`, and leaves the shape it made selected (a join leaves the connector). One with a master that waits for its stencil's file is followed when it is
+    /// made.
     pub(super) fn auto_run(&mut self, page: u32, params: &Value) {
-        let Some(answer) = self.run_edit("connector.autoconnect", params) else { return };
+        let Some(answer) = self.run_drop("connector.autoconnect", params, PersonDrop::Arrow { page }) else { return };
+        self.finish_arrow_drop(page, params, &answer);
+    }
+
+    /// What the window does after a `connector.autoconnect` on `page` with `params` answered `answer`.
+    pub(crate) fn finish_arrow_drop(&mut self, page: u32, params: &Value, answer: &Value) {
         let number = |key: &str| answer.get(key).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
         let (Some(shape), Some(connector)) = (number("id"), number("connector")) else { return };
         let created = answer.get("created").and_then(Value::as_bool).unwrap_or(true);
@@ -772,7 +789,9 @@ impl DiacraftApp {
             }
             return false;
         }
-        let Some(from) = self.single().filter(|item| item.kind == Kind::Shape).map(|item| item.id) else { return false };
+        let Some(from) = self.single().filter(|item| item.kind == Kind::Shape && self.auto_takes(page, item.id)).map(|item| item.id) else {
+            return false;
+        };
         for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowUp, Key::ArrowDown] {
             let Some(side) = Side::of_key(key) else { continue };
             // Shift first: a key pressed with Shift also matches the plain one.

@@ -308,11 +308,16 @@ fn field_section(fields: &[FieldText]) -> Section {
 
 /// The text of a master that holds fields, or of a shape dropped from it: each field in its character format, with a line break after the ones that say so.
 pub(crate) fn own_text(fields: &[FieldText]) -> Text {
-    let mut parts = Vec::with_capacity(fields.len().saturating_mul(3));
-    for (ix, field) in fields.iter().enumerate() {
-        parts.push(TextPart::Cp(field.char_row));
-        parts.push(TextPart::Fld { ix: u32::try_from(ix).unwrap_or(0), text: Arc::from(field.shown) });
-        if field.line_after {
+    shown_text(fields.iter().map(|field| (field.char_row, field.shown, field.line_after)))
+}
+
+/// [`own_text`] from what each field says of itself: its character row, what it shows and whether a line break follows it.
+pub(crate) fn shown_text<'a>(fields: impl Iterator<Item = (u32, &'a str, bool)>) -> Text {
+    let mut parts = Vec::new();
+    for (ix, (char_row, shown, line_after)) in fields.enumerate() {
+        parts.push(TextPart::Cp(char_row));
+        parts.push(TextPart::Fld { ix: u32::try_from(ix).unwrap_or(0), text: Arc::from(shown) });
+        if line_after {
             parts.push(TextPart::Chars(Arc::from("\n")));
         }
     }

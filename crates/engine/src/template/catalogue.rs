@@ -31,6 +31,20 @@ pub enum Seed {
     OrgChart,
 }
 
+/// The master an organization chart's template drops on its page: the Executive.
+pub const ORG_CHART_SEED: &str = "orgchart.executive";
+
+impl Seed {
+    /// The built-in masters the seed drops: their stencils' files are what a template waits for in the browser besides its own stencils. The lanes of a cross-functional
+    /// flowchart are made by a rule and drop no master.
+    pub fn masters(self) -> &'static [&'static str] {
+        match self {
+            Seed::Swimlanes { .. } => &[],
+            Seed::OrgChart => &[ORG_CHART_SEED],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Start {
     pub units: Units,
@@ -43,7 +57,17 @@ pub struct Start {
     pub dynamic_grid: bool,
 }
 
+/// The words people search for that a template's name, category and description do not hold, by template ID: File > New and `template.list {query}` match them
+/// beside those fields. Each ID names a template of the catalogue.
+pub(super) const KEYWORDS: &[(&str, &str)] =
+    &[("gantt_chart", "project schedule"), ("basic_network", "lan topology"), ("organization_chart", "hierarchy reporting")];
+
 impl TemplateSpec {
+    /// This template's search keywords, or none.
+    pub(super) fn keywords(&self) -> &'static str {
+        KEYWORDS.iter().find(|(id, _)| *id == self.id).map_or("", |(_, words)| *words)
+    }
+
     pub fn variants(&self) -> impl Iterator<Item = &Start> {
         std::iter::once(&self.first).chain(self.second.as_ref())
     }

@@ -1,5 +1,6 @@
 //! A one-dimensional shape as a draw.io cell (M-OUT-EDGE): an edge with its ends, glue, route, line ends and label, or, for a shape that is glued at no end
-//! and draws a curve, a vertex of its path's box whose stencil is the path.
+//! and draws a curve, a vertex of its path's box whose stencil is the path. A one-dimensional group glued at neither end is not written here: it is a group with its members, written as any
+//! two-dimensional one (`shape.rs`). An edge's text that is turned on the page is a label cell of its own, since draw.io does not turn an edge's own label.
 
 use diacraft_doc::{CellAddr, Connect, Owner, RowKey, ShapeRef, SheetRef};
 use diacraft_geom::kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Size};
@@ -8,14 +9,24 @@ use diacraft_mxfile::write::{Cell, Point as Pt, Shape as Kind, number, share};
 use diacraft_mxfile::write_file::LabelPlace;
 use diacraft_mxfile::{MIDDLE_X, MIDDLE_Y};
 
-use super::outline::{self, Section};
-use super::shape::{Mapper, Node, Place};
+use super::outline::{self, Section, Step};
+use super::shape::{Mapper, Node, Place, is_boxed_line};
 use super::{PX, text};
 use crate::draw::style::{RouteStyle, route_style};
-use crate::draw::{Problem, line_glue};
+use crate::draw::{Problem, line_glue, reading_direction};
 
 /// The most waypoints one connector gives.
 const MAX_POINTS: usize = 4_096;
+
+/// How far from level a connector's text may be, degrees, and still be written as the edge's own label.
+const LEVEL: f64 = 0.01;
+
+/// The cells of a one-dimensional shape: its own, where an edge's own label sits, and the label cell of a turned text with whether it has placeholders.
+pub(super) struct Cells {
+    pub cell: Cell,
+    pub place: Option<LabelPlace>,
+    pub label: Option<(Cell, bool)>,
+}
 
 /// The path of a one-dimensional shape's shown `Geometry` sections.
 struct Path {
@@ -36,13 +47,68 @@ fn path_of(mapper: &Mapper<'_, '_>, sheet: &SheetRef) -> (Path, bool) {
     (Path { sections, straight }, cut)
 }
 
+impl Path {
+    /// Whether some shown section is a polygon: straight legs, three at the least, that come back to where they began (Q-DRAWIO1DDOUBLE (a)). A path of curves is not.
+    fn closes(&self, size: Size) -> bool {
+        self.straight && outline::walk_all(&self.sections, size).iter().flatten().any(|steps| has_polygon(steps))
+    }
+}
+
+/// Whether a section's steps hold a run of two lines or more that is closed.
+fn has_polygon(steps: &[Step]) -> bool {
+    let mut legs = 0usize;
+    for step in steps {
+        match step {
+            Step::Move(_) => legs = 0,
+            Step::Line(_) => legs += 1,
+            Step::Close if legs >= 2 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// How a one-dimensional group (a one-dimensional shape with members) is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GroupWay {
+    /// Glued at neither end: a draw.io group with its members, so that it keeps its look.
+    Group,
+    /// Glued at an end: an edge, which follows its ends and holds no members.
+    Line,
+}
+
+/// How the shape of `node` is written when it is a one-dimensional group, `None` for any other shape. The walk of a page (an edge leaves the members out), the cell and the glue to the shape
+/// each ask, and have the same answer. An end is glued when a `Connect` row says so or holds it on a line; a glued control handle is no end.
+pub(super) fn group_way(mapper: &Mapper<'_, '_>, node: &Node, shape: &diacraft_doc::Shape) -> Option<GroupWay> {
+    let sheet = node.sheet();
+    if !mapper.reader.is_one_d(&sheet) || mapper.reader.resolver().effective_members(node.at()).is_none_or(|members| members.is_empty()) {
+        return None;
+    }
+    // A master's member that an instance leaves out has no `Connect` rows of its own.
+    let rows = if node.left_out.is_empty() { mapper.glue.get(&shape.id).map(Vec::as_slice).unwrap_or_default() } else { &[] };
+    let glued = rows.iter().any(of_an_end) || !held_ends(mapper, &sheet, &[]).is_empty();
+    Some(if glued { GroupWay::Line } else { GroupWay::Group })
+}
+
+/// Whether a `Connect` row is of an end of its shape, and not of a control handle.
+fn of_an_end(connect: &Connect) -> bool {
+    connect.from_cell.as_deref().is_none_or(|c| c.starts_with("Begin") || c.starts_with("End"))
+}
+
+/// Whether neither end of the one-dimensional shape `id` of `sheet` is glued, to a shape or onto a line.
+pub(super) fn ends_are_free(mapper: &Mapper<'_, '_>, sheet: &SheetRef, id: u32) -> bool {
+    let rows = mapper.glue.get(&id).map(Vec::as_slice).unwrap_or_default();
+    !rows.iter().any(of_an_end) && held_ends(mapper, sheet, rows).is_empty()
+}
+
 /// The edge or vertex of the one-dimensional shape of `place`.
-pub(super) fn cell(mapper: &mut Mapper<'_, '_>, place: Place<'_, '_>, label: text::Label) -> Result<(Cell, Option<LabelPlace>), Problem> {
+pub(super) fn cell(mapper: &mut Mapper<'_, '_>, place: Place<'_, '_>, label: text::Label) -> Result<Cells, Problem> {
     let glue: Vec<Connect> = mapper.glue.get(&place.shape.id).cloned().unwrap_or_default();
     let held = held_ends(mapper, &place.sheet, &glue);
     let (path, cut) = path_of(mapper, &place.sheet);
-    if is_a_vertex(!glue.is_empty() || !held.is_empty(), &path, cut) {
-        return Ok((as_vertex(mapper, place, label, &path), None));
+    let size = Size::new(mapper.n(&place.sheet, "Width"), mapper.n(&place.sheet, "Height"));
+    if is_a_vertex(!glue.is_empty() || !held.is_empty(), &path, cut, size) {
+        return Ok(Cells { cell: as_vertex(mapper, place, label, &path), place: None, label: None });
     }
     Ok(as_edge(mapper, place, label, (&path, cut), (&glue, &held)))
 }
@@ -114,23 +180,28 @@ fn path_box(mapper: &Mapper<'_, '_>, node: &Node, size: Size, path: &Path) -> (A
     (to_px, rect)
 }
 
-/// Whether a one-dimensional shape is written as a vertex of its path's box: glued at no end, and a curve that was all read.
-fn is_a_vertex(glued: bool, path: &Path, cut: bool) -> bool {
-    !glued && !path.straight && !cut
+/// Whether a one-dimensional shape is written as a vertex of its path's box: glued at no end, all of its path read, and a curve or a polygon (Q-DRAWIO1DDOUBLE (a)).
+fn is_a_vertex(glued: bool, path: &Path, cut: bool, size: Size) -> bool {
+    !glued && !cut && (!path.straight || path.closes(size))
 }
 
 /// The box (page px) the cell of the shape `id` at `at` is, when that is not the shape's own frame: glue to its points is a share of it. A one-dimensional shape is a vertex of
 /// its path's box, or an edge, whose box is the box of its points (a line of no height has a box of no height, or of no width when it is upright). The second says that it is an edge.
+/// A one-dimensional group written as a group is its own frame, as any group is, and so is a line written as a box.
 pub(super) fn written_box(mapper: &Mapper<'_, '_>, at: &ShapeRef, id: u32) -> Option<(Rect, bool)> {
     let node = Node::of(at.clone());
     let sheet = node.sheet();
     if !mapper.reader.is_one_d(&sheet) {
         return None;
     }
+    let shape = mapper.reader.resolver().shape(at);
+    if shape.is_some_and(|shape| is_boxed_line(mapper, &sheet, shape) || group_way(mapper, &node, shape) == Some(GroupWay::Group)) {
+        return None;
+    }
     let (path, cut) = path_of(mapper, &sheet);
     let glue = mapper.glue.get(&id).map(Vec::as_slice).unwrap_or_default();
-    if is_a_vertex(!glue.is_empty() || !held_ends(mapper, &sheet, glue).is_empty(), &path, cut) {
-        let size = Size::new(mapper.n(&sheet, "Width"), mapper.n(&sheet, "Height"));
+    let size = Size::new(mapper.n(&sheet, "Width"), mapper.n(&sheet, "Height"));
+    if is_a_vertex(!glue.is_empty() || !held_ends(mapper, &sheet, glue).is_empty(), &path, cut, size) {
         return Some((path_box(mapper, &node, size, &path).1, false));
     }
     let (points, _) = edge_points(mapper, &node, &sheet, &path, (0.0, 0.0));
@@ -148,12 +219,16 @@ fn as_vertex(mapper: &mut Mapper<'_, '_>, place: Place<'_, '_>, label: text::Lab
     let (head, tail) = label.style.split_at(usize::from(label.html));
     let mut style: Vec<(&'static str, String)> = head.to_vec();
     let has_line = mapper.n(&sheet, "LinePattern") != 0.0;
+    // A polygon is filled as a two-dimensional shape is, with the renderer's rounding of its corners; a curve is not filled.
+    let closed = path.closes(size);
+    let has_fill = closed && mapper.n(&sheet, "FillPattern") != 0.0;
+    let rounding = if closed { mapper.n(&sheet, "Rounding").max(0.0) } else { 0.0 };
     let local = Affine::translate((-rect.x0, -rect.y0)) * to_px;
     let mut parts = Vec::new();
     let mut failed = false;
     for (section, steps) in path.sections.iter().zip(outline::walk_all(&path.sections, size)) {
         match steps {
-            Some(steps) => parts.extend(outline::part(section, &steps, size, local, false, has_line)),
+            Some(steps) => parts.extend(outline::part(section, &outline::rounded(steps, rounding), size, local, has_fill, has_line)),
             None => failed = true,
         }
     }
@@ -171,7 +246,11 @@ fn as_vertex(mapper: &mut Mapper<'_, '_>, place: Place<'_, '_>, label: text::Lab
         style.push(("points", points));
     }
     mapper.locks(&sheet, &mut style);
-    style.push(("fillColor", "none".to_owned()));
+    if closed {
+        mapper.fill(&sheet, shape, &path.sections, &mut style);
+    } else {
+        style.push(("fillColor", "none".to_owned()));
+    }
     let mut effect = mapper.n(&sheet, "BeginArrow") != 0.0 || mapper.n(&sheet, "EndArrow") != 0.0;
     mapper.line(&sheet, false, &mut style, &mut effect);
     mapper.shadow_and_effects(&sheet, shape, &mut style, effect);
@@ -241,7 +320,7 @@ fn as_edge(
     label: text::Label,
     (path, cut): (&Path, bool),
     (glue, held): (&[Connect], &[(bool, u32)]),
-) -> (Cell, Option<LabelPlace>) {
+) -> Cells {
     let reader = mapper.reader;
     let Place { node, id, parent, origin, shape, sheet } = place;
     let curved = mapper.n(&sheet, "ConLineRouteExt") == 2.0;
@@ -250,7 +329,9 @@ fn as_edge(
         mapper.count("drawio_write_route_cut", shape);
     }
     let waypoints: Vec<Pt> = points.get(1..points.len().saturating_sub(1)).map(<[Pt]>::to_vec).unwrap_or_default();
-    let (head, tail) = label.style.split_at(usize::from(label.html));
+    // A quarter turn of a connector's text is its heading, never draw.io's `horizontal`, which would turn the label again.
+    let keys: Vec<(&'static str, String)> = label.style.into_iter().filter(|(key, _)| *key != "horizontal").collect();
+    let (head, tail) = keys.split_at(usize::from(label.html));
     let mut style: Vec<(&'static str, String)> = head.to_vec();
     let right_angles = reader.is_routed(&sheet) && !curved && draws_right_angles(mapper, node, &sheet);
     style.push(("edgeStyle", if right_angles { "orthogonalEdgeStyle" } else { "none" }.to_owned()));
@@ -325,11 +406,44 @@ fn as_edge(
     mapper.line(&sheet, false, &mut style, &mut effect);
     mapper.shadow_and_effects(&sheet, shape, &mut style, effect);
     style.extend_from_slice(tail);
-    let label_place = (!label.value.is_empty()).then(|| label_place(mapper, node, &sheet, &points, origin)).flatten();
+    let place = (!label.value.is_empty()).then(|| label_place(mapper, node, &sheet, &points, origin)).flatten();
     // `edge_points` gives the two ends at the least.
     let (source_point, target_point) = (points.first().copied().unwrap_or_default(), points.last().copied().unwrap_or_default());
     let kind = Kind::Edge { source, target, source_point, target_point, points: waypoints };
-    (Cell { id, parent, label: label.value, style, link: None, shape: kind }, label_place)
+    let turn = (!label.value.is_empty()).then(|| turn_of(mapper, node, &sheet)).flatten();
+    let Some(rotation) = turn else {
+        return Cells { cell: Cell { id, parent, label: label.value, style, link: None, shape: kind }, place, label: None };
+    };
+    let mut label_style: Vec<(&'static str, String)> = vec![("edgeLabel", String::new())];
+    label_style.extend(keys);
+    label_style.push(("rotation", number(rotation)));
+    let at = place.unwrap_or_default();
+    let text_cell = Cell {
+        id: format!("{id}_label"),
+        parent: id.clone(),
+        label: label.value,
+        style: label_style,
+        link: None,
+        shape: Kind::Label { x: at.x, y: at.y, offset: (at.dx, at.dy), size: (0.0, 0.0) },
+    };
+    let edge = Cell { id, parent, label: String::new(), style, link: None, shape: kind };
+    Cells { cell: edge, place: None, label: Some((text_cell, label.placeholders)) }
+}
+
+/// draw.io's `rotation` for the text of the connector of `sheet`, degrees clockwise held to just over -180 up to 180, or `None` for a text that lies level on the page.
+fn turn_of(mapper: &Mapper<'_, '_>, node: &Node, sheet: &SheetRef) -> Option<f64> {
+    let reader = mapper.reader;
+    let (dx, dy) = reading_direction(reader.resolver(), reader.worked(), sheet, node.flips(reader));
+    let (from, to) = (node.to_page(reader, (0.0, 0.0)), node.to_page(reader, (dx, dy)));
+    let heading = (to.1 - from.1).atan2(to.0 - from.0).to_degrees();
+    let level = !heading.is_finite() || heading.abs() <= LEVEL;
+    (!level).then(|| clockwise(heading))
+}
+
+/// draw.io's `rotation` for the heading `degrees` on the page, which the model takes counterclockwise with y up: clockwise, to a hundredth, held to just over -180 up to 180.
+pub(super) fn clockwise(degrees: f64) -> f64 {
+    let rotation = ((-degrees * 100.0).round() / 100.0).rem_euclid(360.0);
+    if rotation > 180.0 { rotation - 360.0 } else { rotation }
 }
 
 /// The points of the path in px: a straight route's own vertices (a line jump's two sides one leg), a curve's control points; and whether some of them were not written, past
@@ -488,6 +602,59 @@ pub(super) fn nearest(points: &[Pt], at: Pt) -> Option<(f64, f64, Pt)> {
         before += length;
     }
     best.map(|(_, f, d)| (f.clamp(0.0, 1.0), d, (0.0, 0.0)))
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! Whether a section of a one-dimensional group is a polygon.
+    use super::*;
+
+    /// A step of four kinds: a move, a line, a close and a curve.
+    fn step(kind: u8) -> Step {
+        match kind {
+            0 => Step::Move(Point::ORIGIN),
+            1 => Step::Line(Point::ORIGIN),
+            2 => Step::Close,
+            _ => Step::Quad(Point::ORIGIN, Point::ORIGIN),
+        }
+    }
+
+    /// Whether some close in `kinds` comes after two lines or more since the last move before it (or the start): the rule, read close by close.
+    fn closes_after_two_lines(kinds: &[u8]) -> bool {
+        (0..kinds.len()).any(|at| {
+            kinds[at] == 2 && {
+                let from = (0..at).rev().find(|&i| kinds[i] == 0).map_or(0, |i| i + 1);
+                (from..at).filter(|&i| kinds[i] == 1).count() >= 2
+            }
+        })
+    }
+
+    macro_rules! polygon_harnesses {
+        ($($name:ident: $n:literal),* $(,)?) => {
+            $(
+                /// `has_polygon` for **every** section of this many steps, each a move, a line, a close or a curve: true exactly when a close comes after two lines or more
+                /// since the last move (a curve between them neither counts nor starts again), so never for a section with no close.
+                #[kani::proof]
+                #[kani::unwind(7)]
+                fn $name() {
+                    let kinds: [u8; $n] = kani::any();
+                    let steps: [Step; $n] = kinds.map(step);
+                    let got = has_polygon(&steps);
+                    assert!(got == closes_after_two_lines(&kinds));
+                    if !kinds.iter().any(|&k| k == 2) {
+                        assert!(!got);
+                    }
+                    kani::cover!(got, "a polygon");
+                    kani::cover!(!got & kinds.iter().any(|&k| k == 2), "a close that is no polygon");
+                }
+            )*
+        };
+    }
+
+    polygon_harnesses! {
+        a_section_of_four_steps_is_a_polygon_when_a_close_follows_two_lines_since_the_last_move: 4,
+        a_section_of_five_steps_is_a_polygon_when_a_close_follows_two_lines_since_the_last_move: 5,
+    }
 }
 
 #[cfg(test)]

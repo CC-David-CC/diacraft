@@ -1,0 +1,19 @@
+@id	TabFile	Datei
+@id	TabHome	Start
+@id	TabInsert	Einfügen
+@id	TabDrawInk	Zeichnen
+@id	TabDesign	Entwurf
+@id	TabData	Daten
+@id	TabProcess	Prozess
+@id	TabReviewWord	Überprüfen
+@id	TabView	Ansicht
+@id	TabDeveloper	Entwickler
+@id	TabOrgChart	Organigramm
+@id	HelpTab	Hilfe
+@id	TabCrossFunctionalFlowchart	Funktionsübergreifendes Flussdiagramm
+@id	TabFormat	Containerformat
+@id	TabShapeSheetDesign	ShapeSheet-Entwurf
+@id	ribbon.more-tabs	Weitere Registerkarten
+@id	ribbon.expand	Menüband ausklappen
+@id	ribbon.comments	Kommentare
+@id	ribbon.share	Teilen

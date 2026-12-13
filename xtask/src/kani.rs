@@ -30,8 +30,10 @@ pub const VERSION: &str = "0.68.0";
 /// The file a crate keeps its harnesses in, in its `src` folder.
 pub const HARNESS_FILE: &str = "kani_proofs.rs";
 
-/// The time one harness may take (`--harness-timeout`). The harnesses take a minute at most on a quiet machine; the rest is for a busy one.
-pub const HARNESS_TIMEOUT: &str = "300s";
+/// The time one harness may take (`--harness-timeout`). Most harnesses take a minute at most on a quiet machine, but the GDI `restore` of
+/// metafile takes 476 s alone and the zip64 directory proof of container 1,114 s alone, so the limit is 1,500 s
+/// (the owner's ruling (a), 2026-12-13); the rest is for a busy machine.
+pub const HARNESS_TIMEOUT: &str = "1500s";
 
 /// The install steps, for a message.
 pub const INSTALL: &str = "cargo install --locked kani-verifier --version 0.68.0, then cargo kani setup";

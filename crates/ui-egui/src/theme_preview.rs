@@ -1,6 +1,6 @@
 //! The live preview of a theme or a variant ("pointing at a tile previews it on the page").
 //!
-//! **A preview is not an edit.** While a tile of the Themes gallery, a tile of the Variants strip or a row of its Colors menu is under the pointer, the page shows what a press on it would
+//! **A preview is not an edit.** While a tile of the Themes gallery, a tile of the Variants strip, a row of its Colors menu or a tile of its Effects or Connectors sub-menu is under the pointer, the page shows what a press on it would
 //! make, and **when the pointer goes the page is as it was**. The engine makes the preview as **a copy of the drawing** with the theme applied (`Session::preview_theme`: the code `theme.apply`
 //! and `theme.variant` run, on a copy, under a budget of shapes and steps, `theme/preview.rs`), so nothing in the session changes: no undo step, no new revision, no unsaved mark, and the redo
 //! stack is kept (a theme applied for real would clear it). The window draws the copy on a render worker of its own, in place of the page's picture, at the view the page has.

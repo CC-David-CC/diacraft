@@ -1,4 +1,4 @@
-//! Network Devices and Computers and Devices: the twelve and the sixteen masters, their glyphs inside their icon boxes, their labels and Shape Data, the
+//! Network Devices and Computers and Devices: DiaCraft's own masters of the two stencils, their glyphs inside their icon boxes, their labels and Shape Data, the
 //! backbone's points, the Comm-link, the Quick Shapes, the search words and the template. The catalogue's invariants (`stencil/catalogue_tests.rs`) and the five per-stencil checks
 //! (`tests/it/stencils2_network.rs`, `stencils2_computers.rs`) run on every master beside these.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -8,7 +8,7 @@ use kurbo::Shape;
 use serde_json::{Value, json};
 
 use super::glyphs;
-use crate::stencil::{MasterSpec, computers};
+use crate::stencil::{MasterSpec, More, Outline, computers, kit};
 use crate::{Session, draw};
 
 // ---- what the first batches made --------------------------------------------------------------------------------------------------------
@@ -21,33 +21,17 @@ const OWN: [(&str, &str, f64, f64, usize, u16); 4] = [
     ("network.link", "Network Link", 1.5, 0.0, 0, 12),
 ];
 
-/// The masters of Computers and Devices that other stencils replace: hidden, as the first batch made them, and DiaCraft's own Storage, shown.
-const MOVED: [(&str, &str, f64, f64, usize, u16); 15] = [
-    ("computers.server", "Server", 0.6, 1.0, 4, 1),
-    ("computers.desktop", "Desktop", 1.0, 0.9, 4, 2),
-    ("computers.database-server", "Database Server", 0.8, 1.0, 4, 4),
-    ("computers.web-server", "Web Server", 0.8, 1.0, 4, 5),
-    ("computers.file-server", "File Server", 0.8, 1.0, 4, 6),
-    ("computers.mail-server", "Mail Server", 0.8, 1.0, 4, 7),
-    ("computers.application-server", "Application Server", 0.8, 1.0, 4, 8),
-    ("computers.print-server", "Print Server", 0.8, 1.0, 4, 9),
-    ("computers.rack-server", "Rack Server", 1.2, 0.35, 4, 10),
-    ("computers.tablet", "Tablet", 0.6, 0.8, 4, 11),
-    ("computers.mobile-phone", "Mobile Phone", 0.4, 0.75, 4, 12),
-    ("computers.telephone", "Telephone", 0.8, 0.6, 4, 13),
-    ("computers.printer", "Printer", 0.9, 0.7, 4, 14),
-    ("computers.storage", "Storage", 0.9, 0.8, 4, 15),
-    ("computers.user", "User", 0.6, 0.8, 4, 16),
-];
+/// DiaCraft's own Storage of Computers and Monitors, which stays: as in [`OWN`].
+const STORAGE: (&str, &str, f64, f64, usize, u16) = ("computers.storage", "Storage", 0.9, 0.8, 4, 15);
 
 /// Every master of the two stencils with the stencil's id.
 fn all() -> Vec<(&'static str, &'static MasterSpec)> {
     super::MASTERS.iter().map(|m| ("network", m)).chain(computers::MASTERS.iter().map(|m| ("computers", m))).collect()
 }
 
-/// The two-dimensional masters the first batches drew with the glyph kit: DiaCraft's own devices and the moved masters.
+/// DiaCraft's own two-dimensional devices of the two stencils, which the glyph kit draws.
 fn devices() -> Vec<(&'static str, &'static MasterSpec)> {
-    let first: Vec<&str> = OWN.iter().chain(MOVED.iter()).map(|m| m.0).collect();
+    let first: Vec<&str> = OWN.iter().chain(std::iter::once(&STORAGE)).map(|m| m.0).collect();
     all().into_iter().filter(|(_, m)| !m.is_connector() && first.contains(&m.id)).collect()
 }
 
@@ -55,10 +39,10 @@ fn master(id: &str) -> &'static MasterSpec {
     all().into_iter().map(|(_, m)| m).find(|m| m.id == id).unwrap_or_else(|| panic!("no master {id}"))
 }
 
-/// Asserts that the masters are there, so that a test that loops over them is not a loop over nothing: the spec's 32 and DiaCraft's four, the spec's 12, Storage and the 14 moved.
+/// Asserts that the masters are there, so that a test that loops over them is not a loop over nothing: the spec's 32 and DiaCraft's four, the spec's 12 and Storage.
 fn all_present() {
-    assert_eq!((super::MASTERS.len(), computers::MASTERS.len()), (36, 27), "the stencils hold their masters");
-    assert_eq!(devices().len(), 18, "three own devices of the network, Storage and the fourteen moved masters of the computers");
+    assert_eq!((super::MASTERS.len(), computers::MASTERS.len()), (36, 13), "the stencils hold their masters");
+    assert_eq!(devices().len(), 4, "three own devices of the network and Storage");
 }
 
 /// A page with the master dropped at (5, 5): the document, the page and the shape's `ID`.
@@ -89,16 +73,12 @@ fn put(s: &mut Session, id: &str, (x, y): (f64, f64)) -> u32 {
 // ---- the catalogue of the design ---------------------------------------------------------------------------------------------------------
 
 #[test]
-fn the_first_batches_own_and_moved_masters_keep_their_identities_sizes_and_points() {
-    for (id, name, w, h, points, at) in OWN {
+fn diacrafts_own_masters_of_the_two_stencils_keep_their_identities_sizes_and_points() {
+    let own = OWN.iter().map(|m| (17, m)).chain(std::iter::once((18, &STORAGE)));
+    for (series, &(id, name, w, h, points, at)) in own {
         let m = master(id);
-        assert_eq!((m.id, m.name, m.width, m.height, m.point_count(), m.identity), (id, name, w, h, points, (17, at)), "{id}");
+        assert_eq!((m.id, m.name, m.width, m.height, m.point_count(), m.identity), (id, name, w, h, points, (series, at)), "{id}");
         assert!(!m.is_hidden(), "{id}: shown");
-    }
-    for (id, name, w, h, points, at) in MOVED {
-        let m = computers::MASTERS.iter().find(|m| m.id == id).unwrap();
-        assert_eq!((m.id, m.name, m.width, m.height, m.point_count(), m.identity), (id, name, w, h, points, (18, at)), "{id}");
-        assert_eq!(m.is_hidden(), id != "computers.storage", "{id}: a moved master is hidden");
     }
 }
 
@@ -347,53 +327,27 @@ const NETWORKED: [(&str, &str); 8] = [
     ("CommunityString", "Community String"),
     ("NetworkDescription", "Network Description"),
 ];
-const COMPUTER: [(&str, &str); 4] =
-    [("CPU", "CPU"), ("Memory", "Memory"), ("OperatingSystem", "Operating System"), ("HardDriveSize", "Hard Drive Size")];
-const DEPARTMENT: (&str, &str) = ("Department", "Department");
 
-/// The computers that hold the computer group: the server and its six badged towers, the rack server, the desktop, the laptop and the tablet.
-const COMPUTER_GROUP: [&str; 11] = [
-    "computers.server",
-    "computers.database-server",
-    "computers.web-server",
-    "computers.file-server",
-    "computers.mail-server",
-    "computers.application-server",
-    "computers.print-server",
-    "computers.rack-server",
-    "computers.desktop",
-    "computers.laptop",
-    "computers.tablet",
-];
-
-/// The rows say a master holds, in order, as (row, label).
-fn wanted_rows(id: &str) -> Vec<(&'static str, &'static str)> {
+/// The rows says each of DiaCraft's own devices holds, in order, as (row, label): the equipment and network groups.
+fn wanted_rows() -> Vec<(&'static str, &'static str)> {
     let mut rows: Vec<(&str, &str)> = EQUIPMENT.to_vec();
     rows.extend(NETWORKED);
-    if COMPUTER_GROUP.contains(&id) {
-        rows.extend(COMPUTER);
-    }
-    // `Department` is on the computers and, as the samples show, on the backbones.
-    if COMPUTER_GROUP.contains(&id) {
-        rows.push(DEPARTMENT);
-    }
     rows
 }
 
 #[test]
 fn every_device_has_the_equipment_fields_and_each_group_of_the_reference_apps_rows_where_it_belongs() {
-    // A router has the equipment and network rows and no computer rows; a server has all three groups and Department; a firewall has the equipment rows only.
+    // V17 as it holds for DiaCraft's own devices: the equipment and network rows, and no computer rows.
     all_present();
     for (_, m) in devices() {
         let s = session();
-        // A moved master is dropped by its own identity, as a drawing that holds it does: its old id finds the master that replaces it.
         let mut doc = s.document().unwrap().clone();
         let id = draw::drop_shape(&mut doc, 1, m, 4.0, 5.0).unwrap().id;
         let mut s = Session::with_test_document(doc).unwrap();
         let listed = run(&mut s, "shapedata.list", json!({ "id": id }));
         let fields = listed["fields"].as_array().unwrap();
         let got: Vec<(&str, &str)> = fields.iter().map(|f| (f["row"].as_str().unwrap(), f["label"].as_str().unwrap())).collect();
-        assert_eq!(got, wanted_rows(m.id), "{}", m.id);
+        assert_eq!(got, wanted_rows(), "{}", m.id);
         for f in fields {
             let row = f["row"].as_str().unwrap();
             assert_eq!(f["type"], "string", "{}: {row} is text", m.id);
@@ -401,8 +355,7 @@ fn every_device_has_the_equipment_fields_and_each_group_of_the_reference_apps_ro
             assert_eq!(f["value"].as_str().unwrap_or(""), want, "{}: {row} starts as {want:?}", m.id);
         }
     }
-    assert_eq!(wanted_rows("network.cloud").len(), 17);
-    assert_eq!(wanted_rows("computers.server").len(), 22);
+    assert_eq!(wanted_rows().len(), 17);
     // DiaCraft's own line holds no device data: it is no device.
     let mut s = session();
     let line = put(&mut s, "network.link", (4.0, 5.0));
@@ -563,30 +516,22 @@ fn ink_near(r: &diacraft_render::Rendered, height: f64, (x, y): (f64, f64)) -> b
     })
 }
 
+/// The printer glyph on its own, as a master of the glyph's own size: the stencils' printers draw it in parts of their figures.
+static PRINTER_GLYPH: MasterSpec = MasterSpec {
+    identity: (0, 1),
+    id: "test.printer-glyph",
+    name: "Printer",
+    width: glyphs::PRINTER.w,
+    height: glyphs::PRINTER.h,
+    outline: Outline::Code { build: glyphs::printer, text: kit::LABEL_BELOW },
+    points: &[],
+    more: &More::NONE,
+};
+
 #[test]
-fn a_badge_hides_the_towers_edge_behind_it_and_the_printers_sheet_ends_at_its_body() {
-    // A shape has one fill and one line, so a section drawn over another does not hide its line: a badge over the tower's edge would show the edge through it.
-    for id in [
-        "computers.database-server",
-        "computers.web-server",
-        "computers.file-server",
-        "computers.mail-server",
-        "computers.application-server",
-        "computers.print-server",
-    ] {
-        let m = master(id);
-        let (doc, page, _) = dropped(m);
-        let height = doc.page(page).unwrap().sheet.cell("PageHeight").and_then(|c| c.value.as_ref()).and_then(|v| v.number()).unwrap();
-        let drawn = render(&doc, page);
-        let (left, bottom) = (5.0 - m.width / 2.0, 5.0 - m.height / 2.0);
-        // The tower is 0.56 inch wide, and its right edge is drawn above the badge and below it, but not through it (0.12 to 0.56 up).
-        assert!(ink_near(&drawn, height, (left + 0.56, bottom + 0.06)), "{id}: the edge below the badge");
-        assert!(ink_near(&drawn, height, (left + 0.56, bottom + 0.80)), "{id}: the edge above the badge");
-        assert!(!ink_near(&drawn, height, (left + 0.56, bottom + 0.15)), "{id}: the tower's edge shows through the badge");
-        assert!(ink_near(&drawn, height, (left + 0.80, bottom + 0.34)), "{id}: the badge's own side");
-    }
-    // The printer's sheet starts where the body ends: its sides are not drawn down through the body.
-    let m = master("computers.printer");
+fn the_printer_glyphs_sheet_ends_at_its_body() {
+    // A shape has one fill and one line, so a section drawn over another does not hide its line: the sheet starts where the body ends, and its sides are not drawn down through the body.
+    let m = &PRINTER_GLYPH;
     let (doc, page, _) = dropped(m);
     let height = doc.page(page).unwrap().sheet.cell("PageHeight").and_then(|c| c.value.as_ref()).and_then(|v| v.number()).unwrap();
     let drawn = render(&doc, page);

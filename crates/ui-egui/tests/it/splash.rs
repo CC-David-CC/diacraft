@@ -351,6 +351,45 @@ fn a_click_on_a_licence_link_opens_its_page_and_does_not_dismiss_the_popup() {
     assert_eq!(APACHE_URL, "https://www.apache.org/licenses/LICENSE-2.0");
 }
 
+/// The page of the project's repository, which About's GitHub link opens (the other test files of the link read it here).
+pub(crate) const PROJECT_URL: &str = "https://github.com/intergrado/diacraft";
+
+/// About, and only About, has a link named GitHub on the row of the link to the third-party licences, after it: inside the text zone at the six sizes of the layout tests, on
+/// that row and clear of it. The start splash has none.
+#[test]
+fn about_has_a_github_link_after_the_third_party_licences_and_the_start_splash_has_none() {
+    for (size, ppp) in SIX_SIZES {
+        let mut w = splash_window_at(size, ppp, app());
+        run_command(&mut w, "app.about", json!({}));
+        let (zone, licences, project) = (rect_of(&w, "splash.zone"), rect_of(&w, "splash.link.licenses"), rect_of(&w, "splash.link.project"));
+        assert!(zone.expand(0.6).contains_rect(project), "{size:?} at {ppp}: the GitHub link {project:?} is not inside the zone {zone:?}");
+        assert!(project.min.x > licences.max.x, "{size:?} at {ppp}: the GitHub link {project:?} is not after the licences link {licences:?}");
+        assert!(
+            (project.center().y - licences.center().y).abs() < 1.0,
+            "{size:?} at {ppp}: the two links are not on one row: {project:?}, {licences:?}"
+        );
+        w.get_by_label("GitHub");
+        assert_eq!(w.state().ui_panics(), 0);
+    }
+    let w = splash_window([1280.0, 800.0]);
+    assert_eq!(w.state().splash_kind(), Some(SplashKind::Start));
+    assert!(w.state().element("splash.link.project").is_none(), "the start splash has no GitHub link");
+    assert!(w.query_by_label("GitHub").is_none());
+}
+
+/// A click on About's GitHub link opens the project's repository through egui's `OpenUrl`, in a new tab, as the licence links do, and the panel stays.
+#[test]
+fn a_click_on_the_github_link_opens_the_repository_and_does_not_dismiss_the_panel() {
+    let mut w = splash_window_at([1280.0, 800.0], 1.0, app());
+    run_command(&mut w, "app.about", json!({}));
+    let at = rect_of(&w, "splash.link.project").center();
+    click(&mut w, at);
+    assert_eq!(opened(&w), [(PROJECT_URL.to_owned(), true)]);
+    assert_eq!(w.state().splash_kind(), Some(SplashKind::About));
+    w.rest();
+    assert_eq!(w.state().splash_kind(), Some(SplashKind::About));
+}
+
 /// Four seconds of the window's clock, and no more: the timer is the window's (`clock.rs`), so a slow machine does not shorten it.
 #[test]
 fn the_splash_goes_after_four_seconds_of_the_windows_clock() {

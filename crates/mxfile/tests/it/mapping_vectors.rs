@@ -841,11 +841,11 @@ pub(crate) mod shapes_model {
     fn m_geo_r1_a_shape_the_table_does_not_name_is_a_stand_in_counted_by_name_and_kept_by_name() {
         let cells = format!(
             "{}{}{}{}{}",
-            vtx("a", "1", "shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda_function;fillColor=#ff9900", 0.0, 0.0, 50.0, 50.0),
+            vtx("a", "1", "shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.gear;fillColor=#ff9900", 0.0, 0.0, 50.0, 50.0),
             vtx("b", "1", "shape=mxgraph.aws4.resourceIcon", 100.0, 0.0, 50.0, 50.0),
             vtx("c", "1", "shape=cloud", 200.0, 0.0, 50.0, 50.0),
             vtx("d", "1", "shape=rectangle", 300.0, 0.0, 50.0, 50.0),
-            vtx("e", "1", "shape=mxgraph.flowchart.start_1;fillColor=none;strokeColor=none", 400.0, 0.0, 50.0, 50.0)
+            vtx("e", "1", "shape=mxgraph.flowchart.loop_limit;fillColor=none;strokeColor=none", 400.0, 0.0, 50.0, 50.0)
         );
         let read = read_cells(&cells);
         let shapes = top(&read);
@@ -856,7 +856,7 @@ pub(crate) mod shapes_model {
         // The name is kept beside it (M-KEEP), and the icon that names the library shape, in a row of its own.
         let user = a.user();
         assert_eq!(user.get("drawio_shape").map(String::as_str), Some("mxgraph.aws4.resourceIcon"));
-        assert_eq!(user.get("drawio_icon").map(String::as_str), Some("mxgraph.aws4.lambda_function"));
+        assert_eq!(user.get("drawio_icon").map(String::as_str), Some("mxgraph.aws4.gear"));
         assert_eq!(S(&shapes[1]).user().get("drawio_icon"), None, "no icon, no row");
         assert!(S(&shapes[3]).user().is_empty(), "a rectangle is no stand-in");
         // A stand-in with neither fill nor line draws as nothing, with no geometry that would draw (the section is there, with both flags).
@@ -865,7 +865,7 @@ pub(crate) mod shapes_model {
         // The report counts the four stand-ins by name, the most frequent first, then by name.
         let (count, cases) = warning(&read, "drawio_shape_approximated");
         assert_eq!(count, 4);
-        assert_eq!(cases, ["mxgraph.aws4.resourceIcon 2", "cloud 1", "mxgraph.flowchart.start_1 1"]);
+        assert_eq!(cases, ["mxgraph.aws4.resourceIcon 2", "cloud 1", "mxgraph.flowchart.loop_limit 1"]);
     }
 
     #[test]

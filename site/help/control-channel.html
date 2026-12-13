@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en" data-generated="help">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Drive the window from a program · DiaCraft</title>
+  <meta name="description" content="Start DiaCraft with --control to let a program, a test or an agent on this computer run commands in the window you see, look at it and take screenshots." />
+  <link rel="canonical" href="https://diacraft.dev/help/control-channel" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="DiaCraft" />
+  <meta property="og:title" content="Drive the window from a program · DiaCraft" />
+  <meta property="og:description" content="Start DiaCraft with --control to let a program, a test or an agent on this computer run commands in the window you see, look at it and take screenshots." />
+  <meta property="og:url" content="https://diacraft.dev/help/control-channel" />
+  <meta property="og:image" content="https://diacraft.dev/assets/social.jpg" />
+  <meta property="og:image:alt" content="DiaCraft diagramming software, illustrated with an octopus connecting shapes." />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Drive the window from a program · DiaCraft" />
+  <meta name="twitter:description" content="Start DiaCraft with --control to let a program, a test or an agent on this computer run commands in the window you see, look at it and take screenshots." />
+  <meta name="twitter:image" content="https://diacraft.dev/assets/social.jpg" />
+  <meta name="twitter:image:alt" content="DiaCraft diagramming software, illustrated with an octopus connecting shapes." />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#efe9dc" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0b0c" />
+  <link rel="icon" href="/assets/icon-32.png" type="image/png" sizes="32x32" />
+  <link rel="apple-touch-icon" href="/assets/icon-180.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="preload" href="/assets/hashed/besley-roman.f57f2cfa6c84.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="application/ld+json" data-generated="">
+    {
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      "description": "Start DiaCraft with --control to let a program, a test or an agent on this computer run commands in the window you see, look at it and take screenshots.",
+      "headline": "Drive the window from a program",
+      "image": "https://diacraft.dev/assets/social.jpg",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "DiaCraft",
+        "url": "https://diacraft.dev/"
+      },
+      "url": "https://diacraft.dev/help/control-channel"
+    }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast mast-ruled">
+    <div class="wrap mast-inner">
+      <a class="brand" href="/" aria-label="DiaCraft home"><img src="/assets/icon-64.png" alt="" width="64" height="64" />DiaCraft</a>
+      <nav class="links" aria-label="Main navigation">
+        <a href="/features.html">Features</a>
+        <a href="/guides/">Guides</a>
+        <a href="/changelog.html">Changelog</a>
+        <a class="nav-download" href="/#download">Downloads <span class="arrow arrow-down" aria-hidden="true"></span></a>
+        <a data-repo="" href="https://github.com/intergrado/diacraft" referrerpolicy="strict-origin" class="nav-github" aria-label="DiaCraft on GitHub"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M 6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C 13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg></a>
+      </nav>
+    </div>
+    <div class="ruler" aria-hidden="true"><div class="wrap"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span></div></div>
+  </header>
+  <main id="main">
+    <header class="page-head">
+      <div class="wrap page-head-inner">
+        <div class="page-title">
+          <p class="label label-wire crumb"><a href="/help/">Help</a><i aria-hidden="true">/</i><span>Automate</span></p>
+          <h1>Drive the window from a program</h1>
+          <p class="lead">DiaCraft's control channel lets a program drive the window you see: run its commands, read the drawing and the window, send clicks and keys, and take screenshots. Tests use it, and so does an AI agent that works in the window (<a href="/help/agents-and-mcp.html">Connect an AI agent over MCP</a>).</p>
+        </div>
+      </div>
+    </header>
+    <div class="wrap doc">
+      <article class="prose">
+        <section id="start">
+          <h2>Turn it on</h2>
+          <p>The channel is off unless you start DiaCraft with it, naming a port:</p>
+          <figure class="console">
+            <figcaption class="console-bar">Terminal</figcaption>
+            <pre class="term term-keep"><code><span class="out">diacraft --control 7997</span></code></pre>
+          </figure>
+          <p>The variable <code>DIACRAFT_CONTROL_PORT</code> names the port too. The channel listens only on this computer's own address, <code>127.0.0.1</code>, so another computer cannot reach it. It ends when the window closes.</p>
+          <div class="note">
+            <p>The channel has no password: any program on this computer can connect and run any command, and open or save any file you can. Turn it on only while you use it, and keep its files to folders as below when what drives it is not yours.</p>
+          </div>
+          <p>If another program already uses the port, DiaCraft starts without the channel and the status bar says so. Start it again with another port.</p>
+        </section>
+        <section id="folders">
+          <h2>Keep its files to folders</h2>
+          <p>Start the window with folders, each flag followed by a folder:</p>
+          <figure class="console">
+            <figcaption class="console-bar">Terminal</figcaption>
+            <pre class="term"><code><span class="out">diacraft --control 7997 --automation-read-root ~/drawings --automation-write-root ~/out</span></code></pre>
+          </figure>
+          <p>The channel's requests then open files only from the read folders, and save, export, print and take screenshots only into the write folders. A path outside is refused in words. What you do yourself in the window, with its own Open, Save As, Export and Print, is not limited.</p>
+        </section>
+        <section id="methods">
+          <h2>What a program can do</h2>
+          <p>A program sends one JSON object a line and gets one answer a line. It can:</p>
+          <ul>
+            <li>run any command of DiaCraft, and list them with what each takes;</li>
+            <li>read the drawing, and the window's state: the tab on view, the selection, the open panes and dialogs;</li>
+            <li>find the window's controls by name, and send clicks, drags, keys and text;</li>
+            <li>take a screenshot of the window as a PNG file.</li>
+          </ul>
+          <p>A command run this way does what the same control does in the window, and a change is one step you can undo. A program's commands open no dialogs.</p>
+        </section>
+        <section id="limits">
+          <h2>What a program cannot do</h2>
+          <ul>
+            <li><strong>Open a web or mail address.</strong> Only your own click on a link does. Start the window with <code>--automation-open-links</code> to let a program's command open them.</li>
+            <li><strong>Delete a file for good.</strong> When the bin cannot take a file, only your own press of <strong>Delete permanently</strong> deletes it.</li>
+            <li><strong>Add to your list of recent drawings.</strong> Drawings it opens and saves are not put on it.</li>
+          </ul>
+        </section>
+        <section id="options">
+          <h2>The app's own options</h2>
+          <p>The window program takes <code>--control</code>, the two folder flags, <code>--automation-open-links</code>, <code>--reset-graphics</code> and the drawing to open. <code>diacraft-cli man diacraft</code> writes its manual page, and <code>diacraft-cli completions</code> writes the completion of its options with <code>--program diacraft</code>: see <a href="/help/use-diacraft-cli.html#completions">Run DiaCraft from the command line</a>.</p>
+          <p>The full description of the requests and answers is on DiaCraft's public repository: <a data-repo="/blob/HEAD/docs/control-protocol.md" href="https://github.com/intergrado/diacraft/blob/HEAD/docs/control-protocol.md" referrerpolicy="strict-origin">Control protocol</a>.</p>
+        </section>
+      </article>
+      <aside class="rail">
+        <nav class="toc" aria-label="On this page">
+          <p class="label">On this page</p>
+          <ol>
+            <li><a href="#start"><span>Turn it on</span></a></li>
+            <li><a href="#folders"><span>Keep its files to folders</span></a></li>
+            <li><a href="#methods"><span>What a program can do</span></a></li>
+            <li><a href="#limits"><span>What a program cannot do</span></a></li>
+            <li><a href="#options"><span>The app's own options</span></a></li>
+          </ol>
+        </nav>
+      </aside>
+    </div>
+    <section class="closing closing-slim" aria-labelledby="closing-title">
+      <div class="wrap closing-inner">
+        <div class="closing-copy">
+          <h2 id="closing-title">Get <em>DiaCraft.</em></h2>
+          <div class="actions"><a class="btn" href="/#download">Download DiaCraft <span class="arrow arrow-down" aria-hidden="true"></span></a><a data-app="" href="https://diacraft.app/" class="btn btn-ghost">Open DiaCraft in your browser <span class="arrow" aria-hidden="true"></span></a></div>
+          <p class="closing-note">Linux · Windows · macOS · Browser</p>
+        </div>
+        <img class="closing-art" src="/assets/hashed/octopus.79b55756b738.webp" alt="An engraved octopus holds a process rectangle and a decision diamond, joined by a connector." width="720" height="720" loading="lazy" />
+      </div>
+    </section>
+  </main>
+  <footer class="mast">
+    <div class="ruler" aria-hidden="true"><div class="wrap"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span></div></div>
+    <div class="wrap foot-inner foot-block">
+      <div class="foot-brand">
+        <a class="brand" href="/"><img src="/assets/icon-64.png" alt="" width="64" height="64" loading="lazy" />DiaCraft</a>
+        <p>Free diagram software for Linux, Windows, macOS and the browser. Open source, under the MIT or Apache 2.0 licence.</p>
+      </div>
+      <nav aria-label="Footer">
+        <div><p class="label">Product</p><a href="/features.html">Features</a><a href="/feature-comparison.html">Feature comparison</a><a href="/vsdx-editor.html">Visio alternative</a><a href="/#download">Downloads</a><a href="/browser.html">In your browser</a><a href="/changelog.html">Changelog</a></div>
+        <div><p class="label">Diagrams</p><a href="/flowcharts.html">Flowcharts</a><a href="/org-charts.html">Org charts</a><a href="/architecture-diagrams.html">Architecture</a></div>
+        <div><p class="label">Guides</p><a href="/guides/">All guides</a><a href="/guides/getting-started.html">First diagram</a><a href="/guides/file-formats.html">File formats</a><a href="/guides/native-format.html">Native format</a><a href="/guides/command-line.html">Command line</a><a href="/guides/agents.html">AI agents</a></div>
+        <div><p class="label">Project</p><a data-repo="" href="https://github.com/intergrado/diacraft" referrerpolicy="strict-origin">GitHub</a><a data-repo="/issues" href="https://github.com/intergrado/diacraft/issues" referrerpolicy="strict-origin">Issues</a><a href="/privacy.html">Privacy</a></div>
+      </nav>
+      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd.</p>
+    </div>
+  </footer>
+</body>
+</html>

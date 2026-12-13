@@ -1,10 +1,11 @@
 //! **The preview of a bundled stencil's master reads the stencil the window holds**: the window draws a master's outline from a session of its own, which takes the model the
 //! window's session has read and does not read it a second time, and lets it go with a new drawing. The crops, whose stencil holds Carrot, are the large bundled stencil the second read cost.
+//! The stencil keeps its file's bytes and reads a master when it is asked for: what it takes is its document part, its listing and the masters last used.
 
 use std::sync::{Arc, OnceLock, Weak};
 
 use diacraft_engine::Session;
-use diacraft_engine::stencil::{OpenedStencil, bundled};
+use diacraft_engine::stencil::{OpenedStencil, bundled_rows, models_parsed};
 use diacraft_ui_egui::stencils::{MasterInfo, Scratch, parse};
 use serde_json::json;
 
@@ -44,7 +45,7 @@ fn crops_id() -> &'static str {
             s.execute("stencil.open", &json!({"id": id})).is_ok()
                 && s.stencils().bundled_open(id).is_some_and(|stencil| stencil.find("Carrot").is_some())
         };
-        bundled::BUNDLED.iter().map(|row| row.id).find(holds_carrot).expect("a bundled stencil holds Carrot")
+        bundled_rows::rows().iter().map(|row| row.id).find(holds_carrot).expect("a bundled stencil holds Carrot")
     })
 }
 
@@ -115,30 +116,25 @@ fn drag_first(w: &mut Window, id: &str, x: f64, y: f64) {
     assert_eq!(shape_ids(w).len(), before + 1, "the drag placed a shape");
 }
 
-/// **`held()` is the same before and after the first drag**: the preview, which the first drag draws, takes the window's model. What it adds is a drawing of one shape in the scratch
-/// session, a small part of the model.
+/// **The first drag reads no second copy of the stencil**: the preview, which the first drag draws, takes the window's model: it is held twice and its bytes are read no second time.
 #[test]
 fn the_first_drag_of_a_crop_makes_no_second_copy_of_the_stencil() {
     if !alone("the_first_drag_of_a_crop_makes_no_second_copy_of_the_stencil") {
         return;
     }
     let mut w = crops_window();
-    let cost = w.state().session().stencils().memory_bytes();
-    assert!(cost > 4 << 20, "the crops are a large stencil: {cost}");
     let name = first_master(&mut w, crops_id());
     assert_eq!(w.state().scratch_opens(), 0, "the tiles show the masters' icons, and read nothing again");
     assert_eq!(Arc::strong_count(model(&w, crops_id())), 1);
-    let before = diacraft_engine::memory::held();
+    let parsed = models_parsed();
 
     let to = pick_up(&mut w, &name, 3.0, 5.0);
     assert_eq!(w.state().scratch_opens(), 1, "the preview read the master's outline from a session of its own");
     assert_eq!(Arc::strong_count(model(&w, crops_id())), 2, "which holds the window's model");
-    let held = diacraft_engine::memory::held();
-    assert!(held < before + cost / 8, "no second copy: {before} before, {held} with the tile held, the model {cost}");
+    assert_eq!(models_parsed(), parsed, "and the stencil was not read again");
 
     let_go(&mut w, to);
-    let after = diacraft_engine::memory::held();
-    assert!(after < before + cost / 8, "and after the drop: {before} before, {after} after");
+    assert_eq!(models_parsed(), parsed, "nor by the drop");
     assert_eq!(w.state().ui_panics(), 0);
 }
 
@@ -151,14 +147,14 @@ fn the_outline_of_a_crop_from_the_shared_stencil_is_the_one_a_fresh_read_gives()
     let crops = crops_id();
     let mut holder = Session::new();
     holder.execute("stencil.open", &json!({"id": crops})).unwrap();
-    let cost = holder.stencils().memory_bytes();
     let listed = masters_of(&mut holder, crops);
     let mut masters: Vec<MasterInfo> = listed.iter().take(3).cloned().collect();
     masters.extend(NAMED.iter().map(|name| listed.iter().find(|m| m.name == *name).unwrap_or_else(|| panic!("{name} is a crop")).clone()));
 
-    let before = diacraft_engine::memory::held();
+    let parsed = models_parsed();
     let mut shared = Scratch::open_bundled(crops, &holder).expect("the scratch session opens");
-    assert!(diacraft_engine::memory::held() < before + cost / 8, "nothing was read again");
+    let holders = holder.stencils().bundled_open(crops).map(Arc::strong_count);
+    assert_eq!((holders, models_parsed()), (Some(2), parsed), "the scratch session holds the holder's stencil, and nothing was read again");
     let from_shared: Vec<_> = masters.iter().map(|m| shared.figure(m)).collect();
     drop(shared);
 
@@ -181,13 +177,14 @@ fn file_new_releases_the_stencils_memory() {
     drag_first(&mut w, crops_id(), 3.0, 5.0);
     let cost = w.state().session().stencils().memory_bytes();
     let held: Weak<OpenedStencil> = Arc::downgrade(model(&w, crops_id()));
-    assert!(diacraft_engine::memory::held() >= cost);
+    let holding = diacraft_engine::memory::held();
+    assert!(holding >= cost);
 
     run_command(&mut w, "file.new", json!({}));
     assert!(w.state().session().stencils().get(crops_id()).is_none(), "the new drawing has it closed");
     assert!(held.upgrade().is_none(), "and nothing holds the model");
     let left = diacraft_engine::memory::held();
-    assert!(left < cost / 8, "the memory is given back: {left} held, the model {cost}");
+    assert!(holding.saturating_sub(left) >= cost, "the memory is given back: {holding} held before, {left} after, the model {cost}");
     assert_eq!(w.state().ui_panics(), 0);
 }
 
@@ -223,7 +220,7 @@ fn file_open_leaves_one_copy() {
     if !alone("file_open_leaves_one_copy") {
         return;
     }
-    let light = bundled::BUNDLED.iter().min_by_key(|row| row.masters).expect("a bundled stencil").id;
+    let light = bundled_rows::rows().iter().min_by_key(|row| row.masters).expect("a bundled stencil").id;
     let dir = TempDir::new("shared-stencil-open");
     let drawing = dir.file("beds.diacraft");
     let picked = drawing.clone();

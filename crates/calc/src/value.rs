@@ -150,6 +150,8 @@ pub enum Value {
     Constructor(Box<Constructor>),
     /// A sheet.
     Sheet(Box<SheetRef>),
+    /// A set of shapes: what the validation functions make and take (`fn_validation.rs`). Never stored in a cell, and never made outside a validation evaluation.
+    Set(Arc<Vec<SheetRef>>),
     /// An error value.
     Error(CellError),
     /// The name of a function this evaluator does not have: the value is unknown, and the saved one stands.
@@ -210,6 +212,8 @@ impl Value {
             Value::Text(t) => t.len() as u64,
             Value::Unsupported(n) => n.len() as u64,
             Value::Constructor(c) => 8 * c.numbers.len() as u64,
+            // A set shares its list between the values that name it; a handle costs what the sheet reference it holds costs, at a generous count.
+            Value::Set(s) => 64 * s.len() as u64,
             _ => 0,
         }
     }
@@ -226,6 +230,7 @@ impl Value {
             Value::Point(_) => "point",
             Value::Constructor(_) => "constructor",
             Value::Sheet(_) => "sheet",
+            Value::Set(_) => "set",
             Value::Error(_) => "error",
             Value::Unsupported(_) => "unsupported",
         }

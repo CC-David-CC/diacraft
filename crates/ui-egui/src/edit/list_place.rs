@@ -11,7 +11,8 @@
 //! **The bar agrees with the drop**: the engine leaves out the shapes that never join (a list, a callout, a connector or a line, a pin a formula holds) and the items a list keeps;
 //! a shape whose move lock holds an axis is asked about where the lock lets it go; and a move the engine would refuse whole (Lock Container, a pin a `GUARD` holds) has no bar.
 //!
-//! **Only a shape that names `Member` or `Separator` is asked about**, at most [`MAX_ASKED`] of the shapes moved, found among the first [`MAX_DRAGGED`](diacraft_engine::draw::container::MAX_DRAGGED)
+//! **Only a shape that names `Member`, `Separator`, `DbListItem` (a database entity's attribute or key separator) or `Interaction operand` (an alternative fragment's operand)
+//! is asked about**, at most [`MAX_ASKED`] of the shapes moved, found among the first [`MAX_DRAGGED`](diacraft_engine::draw::container::MAX_DRAGGED)
 //! of them: a move of thousands of members does not read the page thousands of times a frame.
 
 use std::cell::Cell;
@@ -45,9 +46,12 @@ pub fn reset_queries() {
     QUERIES.with(|q| q.set(0));
 }
 
-/// Whether a shape that names these categories can be an item of a classifier list.
+/// The categories of the shapes that can be an item of a list DiaCraft lays out as a classifier's: a classifier's own, an entity's and an alternative fragment's.
+const ITEM_CATEGORIES: [&str; 4] = ["Member", "Separator", "DbListItem", "Interaction operand"];
+
+/// Whether a shape that names these categories can be an item of such a list.
 fn may_join(categories: &[String]) -> bool {
-    categories.iter().any(|c| c.eq_ignore_ascii_case("Member") || c.eq_ignore_ascii_case("Separator"))
+    categories.iter().any(|c| ITEM_CATEGORIES.iter().any(|item| c.eq_ignore_ascii_case(item)))
 }
 
 /// Where a shape of these categories whose middle is at `centre` would join, as the engine says. `None` for a shape that can join none, and for a page the engine cannot read in the

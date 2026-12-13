@@ -374,10 +374,9 @@ fn v3_an_edit_saved_as_vsdx_reopens_with_the_instances_own_value_and_no_text() {
 // ---- save round trips: VSDX, .diacraft and .odg -------------------------------------------------------------------------------------------------------
 
 /// V1 with a third instance, group 30, that holds no `Label` and no row (it shows the master's value), then an edit of group 10's `Label` and a text typed into
-/// member 21: saved as `name` and opened again, each shows what it showed before the save, and the two overrides stay apart. With `follows`, an edit of group 10's
-/// `Label` after the reopen shows on member 11 and on no other. (An `.odg` save gives each member the text it shows as its own, and an own text's
-/// field follows an edit of its own shape's cells only: `text.update_fields` brings it up to date.)
-fn round_trip(name: &str, follows: bool) {
+/// member 21: saved as `name` and opened again, each shows what it showed before the save, and the two overrides stay apart. An edit of group 10's `Label` after the
+/// reopen shows on member 11 and on no other, also where the save gave each member the text it shows as its own (an `.odg`).
+fn round_trip(name: &str) {
     let dir = Dir::new();
     let mut s = session_with(
         vec![(TAG, tag_master())],
@@ -394,26 +393,23 @@ fn round_trip(name: &str, follows: bool) {
     assert_eq!(drawn(&mut back, &dir, "trip.svg"), sorted(&["Green parcel", "Tag", "Box Blue parcel", "Tag", "Plain tag", "Tag"]), "{name}");
     // An edit of one after the reopen leaves the other as it was.
     set_label(&mut back, 10, "Red parcel");
-    if !follows {
-        run(&mut back, "text.update_fields", json!({}));
-    }
     assert_eq!([shown(&back, 11), shown(&back, 21)], ["Red parcel", "Box Blue parcel"].map(str::to_owned), "{name}");
     check_session(&back).unwrap();
 }
 
 #[test]
 fn a_vsdx_save_keeps_each_instances_value() {
-    round_trip("trip.vsdx", true);
+    round_trip("trip.vsdx");
 }
 
 #[test]
 fn a_diacraft_save_keeps_each_instances_value() {
-    round_trip("trip.diacraft", true);
+    round_trip("trip.diacraft");
 }
 
 #[test]
 fn an_odg_save_keeps_each_instances_value() {
-    round_trip("trip.odg", false);
+    round_trip("trip.odg");
 }
 
 #[test]

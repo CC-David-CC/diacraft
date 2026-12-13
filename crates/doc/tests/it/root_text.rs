@@ -141,34 +141,6 @@ fn completing_for_the_reading_adds_only_the_cells_whose_absence_reads_otherwise(
 }
 
 #[test]
-fn the_root_a_new_drawing_held_before_is_told_from_a_root_a_file_holds() {
-    // DiaCraft's own earlier root: no `Paragraph` section and a `Character` row 0 of a size and a colour.
-    assert!(root_text::is_an_earlier_root(&old_root()));
-    // Not the root of a new drawing as it is, which holds the whole of it.
-    assert!(!root_text::is_an_earlier_root(Document::new_blank().style(0).expect("a root")));
-    // Not a root with a `Paragraph` section, whatever else it holds.
-    let mut with_paragraph = old_root();
-    let mut sheet = Sheet::clone(&with_paragraph.sheet);
-    sheet.sections.push(Arc::new(Section::new("Paragraph", None)));
-    with_paragraph.sheet = Arc::new(sheet);
-    assert!(!root_text::is_an_earlier_root(&with_paragraph));
-    // Not a sparse root that holds no `Character` row (a file of another program, a hand-made one): its lack is the file's.
-    assert!(!root_text::is_an_earlier_root(&Style { sheet: Arc::new(Sheet::default()), ..old_root() }));
-    // Not a root whose `Character` row 0 holds a cell the earlier root never did: that root is somebody's own.
-    let mut row = Row { ix: Some(0), ..Row::default() };
-    for name in ["Size", "Color", "Font"] {
-        row.cells.insert(CellName::new(name), Cell::constant(Value::from_text("0")));
-    }
-    let mut character = Section::new("Character", None);
-    character.rows.push(Arc::new(row));
-    let mut sheet = Sheet::default();
-    sheet.sections.push(Arc::new(character));
-    assert!(!root_text::is_an_earlier_root(&Style { sheet: Arc::new(sheet), ..old_root() }));
-    // And not a root of another name.
-    assert!(!root_text::is_an_earlier_root(&Style { name_u: Some(Arc::from("Normal")), ..old_root() }));
-}
-
-#[test]
 fn completing_for_the_whole_adds_every_cell_and_a_root_that_has_them_all_is_left_alone() {
     let old = old_root();
     let done = root_text::complete(&old, root_text::Scope::Whole).expect("the root lacks cells");
@@ -282,7 +254,7 @@ fn a_row_of_the_model_is_given_the_cells_wanted_with_its_nodes_in_place() {
 }
 
 /// **Whose rows a writer may state**. A drawing that came from no VSDX package holds the rows this program and the `.odg` reader made; a drawing that came from a package holds
-/// them only with the root an earlier build made, and with any other root it holds the file's own rows.
+/// the file's own rows, whatever its root is.
 #[test]
 fn the_rows_of_a_drawing_are_ours_to_state_unless_a_vsdx_package_with_another_root_gave_them() {
     use diacraft_doc::{CellAddr, Format, Part, PartRole, RawElement, VsdxHeld};
@@ -305,7 +277,7 @@ fn the_rows_of_a_drawing_are_ours_to_state_unless_a_vsdx_package_with_another_ro
     doc.parts.push(Arc::new(part(Format::Vsdx)));
     assert!(root_text::came_from_a_vsdx_package(&doc));
     assert!(!root_text::rows_are_ours_to_state(&doc), "a VSDX package with a root that states the text cells");
-    // The root an earlier build made: `No Style`, no `Paragraph` section, and a `Character` row 0 of a size and a colour. It is DiaCraft's own, and so are the rows of the file.
+    // The sparse root an older DiaCraft made (`No Style`, no `Paragraph` section, a `Character` row 0 of a size and a colour) is a file's own root too: nothing is owed to an older DiaCraft.
     let mut earlier = Document::new_blank();
     earlier.parts.push(Arc::new(part(Format::Vsdx)));
     let at = earlier.styles.iter().position(|s| s.id == 0).expect("the root");
@@ -316,9 +288,8 @@ fn the_rows_of_a_drawing_are_ours_to_state_unless_a_vsdx_package_with_another_ro
         sheet.set_cell(&CellAddr::in_row("Character", None, RowKey::Ix(0), name), Cell::constant(Value::from_text(value))).unwrap();
     }
     root.sheet = Arc::new(sheet);
-    assert!(root_text::is_an_earlier_root(&root));
     earlier.styles.set(at, Arc::new(root)).unwrap();
-    assert!(root_text::rows_are_ours_to_state(&earlier), "a VSDX package with the root of an earlier build");
+    assert!(!root_text::rows_are_ours_to_state(&earlier), "a VSDX package with a sparse root");
     // Window settings alone are no package.
     let mut windowed = Document::new_blank();
     windowed.vsdx = Some(Arc::new(VsdxHeld {

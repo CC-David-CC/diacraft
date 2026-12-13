@@ -8,8 +8,10 @@
 //! **A theme's derived data is not in the file** (the design's 1.5): its colours, fonts and scheme numbers are read from its bytes here, as the `.odg` open reads them, by the one reader of
 //! a theme part. The content stamp, the ledger and the version are the file's own and are read by the package.
 
+use std::borrow::Cow;
+
 use diacraft_doc::Document;
-use diacraft_native::{Limits, NativeError, Opened};
+use diacraft_native::{LazyPackage, Limits, NativeError, Opened, Visit};
 use diacraft_sheetxml::model::{CodecError, held_bytes_of};
 
 use crate::error::OpenProblem;
@@ -42,11 +44,40 @@ pub fn read_native(bytes: &[u8], limits: &Limits) -> Result<Read, NativeError> {
     Ok(Read { doc, opened, warnings, model_bytes })
 }
 
+/// Opens `bytes` as the stencil an opened stencil keeps: the package keeps the bytes and reads a master's part when it is asked for.
+/// Every part is read once, one at a time, so that a damaged file is refused as [`read_native`] refuses it, and each master is handed to `visit`.
+/// → the package, and in words what [`read_native`] would warn of: what was lost or not understood, and the themes that could not be read whole.
+/// A stencil's pages are drawn by nothing, so they are read and let go, and no loop of containers of theirs is looked for.
+pub(crate) fn read_stencil(bytes: Cow<'static, [u8]>, limits: &Limits, visit: &mut Visit<'_>) -> Result<(LazyPackage, Vec<String>), NativeError> {
+    let file = LazyPackage::open_checked(bytes, limits, visit)?;
+    let mut warnings: Vec<String> = file.notes().iter().map(ToString::to_string).collect();
+    // The themes are read for what they warn of: nothing a drawing takes of a stencil is a theme's.
+    let mut themed = file.skeleton().clone();
+    for note in crate::odgfile::read_themes(&mut themed) {
+        warnings.extend(crate::odgfile::theme_note_words(&note).into_iter().map(|(_, words)| words));
+    }
+    Ok((file, warnings))
+}
+
 /// The most a `.diacraft` read may use at once in this process, **the budget it is held to and the one its refusal names**: the process's budget, of which every read reserves what is left
 /// ([`crate::memory`]: `diacraft_vsdx::MAX_MEMORY`, the VSDX reader's figure), and never more than the package's own ([`diacraft_native::MAX_MEMORY`]), so the smaller of the two. The two
 /// are different figures, set apart and moved apart (made the package's the larger), and a person is told the one that was held against.
 pub(crate) const READ_BUDGET: u64 =
     if diacraft_native::MAX_MEMORY < diacraft_vsdx::MAX_MEMORY { diacraft_native::MAX_MEMORY } else { diacraft_vsdx::MAX_MEMORY };
+
+/// What a person is told when a read is refused for memory beside what is held, whichever reader refused it: the reader's class and own words, then what is held and what to do
+/// ([`HeldMemory::words_of`]), **or, when a file is being read at this moment and holds the budget (`reads` bytes of it), to wait for that to finish**. The budget
+/// either names is the one the read was held to, [`READ_BUDGET`].
+pub(crate) fn memory_beside(class: &str, words: &str, held: &HeldMemory, reads: u64) -> String {
+    let head = crate::shown(&format!("not enough memory beside what is open ({class}): {words}"), 300);
+    if reads > 0 {
+        format!(
+            "{head}: another file is being read, and holds {reads} of the {READ_BUDGET} bytes that reading a file may use at once until it has been read: wait for it to finish, and open this file again"
+        )
+    } else {
+        format!("{head}: {}", held.words_of(READ_BUDGET))
+    }
+}
 
 /// The limits of a `.diacraft` read made under `reservation` (**the read holds what is left of the process's budget while it runs**, as a VSDX read does): the memory it may
 /// use is what was reserved, and never more than [`READ_BUDGET`]. The reservation counts the file the read holds, as the package's own pools do.
@@ -67,7 +98,7 @@ pub(crate) fn held_by(s: &Session, reservation: &Reservation) -> HeldMemory {
 }
 
 /// Whether the refusal is for want of memory: the package's own, or the codec's pools of the model and of the blobs, which shrink with what the process leaves.
-fn is_memory(e: &NativeError) -> bool {
+pub(crate) fn is_memory(e: &NativeError) -> bool {
     match e {
         NativeError::TooLarge(words) => words.contains("memory"),
         NativeError::Codec(CodecError::Limit { what, .. }) => {
@@ -116,14 +147,7 @@ pub(crate) fn refused(e: &NativeError, held: &HeldMemory, reads: u64) -> String 
         return crate::shown(&format!("{e}: this DiaCraft cannot open it ({})", e.class()), 300);
     }
     if is_memory(e) && held.total() > 0 {
-        let head = crate::shown(&format!("not enough memory beside what is open ({}): {e}", e.class()), 300);
-        return if reads > 0 {
-            format!(
-                "{head}: another file is being read, and holds {reads} of the {READ_BUDGET} bytes that reading a file may use at once until it has been read: wait for it to finish, and open this file again"
-            )
-        } else {
-            format!("{head}: {}", held.words_of(READ_BUDGET))
-        };
+        return memory_beside(e.class(), &e.to_string(), held, reads);
     }
     let how = match problem(e, held) {
         OpenProblem::NotAPackage => "this is not a drawing file",

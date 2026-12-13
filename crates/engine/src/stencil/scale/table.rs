@@ -719,6 +719,9 @@ const fn inches(w: f64, h: f64) -> Extent {
     Box(w * 25.4, h * 25.4)
 }
 
+/// The rack's two dimension lines are drawn at 1:1, not at their stencil's 1:20 (the owner's ruling of 2026-12-08): 25 by 7 mm on an unscaled page, and on the 1:20 Rack Diagram 500 by 140 mm still.
+const RACK_DIMENSION_LINE: UnitScale = UnitScale::one(Rule, "drawn at 1:1: its catalogued drop size on an unscaled page");
+
 const RACK_EQUIPMENT: StencilScale = StencilScale {
     stencil: "rack-equipment",
     kind: Kind::Rack,
@@ -728,6 +731,10 @@ const RACK_EQUIPMENT: StencilScale = StencilScale {
         "drawn at 1:20 (its Height and OneUHeight rows give the real size); all 19 measured on the metric 1:20 Rack Diagram",
     ),
     us: us_unknown(Ratio::metric(20.0)),
+    masters: &[
+        MasterScale::of("dimensioning-horizontal").metric(RACK_DIMENSION_LINE).us(RACK_DIMENSION_LINE),
+        MasterScale::of("dimensioning-vertical").metric(RACK_DIMENSION_LINE).us(RACK_DIMENSION_LINE),
+    ],
     measured: rack_rows! {
         "rack": Box(533.4, 1981.9), inches(21.0, 78.0);
         "cabinet": Box(584.2, 1981.9), inches(23.0, 78.0);

@@ -20,10 +20,11 @@ use crate::draw::Problem;
 /// The `NameU` and `Name` of the style.
 pub const THEME_STYLE_NAME: &str = "Theme";
 
-/// The cells that hold the marker, directly under the style: the cells of the line, fill, shadow and gradient families that
-/// `calc`'s `THEMEVAL` answers from a theme (`theme_names.rs`). `FillBkgndTrans` and `ShapeShdwObliqueAngle` are left out: the first is a name
-/// the theme functions do not work out, and the second has no entry to read.
-const THEMED: [&str; 26] = [
+/// The cells that hold the marker, directly under the style: the cells of the line, fill, shadow, effect and gradient families that `calc`'s
+/// `THEMEVAL` answers from a theme (`theme_names.rs`). The effect family is the 16 non-sketch cells,
+/// which `calc` works out; the five sketch cells stay with `hand-drawn.md`. `FillBkgndTrans` and
+/// `ShapeShdwObliqueAngle` are left out: the style DiaCraft writes holds no cell for the first (the root style's 0 stands), and the second has no entry to read.
+const THEMED: [&str; 42] = [
     "LineColor",
     "LineWeight",
     "LinePattern",
@@ -50,6 +51,22 @@ const THEMED: [&str; 26] = [
     "ShapeShdwOffsetY",
     "ShapeShdwScaleFactor",
     "ShapeShdwBlur",
+    "GlowColor",
+    "GlowColorTrans",
+    "GlowSize",
+    "ReflectionTrans",
+    "ReflectionSize",
+    "ReflectionDist",
+    "ReflectionBlur",
+    "SoftEdgesSize",
+    "BevelTopType",
+    "BevelTopWidth",
+    "BevelTopHeight",
+    "BevelContourColor",
+    "BevelContourSize",
+    "BevelMaterialType",
+    "BevelLightingType",
+    "BevelLightingAngle",
 ];
 
 /// The cells that hold a number, with the number: the scheme cells send a shape to its page (65534), and the Quick Style cells say which entry.
@@ -76,6 +93,13 @@ const NUMBERS: [(&str, &str); 21] = [
     ("QuickStyleType", "0"),
     ("QuickStyleVariation", "0"),
 ];
+
+/// The cells of [`NUMBERS`] that say which theme, and which of its entries, a shape reads: all but the three that say which families a style gives. A shape that follows no style and asks the theme
+/// holds them itself (a UML classifier, a group).
+#[cfg(feature = "stencil-tables")]
+pub(crate) fn selection_numbers() -> impl Iterator<Item = (&'static str, &'static str)> {
+    NUMBERS.into_iter().filter(|(name, _)| !name.starts_with("Enable"))
+}
 
 /// The most gradient stops a style row list holds (stops 1 to 10).
 const STOPS: u32 = 10;

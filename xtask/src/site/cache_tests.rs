@@ -164,11 +164,23 @@ fn cache_control_is_read_for_what_a_browser_does_with_it() {
 }
 
 #[test]
-fn a_hashed_name_has_sixteen_digits_before_the_extension_or_twelve_between_two_dots() {
+fn a_hashed_name_has_sixteen_digits_before_the_extension_or_twelve_between_two_dots_or_sixteen_for_a_stencil_file() {
     assert_eq!(cache::name_hash("app/parts/diacraft-web-1-886391bcd94eb6f7.wasm"), Some("886391bcd94eb6f7"));
     assert_eq!(cache::name_hash("app/page-288c9feaa511726b.css"), Some("288c9feaa511726b"));
     assert_eq!(cache::name_hash("assets/hashed/cover.51d9795704f7.webp"), Some("51d9795704f7"));
     assert_eq!(cache::name_hash("a-0123456789abcdef.js"), Some("0123456789abcdef"));
+    // A stencil file of the app, as the generator names it: 16 digits between two dots, for that extension alone.
+    assert_eq!(cache::name_hash("stencils/arrows.bf4ac625b5b04376.diacraft-stencil"), Some("bf4ac625b5b04376"));
+    assert_eq!(cache::name_hash("stencils/crops-flowers.0123456789abcdef.diacraft-stencil"), Some("0123456789abcdef"));
+    for plain in [
+        "stencils/arrows.bf4ac625b5b0437.diacraft-stencil",
+        "stencils/arrows.51d9795704f7.diacraft-stencil",
+        "stencils/arrows.BF4AC625B5B04376.diacraft-stencil",
+        "stencils/.bf4ac625b5b04376.diacraft-stencil",
+        "stencils/arrows.diacraft-stencil",
+    ] {
+        assert_eq!(cache::name_hash(plain), None, "{plain}");
+    }
     // Not hashes: a short number, upper case, a stem of nothing, a folder that carries the digits, no extension, a part that is not at the end.
     for plain in [
         "app/icon-192.png",
@@ -442,4 +454,32 @@ fn a_file_that_cannot_be_read_and_too_many_files_are_errors() {
     let many: Vec<String> = (0..4097).map(|n| format!("f{n}.txt")).collect();
     let error = cache::check(&app_rules(), &many, &|_| Ok(Vec::new()), Kind::App).unwrap_err();
     assert!(error.contains("4096 files"), "{error}");
+}
+
+// ------------------------------------------------------------------------------------------------------------------- the stencil files of the app
+
+/// The app with two stencil files in `stencils/`, named as the generator names them: `<id>.<the first 16 digits of the SHA-256>.diacraft-stencil`.
+fn app_with_stencils() -> Folder {
+    let mut folder = app();
+    for (id, bytes) in [("arrows", b"arrow shapes".as_slice()), ("crops-flowers", b"flowers".as_slice())] {
+        folder.0.insert(format!("stencils/{id}.{}.diacraft-stencil", &sha256(bytes)[..16]), bytes.to_vec());
+    }
+    folder
+}
+
+#[test]
+fn the_stencil_files_are_kept_for_a_year_by_the_rule_of_their_folder_as_the_assets_are() {
+    let mut rules = RULES.to_vec();
+    rules.push("/stencils/*");
+    let kept = headers(APP_POLICY, &rules);
+    assert_eq!(app_with_stencils().check(&kept).unwrap(), Summary { kept: 7, revalidated: 6, pages: 1 }, "two stencil files more are kept");
+    // With no rule for their folder, a file named by its own hash would be asked about on every visit.
+    let error = app_with_stencils().check(&app_rules()).unwrap_err();
+    assert!(error.starts_with("stencils/arrows.") && error.contains("must be `immutable` for a year"), "{error}");
+    // A stencil file whose bytes are not the ones its name says is not kept: an older file under a newer name would stay in browsers for a year.
+    let mut stale = app_with_stencils();
+    let name = stale.0.keys().find(|n| n.starts_with("stencils/arrows.")).cloned().unwrap();
+    stale.0.insert(name, b"other bytes".to_vec());
+    let error = stale.check(&kept).unwrap_err();
+    assert!(error.starts_with("stencils/arrows.") && error.contains("is not named by a hash of its own bytes"), "{error}");
 }

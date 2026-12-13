@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::TempDir;
-use crate::packaging::{elf, names, program, programs, say, stand_in_cli, write_script};
+use crate::packaging::{elf, names, program, programs, say, stand_in_cli, stencil_files, write_script};
 
 fn has_strip() -> bool {
     Command::new("strip").arg("--version").output().is_ok()
@@ -50,6 +50,7 @@ const EXTRAS: [&str; 9] = [
 fn run_make_deb(path: &str, env: &[(&str, &str)], name: &str, dir: &TempDir) -> Output {
     Command::new("bash")
         .env("PATH", path)
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .envs(env.iter().copied())
         .arg(xtask::root().join("packaging/linux/make-deb.sh"))
         .arg(name)
@@ -243,6 +244,10 @@ fn a_deb_puts_the_programs_the_entry_the_icon_and_the_licences_where_the_system_
         assert!(paths.contains(&path), "{path} is not in the package: {paths:?}");
     }
     assert!(listing.lines().all(|l| l.contains("root/root")), "every file belongs to root, whoever made the package: {listing}");
+    for (name, _) in stencil_files() {
+        let path = format!("./usr/share/diacraft/stencils/{name}");
+        assert!(paths.contains(&path.as_str()), "{path} is not in the package: {paths:?}");
+    }
     // What the command line wrote is what the package holds.
     let unpacked = dir.path().join("unpacked");
     let extracted = Command::new("dpkg-deb").arg("--extract").arg(&deb).arg(&unpacked).output().unwrap();
@@ -357,4 +362,38 @@ fn every_library_the_programs_load_by_name_is_known_with_its_package_and_libxcb_
         field(&dir.path().join("out").join(format!("diacraft-0.2.0-linux-{arch}.deb")), "Depends")
     };
     assert!(depends.split(", ").any(|d| d == "libxcb1"), "Depends: {depends}");
+}
+
+/// The stencil files of the build go in `/usr/share/diacraft/stencils/`, where a program of `/usr/bin` looks for them (the third folder): the script holds them to the build's
+/// index, and a build whose files are not its own is no package.
+#[test]
+fn a_deb_holds_the_stencil_files_beside_the_programs_share_folder_and_refuses_files_that_are_not_the_builds() {
+    let other = match std::env::consts::ARCH {
+        "x86_64" => 0xb7,
+        _ => 0x3e,
+    };
+    let dir = TempDir::new("make-deb-stencils");
+    programs(&dir, &elf(other), &elf(other), "");
+    let out = make_deb_listing(&dir, "0.2.0", &[]);
+    assert!(out.status.success(), "{}", say(&out));
+    let listing =
+        std::fs::read_dir(dir.path().join("out")).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == "deb")).unwrap();
+    let files = std::fs::read_to_string(listing).unwrap();
+    for (name, _) in stencil_files() {
+        assert!(files.lines().any(|l| l == format!("./usr/share/diacraft/stencils/{name}")), "{name} is not in the package: {files}");
+    }
+    // A file of the build changed, a file gone, and no folder: each stops the script, with the command that writes them, and writes no package.
+    for (case, said) in [("changed", "another size or SHA-256 than the index says"), ("gone", "1 missing:"), ("none", "has no stencil files")] {
+        let dir = TempDir::new("make-deb-stencils-refused");
+        programs(&dir, &elf(other), &elf(other), "");
+        let folder = dir.path().join("bin/stencils");
+        match case {
+            "changed" => std::fs::write(folder.join(&stencil_files()[0].0), b"changed").unwrap(),
+            "gone" => std::fs::remove_file(folder.join(&stencil_files()[1].0)).unwrap(),
+            _ => std::fs::remove_dir_all(&folder).unwrap(),
+        }
+        let out = make_deb_listing(&dir, "0.2.0", &[]);
+        assert!(!out.status.success() && say(&out).contains(said) && say(&out).contains("cargo xtask stencils"), "{case}: {}", say(&out));
+        assert!(!dir.path().join("out").exists() || names(&dir.path().join("out")).is_empty(), "{case}: no package is written");
+    }
 }

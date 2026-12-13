@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-generated="help">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -99,7 +99,7 @@
 <i>$ </i><b>diacraft-cli</b> export review.diacraft <span class="nowrap">--out</span> review.svg <span class="nowrap">--page</span> 1
 <span class="out">{"bytes":17035,<wbr />"format":"svg",<wbr />"height":816,<wbr />"out":"review.svg",<wbr />"page":{"id":1,<wbr />"name":"Page-1"},<wbr />"skipped":[],<wbr />"width":1056}</span></code></pre>
           </figure>
-          <p>Page numbers start at 1, and the first page that is not a background page is the default. Use <code>--dpi</code> to control the size of a PNG. Choose an output name ending in <code>.svg</code> or <code>.pdf</code> for vector output.</p>
+          <p>Page numbers start at 1, and the first page that is not a background page is the default. Use <code>--dpi</code> to control the size of a PNG. Choose an output name ending in <code>.svg</code> or <code>.pdf</code> for vector output. A name ending in <code>.html</code> writes every page that is not a background page as one web page, and <code>--page</code> then writes that page alone; <code>--dpi</code> and <code>--transparent</code> are not for a web page.</p>
         </section>
         <section id="read-the-result">
           <h2>Read the result</h2>
@@ -120,7 +120,7 @@
               <tbody>
                 <tr><th scope="row"><code>0</code></th><td>The command did what was asked and printed its JSON object.</td><td>Nothing</td></tr>
                 <tr><th scope="row"><code>1</code></th><td>The operation failed.</td><td><code>cannot read the drawing: there is no such file</code></td></tr>
-                <tr><th scope="row"><code>2</code></th><td>The command line needs correcting. Nothing ran.</td><td><code>--out must end in .png, .svg or .pdf: that says what to write</code></td></tr>
+                <tr><th scope="row"><code>2</code></th><td>The command line needs correcting. Nothing ran.</td><td><code>--out must end in .png, .svg, .pdf or .html: that says what to write</code></td></tr>
               </tbody>
             </table>
           </div>

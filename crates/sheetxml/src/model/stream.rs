@@ -16,6 +16,7 @@
 
 use diacraft_container::xml::{El, Node, RootWriter};
 use diacraft_doc::{Connect, Kept, Master, Page, RawNode};
+use diacraft_sort::SharedSort as _;
 
 use super::CodecError;
 use super::encode::{Encoder, element_floor, is_default_sheet};
@@ -130,7 +131,7 @@ impl<'k> Interleave<'k> {
                     .collect()
             })
             .unwrap_or_default();
-        nodes.sort_by_key(|(after, _)| *after);
+        nodes.shared_sort_by_key(|(after, _)| *after);
         Interleave { nodes: nodes.into_iter().peekable(), elements: 0 }
     }
 

@@ -19,6 +19,7 @@ use super::{R, WriteError, Written, masters_used};
 use crate::limits::Limits;
 use crate::ns::{NS_2012, NS_REL, Scope, ScopeExt};
 use crate::report::Kind;
+use crate::use_calls::named_by_page;
 use diacraft_doc::{DocProps, Format, MAX_SHAPE_DEPTH, Part, RawNode};
 
 /// The root of a part the writer makes: the standard declarations, **the namespace the part was in when it was in that of 2011** (its declaration is held in `kept`), and what the part held beside them.
@@ -241,8 +242,8 @@ impl<'a> Book<'a> {
         Ok(())
     }
 
-    /// Makes the DiaCraft solution's parts when the model has data, or carries data of the other formats (`carry.rs`). When the file's solutions index is a held part (another program has
-    /// solutions in it), the data goes where the file has its part (`held_solutions`).
+    /// Makes the solutions of the model: DiaCraft's parts when it has data, or carries data of the other formats (`carry.rs`), and the part of the shape data sets when it has any
+    /// (`shape_data_sets.rs`). When the file's solutions index is a held part (another program has solutions in it), each goes where the file has its part (`held_solutions`, `held_shape_data_sets`).
     pub(super) fn solutions(&mut self) -> R<()> {
         // What rides in the solution part, whatever that part is: the items, and the bytes that go in parts of their own.
         let natively = self.natively();
@@ -268,22 +269,39 @@ impl<'a> Book<'a> {
         if let Some(target) = target
             && self.held_parts.iter().any(|p| fold(&p.name) == fold(&target))
         {
-            return self.held_solutions(&target);
+            self.held_solutions(&target)?;
+            return self.held_shape_data_sets(&target);
         }
-        if self.doc.diacraft.is_none() && self.carried.is_none() {
+        let ours = self.doc.diacraft.is_some() || self.carried.is_some();
+        let sets = !self.doc.shape_data_sets.is_empty();
+        if !ours && !sets {
             return Ok(());
         }
         let (index, _) = self.structural(&ty, ("solutions/", "solutions", ".xml"))?;
         let dir = super::parts::folder_of(&index).to_owned();
-        let part = self.fresh_name(&dir, "solution", ".xml", |w| &mut w.solution)?;
-        let rows = self.rows_of(&index);
-        self.solution_rel = rows.add(&rel_type(VIS, "solution"), &relative_target(&index, &part), false);
-        if self.solution_rel.is_none() {
-            return Err(WriteError::Limit("no relationship id was left for the solution"));
+        self.entries.push(Entry { name: index.clone(), ct: CT_SOLUTIONS.to_owned(), body: Body::SolutionsIndex });
+        if ours {
+            let (part, id) = self.new_solution(&index, &dir)?;
+            self.solution_rel = Some(id);
+            self.entries.push(Entry { name: part.clone(), ct: CT_SOLUTION.to_owned(), body: Body::Solution });
+            self.make_blobs(&part)?;
         }
-        self.entries.push(Entry { name: index, ct: CT_SOLUTIONS.to_owned(), body: Body::SolutionsIndex });
-        self.entries.push(Entry { name: part.clone(), ct: CT_SOLUTION.to_owned(), body: Body::Solution });
-        self.make_blobs(&part)
+        if sets {
+            let (part, id) = self.new_solution(&index, &dir)?;
+            self.shape_data_sets_rel = Some(id);
+            self.entries.push(Entry { name: part, ct: CT_SOLUTION.to_owned(), body: Body::ShapeDataSets });
+        }
+        Ok(())
+    }
+
+    /// A new solution part in `dir`, with the relationship to it from the index `index`: → its name and the relationship's `Id`.
+    fn new_solution(&mut self, index: &str, dir: &str) -> R<(String, String)> {
+        let part = self.fresh_name(dir, "solution", ".xml", |w| &mut w.solution)?;
+        let id = self
+            .rows_of(index)
+            .add(&rel_type(VIS, "solution"), &relative_target(index, &part), false)
+            .ok_or(WriteError::Limit("no relationship id was left for the solution"))?;
+        Ok((part, id))
     }
 
     /// The parts of DiaCraft's own that the solution part `part` names: one for each byte string the items carry, `/diacraft/blob<n>.<ext>` (the least `n` after the last walk that nothing
@@ -427,14 +445,26 @@ impl<'a> Book<'a> {
     }
 
     /// A file whose held solutions index has no row for DiaCraft: the row and the relationship to a part of its own are added to the index, and the part is made from the model.
-    fn add_held_solution(&mut self, index: &str, held: &'a Arc<Part>, mut tree: Tree) -> R<()> {
-        let dir = super::parts::folder_of(index).to_owned();
-        let name = self.fresh_name(&dir, "solution", ".xml", |w| &mut w.solution)?;
-        let mut set = RowSet::of(held.rels.iter());
-        let Some(id) = set.add(&rel_type(VIS, "solution"), &relative_target(index, &name), false) else {
+    fn add_held_solution(&mut self, index: &str, held: &'a Arc<Part>, tree: Tree) -> R<()> {
+        let Some(name) = self.add_held_row(index, held, tree, "DiaCraft")? else {
             self.data_not_saved("the file has no free relationship id for the part");
             self.items_not_carried("the file has no free relationship id for the part");
             return Ok(());
+        };
+        self.entries.push(Entry { name: name.clone(), ct: CT_SOLUTION.to_owned(), body: Body::Solution });
+        self.make_blobs(&name)
+    }
+
+    /// Adds to `tree`, the held solutions index `index` as it is now, the row of the solution `solution` with a relationship to a part of its own: → the part's name, or `None` when the index
+    /// has no free relationship id. The index is written as it then is, with its rows.
+    pub(super) fn add_held_row(&mut self, index: &str, held: &'a Arc<Part>, mut tree: Tree, solution: &str) -> R<Option<String>> {
+        let dir = super::parts::folder_of(index).to_owned();
+        let name = self.fresh_name(&dir, "solution", ".xml", |w| &mut w.solution)?;
+        // The rows an earlier solution was added to stay.
+        let mut set = self.held_rows.remove(&fold(index)).unwrap_or_else(|| RowSet::of(held.rels.iter()));
+        let Some(id) = set.add(&rel_type(VIS, "solution"), &relative_target(index, &name), false) else {
+            self.held_rows.insert(fold(index), set);
+            return Ok(None);
         };
         let sc = Scope::empty().enter(&tree.root);
         let mut existing: Option<String> = None;
@@ -459,14 +489,13 @@ impl<'a> Book<'a> {
         };
         let prefix = tree.root.prefix().to_owned();
         let rel = element("Rel", vec![(attr, id)], Vec::new());
-        let mut row = element("Solution", vec![("Name".to_owned(), "DiaCraft".to_owned())], vec![Node::El(rel)]);
+        let mut row = element("Solution", vec![("Name".to_owned(), solution.to_owned())], vec![Node::El(rel)]);
         build::with_prefix(&mut row, &prefix);
         tree.root.children.push(Node::El(row));
         let out = tree.bytes(index)?;
         self.patched.insert(fold(index), out);
         self.held_rows.insert(fold(index), set);
-        self.entries.push(Entry { name: name.clone(), ct: CT_SOLUTION.to_owned(), body: Body::Solution });
-        self.make_blobs(&name)
+        Ok(Some(name))
     }
 
     // ------------------------------------------------------------------------------------------------------------------ the package
@@ -539,6 +568,11 @@ impl<'a> Book<'a> {
                 return Ok(Made::Held);
             }
             Body::Theme(theme) => out.put(&entry.name, &theme.bytes)?,
+            Body::Data(i) => {
+                let bytes = self.data_bodies.get(i).ok_or(WriteError::Mismatch("a data part was planned and is not there"))?;
+                out.put(&entry.name, bytes)?;
+                crate::work::model_bytes(bytes.len());
+            }
             Body::Blob(i) => {
                 let blob = self
                     .carried
@@ -592,12 +626,14 @@ impl<'a> Book<'a> {
             Body::Masters => self.index_tree(false),
             Body::Windows => self.windows_tree(),
             Body::Comments => Ok(Tree::new(crate::comments::root(&self.doc.comments))),
+            Body::Validation => Ok(Tree::new(crate::validation::root(&self.doc.validation))),
             Body::Core => self.core_tree(),
             Body::App => self.app_tree(),
             Body::Custom => self.custom_tree(),
             Body::SolutionsIndex => self.solutions_tree(),
             Body::Solution => self.solution_tree(),
-            Body::Held(_) | Body::Theme(_) | Body::Media(_) | Body::Page(_) | Body::Master(_) | Body::Blob(_) | Body::Object(_) => {
+            Body::ShapeDataSets => self.shape_data_sets_tree(),
+            Body::Held(_) | Body::Theme(_) | Body::Media(_) | Body::Page(_) | Body::Master(_) | Body::Blob(_) | Body::Object(_) | Body::Data(_) => {
                 Err(WriteError::Mismatch("a part is not made from fields"))
             }
         }
@@ -696,8 +732,7 @@ impl<'a> Book<'a> {
         let before = root.children.len();
         root.children.retain(|n| !matches!(n, Node::El(w) if w.is("Window") && (names(w, "Page", &pages) || names(w, "Master", &masters))));
         if root.children.len() != before {
-            self.warnings
-                .push("a page or master was removed; comments, published-page lists and data recordsets that name it are not edited".to_owned());
+            self.warnings.push("a page or master was removed; comments and published-page lists that name it are not edited".to_owned());
             // **The window settings stay**: a drawing window that went with its page leaves its flags to a drawing window of their own.
             let flags = diacraft_doc::WindowFlags::of(raw);
             if let Some(made) = flags.written(&diacraft_sheetxml::passthrough::raw_element(&root)) {
@@ -716,7 +751,7 @@ impl<'a> Book<'a> {
         let copy = self.opts.new_copy && now.is_some();
         // The drawing's creation date when it holds one (a new drawing holds the time it was made), else the save's time for a drawing with no file.
         let created = p.created.as_deref().or(if copy || self.fresh { now } else { None });
-        let modified = if (self.edited || copy) && now.is_some() { now } else { p.modified.as_deref() };
+        let modified = if (self.edited || copy || self.opts.save_as) && now.is_some() { now } else { p.modified.as_deref() };
         let rest = self.vsdx.and_then(|v| v.props_rest.iter().find(|(k, _)| &**k == "coreProperties").map(|(_, kept)| kept));
         let fields: &[(Arc<str>, diacraft_doc::Kept)] = self.vsdx.map_or(&[], |v| &v.props_rest);
         let stencil = self.target.kind == Kind::Stencil;
@@ -779,12 +814,16 @@ impl<'a> Book<'a> {
     // ---------------------------------------------------------------------------------------------------------- solutions
 
     fn solutions_tree(&self) -> R<Tree> {
-        // The one row: the part is the solution's, named in the relationships of the index, and the row says which.
-        let id = self.solution_rel.clone().unwrap_or_else(|| "rId1".to_owned());
-        let rel = element("Rel", vec![("r:id".to_owned(), id)], Vec::new());
-        let row = element("Solution", vec![("Name".to_owned(), "DiaCraft".to_owned())], vec![Node::El(rel)]);
+        // A row for each solution the writer makes: the part is the solution's, named in the relationships of the index, and the row says which.
+        let rows: Vec<Node> = [("DiaCraft", &self.solution_rel), (crate::shape_data_sets::SOLUTION_NAME, &self.shape_data_sets_rel)]
+            .into_iter()
+            .filter_map(|(name, id)| {
+                let rel = element("Rel", vec![("r:id".to_owned(), id.clone()?)], Vec::new());
+                Some(Node::El(element("Solution", vec![("Name".to_owned(), name.to_owned())], vec![Node::El(rel)])))
+            })
+            .collect();
         let attrs = vec![("xmlns".to_owned(), NS_2012.to_owned()), ("xmlns:r".to_owned(), NS_REL.to_owned())];
-        Ok(Tree::new(element("Solutions", attrs, vec![Node::El(row)])))
+        Ok(Tree::new(element("Solutions", attrs, rows)))
     }
 
     fn solution_tree(&self) -> R<Tree> {
@@ -829,7 +868,8 @@ impl<'a> Book<'a> {
             self.attach(part, &mut rows, shapes, &mut made, 0)?
         };
         let list = attached.as_ref().unwrap_or(shapes);
-        self.sync_rels(part, &mut rows, list, back, is_page)?;
+        let page = is_page.then(|| doc.pages.get(at)).flatten().map(|page| &**page);
+        self.sync_rels(part, &mut rows, list, back, page)?;
         let _room = PartRoom::enter(0, 0);
         let _r = build::ForeignR::enter(used);
         let mut typed: Vec<Node> = Vec::new();
@@ -851,19 +891,21 @@ impl<'a> Book<'a> {
     /// shape on the page uses, and one to a background page that is not the page's (R6 found five files with such a row and no `BackPage`, and says to keep it), stay, so that a visit writes every
     /// row the page had. **After an edit they are made from the model**: a row to a master the shapes no longer use goes (the last instance's deletion takes it out), and so does one to a
     /// background page that is no longer the page's (a writer that sets or clears `BackPage` updates it), since the model holds no earlier state to tell such a row from one the file always had.
+    /// **A row the page has to a master its formulas name by `USE` stays after an edit too**: the page needs the master and no `Master` attribute says so. No row is made for such a master.
     /// Every other row stays: one to a part that is no master and no background page (a held part, a page that is not a background page) is the file's own.
-    fn sync_rels(&self, part: &str, rows: &mut RowSet, shapes: &ShapeList, back: Option<u32>, is_page: bool) -> R<()> {
+    /// `page` is the page whose part this is, and `None` for a master's part.
+    fn sync_rels(&self, part: &str, rows: &mut RowSet, shapes: &ShapeList, back: Option<u32>, page: Option<&Page>) -> R<()> {
         let master_ty = rel_type(VIS, "master");
         let page_ty = rel_type(VIS, "page");
         let leads_nowhere = |row: &RelRow, target: &str| (row.ty == master_ty || row.ty == page_ty) && !self.written.contains(target);
-        if !is_page {
+        let Some(page) = page else {
             // The rows of a master's part to masters and pages are no page's: the spec says nothing of them, and they stay unless they lead to a part that is not written.
             rows.drop_where(|row| {
                 let Some(target) = resolve(part, &row.target).map(|t| fold(&t)).filter(|_| !row.external) else { return false };
                 leads_nowhere(row, &target)
             });
             return Ok(());
-        }
+        };
         // The masters the shapes use, by the part each is written as (two that share a part are one row), in the order of their ids.
         let mut used: Vec<&String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -875,6 +917,16 @@ impl<'a> Book<'a> {
             }
         }
         let background = back.and_then(|id| self.page_part_of.get(&id)).map(|target| fold(target));
+        // The page's formulas are read only when a row to a master would go.
+        let unused = |row: &RelRow| {
+            let target = resolve(part, &row.target).map(|t| fold(&t)).filter(|_| row.ty == master_ty && !row.external);
+            target.is_some_and(|t| self.written_masters.contains(&t) && !seen.contains(&t))
+        };
+        let named: HashSet<String> = if self.edited && rows.rows.iter().any(unused) {
+            named_by_page(self.doc, page).iter().filter_map(|id| self.master_part_of.get(id)).map(|target| fold(target)).collect()
+        } else {
+            HashSet::new()
+        };
         rows.drop_where(|row| {
             if row.external {
                 return false;
@@ -887,7 +939,7 @@ impl<'a> Book<'a> {
                 return false;
             }
             if row.ty == master_ty {
-                return self.written_masters.contains(&target) && !seen.contains(&target);
+                return self.written_masters.contains(&target) && !seen.contains(&target) && !named.contains(&target);
             }
             row.ty == page_ty && self.background_pages.contains(&target) && background.as_deref() != Some(target.as_str())
         });

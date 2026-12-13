@@ -7,15 +7,17 @@ use std::cell::RefCell;
 use diacraft_doc::Document;
 use diacraft_engine::Session;
 use diacraft_ui_egui::DiacraftApp;
+use diacraft_ui_egui::edit::autoconnect::ARROWS_DELAY;
 use diacraft_ui_egui::render_worker::bundled_drawer;
 use diacraft_ui_egui::template_art::{Subject, subject_for};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use serde_json::{Value as Json, json};
 
+use crate::autoconnect::{arrow, glide, rectangle_at, rest_at, show_arrows};
 use crate::editing::{at, drag_tile_to, drag_with, edit_window, key, shape_ids, type_text};
 use crate::saving::ctrl;
 use crate::stencil_files::rows;
-use crate::support::{Rest, Window, fast_window, move_to, press, run_command};
+use crate::support::{Rest, Window, button, elements_named, fast_window, move_to, press, run_command};
 
 const WIDE: [f32; 2] = [1280.0, 900.0];
 
@@ -317,11 +319,16 @@ fn hit(w: &mut Window, name: &str) {
 
 /// File > New, the tile of the template `id`, Create, with US units: as a person reaches it.
 fn window_from_template(id: &str) -> Window {
+    window_from_template_in(id, "us")
+}
+
+/// [`window_from_template`] with the units a person chooses on the tile's details: `us` or `metric`.
+fn window_from_template_in(id: &str, units: &str) -> Window {
     let mut w = edit_window(ALL_TILES);
     run_command(&mut w, "window.backstage", json!({"page": "New"}));
     hit(&mut w, "backstage.heading.Templates");
     hit(&mut w, &format!("backstage.tile.template.{id}"));
-    hit(&mut w, "backstage.detail.units.us");
+    hit(&mut w, &format!("backstage.detail.units.{units}"));
     hit(&mut w, "backstage.detail.create");
     w
 }
@@ -360,6 +367,8 @@ fn open_from_more(w: &mut Window, path: &[&str], title: &str) {
         }
     }
     hit(w, &row);
+    // More Shapes stays open after the choice: Escape closes it, so that what follows reaches the gallery and the drawing.
+    key(w, Key::Escape, Modifiers::NONE);
 }
 
 /// What the card of the drop holds of each field it asks: its row and its value.
@@ -574,7 +583,7 @@ fn the_clipart_masters_show_their_credit_in_shape_data() {
 
 /// The crop stencils of the program, which the garden's plants come from.
 fn crop_stencil_ids() -> Vec<&'static str> {
-    diacraft_engine::stencil::bundled::BUNDLED.iter().map(|row| row.id).filter(|id| id.starts_with("crops-")).collect()
+    diacraft_engine::stencil::bundled_rows::rows().iter().map(|row| row.id).filter(|id| id.starts_with("crops-")).collect()
 }
 
 /// Opens and shows the stencil `id`, and answers the name of its first master, which the pane shows without scrolling.
@@ -601,6 +610,102 @@ fn a_plant_drop_asks_its_five_rows() {
         assert_eq!(shape_ids(&w).len(), 1, "{id}: a closed card keeps the plant");
         assert_eq!(w.state().ui_panics(), 0);
     }
+}
+
+/// A person's drop of a plant in a metric garden shows its spacing in centimetres on the card, and in a US garden in inches.
+#[test]
+fn a_plant_card_shows_the_spacing_in_the_units_of_the_garden() {
+    for (units, shown) in [("metric", "0 cm."), ("us", "0 in.")] {
+        let mut w = window_from_template_in("raised_bed_garden", units);
+        let first = show_crops(&mut w, "crops-vegetables");
+        drag_tile_to(&mut w, &first, 3.0, 4.0);
+        let spacing = asked_fields(&w).into_iter().find(|(row, _)| row == "Spacing").map(|(_, value)| value);
+        assert_eq!(spacing.as_deref(), Some(shown), "{units}: {}", asked(&w));
+        close_card(&mut w);
+        assert_eq!(w.state().ui_panics(), 0);
+    }
+}
+
+/// The laid-out texts of the last frame.
+fn galleys(w: &Window) -> Vec<std::sync::Arc<egui::Galley>> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<std::sync::Arc<egui::Galley>>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.clone()),
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &w.output().shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// The Shape Data pane at its first width (280 points) shows a plant's two germination labels whole, on two lines each, so that a person tells them apart.
+#[test]
+fn the_shape_data_pane_shows_both_germination_labels_whole() {
+    let mut w = window_from_template_in("raised_bed_garden", "metric");
+    let first = show_crops(&mut w, "crops-vegetables");
+    let plant = drop_tile(&mut w, &first, 3.0, 4.0);
+    run_command(&mut w, "edit.select", json!({"ids": [plant]}));
+    run_command(&mut w, "window.pane", json!({"pane": "shape_data", "shown": true}));
+    for words in ["Germination from (days)", "Germination to (days)"] {
+        let drawn = galleys(&w).into_iter().find(|g| g.job.text == words).unwrap_or_else(|| panic!("{words} is not drawn whole"));
+        assert!(!drawn.elided && drawn.rows.len() >= 2, "{words}: {} rows, cut {}", drawn.rows.len(), drawn.elided);
+    }
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Drags the tile `name` over the shape at `over` until its arrows show, on to its arrow `side`, and lets go there.
+fn tile_onto_arrow(w: &mut Window, name: &str, over: Pos2, side: &str) {
+    let start = w.state().element(&format!("shapes.tile.{name}")).expect("the tile is drawn").rect.center();
+    rest_at(w, start);
+    button(w, start, true);
+    glide(w, start, over);
+    w.advance(ARROWS_DELAY);
+    w.step();
+    let target = arrow(w, side);
+    glide(w, over, target);
+    button(w, target, false);
+    w.rest();
+}
+
+/// A Raised Bed shows no AutoConnect arrows: not to the pointer, not to Alt with an arrow key, and a drag from another shape's arrow takes no bed. The rectangle beside it keeps its arrows.
+#[test]
+fn a_raised_bed_has_no_autoconnect_arrows() {
+    let mut w = window_from_template("raised_bed_garden");
+    // The page is at 1 inch to 1 foot: the bed is 6 by 3 inches of paper.
+    let bed = drop_tile(&mut w, "Raised Bed", 4.0, 4.0);
+    rectangle_at(&mut w, 9.5, 4.0);
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    let on_bed = at(&w, 4.0, 4.0);
+    show_arrows(&mut w, on_bed);
+    assert!(elements_named(&w, "autoconnect.arrow.").is_empty(), "no arrows over a bed");
+    run_command(&mut w, "edit.select", json!({"ids": [bed]}));
+    show_arrows(&mut w, on_bed);
+    assert!(elements_named(&w, "autoconnect.arrow.").is_empty(), "nor over a selected one");
+    let before = shape_ids(&w);
+    key(&mut w, Key::ArrowRight, Modifiers::ALT);
+    assert_eq!(shape_ids(&w), before, "Alt+Right takes no arrow of a bed");
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    let on_rect = at(&w, 9.5, 4.0);
+    show_arrows(&mut w, on_rect);
+    let from = arrow(&w, "left");
+    rest_at(&mut w, from);
+    button(&mut w, from, true);
+    glide(&mut w, from, on_bed);
+    assert_eq!(w.state().autoconnect_drag_target(), None, "a bed is no target of a drag");
+    button(&mut w, on_bed, false);
+    w.rest();
+    assert_eq!(shape_ids(&w), before, "and no connector was made");
+    // A bed tile let go on the rectangle's arrow is dropped there as any drop of it is, and joined to nothing.
+    tile_onto_arrow(&mut w, "Raised Bed", on_rect, "down");
+    close_card(&mut w);
+    let after = shape_ids(&w);
+    assert_eq!(after.len(), before.len() + 1, "the bed alone, with no connector: {after:?}");
+    assert!(w.state().session().document().unwrap().pages.get(0).unwrap().connects.is_empty(), "nothing is glued");
+    assert_eq!(w.state().ui_panics(), 0);
 }
 
 /// P3 and C1: the Planting Key's tile drops the group the rule builds, and asks nothing. Waits.
@@ -680,6 +785,41 @@ fn a_look_at_the_card_the_notice_and_the_pictures() {
         harness.step();
         harness.step();
         save_png(&dir.join(format!("pictures-{name}.png")), paint(&harness, &textures));
+    }
+}
+
+/// Pictures of a plant's card in a metric garden, of its Shape Data pane and of a bed with the pointer on it, written to the folder `GP_WINDOW_SHOTS` names, for a person to look at.
+/// Not a test of anything.
+#[test]
+#[ignore = "writes pictures of a metric plant's card and pane and of a bed to GP_WINDOW_SHOTS, for a person to look at"]
+fn a_look_at_the_metric_plant_and_the_bed() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("GP_WINDOW_SHOTS").expect("GP_WINDOW_SHOTS names the folder to write to"));
+    for theme in ["light", "dark"] {
+        let textures = Textures::default();
+        let session = diacraft_testkit::fixtures::landscape_session();
+        let app = DiacraftApp::new(session, None).with_inline_pictures(bundled_drawer());
+        let mut w = painted_window(app, [1280.0, 900.0], theme, &textures);
+        run_command(&mut w, "window.backstage", json!({"page": "New"}));
+        run_command(&mut w, "window.templateDetail", json!({"template": "raised_bed_garden"}));
+        w.rest();
+        hit(&mut w, "backstage.detail.units.metric");
+        hit(&mut w, "backstage.detail.create");
+        let bed = drop_tile(&mut w, "Raised Bed", 4.0, 4.0);
+        let first = show_crops(&mut w, "crops-vegetables");
+        drag_tile_to(&mut w, &first, 3.0, 4.0);
+        save_png(&dir.join(format!("{theme}-metric-plant-card.png")), paint(&w, &textures));
+        close_card(&mut w);
+        let plant = *shape_ids(&w).last().unwrap();
+        run_command(&mut w, "edit.select", json!({"ids": [plant]}));
+        run_command(&mut w, "window.pane", json!({"pane": "shape_data", "shown": true}));
+        w.rest();
+        save_png(&dir.join(format!("{theme}-metric-plant-pane.png")), paint(&w, &textures));
+        run_command(&mut w, "window.pane", json!({"pane": "shape_data", "shown": false}));
+        run_command(&mut w, "edit.select", json!({"ids": [bed]}));
+        let on_bed = at(&w, 5.5, 4.0);
+        show_arrows(&mut w, on_bed);
+        save_png(&dir.join(format!("{theme}-metric-bed-hover.png")), paint(&w, &textures));
     }
 }
 

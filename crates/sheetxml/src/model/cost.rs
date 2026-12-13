@@ -86,6 +86,20 @@ pub fn element_bytes(local: &str) -> u64 {
         el::COMMENT_ENTRY => 352,
         el::COMMENT_AUTHOR => 256,
         el::COMMENT_LIST => 128,
+        // A validation, a rule set, a rule and an issue: the struct, its place in a list and the `Arc` it is behind; their texts are charged as text.
+        el::VALIDATION => 192,
+        el::RULE_SET => 384,
+        el::RULE => 320,
+        el::ISSUE => 160,
+        // The data sets (FEAT.LINKDATA.VSDX): the struct of each, its place in its list and the `Arc`s it is behind; their texts, and the room of a row's values, are charged besides.
+        el::DATA_RECORDSETS | el::DATA_CONNECTIONS | el::DATA_COLUMNS => 192,
+        el::DATA_SET => 1024,
+        el::DATA_SOURCE => 320,
+        el::DATA_CONNECTION | el::DATA_RULE => 192,
+        el::DATA_COLUMN => 384,
+        el::DATA_ROW => 192,
+        el::DATA_LINK | el::DATA_CONFLICT => 160,
+        el::DATA_KEPT | el::DATA_LEFT_OUT | el::DATA_SORT => 128,
         el::CONTENT_TYPE => 192,
         el::PART => 192,
         el::CP | el::PP | el::TP => 128,
@@ -232,6 +246,15 @@ pub fn cells_bytes(n: usize) -> u64 {
         total = total.saturating_add((level as u64).saturating_mul(MODEL_CELLS_INNER_BYTES));
     }
     total
+}
+
+/// What the decoder charges for a list of `n` names that no place before shared ([`diacraft_doc::Cells::read_order`]): the list behind its two counts, and its names' slots, each
+/// at the law. A place that shares one costs nothing.
+#[must_use]
+pub fn order_bytes(n: usize) -> u64 {
+    let list = law_bytes(16usize.saturating_add(std::mem::size_of::<Vec<diacraft_doc::CellName>>()));
+    let slots = law_bytes(n.saturating_mul(std::mem::size_of::<diacraft_doc::CellName>()));
+    u64::try_from(list.saturating_add(slots)).unwrap_or(u64::MAX)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------- lists

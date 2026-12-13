@@ -144,12 +144,130 @@ pub struct ShadowEntry {
     pub colour: ThemeColour,
 }
 
-/// An entry of `a:effectStyleLst`.
+/// An `a:glow` of an effect entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlowEntry {
+    /// `rad`, in EMU. 0 where the part states none.
+    pub radius_emu: i64,
+    pub colour: ThemeColour,
+}
+
+/// An `a:reflection` of an effect entry: each attribute as the part states it, and ECMA-376's default (`CT_ReflectionEffect`) where it states
+/// none. Distances are in EMU, angles in 60000ths of a degree, and alphas, positions and scales in 100000ths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReflectionEntry {
+    /// `blurRad`.
+    pub blur_emu: i64,
+    /// `stA`, `stPos`, `endA` and `endPos`.
+    pub start_alpha: i64,
+    pub start_pos: i64,
+    pub end_alpha: i64,
+    pub end_pos: i64,
+    /// `dist`.
+    pub dist_emu: i64,
+    /// `dir` and `fadeDir`.
+    pub dir: i64,
+    pub fade_dir: i64,
+    /// `sx`, `sy`, `kx` and `ky`.
+    pub scale_x: i64,
+    pub scale_y: i64,
+    pub skew_x: i64,
+    pub skew_y: i64,
+    /// `algn`, as text.
+    pub align: String,
+    /// `rotWithShape`.
+    pub rotate_with_shape: bool,
+}
+
+impl Default for ReflectionEntry {
+    fn default() -> Self {
+        ReflectionEntry {
+            blur_emu: 0,
+            start_alpha: 100_000,
+            start_pos: 0,
+            end_alpha: 0,
+            end_pos: 100_000,
+            dist_emu: 0,
+            dir: 0,
+            fade_dir: 5_400_000,
+            scale_x: 100_000,
+            scale_y: 100_000,
+            skew_x: 0,
+            skew_y: 0,
+            align: "b".to_owned(),
+            rotate_with_shape: true,
+        }
+    }
+}
+
+/// An `a:rot`: latitude, longitude and revolution, in 60000ths of a degree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Rotation3d {
+    pub lat: i64,
+    pub lon: i64,
+    pub rev: i64,
+}
+
+/// An `a:camera`. `preset` is `prst` as text: a name the schema does not list is kept as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameraEntry {
+    pub preset: String,
+    pub rotation: Option<Rotation3d>,
+}
+
+/// An `a:lightRig`: `rig` and `dir` as text, and its rotation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LightRigEntry {
+    pub rig: String,
+    pub direction: String,
+    pub rotation: Option<Rotation3d>,
+}
+
+/// An `a:scene3d`: the camera and the light rig, both of which the schema asks for. A backdrop is not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scene3dEntry {
+    pub camera: CameraEntry,
+    pub light_rig: LightRigEntry,
+}
+
+/// An `a:bevelT` or `a:bevelB`, with the schema's defaults (76200, 76200, `circle`) where the part states none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BevelEntry {
+    /// `w` and `h`, in EMU.
+    pub width_emu: i64,
+    pub height_emu: i64,
+    /// `prst`, as text.
+    pub preset: String,
+}
+
+/// An `a:sp3d`. What the part does not state is `None`: what a cell makes of an absent value is the evaluator's.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Shape3dEntry {
+    /// `prstMaterial`, as text.
+    pub material: Option<String>,
+    /// `contourW`, `extrusionH` and `z`, in EMU.
+    pub contour_width_emu: Option<i64>,
+    pub extrusion_height_emu: Option<i64>,
+    pub z_emu: Option<i64>,
+    pub bevel_top: Option<BevelEntry>,
+    pub bevel_bottom: Option<BevelEntry>,
+    /// `a:extrusionClr` and `a:contourClr`.
+    pub extrusion_colour: Option<ThemeColour>,
+    pub contour_colour: Option<ThemeColour>,
+}
+
+/// An entry of `a:effectStyleLst`. The large parts are boxed: most entries of most themes hold none of them.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct EffectEntry {
     pub outer_shadow: Option<ShadowEntry>,
     /// An `a:innerShdw` is there (and nothing is read from it).
     pub has_inner_shadow: bool,
+    pub glow: Option<Box<GlowEntry>>,
+    /// `a:softEdge`'s `rad`, in EMU.
+    pub soft_edge_emu: Option<i64>,
+    pub reflection: Option<Box<ReflectionEntry>>,
+    pub scene3d: Option<Box<Scene3dEntry>>,
+    pub sp3d: Option<Box<Shape3dEntry>>,
 }
 
 /// The three lists of an `a:fmtScheme` or a `vt:fmtConnectorScheme`. A position that could not be read is `None`. `a:bgFillStyleLst` is
@@ -161,7 +279,7 @@ pub struct StyleLists {
     pub effects: Vec<Option<EffectEntry>>,
 }
 
-/// A `vt:lineEx`: what the line list's entry says that DrawingML has no place for.
+/// A `vt:lineStyle`'s `vt:lineEx` and its `vt:sketch`: what the line list's entry says that DrawingML has no place for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LineEx {
     /// `rndg`, in EMU.
@@ -171,6 +289,20 @@ pub struct LineEx {
     pub end: Option<u32>,
     pub end_size: Option<u32>,
     pub pattern: Option<u32>,
+    /// The `vt:sketch` of the same `vt:lineStyle`: the line style draws its shapes sketched.
+    pub sketch: Option<SketchEntry>,
+}
+
+/// A `vt:sketch`, each attribute as the part states it: what a cell makes of an absent one is the evaluator's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct SketchEntry {
+    /// `numPts`.
+    pub points: Option<u32>,
+    /// `lnAmp` and `fillAmp`, in 100000ths.
+    pub line_amp: Option<i64>,
+    pub fill_amp: Option<i64>,
+    /// `lnWeight`, in EMU.
+    pub line_weight_emu: Option<i64>,
 }
 
 /// A `vt:fillProps`.

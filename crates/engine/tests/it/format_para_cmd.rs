@@ -211,3 +211,24 @@ fn a_paragraph_typed_after_a_bulleted_one_has_the_bullet_too() {
     assert_eq!(all["shapes"][0]["mixed"], json!([]), "one bullet over all three paragraphs: {all}");
     assert_eq!(all["shapes"][0]["ind_left"], 0.25);
 }
+
+/// The four items of Change Case: each is one step, it is read back, the stored text is as typed, and Undo gives the drawing back.
+#[test]
+fn each_of_the_four_cases_is_one_step_that_leaves_the_stored_text_as_typed() {
+    for case in ["all_caps", "initial_caps", "small_caps", "normal"] {
+        let (mut s, id) = labelled("hELLO world");
+        if case == "normal" {
+            run(&mut s, "text.format", json!({ "ids": [id], "case": "all_caps" }));
+        }
+        let before = doc(&s).clone();
+        let steps = s.history().unwrap().undo_len();
+        assert_eq!(run(&mut s, "text.format", json!({ "ids": [id], "case": case })), json!({ "page": 1, "formatted": 1 }), "{case}");
+        assert_eq!(s.history().unwrap().undo_len(), steps + 1, "{case}: one step");
+        assert_eq!(run(&mut s, "shape.formatting", json!({ "ids": [id] }))["shapes"][0]["case"], case);
+        let d = doc(&s);
+        let text = d.shape(&d.find_shape(diacraft_doc::Owner::Page(1), id).unwrap()).unwrap().text.clone().unwrap();
+        assert!(text.parts.iter().any(|p| matches!(p, diacraft_doc::TextPart::Chars(c) if &**c == "hELLO world")), "{case}: the text is as typed");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(doc(&s), &before, "{case}: undo");
+    }
+}

@@ -118,34 +118,7 @@ pub(super) fn draw(spec: &MasterSpec, facts: &'static Facts, _extra: &'static Ex
             fig.pen.path(Path::full_ellipse().open());
             fig.pen.path(Path::from(w(0.5), f("Height")).line(f(h1x), f("Height")).open());
         }
-        "circle-tangents" | "arc-tangents" | "opposite-tangent" => {
-            let (r1, r2) = (format!("ABS({h1y})"), format!("ABS({h2y})"));
-            fig.pen.path(circle("0", "0", &r1));
-            fig.pen.path(circle("Width", "0", &r2));
-            let outer = format!("ASIN(MIN(1,MAX(-1,({r1}-{r2})/Width)))");
-            let inner = format!("ASIN(MIN(1,MAX(-1,({r1}+{r2})/Width)))");
-            if short == "opposite-tangent" {
-                // Circles that reach into each other have no tangent that passes between them (the clamped angle would cross both): the line is not drawn.
-                fig.pen.path(
-                    Path::from(f(format!("{r1}*SIN({inner})")), f(format!("{r1}*COS({inner})")))
-                        .line(f(format!("Width-{r2}*SIN({inner})")), f(format!("-{r2}*COS({inner})")))
-                        .open()
-                        .hidden_when(format!("OR(Width<=0,{r1}+{r2}>Width)")),
-                );
-            } else {
-                // A circle that lies inside the other has no tangent that touches both (the clamped angle would draw a line to a point): the lines are not drawn.
-                let inside = format!("OR(Width<=0,ABS({r1}-{r2})>Width)");
-                let menu = spec.catalog().is_some_and(|c| c.user.iter().any(|row| row.name == "Tangents"));
-                for sign in ["", "-"] {
-                    let line = Path::from(f(format!("{r1}*SIN({outer})")), f(format!("{sign}{r1}*COS({outer})")))
-                        .line(f(format!("Width+{r2}*SIN({outer})")), f(format!("{sign}{r2}*COS({outer})")))
-                        .open();
-                    let by_menu = if sign.is_empty() { "User.Tangents=2" } else { "User.Tangents=1" };
-                    let hidden = if menu { format!("OR({by_menu},{inside})") } else { inside.clone() };
-                    fig.pen.path(line.hidden_when(hidden));
-                }
-            }
-        }
+        "circle-tangents" | "arc-tangents" | "opposite-tangent" => tangents(short, spec, fig),
         "line-with-extensions" => fig.pen.path(Path::from(f(h1x), n(0.0)).line(f(h2x), n(0.0)).open()),
         "perpendicular-angle" => {
             fig.pen.path(Path::from(f(h1x), f(h1y)).line(n(0.0), n(0.0)).line(w(1.0), n(0.0)).open());
@@ -190,14 +163,9 @@ pub(super) fn draw(spec: &MasterSpec, facts: &'static Facts, _extra: &'static Ex
                 .arc((f(r.clone()), n(0.0)), (f(format!("{r}*0.2929")), f(format!("{r}*0.2929"))), n(1.0));
             fig.pen.path(p);
         }
+        // The box of the run of its ends is the rectangle: the ends are opposite corners of it.
         "diagonal-rectangle" => {
-            let (dx, dy) = ("(EndX-BeginX)", "(EndY-BeginY)");
-            fig.pen.path(polygon(&[
-                (s("0"), s("0")),
-                (format!("{dx}*COS(Angle)"), format!("-{dx}*SIN(Angle)")),
-                (s("Width"), s("0")),
-                (format!("{dy}*SIN(Angle)"), format!("{dy}*COS(Angle)")),
-            ]));
+            fig.pen.path(polygon(&[(s("0"), s("0")), (s("Width"), s("0")), (s("Width"), s("Height")), (s("0"), s("Height"))]));
         }
         "chamfered-rectangle" => {
             let c = format!("MIN(ABS({h1x}),Width*0.5,Height*0.5)");
@@ -218,6 +186,71 @@ pub(super) fn draw(spec: &MasterSpec, facts: &'static Facts, _extra: &'static Ex
         }
         "multigon-edge" | "multigon-center" => multigon(short, fig),
         _ => looks::plain(facts, fig),
+    }
+}
+
+/// How close to a circle holding the other the radii may differ before Arc tangents draws no belt: the contacts of the two circles then fall together and their arcs have nothing to
+/// span.
+const BELT_LIMIT: &str = "Width*0.9999";
+
+/// The three tangent masters (S-R8). The circles stand at the two ends, and handle 1 and handle 2 set their radii.
+///
+/// * Our rule, on S-R8: every connection point on a circle is the end of its tangent line, worked out by the formulas that draw the line, so it follows a radius and an
+///   end; the other two points are the centres. Where the circles have no such tangent (one holds the other, or the two cross where the inner one is asked for), the line is not drawn
+///   and its ends stand on their circles at the angle held at a quarter turn.
+/// * S-R8: Arc tangents draws each circle's outer arc between its two tangent points, joined by the two tangents into one closed outline. Where the circles hold one
+///   another there is no tangent, and both circles are drawn whole.
+fn tangents(short: &str, spec: &MasterSpec, fig: &mut Figure) {
+    let (r1, r2) = ("ABS(Controls.Row_1.Y)", "ABS(Controls.Row_2.Y)");
+    let crossing = short == "opposite-tangent";
+    // The angle of a tangent's radius from the upright: both radii of a tangent are square to it, so they are turned alike.
+    let sum = if crossing { format!("{r1}+{r2}") } else { format!("{r1}-{r2}") };
+    fig.pen.user("TangentAngle", UserValue::Number(f(format!("IF(Width>0,ASIN(MIN(1,MAX(-1,({sum})/Width))),0)"))));
+    let turn = "User.TangentAngle";
+    // Where a tangent touches each circle: the upper side (`sign` empty) or the lower. The crossing tangent comes to the second circle on its other side.
+    let (x1, x2) = (format!("{r1}*SIN({turn})"), format!("Width{}{r2}*SIN({turn})", if crossing { "-" } else { "+" }));
+    let y1 = |sign: &str| format!("{sign}{r1}*COS({turn})");
+    let y2 = |sign: &str| format!("{sign}{r2}*COS({turn})");
+    let on_first = |sign: &str| (f(x1.clone()), f(y1(sign)));
+    let on_second = |sign: &str| (f(x2.clone()), f(y2(sign)));
+    let tangent = |from: (E, E), to: (E, E)| Path::from(from.0, from.1).line(to.0, to.1).open();
+    // The connection points in the reference's order (S-R8), the centres last.
+    let centres = [(n(0.0), n(0.0)), (w(1.0), n(0.0))];
+    let ends = match short {
+        "circle-tangents" => vec![on_first(""), on_second(""), on_first("-"), on_second("-")],
+        "arc-tangents" => vec![on_second(""), on_second("-"), on_first("-"), on_first("")],
+        _ => vec![on_first(""), on_second("-")],
+    };
+    for (at, (x, y)) in ends.into_iter().chain(centres).enumerate() {
+        fig.pen.point_at(at, x, y);
+    }
+    if short == "arc-tangents" {
+        let inside = format!("OR(Width<=0,ABS({r1}-{r2})>={BELT_LIMIT})");
+        fig.pen.path(circle("0", "0", r1).hidden_when(format!("NOT({inside})")));
+        fig.pen.path(circle("Width", "0", r2).hidden_when(format!("NOT({inside})")));
+        let (upper_first, upper_second) = (on_first(""), on_second(""));
+        let (lower_first, lower_second) = (on_first("-"), on_second("-"));
+        let belt = Path::from(upper_first.0.clone(), upper_first.1.clone())
+            .line(upper_second.0, upper_second.1)
+            .arc(lower_second, (f(format!("Width+{r2}")), n(0.0)), n(1.0))
+            .line(lower_first.0, lower_first.1)
+            .arc(upper_first, (f(format!("-{r1}")), n(0.0)), n(1.0));
+        fig.pen.path(belt.open().hidden_when(inside));
+        return;
+    }
+    fig.pen.path(circle("0", "0", r1));
+    fig.pen.path(circle("Width", "0", r2));
+    if crossing {
+        // Circles that reach into each other have no tangent that passes between them (the held angle would cross both): the line is not drawn.
+        fig.pen.path(tangent(on_first(""), on_second("-")).hidden_when(format!("OR(Width<=0,{r1}+{r2}>Width)")));
+        return;
+    }
+    // A circle that lies inside the other has no tangent that touches both (the held angle would draw a line to a point): the lines are not drawn.
+    let inside = format!("OR(Width<=0,ABS({r1}-{r2})>Width)");
+    let menu = spec.catalog().is_some_and(|c| c.user.iter().any(|row| row.name == "Tangents"));
+    for (sign, by_menu) in [("", "User.Tangents=2"), ("-", "User.Tangents=1")] {
+        let hidden = if menu { format!("OR({by_menu},{inside})") } else { inside.clone() };
+        fig.pen.path(tangent(on_first(sign), on_second(sign)).hidden_when(hidden));
     }
 }
 

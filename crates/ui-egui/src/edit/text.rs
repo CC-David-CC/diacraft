@@ -25,6 +25,9 @@
 //! characters of a row. The rows and the places of the characters are the renderer's (`text_view.rs`). The caret, the selection and an input method's composition are egui's,
 //! whose fork orders and moves right-to-left text by the screen.
 //!
+//! **Copy and Cut of selected characters of a shape's text** give the system clipboard their rich form beside the plain text, from their keys and from
+//! Home > Copy and Cut (`text_copy.rs`).
+//!
 //! **A text edit that is open is ended before anything else changes the drawing or leaves it**: a page change, Undo, Redo, Save,
 //! New, Open, the File view, an Export and the window's close all call [`DiacraftApp::commit_pending_text`] first, so a label being typed is
 //! never lost without asking.
@@ -36,6 +39,7 @@ use diacraft_engine::draw::double_click::{DoubleClick, NO_GROUP_WINDOWS, on_doub
 use diacraft_engine::draw::{MAX_TEXT_CHARS, TextField, shown_text_view, text_edit_refusal};
 use diacraft_engine::formatting::editor_paragraphs;
 use diacraft_engine::shown;
+use diacraft_engine::stencil::{text_box_click_offset, text_box_size};
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{
     Context, CornerRadius, Event, FontId, Frame, Galley, Id, Key, Margin, Modifiers, Order, PointerButton, Pos2, Rect, RichText, Sense, Stroke,
@@ -48,29 +52,30 @@ use super::geom::{self, P};
 use super::gesture::Gesture;
 use super::group_text;
 use super::scene::Kind;
+use super::text_copy::{self, Asked, Watch};
 use super::text_view::{self, Board, Marks, Source, Target};
 use super::{Cx, LEAST_SIZE, Tool, inch};
 use crate::app::DiacraftApp;
 use crate::canvas::grid;
 use crate::canvas::page_drawing::{PageFrame, PageSettings};
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 
 /// The most characters of a field's result a chip shows.
 const FIELD_CHARS: usize = 40;
 
-/// A text box the Text tool is making, which is not a shape yet: its middle on the page and its size, in paper inches. A click gives no size (the
-/// engine's `text.box` has one of its own, 1 inch by 0.25), a drag gives the size dragged.
+/// A text box the Text tool is making, which is not a shape yet: its middle on the page and its size, in paper inches, and the way its words run. A
+/// click gives no size (the engine's `text.box` has one of its own: `text_box_size`) and puts the middle where the engine says a click's box goes
+/// (`text_box_click_offset`), a drag gives the size dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct NewBox {
     pub x: f64,
     pub y: f64,
     pub width: Option<f64>,
     pub height: Option<f64>,
+    /// A vertical box (Insert, Text Box, Vertical Text Box): `text.box` with `vertical`.
+    pub vertical: bool,
 }
-
-/// The size of the box `text.box` makes when it is given none, in inches (`docs/editing-commands.md`, "Text boxes and the text block"): where the editor of a new box stands until
-/// its layout is made.
-const BOX_SIZE: (f64, f64) = (1.0, 0.25);
 
 /// A text editor open on a shape, or on the place a new box will be.
 pub(super) struct TextEditing {
@@ -102,6 +107,8 @@ pub(super) struct TextEditing {
     selection: Option<(usize, usize)>,
     /// What is selected when the box opens: all of its characters when `None`.
     initial: Option<(usize, usize)>,
+    /// Home > Copy or Cut, asked of the box and done when it is next drawn (`text_copy.rs`).
+    pub(super) asked: Option<Asked>,
     /// The text as the last frame laid it out, where on the screen the layout stands, and the shape's text block. The canvas paints the selection from it, and the tests of what
     /// the editor shows read it (`edited_text_rows`, `edited_text_caret_rect`, `edited_text_area`).
     shown: Option<Shown>,
@@ -139,6 +146,17 @@ impl TextEditing {
     /// Whether the characters in the box differ from the ones the shape had when the box opened.
     pub(super) fn changed(&self) -> bool {
         self.text != self.original
+    }
+
+    /// Keeps the characters `range` selects, as the text edit has them now.
+    fn keep_selection(&mut self, ctx: &Context, range: CCursorRange) {
+        let [from, to] = range.sorted_cursors();
+        let selected = (from.index.0, to.index.0);
+        // The ribbon was drawn before the box: Copy and Cut follow characters selected or let go from the next frame.
+        if self.selection.is_some_and(|(a, b)| (a == b) != (selected.0 == selected.1)) {
+            ctx.request_repaint();
+        }
+        self.selection = Some(selected);
     }
 
     /// Whether the shape is one the scene does not read (`unread`) and the document still has: its box stays open though the scene lacks it.
@@ -209,7 +227,9 @@ pub(super) fn is_storable(c: char) -> bool {
 
 /// Where a new text box will stand on the page, lower left and upper right in inches.
 fn new_box_bounds(new: NewBox) -> (P, P) {
-    let (w, h) = (new.width.unwrap_or(BOX_SIZE.0), new.height.unwrap_or(BOX_SIZE.1));
+    // The size `text.box` gives a box with none: where the editor of a new box stands until its layout is made.
+    let own = text_box_size(new.vertical);
+    let (w, h) = (new.width.unwrap_or(own.0), new.height.unwrap_or(own.1));
     ((new.x - w / 2.0, new.y - h / 2.0), (new.x + w / 2.0, new.y + h / 2.0))
 }
 
@@ -242,9 +262,10 @@ fn drag_corners(gesture: &Gesture) -> (P, P) {
 }
 
 impl DiacraftApp {
-    /// The Text tool's release: a click on a shape types into it, a click on bare page opens a box there, a drag opens one of the size dragged. The
+    /// The Text tool's release, the vertical one's too: a click on a shape types into it, a click on bare page opens a box there, a drag opens one of the size dragged. The
     /// tool is used up by it, so that the next click is a Pointer Tool's. **Nothing is sent: `text.box` goes when the edit ends with characters in it.**
     pub(super) fn finish_text_box(&mut self, cx: &Cx, gesture: &Gesture, on: Option<u32>) {
+        let vertical = self.ui.edit.tool == Tool::VerticalText;
         self.set_tool(Tool::Pointer);
         if !gesture.active {
             if let Some(id) = on {
@@ -252,7 +273,9 @@ impl DiacraftApp {
                 self.start_text(cx.page, id);
             } else {
                 let at = self.land_place(cx, gesture.origin, gesture.alt, &[], &mut Vec::new());
-                self.open_new_text_box(cx.page, NewBox { x: at.0, y: at.1, width: None, height: None });
+                // From the place the click lands, which the snap may have moved: a vertical box does not stand centred on it.
+                let (right, up) = text_box_click_offset(vertical);
+                self.open_new_text_box(cx.page, NewBox { x: at.0 + right, y: at.1 + up, width: None, height: None, vertical });
             }
             return;
         }
@@ -261,7 +284,7 @@ impl DiacraftApp {
         let (w, h) = (hi.0 - lo.0, hi.1 - lo.1);
         // A side the grid made nothing of is left to the engine's own.
         let side = |n: f64| (n >= LEAST_SIZE).then_some(n);
-        let new = NewBox { x: (lo.0 + hi.0) / 2.0, y: (lo.1 + hi.1) / 2.0, width: side(w), height: side(h) };
+        let new = NewBox { x: (lo.0 + hi.0) / 2.0, y: (lo.1 + hi.1) / 2.0, width: side(w), height: side(h), vertical };
         self.open_new_text_box(cx.page, new);
     }
 
@@ -285,6 +308,7 @@ impl DiacraftApp {
             rect: None,
             selection: None,
             initial: None,
+            asked: None,
             shown: None,
             look: None,
             look_of: None,
@@ -305,6 +329,9 @@ impl DiacraftApp {
         }
         if let (Some(height), Some(object)) = (new.height, params.as_object_mut()) {
             object.insert("height".to_owned(), inch(height));
+        }
+        if let (true, Some(object)) = (new.vertical, params.as_object_mut()) {
+            object.insert("vertical".to_owned(), true.into());
         }
         let made = self
             .run_edit("text.box", &params)
@@ -435,6 +462,7 @@ impl DiacraftApp {
             rect: None,
             selection: None,
             initial,
+            asked: None,
             shown: None,
             look: None,
             look_of: None,
@@ -541,6 +569,8 @@ impl DiacraftApp {
     /// **Only the characters that changed are sent**, as a range, against the characters the shape has now (the shape may have been changed
     /// by a program while the box was open): the markers and the fields are not touched. A failure is told in the status bar.
     pub fn commit_pending_text(&mut self) {
+        // The summary fields of the File view's Info page are typed text too: what a person has typed there is sent first.
+        self.commit_info_edits();
         let Some(editing) = self.ui.edit.text.take() else { return };
         let before = self.session.revision();
         let id = match editing.new {
@@ -590,7 +620,9 @@ impl DiacraftApp {
         // palette, a list)**: a person selects characters and then presses Bold, Font Color or a size, and goes on typing.
         let on_float = press_at.and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != Order::Background);
         let on_ribbon = press_at.is_some_and(|p| self.ui.ribbon_body.is_some_and(|r| r.contains(p)));
-        let away = pressed && !on_float && !on_ribbon && press_at.is_some_and(|p| previous.is_some_and(|r| !r.contains(p)));
+        // So is a press on the title bar's search box or its magnifier: a command run from search goes on in the text.
+        let on_search = press_at.is_some_and(|p| self.search_covers(p));
+        let away = pressed && !on_float && !on_ribbon && !on_search && press_at.is_some_and(|p| previous.is_some_and(|r| !r.contains(p)));
         if escape || ctrl_enter || away {
             self.commit_pending_text();
             return;
@@ -650,6 +682,8 @@ impl DiacraftApp {
     /// fields' chips under it. `bounds` is where the shape or the new box is on the page, for a block that cannot be laid out.
     fn draw_text_box(&mut self, ctx: &Context, cx: &Cx, bounds: (P, P)) {
         self.refresh_look();
+        // A menu a KeyTip opened has the keyboard while it is open, for its arrows (`keytips.rs`).
+        let in_a_menu = self.keytips_in_menu();
         let t = Tokens::get(ctx);
         let generation = self.ui.generation;
         let source = Source { session: &self.session, fonts: self.ui.format.shared.as_ref(), generation };
@@ -657,18 +691,20 @@ impl DiacraftApp {
         let Some(editing) = edit_state.text.as_mut() else { return };
         let canvas = &mut edit_state.text_canvas;
         let target = editing.target();
+        let field = text_field_id(editing.id);
+        // Home > Copy or Cut asked the box: it is handed the key's event before anything here reads the input (`text_copy.rs`).
+        let handed = editing.asked.take().map(|asked| asked.hand_over(ctx, field, editing.selection));
         if !editing.fresh && ctx.input(|i| shows_caret(i, editing.rect)) {
             editing.armed = true;
         }
         let fallback = Rect::from_two_pos(cx.screen_at(bounds.0), cx.screen_at(bounds.1));
         let block = canvas.lay_out(&source, target, &editing.text).map_or(fallback, |placed| placed.block(cx));
         let look = editing.look;
-        let field = text_field_id(editing.id);
         // The box has the keyboard for as long as it is open (an area's first frame is a sizing pass that cannot take it).
         // (Unless another text field has it: the list of fonts has a box to type a name in, and the box would take the keyboard back.)
         let other_text_field = ctx.text_edit_focused() && ctx.memory(|m| m.focused()) != Some(field);
         ctx.memory_mut(|m| {
-            if m.focused() != Some(field) && !other_text_field {
+            if m.focused() != Some(field) && !other_text_field && !in_a_menu {
                 m.request_focus(field);
             }
         });
@@ -690,6 +726,9 @@ impl DiacraftApp {
         }
         let mut shown_rect = None;
         let mut chips = Vec::new();
+        // A copy or a cut of a shape's characters gives the system clipboard their rich form too (`text_copy.rs`); a new box has none.
+        let watch = if editing.new.is_none() { Watch::of(ctx, &editing.text) } else { None };
+        let mut taken = None;
         let ppi = cx.view.scale() as f32;
         egui::Area::new(Id::unique("shape_text_area")).order(Order::Foreground).fixed_pos(block.left_top()).constrain(false).fade_in(false).show(
             ctx,
@@ -726,11 +765,11 @@ impl DiacraftApp {
                         .layouter(&mut layouter)
                         .show(ui)
                 };
+                taken = watch.and_then(|watch| watch.taken(ui.ctx(), &editing.text, out.cursor_range));
                 out.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, "Shape text"));
                 // (Kept when the box is not focused for a frame, as it is in the one where a press on the ribbon takes the keyboard.)
                 if let Some(range) = out.cursor_range {
-                    let [from, to] = range.sorted_cursors();
-                    editing.selection = Some((from.index.0, to.index.0));
+                    editing.keep_selection(ui.ctx(), range);
                 }
                 // The block as it stands with what the box holds now: a block sized from its text moves as it is typed into.
                 let after = canvas.placed().map_or(block, |placed| placed.block(cx));
@@ -756,11 +795,15 @@ impl DiacraftApp {
             },
         );
         editing.rect = shown_rect;
+        text_copy::take_back(ctx, handed);
         if let Some(rect) = shown_rect {
             self.note("shape.text", rect, true);
         }
         for (n, rect) in chips.into_iter().enumerate() {
             self.note(format!("shape.text.field.{n}"), rect, false);
+        }
+        if let Some(taken) = taken {
+            self.copy_label_text(ctx, &taken);
         }
     }
 
@@ -824,7 +867,7 @@ fn field_chips(ui: &mut Ui, t: &Tokens, fields: &[TextField]) -> Vec<Rect> {
                 });
             chip.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Field {result}")));
             drawn.push(chip.response.rect);
-            chip.response.on_hover_text(words);
+            chip.response.screen_tip(words);
         }
     });
     drawn

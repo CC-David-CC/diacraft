@@ -63,10 +63,11 @@ fn a_field_another_program_gave_text_keeps_that_text() {
 }
 
 /// **A refusal of a change of the document's own fields names the field** (the one sentence for all of them hid that 1,404 refusals were a core property written as an empty element and not the
-/// masters the sentence named): a title, a property, a node of the root that no field reads, each said by itself, and each still saying "the document's own fields".
+/// masters the sentence named): its version and a node of the root that no field reads, each said by itself, and each still saying "the document's own fields". A title and a property are
+/// no longer refused: a save into a package writes them in `meta.xml`, and the file reads back with them.
 #[test]
 fn a_refusal_of_a_change_of_the_documents_own_fields_says_which_field() {
-    use crate::write_core::{open, real};
+    use crate::write_core::{open, open_bytes, real};
     let o = open(&crate::drawing::Drawing::a4().page(&crate::write_core::custom("s1", "1cm")));
     let words = |doc: &diacraft_doc::Document| match real(doc, &o.bytes, &o.index) {
         Err(diacraft_odg::WriteError::Unsupported(words)) => words.to_owned(),
@@ -75,10 +76,13 @@ fn a_refusal_of_a_change_of_the_documents_own_fields_says_which_field() {
     };
     let mut titled = o.doc.clone();
     titled.title = Arc::from("Another title");
-    assert_eq!(words(&titled), "a change of the document's own fields (its title)");
     let mut described = o.doc.clone();
     Arc::make_mut(&mut described.props).description = Some(Arc::from("A description"));
-    assert_eq!(words(&described), "a change of the document's own fields (a property)");
+    for (doc, what) in [(&titled, "a title"), (&described, "a property")] {
+        let saved = real(doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("{what} was refused: {e}"));
+        let back = open_bytes(saved.bytes).doc;
+        assert_eq!((&*back.title, back.props.description.as_deref()), (&*doc.title, doc.props.description.as_deref()), "{what} is written");
+    }
     let mut versioned = o.doc.clone();
     versioned.version = versioned.version.wrapping_add(1);
     assert_eq!(words(&versioned), "a change of the document's own fields (its version)");

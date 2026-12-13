@@ -15,6 +15,7 @@
 //! | `parts` | none | the document part of the codec, with the parts and the custom properties of the other formats: **no stamp**, since they sit beside nothing the file says |
 //! | `page`, `master` | `id` | the page or master's part, with its slot, the slots of its sheet and its connects |
 //! | `style` | `name`; `id` when it has none or another style has its name | the style |
+//! | `data-source` | `id` (the data set's), and `replace-links` | where the data set's rows came from, which the file's connection does not say whole; the stamp is of the connection's text |
 //! | `shape` | `of` (the page's `id`) and `id` | the shape, without its children |
 //! | `master-shape` | `of` (the master's `id`) and `id` | the same, in a master |
 //!
@@ -56,15 +57,6 @@ pub(crate) use self::write::{Built, PicturePlace, build, data_element, data_vers
 
 /// The relationship type from the solution part to a part of DiaCraft's. A URI, as every relationship type is: DiaCraft's namespace and `:blob` (`diacraft_doc::DIACRAFT_URN`).
 pub const BLOB_REL_TYPE: &str = "urn:app.diacraft:extension:blob";
-
-/// The type that builds made before the id moved to `diacraft.app` wrote (`diacraft_doc::DIACRAFT_URN_LEGACY` and `:blob`; APPID). **A reader reads it as [`BLOB_REL_TYPE`]
-/// ([`is_blob_rel_type`]), and a writer never writes it.**
-pub const BLOB_REL_TYPE_LEGACY: &str = "urn:io.github.one_bit.diacraft:extension:blob";
-
-/// Whether a relationship type is the one that leads from the solution part to a part of DiaCraft's: [`BLOB_REL_TYPE`], or the one earlier builds wrote.
-pub fn is_blob_rel_type(ty: &str) -> bool {
-    ty == BLOB_REL_TYPE || ty == BLOB_REL_TYPE_LEGACY
-}
 
 /// The folder DiaCraft's parts are named in, with its slash.
 pub(crate) const BLOB_DIR: &str = "/diacraft/";
@@ -132,6 +124,9 @@ pub(crate) enum Kind {
     Picture,
     /// [`Kind::Picture`] of a shape of a master.
     MasterPicture,
+    /// Where a data set's rows came from, and its link replace rule (FEAT.LINKDATA.VSDX): what a VSDX connection does not say. Its stamp is of what the connection says, so a connection another
+    /// program changed keeps its own.
+    DataSource,
 }
 
 impl Kind {
@@ -147,6 +142,7 @@ impl Kind {
             Kind::Comments => "comments",
             Kind::Picture => "picture",
             Kind::MasterPicture => "master-picture",
+            Kind::DataSource => "data-source",
         }
     }
 
@@ -162,6 +158,7 @@ impl Kind {
             "comments" => Kind::Comments,
             "picture" => Kind::Picture,
             "master-picture" => Kind::MasterPicture,
+            "data-source" => Kind::DataSource,
             _ => return None,
         })
     }
@@ -176,6 +173,7 @@ impl Kind {
             Kind::Shape | Kind::MasterShape => "shape",
             Kind::Comments => "comments",
             Kind::Picture | Kind::MasterPicture => "picture",
+            Kind::DataSource => "data-source",
         }
     }
 }

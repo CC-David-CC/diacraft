@@ -1,12 +1,12 @@
-//! Groups saved to an `.odg` through the commands. `shape.group` of new shapes is written as a `draw:g` and reads back as the session has it; a group of the file
-//! is moved and deleted; and what is not written (a shape of the file put into a group, a group taken apart) is refused in words, with nothing written.
+//! Groups saved to an `.odg` through the commands. `shape.group` of new shapes is written as a `draw:g` and reads back as the session has it, and a group of the file
+//! is moved and deleted. A shape of the file put into a group or taken out of one is `odg_regroup.rs`.
 
 use diacraft_doc::Document;
-use diacraft_engine::{EngineError, Session};
+use diacraft_engine::Session;
 use diacraft_render::{Renderer, View};
 use serde_json::{Value, json};
 
-use crate::odg_build::{Dir, id_of, open_drawing, same_frame};
+use crate::odg_build::{Dir, Drawing, open_drawing, rect, same_frame};
 use crate::odg_file::{assert_saves_again_as_no_edit, four, frame_at, save};
 use crate::run;
 
@@ -126,36 +126,6 @@ fn a_saved_group_is_moved_and_deleted() {
     let _ = g;
 }
 
-/// A shape of the file put into a group, and a group taken apart, are refused in words with nothing written: moving an element of the file into another is not written.
-#[test]
-fn a_shape_of_the_file_grouped_and_a_group_taken_apart_are_refused_in_words_and_nothing_is_written() {
-    let dir = Dir::new();
-    let mut s = open_drawing(&dir, &four());
-    let before = dir.read("a.odg");
-    let (a, b) = (id_of(s.document().unwrap(), 0, "A"), id_of(s.document().unwrap(), 0, "B"));
-    run(&mut s, "shape.group", json!({ "page": 0, "ids": [a, b] }));
-    let words = match s.execute("file.save", &json!({})) {
-        Err(EngineError::Failed { msg, .. }) => msg,
-        other => panic!("not refused: {other:?}"),
-    };
-    assert!(words.contains("a shape of the file put into a new group"), "{words}");
-    assert_eq!(dir.read("a.odg"), before, "nothing was written");
-    run(&mut s, "edit.undo", json!({}));
-    // A group of the file taken apart.
-    let x = run(&mut s, "shape.drop", json!({ "master": "rectangle", "page": 0, "x": 6.0, "y": 6.0 }));
-    let y = run(&mut s, "shape.drop", json!({ "master": "ellipse", "page": 0, "x": 8.0, "y": 7.0 }));
-    let g = run(&mut s, "shape.group", json!({ "page": 0, "ids": [x["id"], y["id"]] }));
-    save(&mut s);
-    let saved = dir.read("a.odg");
-    run(&mut s, "shape.ungroup", json!({ "page": 0, "ids": [g["id"]] }));
-    let words = match s.execute("file.save", &json!({})) {
-        Err(EngineError::Failed { msg, .. }) => msg,
-        other => panic!("not refused: {other:?}"),
-    };
-    assert!(words.contains("a shape moved into or out of a group"), "{words}");
-    assert_eq!(dir.read("a.odg"), saved, "nothing was written");
-}
-
 /// The review: a group's own text was dropped with no word (a group of new shapes with `shape.set_text` on it saved with no warning and read back with
 /// none), and was then refused in words. ORG.GROUPS.ODG: **R45 writes it as one more member of the group, its face**, so the save is made and the file reads back with the
 /// group's text, for a group of new shapes and for a group of the file; a save of what was read is no edit.
@@ -215,4 +185,133 @@ fn a_turn_and_a_flip_of_a_group_of_the_file_are_written() {
         assert_eq!(held(&s), held(&again), "{flip}");
     }
     assert_eq!(save(&mut s)["edited"], false, "saved again, it is no edit");
+}
+
+/// The shape `id` of the first page, at any depth.
+#[track_caller]
+fn shape_of(s: &Session, id: u32) -> std::sync::Arc<diacraft_doc::Shape> {
+    let mut stack: Vec<_> = s.document().unwrap().pages.get(0).unwrap().shapes.iter().cloned().collect();
+    while let Some(shape) = stack.pop() {
+        if shape.id == id {
+            return shape;
+        }
+        stack.extend(shape.children.iter().cloned());
+    }
+    panic!("no shape {id}")
+}
+
+/// The `ID` of the shape named `name` on the first page, at any depth.
+#[track_caller]
+fn id_of_name(s: &Session, name: &str) -> u32 {
+    let mut stack: Vec<_> = s.document().unwrap().pages.get(0).unwrap().shapes.iter().cloned().collect();
+    while let Some(shape) = stack.pop() {
+        if shape.name_u.as_deref() == Some(name) {
+            return shape.id;
+        }
+        stack.extend(shape.children.iter().cloned());
+    }
+    panic!("no shape named {name}")
+}
+
+/// The number the cell `name` of the sheet of the shape `id` holds.
+#[track_caller]
+fn cell_number(s: &Session, id: u32, name: &str) -> f64 {
+    shape_of(s, id)
+        .sheet
+        .cell(name)
+        .and_then(|c| c.value.as_ref().and_then(diacraft_doc::Value::number))
+        .unwrap_or_else(|| panic!("no number in {name}"))
+}
+
+/// The connection point of row `ix` of the shape `id`: its formulas (`None` for a constant) and numbers, `[X, Y]`.
+#[track_caller]
+fn connection_point(s: &Session, id: u32, ix: u32) -> [(Option<String>, f64); 2] {
+    let shape = shape_of(s, id);
+    let section = shape.sheet.sections.iter().find(|x| x.name.as_str() == "Connection").expect("a Connection section");
+    let row = section.rows.iter().find(|r| r.ix == Some(ix)).unwrap_or_else(|| panic!("no row {ix}"));
+    ["X", "Y"].map(|name| {
+        let cell = row.cells.get(name).unwrap_or_else(|| panic!("row {ix} has no {name}"));
+        let number = cell.value.as_ref().and_then(diacraft_doc::Value::number).unwrap_or_else(|| panic!("row {ix} has no number in {name}"));
+        (cell.formula.text().map(str::to_owned), number)
+    })
+}
+
+/// Asserts the point's formulas and numbers.
+#[track_caller]
+fn assert_point(got: &[(Option<String>, f64); 2], want: [(Option<&str>, f64); 2], what: &str) {
+    for (axis, (got, want)) in ["X", "Y"].iter().zip(got.iter().zip(want)) {
+        assert_eq!(got.0.as_deref(), want.0, "{what}: the formula of {axis}");
+        assert!((got.1 - want.1).abs() < 1e-6, "{what}: {axis} is {} and not {}", got.1, want.1);
+    }
+}
+
+/// A group another program made (`name` is its `draw:name`, if any) of two 2 by 2 in rectangles side by side, whose left one is moved by (`dx`, `dy`) inches, so that the
+/// group's lower left corner moves. The points the reader gives a `draw:g` (top, left, bottom, right) are then expected on the sides of the new frame of (`width`, `height`) in,
+/// the save's check names no difference, and a reopen gives the same points.
+#[track_caller]
+fn side_points_after_a_member_move(name: &str, (dx, dy): (f64, f64), (width, height): (f64, f64)) {
+    // 2 in are 5.08 cm.
+    let members = [rect("left", (5.08, 5.08, 5.08, 5.08), ""), rect("right", (10.16, 5.08, 5.08, 5.08), "")].concat();
+    let dir = Dir::new();
+    let mut s = open_drawing(&dir, &Drawing::new().page(&format!("<draw:g{name}>{members}</draw:g>")));
+    let group = s.document().unwrap().pages.get(0).unwrap().shapes.get(0).unwrap().id;
+    let left = id_of_name(&s, "left");
+    run(&mut s, "shape.move", json!({ "ids": [left], "dx": dx, "dy": dy }));
+    assert!((cell_number(&s, group, "Width") - width).abs() < 1e-6 && (cell_number(&s, group, "Height") - height).abs() < 1e-6);
+    let want = [
+        [(Some("Width*0.5"), width / 2.0), (Some("Height"), height)],
+        [(None, 0.0), (Some("Height*0.5"), height / 2.0)],
+        [(Some("Width*0.5"), width / 2.0), (None, 0.0)],
+        [(Some("Width"), width), (Some("Height*0.5"), height / 2.0)],
+    ];
+    let check = |s: &Session, group: u32, when: &str| {
+        for (ix, (want, side)) in (0u32..).zip(want.into_iter().zip(["top", "left", "bottom", "right"])) {
+            assert_point(&connection_point(s, group, ix), want, &format!("{when}, the {side} point"));
+        }
+    };
+    check(&s, group, "after the move");
+    let saved = save(&mut s);
+    assert_eq!(saved["edited"], true, "{saved}");
+    let again = reopened(&dir);
+    let group_again = again.document().unwrap().pages.get(0).unwrap().shapes.get(0).unwrap().id;
+    check(&again, group_again, "read again");
+    assert_draws_alike(s.document().unwrap(), again.document().unwrap(), "the group with a moved member");
+    assert_saves_again_as_no_edit(&dir, &mut s, "a.odg");
+}
+
+/// V154 (the bullet on a connection point with a 0 across a side; the owner's ruling): a member moved right and down takes the group's lower left corner with
+/// it, and the left and bottom points stay on their sides.
+#[test]
+fn a_member_moved_right_and_down_leaves_a_groups_side_points_on_their_sides() {
+    side_points_after_a_member_move(" draw:name=\"G\"", (1.0, -1.0), (3.0, 3.0));
+}
+
+/// The same for a group with no name, whose corner goes left and down.
+#[test]
+fn a_member_moved_left_and_down_leaves_the_side_points_of_a_group_with_no_name_on_their_sides() {
+    side_points_after_a_member_move("", (-0.5, -0.75), (4.5, 2.75));
+}
+
+/// A group made in DiaCraft whose points are formulas on both axes is refitted as it was before: the formulas stay and are worked out on the new frame.
+#[test]
+fn a_group_whose_points_are_formulas_on_both_axes_is_refitted_as_before() {
+    let dir = Dir::new();
+    let mut s = open_drawing(&dir, &four());
+    let a = run(&mut s, "shape.drop", json!({ "master": "rectangle", "page": 0, "x": 6.0, "y": 6.0 }));
+    let b = run(&mut s, "shape.drop", json!({ "master": "rectangle", "page": 0, "x": 8.0, "y": 6.0 }));
+    let g = run(&mut s, "shape.group", json!({ "page": 0, "ids": [a["id"], b["id"]] }));
+    run(&mut s, "sheet.add_section", json!({ "id": g["id"], "section": "Connections" }));
+    run(&mut s, "sheet.add_row", json!({ "id": g["id"], "section": "Connections" }));
+    for (cell, formula) in
+        [("Connections.X1", "Width*0.5"), ("Connections.Y1", "Height"), ("Connections.X2", "Width"), ("Connections.Y2", "Height*0.5")]
+    {
+        run(&mut s, "sheet.set_cell", json!({ "id": g["id"], "cell": cell, "formula": formula }));
+    }
+    let group = u32::try_from(g["id"].as_u64().unwrap()).unwrap();
+    let was = (cell_number(&s, group, "Width"), cell_number(&s, group, "Height"));
+    run(&mut s, "shape.move", json!({ "ids": [a["id"]], "dx": -1.0, "dy": -1.0 }));
+    let (w, h) = (cell_number(&s, group, "Width"), cell_number(&s, group, "Height"));
+    assert!((w - (was.0 + 1.0)).abs() < 1e-6 && (h - (was.1 + 1.0)).abs() < 1e-6, "the group is its members' box: {was:?} then {:?}", (w, h));
+    assert_point(&connection_point(&s, group, 0), [(Some("Width*0.5"), w / 2.0), (Some("Height"), h)], "the first point");
+    assert_point(&connection_point(&s, group, 1), [(Some("Width"), w), (Some("Height*0.5"), h / 2.0)], "the second point");
 }

@@ -442,6 +442,30 @@ fn meta_fields<'t>(r: &mut Reader<'_>, names: &mut Names<'t>, holder: &'t El) ->
             out.set(field, &text);
             done = true;
         } else if ns == Ns::Meta && local == "user-defined" && child.children.iter().all(|n| matches!(n, Node::Text(_) | Node::CData(_))) {
+            if let Some(slot) = attrs
+                .iter()
+                .find(|attr| attr.ns == Ns::Diacraft && attr.local == "summary-property")
+                .and_then(|attr| {
+                    let (name, slot) = match attr.value {
+                        "category" => ("DiaCraft.category", &mut out.props.category),
+                        "company" => ("DiaCraft.company", &mut out.props.company),
+                        "manager" => ("DiaCraft.manager", &mut out.props.manager),
+                        _ => return None,
+                    };
+                    // Only the element our writer makes is a summary slot. Keep other markup
+                    // (including newer attributes on the same marker) as a custom property.
+                    let has = |local, value| attrs.iter().any(|a| a.ns == Ns::Meta && a.local == local && a.value == value);
+                    (child.attrs.len() == 3 && has("name", name) && has("value-type", "string")).then_some(slot)
+                })
+                .filter(|slot| slot.is_none())
+            {
+                let text = child.text();
+                charge(r, ENTRY, text.len())?;
+                *slot = Some(Arc::from(text));
+                typed = typed.saturating_add(1);
+                names.leave(mark);
+                continue;
+            }
             let name = attrs.iter().find(|a| a.ns == Ns::Meta && a.local == "name").map(|a| (a.name, a.value));
             let kind = attrs.iter().find(|a| a.ns == Ns::Meta && a.local == "value-type").map(|a| (a.name, a.value));
             if let Some((name_key, name)) = name {

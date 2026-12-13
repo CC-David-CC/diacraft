@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use diacraft_doc::{Document, Format, Part, PartRole, Passthrough, RawNode};
 use diacraft_opc::Package;
-use diacraft_vsdx::{Limits, ReadReport, VsdxError, read_partial};
+use diacraft_vsdx::{Limits, OriginalBytes, ReadReport, VsdxError, WriteOptions, read_partial, write_with};
 
 /// Whether a message is words: not empty, and no control character (a name or a value from a file never makes one).
 pub fn in_words(text: &str) -> bool {
@@ -20,6 +20,22 @@ pub fn refusal_in_words(e: &VsdxError) {
         "a class that is not a word: {:?}",
         e.class()
     );
+}
+
+/// What a read gives of the shape data sets a save keeps: a save into the file that changes nothing keeps the part's bytes, and a drawing written from the model alone reads
+/// back with the sets it had. A writer may refuse a drawing in words (a cap), never panic.
+pub fn shape_data_sets_survive(input: &[u8], part: &str, doc: &Document) {
+    doc.check_limits().expect("a document that read passes the model's own caps");
+    let options = WriteOptions { now: Some(1_700_000_000), content_unchanged: true, ..WriteOptions::default() };
+    if let Ok(saved) = write_with(doc, Some(&OriginalBytes { bytes: input, baseline: Some(doc) }), &options) {
+        let bytes_of = |package: &[u8]| Package::read(package, &diacraft_opc::Limits::default()).ok().and_then(|p| p.part(part).map(<[u8]>::to_vec));
+        assert_eq!(bytes_of(&saved.bytes), bytes_of(input), "a save with no change kept the part's bytes");
+    }
+    if let Ok(made) = write_with(doc, None, &options) {
+        let (back, _) = read_partial(&made.bytes, &Limits::default());
+        let back = back.expect("what the model writer made reads");
+        assert!(back.shape_data_sets == doc.shape_data_sets, "the sets did not come back from the model writer's file");
+    }
 }
 
 /// What a report says is in words: no warning holds a control character.
@@ -256,17 +272,6 @@ pub fn after_a_save(doc: &Document) -> Document {
     out
 }
 
-/// [`after_a_save`] for a save that was an edit of the file (the unit it gave to the `User` and `Field` text): such a save also **writes the time of the change**
-/// (`modified` of `docProps/core.xml`, with the attributes of the element it made), so the read of it differs from the read of the file by that time too, which is taken out of both.
-pub fn after_an_edited_save(doc: &Document) -> Document {
-    let mut out = after_a_save(doc);
-    Arc::make_mut(&mut out.props).modified = None;
-    if let Some(held) = out.vsdx.as_mut() {
-        Arc::make_mut(held).props_rest.retain(|(name, _)| &**name != "coreProperties/modified");
-    }
-    out
-}
-
 /// What the model says of one part of the other format: its folded name, the role and format, the bytes, the media type, and its name as written.
 pub type OtherPart = (String, String, Vec<u8>, String, String);
 
@@ -301,26 +306,15 @@ pub fn nothing_refused_in(report: &ReadReport) {
     }
 }
 
-/// Whether the part is one that holds the cells of the drawing: a page, a master or the document's own part (by name, in any case). The parts whose cells a save into a file of DiaCraft's may give the unit
-/// `STR`.
-pub fn is_drawing_part(name: &str) -> bool {
-    let (name, dir) = (name.to_ascii_lowercase(), crate::package::DIR.to_ascii_lowercase());
-    name.starts_with(&format!("{dir}/pages/")) || name.starts_with(&format!("{dir}/masters/")) || name == format!("{dir}/document.xml")
-}
-
 /// **A save that writes the solution part again takes out nothing that is not DiaCraft's**: every part of the original except those under the folder of DiaCraft's own, the relationships
 /// parts, the solution parts and the parts of the properties (a save with edits sets `modified` and takes the thumbnail out) is in the package after, with its bytes.
-///
-/// **A file of DiaCraft's** (`ours`: its extended properties name DiaCraft) **is given the unit of the text of its `User` and `Field` rows by any save**, so the parts of the
-/// drawing ([`is_drawing_part`]) are the writer's to write there.
-pub fn kept_what_is_not_diacraft_s(before: &[u8], after: &[u8], ours: bool) {
+pub fn kept_what_is_not_diacraft_s(before: &[u8], after: &[u8]) {
     let (Some(before), Some(after)) = (parts_of(before), parts_of(after)) else { panic!("a package that read does not open again") };
     for (name, bytes) in &before {
         let mine = name.starts_with("/diacraft/")
             || name.starts_with("/docprops/")
             || diacraft_opc::name::is_rels_part(name)
-            || name.contains("/solutions/")
-            || (ours && is_drawing_part(name));
+            || name.contains("/solutions/");
         if mine {
             continue;
         }

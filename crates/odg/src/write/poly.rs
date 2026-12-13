@@ -19,6 +19,9 @@
 //!   outline whose box does not start at the view box's corner). A section that fills (`NoFill` 0) and is closed (its end within `CLOSED_TOLERANCE` of its start) is a `draw:path`
 //!   closed with `Z`, which another program fills with the style's fill, as DiaCraft fills the section; one that fills and is open (filled as if closed and stroked open) has no form
 //!   in the markup.
+//! * **A composite of cubics** (a Freeform stroke is one `NURBSTo` row of degree 3 with every weight 1) is the Bezier pieces the renderer cuts it into, each cut
+//!   again where it turns on the page, as the arcs are, and any piece whose control point still passes the box of its ends halved until it does not, so that the box of the control points is
+//!   the box of the curve. Any other spline (a rational one, another degree) has no form here.
 //! * **What is not written so** is written as before, a `draw:line` and the geometry in DiaCraft's data: a geometry of more than one section, of a row that is no line, cubic curve or arc,
 //!   of a section that fills and is open, has no line or no show, of one row or fewer, and one whose box has no width or no height (every point on a line level with an axis: a view box of
 //!   no size is no view box).
@@ -27,9 +30,9 @@
 
 use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
-use diacraft_doc::{Row, Section, Sheet};
+use diacraft_doc::{Row, Section, Sheet, Value};
 use diacraft_geom::kurbo::{Point, Size};
-use diacraft_geom::{ArcFallback, circular_arc, elliptical_arc, is_closed};
+use diacraft_geom::{ArcFallback, Bound, DrawStep, GeomRow, Nurbs, build_row_draws, circular_arc, elliptical_arc, is_closed};
 
 use super::own;
 use super::route::{Seg, control_points, hundredths};
@@ -44,6 +47,18 @@ const MOST_PIECE: f64 = FRAC_PI_4;
 
 /// The most cubics one arc row is written as: a full turn is eight eighths, and the four turns of its box cut at most four of them again.
 const MOST_PIECES: usize = 16;
+
+/// The most pieces an outline holds once the splines in it are cut: a Freeform stroke fits at most 2,000 cubics, and each is cut a few times.
+const MOST_SPLINE_PIECES: usize = 16_000;
+
+/// How far, in inches, a control point of a cubic may pass the box of its two ends before the cubic is cut again: under half the hundredth of a millimetre the file's numbers hold.
+const PAST_ITS_BOX: f64 = 1.0e-4;
+
+/// The most times a piece of a cubic is halved to bring its control points into the box of its ends: each halving takes them several times nearer.
+const MOST_HALVINGS: u32 = 12;
+
+/// A cubic on the page: its first point, its two control points and its last point.
+type Cubic = [(f64, f64); 4];
 
 /// An outline of a segment, on the page: its segments, and whether it is a closed area that fills (a `draw:path` closed with `Z`). See the module documentation.
 #[derive(Clone, Debug, PartialEq)]
@@ -108,10 +123,12 @@ pub(crate) fn outline_of(sheet: &Sheet, outer: &Affine, steps: &mut u64) -> Opti
                 first = end;
             }
             (Some("LineTo"), 1..) => out.push(Seg::Line(map.apply(end.x, end.y))),
-            (Some("NURBSTo"), 1..) => {
-                let [x1, y1, x2, y2] = control_points(row)?;
-                out.push(Seg::Curve(map.apply(x1, y1), map.apply(x2, y2), map.apply(end.x, end.y)));
-            }
+            (Some("NURBSTo"), 1..) => match control_points(row) {
+                // One cubic in the segment's own lengths, as a curved route holds it.
+                Some([x1, y1, x2, y2]) => out.push(Seg::Curve(map.apply(x1, y1), map.apply(x2, y2), map.apply(end.x, end.y))),
+                // A composite of cubics, as a Freeform stroke is.
+                None => spline_pieces(row, (pen, end), size, &map, &mut out, steps)?,
+            },
             (Some("ArcTo"), 1..) => match circular_arc(pen, end, at("A")?, size) {
                 Ok(arc) => {
                     let circle = Conjugate { centre: arc.center, u: (arc.radius, 0.0), v: (0.0, arc.radius) };
@@ -171,6 +188,123 @@ pub(crate) fn outline_of(sheet: &Sheet, outer: &Affine, steps: &mut u64) -> Opti
     }
     // (A full ellipse has no ends: it is closed whether it fills or not, CodeRabbit s3-05 #16.)
     (out.len() >= 2).then_some(Outline { segs: out, filled: fills || whole_ellipse })
+}
+
+/// The curves of a `NURBSTo` row that is a composite of cubics (degree 3 and every weight 1: the row the Freeform tool writes), from the pen `from` to the row's end `to`, added to `out`:
+/// the Bezier pieces the renderer cuts it into, **each cut again where it turns on the page** ([`cubic_pieces`]). `None` for any other spline. Each control point is a step of `steps`.
+fn spline_pieces(row: &Row, (from, to): (Point, Point), size: Size, map: &Affine, out: &mut Vec<Seg>, steps: &mut u64) -> Option<()> {
+    let cell = row.cells.get("E")?;
+    let text = cell.formula.text().or_else(|| cell.value.as_ref().map(Value::text))?;
+    let nurbs = Nurbs::from_text(text).ok()?;
+    let (last_weight, first_weight) = (number_of(row, "B")?, number_of(row, "D")?);
+    if nurbs.degree != 3.0 || last_weight != 1.0 || first_weight != 1.0 || nurbs.points.iter().any(|p| p.weight != 1.0) {
+        return None;
+    }
+    *steps = steps.saturating_add(nurbs.points.len() as u64);
+    let curve = GeomRow::NurbsTo {
+        x: to.x,
+        y: to.y,
+        second_last_knot: number_of(row, "A")?,
+        last_weight,
+        first_knot: number_of(row, "C")?,
+        first_weight,
+        nurbs: Some(nurbs),
+    };
+    let drawn = build_row_draws(&[GeomRow::MoveTo { x: from.x, y: from.y }, curve], size, Bound::default()).ok()?;
+    let on_page = |p: Point| map.apply(p.x, p.y);
+    let mut pen = from;
+    let mut drew = false;
+    for step in drawn.rows.iter().filter(|r| r.first > 0).flat_map(|r| r.steps.iter()) {
+        match *step {
+            DrawStep::Line(p) => {
+                out.push(Seg::Line(on_page(p)));
+                pen = p;
+            }
+            DrawStep::Cubic(c1, c2, p) => {
+                cubic_pieces([on_page(pen), on_page(c1), on_page(c2), on_page(p)], out)?;
+                pen = p;
+            }
+            // A quadratic piece is not of a cubic spline, and a jump is a curve that does not begin on the pen.
+            DrawStep::Quad(..) | DrawStep::Jump(_) => return None,
+        }
+        drew = true;
+    }
+    drew.then_some(())
+}
+
+/// A cubic on the page, added to `out`: **cut where it turns** (where its derivative in x or in y is 0), and a piece whose control point still passes the box of its ends halved until it does
+/// not. So the box of the control points is the box of the curve, which is the box another program puts at the frame, as for the arcs ([`arc_pieces`]).
+fn cubic_pieces(points: Cubic, out: &mut Vec<Seg>) -> Option<()> {
+    if !points.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {
+        return None;
+    }
+    let mut cuts: Vec<f64> = Vec::with_capacity(4);
+    for axis in [points.map(|p| p.0), points.map(|p| p.1)] {
+        let [a, b, c, d] = axis;
+        // A third of the derivative is `(b - a)(1 - t)^2 + 2(c - b)(1 - t)t + (d - c)t^2`.
+        let (u, v, w) = (b - a, c - b, d - c);
+        roots(u - 2.0 * v + w, 2.0 * (v - u), u, &mut cuts);
+    }
+    // (A root that is no number fails both tests.)
+    cuts.retain(|t| *t > 1.0e-9 && *t < 1.0 - 1.0e-9);
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() <= 1.0e-9);
+    let (mut rest, mut done) = (points, 0.0);
+    for t in cuts {
+        let (head, tail) = split(rest, (t - done) / (1.0 - done));
+        held_in_its_box(head, 0, out)?;
+        (rest, done) = (tail, t);
+    }
+    held_in_its_box(rest, 0, out)
+}
+
+/// The numbers `t` at which `a t^2 + b t + c` is 0, added to `out`.
+fn roots(a: f64, b: f64, c: f64, out: &mut Vec<f64>) {
+    if a.abs() <= 1.0e-12 * b.abs().max(c.abs()) {
+        if b != 0.0 {
+            out.push(-c / b);
+        }
+        return;
+    }
+    let discriminant = b * b - 4.0 * a * c;
+    if discriminant < 0.0 {
+        return;
+    }
+    // The two roots in the form that loses no digits to cancellation.
+    let q = -0.5 * (b + discriminant.sqrt().copysign(b));
+    out.push(q / a);
+    if q != 0.0 {
+        out.push(c / q);
+    }
+}
+
+/// The two cubics a cubic is at the parameter `t` (de Casteljau).
+fn split([a, b, c, d]: Cubic, t: f64) -> (Cubic, Cubic) {
+    let mix = |p: (f64, f64), q: (f64, f64)| (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+    let (ab, bc, cd) = (mix(a, b), mix(b, c), mix(c, d));
+    let (abc, bcd) = (mix(ab, bc), mix(bc, cd));
+    let middle = mix(abc, bcd);
+    ([a, ab, abc, middle], [middle, bcd, cd, d])
+}
+
+/// A piece that goes one way in x and in y, added to `out` once its control points are in the box of its ends: halved while they pass it by more than [`PAST_ITS_BOX`], and then held in it.
+fn held_in_its_box(piece: Cubic, halvings: u32, out: &mut Vec<Seg>) -> Option<()> {
+    let [a, c1, c2, b] = piece;
+    let (low, high) = ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
+    let past = |p: (f64, f64)| (low.0 - p.0).max(p.0 - high.0).max(low.1 - p.1).max(p.1 - high.1);
+    if halvings < MOST_HALVINGS && past(c1).max(past(c2)) > PAST_ITS_BOX {
+        let (head, tail) = split(piece, 0.5);
+        held_in_its_box(head, halvings + 1, out)?;
+        return held_in_its_box(tail, halvings + 1, out);
+    }
+    if out.len() >= MOST_SPLINE_PIECES {
+        return None;
+    }
+    out.try_reserve(1).ok()?;
+    // (Not `clamp`, which panics on a bound that is no number.)
+    let within = |p: (f64, f64)| (p.0.max(low.0).min(high.0), p.1.max(low.1).min(high.1));
+    out.push(Seg::Curve(within(c1), within(c2), b));
+    Some(())
 }
 
 /// The number the cell `name` of `row` holds, when it is a finite one.
@@ -408,6 +542,94 @@ pub(crate) fn inches(hundredths: i64) -> f64 {
     hundredths as f64 / super::route::HUNDREDTHS_PER_INCH
 }
 
+#[cfg(kani)]
+mod kani_proofs {
+    //! A piece of a cubic held in the box of its ends (`held_in_its_box`), at its last halving for every cubic, and at the one
+    //! before it for every cubic level with the x axis.
+    //!
+    //! **Not proved here:** `roots` (two pushes at most, by reading), `split` (its two halves share `middle`, by reading) and `cubic_pieces` as a whole (a square root, a sort
+    //! of the cuts and the halving's recursion to the twelfth halving).
+    use super::*;
+
+    /// A point of a cubic: two finite numbers.
+    fn any_point() -> (f64, f64) {
+        let p: (f64, f64) = (kani::any(), kani::any());
+        kani::assume(p.0.is_finite() & p.1.is_finite());
+        p
+    }
+
+    /// Whether `p` is in the box of the ends `a` and `b`.
+    fn inside(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> bool {
+        (a.0.min(b.0) <= p.0) & (p.0 <= a.0.max(b.0)) & (a.1.min(b.1) <= p.1) & (p.1 <= a.1.max(b.1))
+    }
+
+    /// `held_in_its_box` at its last halving (`MOST_HALVINGS`, where it halves no more) for **every** cubic of four finite points: one curve is written, it ends at the cubic's
+    /// end, both its control points lie in the box of the cubic's two ends, and a control point that was in that box is written as it was.
+    #[kani::proof]
+    fn at_its_last_halving_a_cubics_control_points_are_written_inside_the_box_of_its_ends() {
+        let piece: Cubic = [any_point(), any_point(), any_point(), any_point()];
+        let [a, c1, c2, b] = piece;
+        let mut out = Vec::new();
+        assert!(held_in_its_box(piece, MOST_HALVINGS, &mut out).is_some());
+        assert!(out.len() == 1);
+        let Some(&Seg::Curve(w1, w2, end)) = out.first() else {
+            panic!("a curve is written");
+        };
+        assert!(end == b);
+        assert!(inside(w1, a, b) & inside(w2, a, b));
+        if inside(c1, a, b) {
+            assert!(w1 == c1);
+        }
+        if inside(c2, a, b) {
+            assert!(w2 == c2);
+        }
+        kani::cover!(!inside(c1, a, b) & !inside(c2, a, b), "both control points past the box");
+        kani::cover!(inside(c1, a, b) & (a != b), "a control point in the box");
+    }
+
+    /// A cubic level with the x axis: four points whose x is each at most 10^300 across (the halves of a cubic of points further apart than the largest number are not
+    /// numbers), and whose y is 0.
+    fn level_cubic() -> Cubic {
+        let mut piece = [(0.0, 0.0); 4];
+        for point in &mut piece {
+            let x: f64 = kani::any();
+            kani::assume(x.abs() <= 1.0e300);
+            *point = (x, 0.0);
+        }
+        piece
+    }
+
+    /// `held_in_its_box` one halving before its last for the cubic `piece`: one or two curves are written, the last ends at the cubic's end, and the control points of each lie
+    /// in the box of its own ends (the first starts at the cubic's start, the second where the first ends). → how many were written.
+    fn held_one_halving_before_the_last(piece: Cubic) -> usize {
+        let [a, _, _, b] = piece;
+        let mut out = Vec::new();
+        assert!(held_in_its_box(piece, MOST_HALVINGS - 1, &mut out).is_some());
+        assert!((out.len() == 1) | (out.len() == 2));
+        let mut start = a;
+        for seg in &out {
+            let Seg::Curve(w1, w2, end) = *seg else {
+                panic!("a curve is written");
+            };
+            assert!(inside(w1, start, end) & inside(w2, start, end));
+            start = end;
+        }
+        assert!(start == b);
+        out.len()
+    }
+
+    /// `held_one_halving_before_the_last` for **every** cubic level with the x axis. (The eight numbers of a cubic in any direction took 280 s, near the 300 s that
+    /// `cargo xtask kani` gives a harness, and the same harness for a cubic level with the y axis 270 s, so only this one is kept: the halving is decided on both axes at
+    /// once, and each is held in its box whatever it decides, as the last-halving harness proves for every cubic.)
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn one_halving_before_the_last_a_cubic_level_with_the_x_axis_is_held_in_the_box_of_each_pieces_ends() {
+        let written = held_one_halving_before_the_last(level_cubic());
+        kani::cover!(written == 2, "a piece halved");
+        kani::cover!(written == 1, "a piece held as it is");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -536,6 +758,95 @@ mod tests {
         moved.ix = Some(1);
         ix.sections = vec![Arc::new(moved)];
         assert!(!ok(&ix), "a section that is not the first");
+    }
+
+    /// A segment 1.5 by 1 about the pin (4, 3) whose one section is a move to (0, `from`) and a `NURBSTo` row to (1.5, `to`) with the constructor `e` (its control points shares of the box),
+    /// the first knot 0 and the last but one `a`, and the weight `weight` at both ends.
+    fn spline_segment(from: f64, to: f64, a: f64, weight: f64, e: &str) -> Sheet {
+        let mut curve = row("NURBSTo", 2, 1.5, to);
+        for (name, v) in [("A", a), ("B", weight), ("C", 0.0), ("D", weight)] {
+            curve.cells.insert(CellName::new(name), Cell::constant(Value::from_number(v).unwrap()));
+        }
+        curve.cells.insert(CellName::new("E"), Cell::constant(Value::from_text(e)).with_unit("NURBS"));
+        let mut sheet = segment(vec![row("MoveTo", 1, 0.0, from), curve], &OPEN);
+        number(&mut sheet, "Height", 1.0);
+        number(&mut sheet, "LocPinY", 0.5);
+        sheet
+    }
+
+    /// A composite of two cubics as the Freeform tool writes it: a hump above the chord and a dip below it, whose control points reach past the curve's peak and trough.
+    const WAVE: &str = "NURBS(2,3,0,0,0.2,1,0,1,0.35,1,0,1,0.5,0.5,0,1,0.65,0,1,1,0.8,0,1,1)";
+
+    /// The points of the curves of `segs`, forty on each.
+    fn sampled(segs: &[Seg]) -> Vec<(f64, f64)> {
+        let mut pen = (0.0, 0.0);
+        let mut out = Vec::new();
+        for seg in segs {
+            match *seg {
+                Seg::Move(p) | Seg::Line(p) => {
+                    pen = p;
+                    out.push(p);
+                }
+                Seg::Curve(c1, c2, p) => {
+                    out.extend((1..=40).map(|k| cubic_at(pen, c1, c2, p, f64::from(k) / 40.0)));
+                    pen = p;
+                }
+            }
+        }
+        out
+    }
+
+    /// The box of the control points of `segs` is the box of the curve they draw.
+    fn assert_box_is_the_curves(segs: &[Seg]) {
+        let [x0, y0, x1, y1] = extent(segs).unwrap();
+        let points = sampled(segs);
+        let curve = points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]);
+        for (of_controls, of_curve) in [x0, y0, x1, y1].into_iter().zip(curve) {
+            assert!((of_controls - of_curve).abs() < 1e-3, "{:?} for {curve:?}", [x0, y0, x1, y1]);
+        }
+    }
+
+    /// **A Freeform's row is written as the cubics it is, cut where they turn on the page**: each of the two here turns once in y, so four curves are made of them,
+    /// and the box of their control points is the box of the curve.
+    #[test]
+    fn a_composite_of_cubics_is_written_as_its_cubics_cut_where_they_turn_on_the_page() {
+        let sheet = spline_segment(0.5, 0.5, 1.0, 1.0, WAVE);
+        let mut steps = 0;
+        let segs = segs_of(&sheet, &Affine::IDENTITY, &mut steps).unwrap();
+        assert!(steps >= 7, "the rows and the control points are counted: {steps}");
+        assert!(matches!(segs.first(), Some(Seg::Move(p)) if (p.0 - 3.25).abs() < 1e-9 && (p.1 - 3.0).abs() < 1e-9), "{segs:?}");
+        assert_eq!(segs.len(), 5, "two cubics, each cut at its turn: {segs:?}");
+        assert!(segs.iter().skip(1).all(|s| matches!(s, Seg::Curve(..))), "{segs:?}");
+        assert!(matches!(segs.last(), Some(Seg::Curve(_, _, p)) if (p.0 - 4.75).abs() < 1e-9 && (p.1 - 3.0).abs() < 1e-9), "{segs:?}");
+        assert_box_is_the_curves(&segs);
+        // The same curve: every point of the pieces is on one of the row's two cubics, in page coordinates.
+        let cubics = [[(3.25, 3.0), (3.55, 3.5), (3.775, 3.5), (4.0, 3.0)], [(4.0, 3.0), (4.225, 2.5), (4.45, 2.5), (4.75, 3.0)]];
+        let original: Vec<(f64, f64)> =
+            cubics.iter().flat_map(|c| (0..=2000).map(|k| cubic_at(c[0], c[1], c[2], c[3], f64::from(k) / 2000.0))).collect();
+        for p in sampled(&segs) {
+            let off = original.iter().map(|q| (p.0 - q.0).hypot(p.1 - q.1)).fold(f64::INFINITY, f64::min);
+            assert!(off < 1e-3, "{p:?} is {off} off the curve");
+        }
+    }
+
+    /// A cubic that goes one way in x and in y but whose control point reaches past its end is cut until its control points are in its box.
+    #[test]
+    fn a_cubic_whose_control_point_passes_its_end_is_cut_until_its_box_is_the_curves() {
+        let sheet = spline_segment(0.0, 0.5, 0.0, 1.0, "NURBS(1,3,0,0,0.333333333333,0.55,0,1,0.666666666667,0.25,0,1)");
+        let segs = segs_of(&sheet, &Affine::IDENTITY, &mut 0).unwrap();
+        assert!(segs.len() > 2, "cut: {segs:?}");
+        assert_box_is_the_curves(&segs);
+    }
+
+    /// A spline that is not a composite of cubics of one weight is not written so: a rational one, and one of degree 2.
+    #[test]
+    fn a_rational_spline_and_a_quadratic_one_are_not_written_as_cubics() {
+        let rational = spline_segment(0.5, 0.5, 1.0, 1.0, "NURBS(2,3,0,0,0.2,1,0,1,0.35,1,0,1,0.5,0.5,0,2,0.65,0,1,1,0.8,0,1,1)");
+        assert_eq!(segs_of(&rational, &Affine::IDENTITY, &mut 0), None);
+        let end_weight = spline_segment(0.5, 0.5, 1.0, 2.0, WAVE);
+        assert_eq!(segs_of(&end_weight, &Affine::IDENTITY, &mut 0), None);
+        let quadratic = spline_segment(0.5, 0.5, 1.0, 1.0, "NURBS(1,2,0,0,0.5,1,0,1)");
+        assert_eq!(segs_of(&quadratic, &Affine::IDENTITY, &mut 0), None);
     }
 
     /// An outline with no width or no height has no view box, and one point is no outline.

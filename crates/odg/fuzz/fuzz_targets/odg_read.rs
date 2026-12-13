@@ -15,33 +15,9 @@
 //! index's promises, **and a read on threads is the read on one**; anything else is a crash the fuzzer reports.
 #![no_main]
 
-use diacraft_container::zip::{Archive, ArchiveWriter, Method};
+use diacraft_container::zip::{ArchiveWriter, Method};
 use diacraft_odg::{Limits, Variant, read_partial};
 use libfuzzer_sys::fuzz_target;
-
-/// The package with the namespace of DiaCraft's own markup spelled as builds made before the id moved to `diacraft.app` spelled it (APPID), in every part that holds it. The readers read
-/// both spellings as one, so that every law of this target holds of the one as of the other. `None` for bytes that are no package.
-fn spelled_as_before(bytes: &[u8]) -> Option<Vec<u8>> {
-    const CURRENT: &str = "urn:app.diacraft:extension";
-    const BEFORE: &str = "urn:io.github.one_bit.diacraft:extension";
-    let mut archive = Archive::read(bytes, &diacraft_container::Limits::default()).ok()?;
-    let names: Vec<String> = archive.entries().iter().map(|e| e.name.clone()).collect();
-    let mut out = ArchiveWriter::new();
-    for (at, name) in names.iter().enumerate() {
-        let part = archive.inflate(at, &mut diacraft_container::Work::default()).ok()?;
-        let part = match String::from_utf8(part) {
-            Ok(text) => text.replace(CURRENT, BEFORE).into_bytes(),
-            Err(bytes) => bytes.into_bytes(),
-        };
-        out.add(name, &part, if name == "mimetype" || name.ends_with('/') { Method::Stored } else { Method::Deflated }).ok()?;
-    }
-    out.finish().ok()
-}
-
-/// Whether this input is met in the spelling of before: one input in two, by the parity of its bytes.
-fn as_before(data: &[u8]) -> bool {
-    data.iter().fold(0u8, |a, b| a ^ b) & 1 == 1
-}
 
 const MEDIA: &str = "application/vnd.oasis.opendocument.graphics";
 const TEMPLATE: &str = "application/vnd.oasis.opendocument.graphics-template";
@@ -390,7 +366,6 @@ fuzz_target!(|data: &[u8]| {
         Some((kind @ (2 | 3), rest)) => (flat(rest, *kind == 3), Some(if *kind == 3 { Variant::Template } else { Variant::Drawing })),
         _ => (data.to_vec(), None),
     };
-    let bytes = if as_before(data) { spelled_as_before(&bytes).unwrap_or(bytes) } else { bytes };
     let limits = Limits::default();
     let (result, report) = read_partial(&bytes, &limits);
     // **A read on threads is the read on one**: the same document and report, or the same refusal, with the files of the package inflated on threads.

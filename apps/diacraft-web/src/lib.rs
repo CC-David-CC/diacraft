@@ -2,7 +2,7 @@
 //!
 //! [`files`] holds what the browser's file handling decides without a browser (the names a chooser offers, the pieces a file is read in, the words a refused file is told in); `web_files` (`wasm32` only)
 //! is the part that meets the browser: choosing, dropping and handing over files. [`assets`] reads the manifest of the files the module does not carry (the splash picture, the cover, the licence list), and
-//! `web_assets` (`wasm32` only) fetches them. `web_page` (`wasm32` only) is the page's side of the window's place in the browser: the keys a browser would act on, a window of its own, full screen.
+//! `web_assets` (`wasm32` only) fetches them. [`stencils`] holds what the page decides of the stencil files it fetches on demand (their addresses, the queue of at most four fetches, the check against the engine's index), and `web_stencils` (`wasm32` only) fetches them. `web_page` (`wasm32` only) is the page's side of the window's place in the browser: the keys a browser would act on, a window of its own, full screen.
 //! [`prefs`] holds the person's settings in the browser without a browser (the keys of `localStorage`, the host over any storage, the budget of 1 MiB), and `web_prefs` (`wasm32` only) is the page's `localStorage` under it. [`canvas_size`] decides the pixels the canvas must have for the page's size and the device pixel ratio, and `web_canvas` (`wasm32` only) applies it before every frame.
 //! [`clipboard`] holds what the copy and the paste decide without a browser (the browser's types of a copy, its mark, the order and the source a paste reads), and `web_clipboard` (`wasm32` only) is the page's
 //! clipboard events and the asynchronous Clipboard API under it.
@@ -17,8 +17,11 @@ pub mod assets;
 pub mod canvas_size;
 pub mod clipboard;
 pub mod files;
+#[cfg(kani)]
+mod kani_proofs;
 pub mod page;
 pub mod prefs;
+pub mod stencils;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
@@ -33,6 +36,8 @@ mod web_files;
 mod web_page;
 #[cfg(target_arch = "wasm32")]
 mod web_prefs;
+#[cfg(target_arch = "wasm32")]
+mod web_stencils;
 
 #[cfg(target_arch = "wasm32")]
 pub use web::start;

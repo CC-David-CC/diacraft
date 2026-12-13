@@ -2059,6 +2059,15 @@ pub(super) static CATALOG: [((u16, u16), &Catalog); 606] = [
     ((860, 53), &CATALOG_POINTS_OF_INTEREST_CLASSIC_LEGEND),
 ];
 
+/// The Masonry fence's thickness: 190 mm in the drawing, as the plan templates drop it, times the drop factor where a drop far from its scale writes one. On a page at paper size (a factor of
+/// a hundredth or less) the factor counts twice, as a blank page reads it (0.02 mm tall). The fence's lock on its height keeps a drop from writing a size of its own over it.
+const MASONRY_FENCE_HEIGHT: Write = Write {
+    section: "",
+    row: "",
+    cell: "Height",
+    formula: "190 mm*IF(DropOnPageScale>0,DropOnPageScale,1)*IF(AND(DropOnPageScale>0,DropOnPageScale<0.0101),DropOnPageScale,1)",
+};
+
 /// The finisher's facts, in the order of the identities.
 pub(super) static EXTRAS: [Extra; 606] = [
     Extra {
@@ -3529,7 +3538,7 @@ pub(super) static EXTRAS: [Extra; 606] = [
         block: Some([0.5, -111.404, 0.0, 0.022285158]),
         handles: &HANDLES_66,
         hidden_data: &["ShapeClass", "ShapeType", "SubShapeType", "CustFThick"],
-        writes: &[],
+        writes: &[MASONRY_FENCE_HEIGHT],
         page: &[],
     },
     Extra {
@@ -15443,7 +15452,7 @@ static ACTIONS_1: [ActionRow; 3] = [
 ];
 static ACTIONS_2: [ActionRow; 4] = [
     ActionRow::new("Properties", "%Properties").runs("DOCMD(1312)"),
-    ActionRow::new("TightlyEnclose", "Tightly Enclose").does(Behaviour::Run(super::parking::ENCLOSE)),
+    ActionRow::new("TightlyEnclose", "Tightly Enclose").does(Behaviour::Run(crate::stencil::hooks::parking::ENCLOSE)),
     ActionRow::new("HideText", "Hide Text").does(Behaviour::Toggle { cell: Local::User("HideText") }),
     ActionRow::new("ShowBackground", "Show Background").does(Behaviour::Toggle { cell: Local::User("Background") }),
 ];
@@ -15594,11 +15603,11 @@ static ACTIONS_34: [ActionRow; 6] = [
 ];
 static ACTIONS_35: [ActionRow; 7] = [
     ActionRow::new("ConfigureRoad", "Configure Road...").disabled(),
-    ActionRow::new("Motorway", "Motorway").does(Behaviour::Run(super::smart::CLASS_0)),
-    ActionRow::new("DualCarriageway", "Dual Carriageway").does(Behaviour::Run(super::smart::CLASS_1)),
-    ActionRow::new("PrimaryRoute", "Primary Route").checked().does(Behaviour::Run(super::smart::CLASS_2)),
-    ActionRow::new("SecondaryRoute", "Secondary Route").does(Behaviour::Run(super::smart::CLASS_3)),
-    ActionRow::new("NarrowRoadStreet", "Narrow Road/Street").does(Behaviour::Run(super::smart::CLASS_4)),
+    ActionRow::new("Motorway", "Motorway").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_0)),
+    ActionRow::new("DualCarriageway", "Dual Carriageway").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_1)),
+    ActionRow::new("PrimaryRoute", "Primary Route").checked().does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_2)),
+    ActionRow::new("SecondaryRoute", "Secondary Route").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_3)),
+    ActionRow::new("NarrowRoadStreet", "Narrow Road/Street").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_4)),
     ActionRow::new("FlipAlign", "Flip Align").does(Behaviour::Toggle { cell: Local::User("HideAlign") }),
 ];
 static ACTIONS_36: [ActionRow; 2] = [
@@ -15607,20 +15616,20 @@ static ACTIONS_36: [ActionRow; 2] = [
 ];
 static ACTIONS_37: [ActionRow; 7] = [
     ActionRow::new("ConfigureRoad", "Configure Road...").disabled(),
-    ActionRow::new("Motorway", "Motorway").does(Behaviour::Run(super::smart::CLASS_0)),
-    ActionRow::new("DualCarriageway", "Dual Carriageway").does(Behaviour::Run(super::smart::CLASS_1)),
-    ActionRow::new("PrimaryRoute", "Primary Route").checked().does(Behaviour::Run(super::smart::CLASS_2)),
-    ActionRow::new("SecondaryRoute", "Secondary Route").does(Behaviour::Run(super::smart::CLASS_3)),
-    ActionRow::new("NarrowRoadStreet", "Narrow Road/Street").does(Behaviour::Run(super::smart::CLASS_4)),
+    ActionRow::new("Motorway", "Motorway").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_0)),
+    ActionRow::new("DualCarriageway", "Dual Carriageway").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_1)),
+    ActionRow::new("PrimaryRoute", "Primary Route").checked().does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_2)),
+    ActionRow::new("SecondaryRoute", "Secondary Route").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_3)),
+    ActionRow::new("NarrowRoadStreet", "Narrow Road/Street").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_4)),
     ActionRow::new("HideAlign", "Hide Align").does(Behaviour::Toggle { cell: Local::User("HideAlign") }),
 ];
 static ACTIONS_38: [ActionRow; 8] = [
     ActionRow::new("ConfigureRoad", "Configure Road...").disabled(),
-    ActionRow::new("Motorway", "Motorway").does(Behaviour::Run(super::smart::CLASS_0)),
-    ActionRow::new("DualCarriageway", "Dual Carriageway").does(Behaviour::Run(super::smart::CLASS_1)),
-    ActionRow::new("PrimaryRoute", "Primary Route").checked().does(Behaviour::Run(super::smart::CLASS_2)),
-    ActionRow::new("SecondaryRoute", "Secondary Route").does(Behaviour::Run(super::smart::CLASS_3)),
-    ActionRow::new("NarrowRoadStreet", "Narrow Road/Street").does(Behaviour::Run(super::smart::CLASS_4)),
+    ActionRow::new("Motorway", "Motorway").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_0)),
+    ActionRow::new("DualCarriageway", "Dual Carriageway").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_1)),
+    ActionRow::new("PrimaryRoute", "Primary Route").checked().does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_2)),
+    ActionRow::new("SecondaryRoute", "Secondary Route").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_3)),
+    ActionRow::new("NarrowRoadStreet", "Narrow Road/Street").does(Behaviour::Run(crate::stencil::hooks::smart_roads::CLASS_4)),
     ActionRow::new("HideAlign", "Hide Align").does(Behaviour::Toggle { cell: Local::User("HideAlign") }),
     ActionRow::new("HideDistance", "Hide Distance").does(Behaviour::Toggle { cell: Local::User("HideDistance") }),
 ];
@@ -15629,7 +15638,7 @@ static ACTIONS_39: [ActionRow; 2] = [
     ActionRow::new("Properties", "%Properties").runs("DOCMD(1312)"),
 ];
 static ACTIONS_40: [ActionRow; 3] = [
-    ActionRow::new("TightlyEnclose", "Tightly Enclose").does(Behaviour::Run(super::parking::ENCLOSE)),
+    ActionRow::new("TightlyEnclose", "Tightly Enclose").does(Behaviour::Run(crate::stencil::hooks::parking::ENCLOSE)),
     ActionRow::new("HideText", "Hide Text").does(Behaviour::Toggle { cell: Local::User("HideText") }),
     ActionRow::new("Properties", "%Properties").runs("DOCMD(1312)"),
 ];

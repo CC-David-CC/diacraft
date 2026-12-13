@@ -99,6 +99,8 @@ pub struct Profile<T: Prefs> {
     notes: Vec<String>,
     told_failure: bool,
     persistent: bool,
+    /// Whether settings existed when the profile was opened ([`Profile::was_stored`]).
+    stored: bool,
     dir: Option<PathBuf>,
     /// Why a store that became read-only after opening is (craft-settings says it only when a save refuses).
     #[cfg(not(target_arch = "wasm32"))]
@@ -143,6 +145,7 @@ impl<T: Prefs> Profile<T> {
             notes: Vec::new(),
             told_failure: false,
             persistent,
+            stored: opened.stored,
             dir: opened.dir.clone(),
             read_only_why: opened.read_only.clone(),
         };
@@ -164,6 +167,7 @@ impl<T: Prefs> Profile<T> {
     fn from_host(host: Arc<dyn PrefsHost>, locale: LocaleSource, persistent: bool) -> (Profile<T>, Report) {
         let (store, mut notes) = HostStore::open(host.clone());
         let read_only = store.read_only().map(str::to_owned);
+        let stored = store.stored();
         let files: Arc<dyn FileHost> = host;
         let mut profile = Profile {
             config: Config::Host(Box::new(store)),
@@ -172,6 +176,7 @@ impl<T: Prefs> Profile<T> {
             notes: Vec::new(),
             told_failure: false,
             persistent,
+            stored,
             dir: None,
             #[cfg(not(target_arch = "wasm32"))]
             read_only_why: None,
@@ -226,14 +231,35 @@ impl<T: Prefs> Profile<T> {
     /// Changes the settings with `f`, brings the result into range, and names the keys that differ. Nothing changed gives an empty list and saves nothing. The change is saved
     /// after a quiet period (`tick`), or at once by `flush`.
     pub fn update(&mut self, f: impl FnOnce(&mut T)) -> Vec<Change> {
+        self.change(f, false)
+    }
+
+    /// As [`Profile::update`], but in a host's storage the change is the run's own: it is saved with the next change that is somebody's, and not by a tick, so that a storage
+    /// that holds nothing of a person who has set nothing stays empty. On the desktop it is saved by the next tick like any other, since the first start writes the file.
+    pub fn update_unsaved(&mut self, f: impl FnOnce(&mut T)) -> Vec<Change> {
+        self.change(f, true)
+    }
+
+    fn change(&mut self, f: impl FnOnce(&mut T), unsaved: bool) -> Vec<Change> {
         let before = self.get().clone();
         let mut next = before.clone();
         f(&mut next);
         let notes = self.tidy(&mut next);
         self.notes.extend(notes);
         let changes = diff(&before, &next);
-        self.set(next);
+        match &mut self.config {
+            Config::Host(store) if unsaved => {
+                store.set_unsaved(next);
+            }
+            _ => self.set(next),
+        }
         changes
+    }
+
+    /// Whether settings existed when the profile was opened: a `config.toml` that was there (one that was broken too), or text in a host's storage. A first run of the program, a
+    /// run that keeps no settings and a profile in memory had none.
+    pub fn was_stored(&self) -> bool {
+        self.stored
     }
 
     /// Where `config.toml` is; `None` for a profile in memory, isolated, or in a host.

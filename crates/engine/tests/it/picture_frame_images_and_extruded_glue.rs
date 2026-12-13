@@ -4,9 +4,10 @@
 //! - **A flat drawing lost its pictures** (13 corpus files): a frame of two images, whose first the reader does not draw (an SVG or a PDF, linked or inline) and whose second is a PNG, was written as the
 //!   file's own first image, and the PNG was dropped (`pictures`). A bare relative link of such an image (`plan.svg`) was written into the package as it was, which in a package names an entry
 //!   it does not have (LibreOffice 26.8.2 then said a load error).
-//! - **An extruded custom shape that lists glue points was written as if its rows were its own** (`own-*-3d`): the file's `draw:enhanced-geometry` says `draw:extrusion="true"`, which the reader does not
-//!   draw and reads no glue point of, so the shape has the four standard rows and the glue points it lists count as the rows it has; the writer took them for the rows of a shape numbered from 0 and wrote
-//!   the marker and the connector's end 4 more (4 became 8, and came back as 4 on the next visit).
+//! - **An extruded custom shape that lists glue points was written as if its rows were its own** (`own-*-3d`): the file's `draw:enhanced-geometry` says `draw:extrusion="true"`, which the reader did not
+//!   draw and read no glue point of, so the shape had the four standard rows and the glue points it lists counted as the rows it had; the writer took them for the rows of a shape numbered from 0 and wrote
+//!   the marker and the connector's end 4 more (4 became 8, and came back as 4 on the next visit). The reader reads an extrusion whole so its listed points
+//!   are rows; the ends and the absent marker stay as they were (now the case). A fontwork, whose points make no rows, keeps the old rule.
 
 use crate::native_common::Dir;
 use crate::odg_build::Drawing;
@@ -513,5 +514,18 @@ fn the_flat_twin_of_the_extruded_shape_keeps_its_index() {
             assert!(!wrote_a_marker(&written), "the end {end} after {k} visits");
         }
         assert_eq!(about_glue(&legs), Vec::<&str>::new(), "{legs:?}");
+    }
+}
+
+/// V106 as noted: the listed points of an extruded shape are rows now (the four standard rows and the four listed), where they made none; the shape of a fontwork still has the four.
+#[test]
+fn the_listed_glue_points_of_an_extruded_shape_are_rows_when_it_is_opened() {
+    for (attrs, rows) in [(r#" draw:extrusion="true""#, 8), (r#" draw:text-path="true""#, 4), ("", 8)] {
+        let dir = Dir::new();
+        dir.write("v0.odg", &shapes(attrs, None, "gr1", false));
+        let s = crate::native_common::opened(&dir.path("v0.odg"));
+        let page = s.document().expect("a document").pages.get(0).expect("a page");
+        let id = page.shapes.iter().nth(1).expect("the custom shape").id;
+        assert_eq!(crate::conn_points::points(&s, id).len(), rows, "{attrs}");
     }
 }

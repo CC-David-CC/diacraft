@@ -63,6 +63,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod bevel;
+mod bmp;
 mod canvas;
 mod clip;
 mod clock;
@@ -71,6 +73,7 @@ mod custom_end;
 mod custom_pattern;
 mod dash;
 mod dash_styles;
+mod effects;
 mod ends;
 pub mod export;
 mod face;
@@ -83,6 +86,7 @@ mod gray;
 mod layers;
 pub mod limits;
 mod metafile;
+mod odf_gradient;
 mod par;
 mod pattern;
 mod picture;
@@ -92,10 +96,13 @@ mod read;
 mod record;
 mod shape_text;
 mod share;
+mod sketch;
 mod skips;
+mod soft;
 mod style;
 mod target;
 mod text;
+mod three_d;
 mod worked;
 
 #[cfg(kani)]
@@ -109,6 +116,7 @@ use diacraft_doc::{Document, SheetRef};
 use diacraft_fonts::FontDb;
 use kurbo::Affine;
 
+pub use bmp::no_visible_pixels;
 pub use clock::Clock;
 pub use custom_end::{END_PAINT_OWN, END_PAINT_ROW, END_ROW};
 pub use custom_pattern::{MAX_TILE_PICTURE_PX, TilePicture, TileRepeat, fill_tile_picture};
@@ -133,9 +141,11 @@ pub fn line_pattern_lengths(number: i64) -> Option<&'static [f64]> {
 pub use limits::{Cancel, Limits};
 pub use par::{MAX_THREADS, ParStats, Parallel, default_threads, threads_from};
 pub use read::{UNSAVED_STEPS, Val as CellValue, read_cell, read_cell_within};
+pub use record::{Node, Op, Recorder, Recording};
 pub use shape_text::ShapeText;
 pub use skips::{SkipKind, Skipped};
-pub use target::{Gradient, GradientKind, GradientStop, Paint, Refused, ShapeLabel, Target, TextRun, TextSource};
+pub use soft::{blurred_pixels, ink_bounds};
+pub use target::{Gradient, GradientKind, GradientStop, Layer, LayerPixels, Paint, Refused, ShapeLabel, Target, TextRun, TextSource};
 pub use text::{TextFit, TextMeasurer, with_text_measurer};
 pub use vello_cpu::Pixmap;
 pub use worked::{MAX_KEPT_ANSWERS, MAX_STEPS_PER_DOCUMENT, WorkedCache};
@@ -260,6 +270,8 @@ pub struct Renderer {
     worked: Option<Arc<WorkedCache>>,
     /// The shape whose text the frames leave out ([`Renderer::set_omitted_text`]).
     omit_text: Option<(PageId, u32)>,
+    /// Whether the frames draw the shapes' text at all ([`Renderer::set_words`]).
+    words: bool,
 }
 
 impl Default for Renderer {
@@ -300,6 +312,7 @@ impl Renderer {
             work_done: 0,
             worked: None,
             omit_text: None,
+            words: true,
         }
     }
 
@@ -405,6 +418,24 @@ impl Renderer {
         self.paper
     }
 
+    /// Whether thin outlines are aligned with screen pixels, as the window draws them (the default). A PNG export turns it off and draws at the drawing's own
+    /// coordinates (`export::export_png`); a picture that is to be that PNG's pixels does the same.
+    pub fn set_snap_strokes(&mut self, on: bool) {
+        self.snap_strokes = on;
+    }
+
+    /// Whether the frames drawn from now on draw the text of the shapes: `true` (the default) draws it, and `false` leaves every shape's text out, with the
+    /// background of its block, as [`Renderer::set_omitted_text`] leaves one shape's. No text is laid out then. The pictures of the templates on the New screen
+    /// are drawn so: a diagram's look, with no words in it.
+    pub fn set_words(&mut self, words: bool) {
+        self.words = words;
+    }
+
+    /// Whether the frames draw the shapes' text ([`Renderer::set_words`]).
+    pub fn words(&self) -> bool {
+        self.words
+    }
+
     /// Draws `page` of `doc` through `view`.
     ///
     /// Never panics: a view that is too large, a page the document lacks and a bug in drawing each give a result with the reason in
@@ -477,8 +508,9 @@ impl Renderer {
         w: u16,
         h: u16,
         to_px: Affine,
-        clip: Option<&kurbo::BezPath>,
+        sheet: Option<&print::Sheet>,
     ) -> Result<(Vec<u8>, Skips), String> {
+        let clip = sheet.map(print::Sheet::clip_in_page);
         let threads = self.par.usable_threads();
         // The frame's time is its own, however many times the walk is started: a walk done in order after one that was shared out has what the
         // first left.
@@ -486,17 +518,22 @@ impl Renderer {
         // A print of a selection is walked in order: its shapes are few, and the shares would walk the page's others to leave them off.
         if threads > 1 && self.only.is_none() && self.shapes_of(doc, page) >= self.par.min_shapes {
             let mut recorder = record::Recorder::new(w, h, to_px);
-            if let Some(clip) = clip {
+            let mark = recorder.mark();
+            if let Some(clip) = &clip {
                 recorder.push_clip(clip);
             }
             let shared = self.walk_shared(doc, page, &mut recorder, threads, started);
             if shared.is_none() {
                 self.stats.abandoned_time += self.clock.since(started);
             }
-            if let Some(skips) = shared {
+            if let Some(mut skips) = shared {
                 self.stats.walks_shared += 1;
                 if skips.has(SkipKind::Cancelled) {
                     return Ok((Vec::new(), skips));
+                }
+                recorder.rewind(mark);
+                if let Some(sheet) = sheet {
+                    skips.absorb(self.paint_sheet_labels(doc, sheet, &mut recorder));
                 }
                 let walked = self.clock.since(started);
                 let recording = recorder.finish();
@@ -513,12 +550,17 @@ impl Renderer {
             self.stats.walks_in_order += 1;
         }
         let mut canvas = Canvas::new(w, h, to_px);
-        if let Some(clip) = clip {
+        let mark = canvas.mark();
+        if let Some(clip) = &clip {
             canvas.push_clip(clip);
         }
-        let skips = self.walk_started(doc, page, &mut canvas, started, None);
+        let mut skips = self.walk_started(doc, page, &mut canvas, started, None);
         if skips.has(SkipKind::Cancelled) {
             return Ok((Vec::new(), skips));
+        }
+        canvas.rewind(mark);
+        if let Some(sheet) = sheet {
+            skips.absorb(self.paint_sheet_labels(doc, sheet, &mut canvas));
         }
         Ok((canvas.finish(), skips))
     }
@@ -555,6 +597,7 @@ impl Renderer {
         frame.print = self.print;
         frame.snap_strokes = self.snap_strokes;
         frame.omit_text = self.omit_text;
+        frame.words = self.words;
         frame.split_at_text = split;
         frame.only = self.only.clone();
         if let Some(paper) = self.paper {

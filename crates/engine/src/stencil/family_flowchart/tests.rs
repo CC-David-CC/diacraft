@@ -28,9 +28,7 @@ pub(super) struct Vector {
 }
 
 /// What DiaCraft does not do as a vector says, each by name: the master and the thing that differs. A gap that closes fails the test until it is taken off.
-const GAPS: [(&str, &str); 15] = [
-    // IDEF0's connector is DiaCraft's routed connector, whose frame runs along its ends and has no height: its two points stand on that line and not at the observed shares of a 30 by 20 mm box.
-    ("idef0.idef0-connector", "connection points"),
+const GAPS: [(&str, &str); 11] = [
     // A lane's Insert Before and Insert After are the window's (the Swimlane rows of a lane's right-click menu, "Insert Swimlane Before" and "Insert Swimlane After"): the reference's lane
     // holds no Actions row for them either (M11), so  lists none.
     ("xfunc.swimlane", "menu"),
@@ -38,10 +36,6 @@ const GAPS: [(&str, &str); 15] = [
     // A Separator splits a phase of DiaCraft's flowchart, whose phase is the band between two separators and not a line of no width (M5).
     ("xfunc.separator", "size mm"),
     ("xfunc.separator-vertical", "size mm"),
-    // A flow is DiaCraft's routed connector, whose frame has no height: its point stands on the line and not a quarter of the reference's 5 mm `Height` under it (M7).
-    ("bpmn.sequence-flow", "connection points"),
-    ("bpmn.message-flow", "connection points"),
-    ("bpmn.association", "connection points"),
     // Right-Angle, Straight and Curved Connector and Reset Connector are the window's connector rows, and Insert 'Pool / Lane' Before and After its lane rows: no Actions row holds them.
     ("bpmn.sequence-flow", "menu"),
     ("bpmn.message-flow", "menu"),
@@ -140,7 +134,8 @@ fn differences(v: &Vector) -> Vec<String> {
         Err(why) => return vec![format!("{}: not dropped: {why}", v.id)],
     };
     let mut id = u32::try_from(answer["id"].as_u64().unwrap()).unwrap();
-    // A pool's drop makes the structure, and Pool / Lane's vectors are of its lane (M19).
+    // A pool's drop makes the structure and answers its frame. Pool / Lane's size is the frame's, and its other vectors are of its lane (M19).
+    let frame = id;
     if v.id == "bpmn.pool" {
         let info = run(&mut s, "swimlane.info", json!({"page": 1}));
         id = u32::try_from(info["structures"][0]["lanes"][0]["id"].as_u64().unwrap()).unwrap();
@@ -148,7 +143,8 @@ fn differences(v: &Vector) -> Vec<String> {
     let mut wrong = Vec::new();
     let mut say = |what: &str, got: Value, want: Value| wrong.push(format!("{} {what}: {got} expected {want}", v.id));
     if let Some((w, h)) = v.size_mm {
-        let got = (number(&mut s, id, "Width") * 25.4, number(&mut s, id, "Height") * 25.4);
+        let sized = if v.id == "bpmn.pool" { frame } else { id };
+        let got = (number(&mut s, sized, "Width") * 25.4, number(&mut s, sized, "Height") * 25.4);
         if (got.0 - w).abs() > 0.005 || (got.1 - h).abs() > 0.005 {
             say("size mm", json!(got), json!((w, h)));
         }

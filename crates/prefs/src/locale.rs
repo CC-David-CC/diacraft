@@ -81,4 +81,35 @@ impl LocaleSource {
             LocaleSource::Fixed(locale) => locale.clone(),
         }
     }
+
+    /// The language tag of the locale **dates** are written in, which says on what day a person's week begins (`diacraft_doc::lang::first_weekday`): on Linux and the
+    /// other Unix systems `LC_ALL`, then `LC_TIME`, then the locale [`LocaleSource::read`] gives; on Windows, macOS and the web that locale alone (`sys-locale` asks the
+    /// system and the browser). `None` for `C`, `POSIX` and a system that says none. A [`LocaleSource::Fixed`] source reads no variable: it is what a test says.
+    pub fn date_tag(&self) -> Option<String> {
+        match self {
+            LocaleSource::System => self.date_tag_with(unix_variable),
+            LocaleSource::Fixed(_) => self.date_tag_with(|_| None),
+        }
+    }
+
+    /// [`LocaleSource::date_tag`] with the variables `var` answers for, on whatever system this is. A variable set to nothing is not set. A variable that names no
+    /// locale (`C`) is the answer, and nothing is read after it.
+    pub fn date_tag_with(&self, var: impl Fn(&str) -> Option<String>) -> Option<String> {
+        let set = DATE_VARIABLES.into_iter().find_map(|name| var(name).filter(|value| !value.is_empty()));
+        tag_of_locale(&set.or_else(|| self.read())?)
+    }
+}
+
+/// The variables that name the locale of dates on Linux and the other Unix systems, in the order they are read.
+const DATE_VARIABLES: [&str; 2] = ["LC_ALL", "LC_TIME"];
+
+/// A variable of the environment, on the systems that keep the locale in it: Linux and the other Unix systems. Apple's, Android, Windows and the web say their locale
+/// themselves, and `sys-locale` asks them.
+fn unix_variable(name: &str) -> Option<String> {
+    if cfg!(all(unix, not(any(target_vendor = "apple", target_os = "android")))) {
+        // A value that is not Unicode names no locale, so it counts as not set.
+        std::env::var(name).ok()
+    } else {
+        None
+    }
 }

@@ -32,9 +32,9 @@ impl Reader<'_> {
         self.sheets.share_sheet(sheet, tally)
     }
 
-    /// Takes the sizes of a finished sheet for the report.
-    pub(crate) fn note_sheet(&mut self, sheet: &Sheet) {
-        self.sheets.note_sheet(sheet);
+    /// Finishes a sheet whose children were read with `tally`: the order its cells were in, and its sizes for the report (`diacraft_sheetxml::SheetReader::note_sheet`).
+    pub(crate) fn note_sheet(&mut self, sheet: &mut Sheet, tally: &SheetTally) -> Result<(), VsdxError> {
+        Ok(self.sheets.note_sheet(sheet, tally)?)
     }
 
     /// Reads a child of a sheet element if it is a `Cell`, a `Section` or a `Trigger`, putting it in `sheet`. `typed` is the number of

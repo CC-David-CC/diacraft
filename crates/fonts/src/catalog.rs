@@ -29,6 +29,7 @@ use skrifa::font::Blob;
 use skrifa::font::Format;
 use skrifa::raw::TableProvider;
 
+use crate::HANDWRITING_FAMILY;
 use crate::face::{Face, FontBytes, contained, declared_style, face_names, face_upem, legacy_family};
 use crate::standin::{GenericClass, class_of_name, key};
 
@@ -48,6 +49,12 @@ pub enum Origin {
 /// The most faces one file or collection adds, and the most faces a database holds.
 pub(crate) const MAX_FACES_PER_FILE: u32 = 64;
 pub(crate) const MAX_ENTRIES: usize = 60_000;
+
+/// The family names of the last-resort faces a system keeps, which draw a box for every character no other face has: macOS names its
+/// face `.LastResort`, and older versions of it named the face `LastResort`. The boxes are inked outlines, so a search for a face that
+/// draws a missing character would take one as if it had the character; such a face is never looked at for a fallback.
+const SYSTEM_LAST_RESORT_FAMILIES: [&str; 2] = [".LastResort", "LastResort"];
+
 /// The largest font file read for a face, in bytes (the biggest CJK collections are some hundreds of megabytes).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_FONT_FILE: u64 = 512 << 20;
@@ -304,6 +311,10 @@ pub(crate) struct Entry {
     pub source: Source,
     /// The class the family's name says it is, if it says.
     pub class: Option<GenericClass>,
+    /// A face of the handwriting family, wherever it came from (built in, installed on the machine, handed in at run time): a search for
+    /// a face that has some letter looks at it after every other face, so that no label another face can draw shows a handwritten letter
+    /// (the owner's ruling (a), 2026-12-08).
+    pub last_resort: bool,
     face: OnceLock<Option<Face>>,
     coverage: OnceLock<Option<Coverage>>,
 }
@@ -315,7 +326,8 @@ impl Entry {
         keys.retain(|k| !k.is_empty());
         keys.dedup();
         let class = keys.first().and_then(|k| class_of_name(k));
-        Entry { keys, info, origin, source, class, face: OnceLock::new(), coverage: OnceLock::new() }
+        let last_resort = keys.contains(&key(HANDWRITING_FAMILY));
+        Entry { keys, info, origin, source, class, last_resort, face: OnceLock::new(), coverage: OnceLock::new() }
     }
 
     /// The face, parsed the first time it is asked for. `None` if the bytes can't be read or don't parse, which is decided once, or
@@ -349,6 +361,13 @@ impl Entry {
     /// The face, if it has been loaded.
     pub fn loaded(&self) -> Option<&Face> {
         self.face.get().and_then(Option::as_ref)
+    }
+
+    /// Is this one of the last-resort faces a system keeps ([`SYSTEM_LAST_RESORT_FAMILIES`])? Its glyphs are place-holder boxes with ink,
+    /// so a search for a face that draws a missing character must pass it over.
+    pub fn is_system_last_resort(&self) -> bool {
+        let named = |name: &str| SYSTEM_LAST_RESORT_FAMILIES.iter().any(|last| name.eq_ignore_ascii_case(last));
+        named(&self.info.family) || self.info.legacy.as_deref().is_some_and(named)
     }
 
     /// The font file the face is read from: `None` for a face whose bytes are in memory (built in, or added by a caller).

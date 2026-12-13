@@ -155,9 +155,9 @@ pub(in crate::stencil) static FACTS: [Eng; 37] = [
             points: &[],
             handles: &[
                 Handle { name: None, hidden: false, x: -0.236456692913, y: 0.0, xcon: 2, ycon: 1, glue: false },
-                Handle { name: None, hidden: true, x: 1.141338582677, y: 0.472440944882, xcon: 9, ycon: 4, glue: false },
-                Handle { name: None, hidden: true, x: 0.596771653543, y: 0.472440944882, xcon: 5, ycon: 0, glue: true },
-                Handle { name: None, hidden: true, x: 1.450472440945, y: 0.472440944882, xcon: 5, ycon: 0, glue: true },
+                Handle { name: None, hidden: true, x: 1.141338582677, y: -0.472440944882, xcon: 9, ycon: 4, glue: false },
+                Handle { name: None, hidden: true, x: 0.596771653543, y: -0.472440944882, xcon: 5, ycon: 0, glue: true },
+                Handle { name: None, hidden: true, x: 1.450472440945, y: -0.472440944882, xcon: 5, ycon: 0, glue: true },
             ],
             locks: &["LockGroup", "LockHeight", "LockRotate"],
             actions: &[Act { label: "Choose Target Type...", hidden: false, flyout: false, separator: false, checked: false }],

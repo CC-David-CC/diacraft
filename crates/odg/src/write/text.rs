@@ -54,6 +54,7 @@ use std::sync::Arc;
 
 use diacraft_container::xml_scan::{AttrSpan, tag_attributes};
 use diacraft_doc::{Shape, TextPart};
+use diacraft_sort::SharedSort as _;
 
 use super::attrs::TagEdit;
 use super::emit::Pfx;
@@ -1402,7 +1403,7 @@ impl Editor<'_, '_> {
             }
         }
         *zeros = rest;
-        between.sort_by_key(|z| z.seq);
+        between.shared_sort_by_key(|z| z.seq);
         let mut text = String::new();
         for z in &between {
             if z.scope != scope {
@@ -1672,8 +1673,8 @@ impl Editor<'_, '_> {
         if !breaks.is_empty() {
             self.splicer.insert(Self::before_paragraph(at), breaks);
         }
-        start.sort_by_key(|z| z.seq);
-        end.sort_by_key(|z| z.seq);
+        start.shared_sort_by_key(|z| z.seq);
+        end.shared_sort_by_key(|z| z.seq);
         let (head, first) = self.zero_bytes(&start, at.scope)?;
         let (tail, last) = self.zero_bytes(&end, at.scope)?;
         let content = if at.empty { (at.open.1, at.open.1) } else { (at.open.1, at.close_start) };

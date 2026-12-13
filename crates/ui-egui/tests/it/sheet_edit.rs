@@ -6,7 +6,7 @@
 //! `crates/engine/tests/it/sheet_write.rs` holds, and these tests hold what the window sends, shows and keeps.
 
 use diacraft_doc::RowKey;
-use diacraft_testkit::build::ShapeBuilder;
+use diacraft_testkit::build::{DocBuilder, MasterBuilder, PageBuilder, ShapeBuilder};
 use egui::{Event, Key, Modifiers, Rect};
 use serde_json::{Value, json};
 
@@ -145,6 +145,29 @@ fn typing_3_and_enter_in_a_width_holding_2_in_sends_one_set_cell_with_force_and_
     assert_eq!(on(&w), "Height", "Enter moves down, as in a spreadsheet");
 }
 
+/// Census ask 5: a sketch percentage typed in the sheet is kept on a half-percent step and shown with no padding zeros, as the
+/// reference shows `0.3` as 0.5 %, `30%` as 30 % and `0.004` as 0 %, in the Formulas view and in the Values view.
+#[test]
+fn a_sketch_percentage_typed_in_the_sheet_shows_as_the_reference_shows_it() {
+    let mut w = sheet_of(boxed());
+    run_command(&mut w, "window.sheetSections", json!({"shown": ["Additional Effect Properties"]}));
+    for cell in ["SketchLineChange", "SketchFillChange"] {
+        for (text, shows) in [("0.3", "0.5%"), ("30%", "30%"), ("0.004", "0%")] {
+            select(&mut w, cell);
+            typed(&mut w, text);
+            tap(&mut w, Key::Enter);
+            assert_eq!(shown(&w, cell), shows, "{cell} typed {text}");
+        }
+    }
+    run_command(&mut w, "window.sheetView", json!({"formulas": false, "values": true}));
+    for (text, shows) in [("0.3", "0.5%"), ("30%", "30%"), ("0.004", "0%")] {
+        select(&mut w, "SketchLineChange");
+        typed(&mut w, text);
+        tap(&mut w, Key::Enter);
+        assert_eq!(painted(&sheet(&w), "SketchLineChange")["shown"], json!(shows), "typed {text}, Values view");
+    }
+}
+
 /// Escape and an unchanged Enter send nothing: no command, no undo step (`original` of GridCraft's editor).
 #[test]
 fn escape_and_an_unchanged_enter_send_nothing() {
@@ -166,35 +189,86 @@ fn escape_and_an_unchanged_enter_send_nothing() {
     assert_eq!(shown(&w, "Width"), "2 in");
 }
 
-/// V2 of the inventory: Delete on an instance's Width opens an edit with no text and Enter clears it; the cell follows its master again.
+/// Delete on a shape's own Width clears it at once, with no edit opened, in one `sheet.set_cell` with an empty formula and no `force`, and the cell follows its
+/// master again. Backspace clears as Delete does.
 #[test]
-fn delete_and_enter_clear_an_instances_width_which_follows_the_master_again() {
-    let (mut w, process, _, _) = flow_window([1400.0, 900.0]);
-    open_shape(&mut w, process);
-    let looks = |w: &Window| {
-        let cell = painted(&sheet(w), "Width").clone();
-        (cell["text"].clone(), cell["shown"].clone())
-    };
-    let master_width = looks(&w);
-    w.state_mut().execute("shape.resize", &json!({"id": process, "x": 3.0, "y": 3.0, "width": 3.5, "height": 1.0})).unwrap();
-    w.rest();
-    assert_eq!(painted(&sheet(&w), "Width")["origin"], json!("local"), "a resize made the Width the shape's own");
+fn delete_clears_a_cells_own_formula_at_once_and_the_master_shows() {
+    let master = MasterBuilder::new().shape(ShapeBuilder::new(5).formula("Width", "Height*2", "4").cell("Height", "2"));
+    let page = PageBuilder::new().shape(ShapeBuilder::new(10).master(1).formula("Width", "1+1", "2").cell("Height", "5"));
+    let mut w = window_on(DocBuilder::new().master(1, master).page(1, page).build(), [1400.0, 900.0]);
+    open_shape(&mut w, 10);
     select(&mut w, "Width");
-    tap(&mut w, Key::Delete);
-    assert_eq!(edit(&w)["text"], json!(""), "Delete opens an edit with no text");
-    let before = sent(&w).len();
-    tap(&mut w, Key::Enter);
-    let last = sent(&w).last().cloned().unwrap();
-    assert_eq!(sent(&w).len(), before + 1);
-    assert_eq!(last["formula"], json!(""), "{last}");
-    assert_eq!(last["cell"], json!("Width"));
     let width = painted(&sheet(&w), "Width").clone();
-    assert_eq!(width["origin"], json!("inherited"), "the instance follows its master again: {width}");
-    assert_eq!(looks(&w), master_width, "with the master's formula and value");
-    // Backspace opens the same edit.
+    assert_eq!((width["origin"].as_str(), width["text"].as_str()), (Some("local"), Some("1+1")), "{width}");
+    let (before, undo) = (sent(&w).len(), steps(&w));
+    tap(&mut w, Key::Delete);
+    assert_eq!(edit(&w), Value::Null, "Delete opens no edit: the cell is cleared at once");
+    let sent_now = sent(&w);
+    assert_eq!(sent_now.len(), before + 1, "one command clears it");
+    assert_eq!(sent_now.last(), Some(&json!({"id": 10, "page": 1, "cell": "Width", "formula": "", "force": false})));
+    assert_eq!(steps(&w), undo + 1, "one undo step");
+    assert_eq!(w.state().session().history().unwrap().next_undo_label(), Some("Clear formula"), "the cell edit's existing label");
+    let width = painted(&sheet(&w), "Width").clone();
+    assert_eq!((width["origin"].as_str(), width["text"].as_str()), (Some("inherited"), Some("Height*2")), "the master's formula shows: {width}");
+    assert!(width["shown"].as_str().unwrap_or("").starts_with("10"), "worked out on the instance's own Height: {width}");
+
+    // Backspace clears as Delete does.
     select(&mut w, "Height");
+    let undo = steps(&w);
     tap(&mut w, Key::Backspace);
-    assert_eq!(edit(&w)["text"], json!(""));
+    assert_eq!(edit(&w), Value::Null);
+    assert_eq!(steps(&w), undo + 1, "one undo step");
+    let height = painted(&sheet(&w), "Height").clone();
+    assert_eq!((height["origin"].as_str(), height["text"].as_str()), (Some("inherited"), Some("2 in")), "the master's Height shows: {height}");
+}
+
+/// Delete on a cell with nothing of its own is left as it is: no edit, no command and no undo step.
+#[test]
+fn delete_on_a_cell_with_nothing_of_its_own_leaves_it_as_it_is() {
+    let master = MasterBuilder::new().shape(ShapeBuilder::new(5).cell("Height", "2").formula("Width", "Height*2", "4"));
+    let page = PageBuilder::new().shape(ShapeBuilder::new(10).master(1).cell("Height", "5"));
+    let mut w = window_on(DocBuilder::new().master(1, master).page(1, page).build(), [1400.0, 900.0]);
+    open_shape(&mut w, 10);
+    select(&mut w, "Width");
+    let width = painted(&sheet(&w), "Width").clone();
+    assert_eq!((width["origin"].as_str(), width["text"].as_str()), (Some("inherited"), Some("Height*2")), "{width}");
+    let (before, undo, revision) = (sent(&w).len(), steps(&w), w.state().session().revision());
+    tap(&mut w, Key::Delete);
+    assert_eq!(edit(&w), Value::Null, "Delete opens no edit");
+    assert_eq!(sent(&w).len(), before, "nothing is sent");
+    assert_eq!((steps(&w), w.state().session().revision()), (undo, revision), "nothing changes");
+    let width = painted(&sheet(&w), "Width").clone();
+    assert_eq!((width["origin"].as_str(), width["text"].as_str()), (Some("inherited"), Some("Height*2")), "it still shows what it inherits: {width}");
+}
+
+/// Delete refuses a cell a `GUARD` holds, in the command's words, and changes nothing.
+#[test]
+fn delete_on_a_guarded_cell_is_refused_and_changes_nothing() {
+    let mut w = sheet_of(ShapeBuilder::new(10).formula("Width", "GUARD(2 in)", "2"));
+    select(&mut w, "Width");
+    let before = painted(&sheet(&w), "Width").clone();
+    let (undo, revision) = (steps(&w), w.state().session().revision());
+    tap(&mut w, Key::Delete);
+    assert_eq!(edit(&w), Value::Null, "no edit opens");
+    assert!(footer(&w).contains("guarded by GUARD()"), "the window says the command's words: {}", footer(&w));
+    assert_eq!(sheet(&w)["last"]["ok"], json!(false));
+    assert_eq!((steps(&w), w.state().session().revision()), (undo, revision), "nothing changed");
+    assert_eq!(painted(&sheet(&w), "Width"), &before, "the cell is as it was");
+}
+
+/// Delete inside an open edit is the editor's own: it deletes text and writes nothing.
+#[test]
+fn delete_inside_an_open_edit_deletes_text_and_writes_nothing() {
+    let mut w = sheet_of(boxed());
+    select(&mut w, "Width");
+    let before = sent(&w).len();
+    tap(&mut w, Key::F2);
+    tap(&mut w, Key::Home);
+    tap(&mut w, Key::Delete);
+    let e = edit(&w);
+    assert_ne!(e, Value::Null, "the edit stays open");
+    assert_eq!(e["text"], json!(" in"), "Delete took the character after the caret: {e}");
+    assert_eq!(sent(&w).len(), before, "nothing is written before Enter");
     tap(&mut w, Key::Escape);
 }
 
@@ -529,14 +603,13 @@ fn the_drawings_keys_stand_aside_while_the_sheet_has_the_focus() {
     let pin = painted(&sheet(&w), "PinX")["text"].clone();
     tap(&mut w, Key::ArrowRight);
     tap(&mut w, Key::Delete);
-    tap(&mut w, Key::Escape);
-    assert_eq!(edit(&w), Value::Null, "Escape closed the edit that Delete began");
+    assert_eq!(edit(&w), Value::Null, "Delete cleared the selected cell and opened no edit");
     assert_eq!(sheet(&w)["focus"], json!(true));
     tap(&mut w, Key::Escape);
+    assert_eq!(sheet(&w)["focus"], json!(false));
     assert!(w.state().session().document().unwrap().find_shape(diacraft_doc::Owner::Page(1), process).is_some(), "the shape is still there");
     assert_eq!(painted(&sheet(&w), "PinX")["text"], pin, "and it did not move");
     // The sheet gave the focus back: Delete is the drawing's again.
-    assert_eq!(sheet(&w)["focus"], json!(false));
     tap(&mut w, Key::Delete);
     assert!(w.state().session().document().unwrap().find_shape(diacraft_doc::Owner::Page(1), process).is_none(), "now Delete deleted the shape");
 }

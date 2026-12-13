@@ -297,7 +297,7 @@ fn preview<'a>(session: &'a Session, target: Target, text: &str) -> Option<(Cow<
             Some((Cow::Borrowed(doc), id))
         }
         Target::New { page, new } => {
-            let (copy, id) = session.preview_text_box(page, (new.x, new.y), (new.width, new.height), &storable(text))?;
+            let (copy, id) = session.preview_text_box(page, (new.x, new.y), (new.width, new.height), &storable(text), new.vertical)?;
             Some((Cow::Owned(copy), id))
         }
     }

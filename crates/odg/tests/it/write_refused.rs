@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use diacraft_doc::{Document, Value};
-use diacraft_odg::{OriginalPackage, WriteError, WriteOptions, WriteWork, write_counted};
+use diacraft_odg::{OriginalPackage, WriteOptions, WriteWork, write_counted};
 
 use crate::drawing::{Drawing, cm};
 use crate::write_core::{custom, move_by, open, open_bytes, part, real, shape_mut};
@@ -17,18 +17,10 @@ fn set_page_cell(doc: &mut Document, page: usize, cell: &str, value: f64) {
     sheet.cells.get_mut(cell).unwrap_or_else(|| panic!("no cell {cell}")).value = Value::from_number(value);
 }
 
-#[track_caller]
-fn refused(saved: Result<diacraft_odg::Written, WriteError>, words: &str) {
-    match saved {
-        Err(WriteError::Unsupported(what)) => assert!(what.contains(words), "{what}"),
-        other => panic!("expected a refusal of {words}: {other:?}"),
-    }
-}
-
-/// A shape put into a group of the file is a new shape in a group, which a save does not write: refused, and not left out of the file as the
-/// comparison once did for every shape the index did not know (compare.rs, the walk of the model).
+/// A shape put into a group of the file is written inside the group, and not left out of the file as the comparison once did for every shape
+/// the index did not know (compare.rs, the walk of the model).
 #[test]
-fn a_new_shape_put_into_a_group_of_the_file_is_refused_and_not_dropped() {
+fn a_new_shape_put_into_a_group_of_the_file_is_written_and_not_dropped() {
     let d = Drawing::a4().page(
         r#"<draw:g draw:name="g"><draw:rect draw:name="m" svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"/><draw:rect draw:name="n" svg:x="4cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"/></draw:g>"#,
     );
@@ -36,8 +28,12 @@ fn a_new_shape_put_into_a_group_of_the_file_is_refused_and_not_dropped() {
     let group = o.doc.pages.get(0).unwrap().shapes.get(0).unwrap().id;
     let id = o.index.next_id(0).unwrap();
     shape_mut(&mut o.doc, 0, group).children.push(Arc::new(rectangle(id, "New", (2.0, 3.0, 4.0, 2.0))));
-    refused(real(&o.doc, &o.bytes, &o.index), "group");
-    // A new shape on the page beside the group is written: it is the page's top level the writer puts shapes in.
+    let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("not saved: {e}"));
+    let content = part(&saved.bytes, "content.xml");
+    let inside = content.split("</draw:g>").next().unwrap();
+    assert!(inside.contains("<draw:custom-shape"), "inside the group: {content}");
+    assert_eq!(open_bytes(saved.bytes).doc.pages.get(0).unwrap().shapes.get(0).unwrap().children.len(), 3);
+    // A new shape on the page beside the group is written too.
     let mut o = open(&d);
     let id = o.index.next_id(0).unwrap();
     push_shape(&mut o.doc, rectangle(id, "New", (2.0, 8.0, 4.0, 2.0)));

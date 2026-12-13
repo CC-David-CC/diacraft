@@ -135,8 +135,8 @@ fn a_vsdx_comments_part_goes_through_diacraft_and_back_as_the_content_it_was() {
     let mut t = Session::isolated();
     run(&mut t, "file.open", json!({ "path": dir.path("a.diacraft") }));
     run(&mut t, "file.save_as", json!({ "path": dir.path("b.vsdx") }));
-    let same = diacraft_vsdx::compare_content(&original, &dir.read("b.vsdx"), &diacraft_vsdx::Limits::default()).unwrap();
-    assert!(same.same(), "the comments part is as it was: {:?}", same.shown);
+    // The comments part is as it was: the content differs in the time of the Save As alone.
+    crate::native_common::same_but_for_the_save_time(&original, &dir.read("b.vsdx"));
 }
 
 #[test]

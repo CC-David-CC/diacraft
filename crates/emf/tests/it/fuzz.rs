@@ -2,7 +2,7 @@
 
 #[path = "../../fuzz/src/lib.rs"]
 #[allow(dead_code)]
-mod law;
+pub(crate) mod law;
 
 use std::time::{Duration, Instant};
 
@@ -90,11 +90,14 @@ fn a_line_wider_than_the_file_s_coordinates_is_left_out_at_once() {
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }
 
-/// Found by the fuzzer (the run of `emf_write`, 2026-11-30): a recipe of the GDI records alone whose see-through fills are cut over a
-/// gradient, where the path library's sweep reaches a debug assertion of its own (`linesweeper`'s curve order). The library catches the
-/// panic and refuses the boolean, so the fill is its stopgap; only the fuzzer, which aborts on any panic, stopped there. The law holds.
+/// Found by the fuzzer (the run of `emf_write`, 2026-11-30): a recipe of the GDI records alone whose see-through fills were cut over a
+/// gradient, where the path library's sweep reached a debug assertion of its own (`linesweeper`'s check of a curve order, which put a long
+/// edge 1.2e-6 off itself from an imprecise root). The library caught the panic and refused the boolean, so the fill was its stopgap; only
+/// the fuzzer, which aborts on any panic, stopped there. The sweep now polishes that root (`scene.rs` holds that cut in
+/// `a_fill_with_a_long_edge_across_a_round_cap_is_cut`), and the writer has changed since, so that this recipe no longer reaches it. The
+/// law holds.
 #[test]
-fn a_cut_the_sweep_asserts_on_is_its_stopgap() {
+fn a_recipe_whose_cut_met_the_sweep_s_assertion_holds_the_law() {
     const RECIPE: &[u8] = &[
         10, 44, 44, 44, 44, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 5, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 44, 44, 255, 255, 255, 255, 191, 255, 44, 44, 44, 44, 44, 44, 44, 44, 130, 0, 0,

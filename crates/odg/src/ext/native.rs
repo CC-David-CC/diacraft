@@ -63,6 +63,8 @@ pub(crate) struct Display {
     /// `FillPattern` reads as the solid 1, which LibreOffice's parent style `standard` gives too, and the reader then leaves no local cell: a plain save of the file would call the carried
     /// pattern stale and drop it).
     pub unjudged: Vec<&'static str>,
+    /// The shadow the style says, as the reader will make it (`write::shadow`): what the fingerprints of the shadow's items stand for.
+    pub shadow: Option<Box<Sheet>>,
 }
 
 /// What the writer wrote natively for a new shape.
@@ -477,23 +479,22 @@ pub(crate) fn rebuilt(shape: &Shape, n: &Native<'_>) -> Sheet {
 }
 
 /// The route kind cells of a connector the reader rebuilds from the `draw:type` written (`route`, the numbers the type gives them, `None` when the cells are taken as the
-/// model holds them): a cell of the model that is another number is carried against the reader's, and a model that holds one of the two cells and not the other is given both by the reader,
-/// so the cell it lacks is carried as gone.
+/// model holds them): a cell of the model that is another number is carried against the reader's. The reader gives a connector both cells, so a cell the model lacks is carried as gone: a
+/// model may hold one of the two, or neither, as a drawn line that is glued does.
 fn put_route(p: &mut Sheet, m: &Sheet, route: Option<(f64, f64)>) {
     let kinds = [("ShapeRouteStyle", route.map(|r| r.0)), ("ConLineRouteExt", route.map(|r| r.1))];
-    let one_of_two = kinds.iter().filter(|(name, _)| m.cells.contains_key(*name)).count() == 1;
     for (name, written) in kinds {
         match (m.cells.get(name), written) {
             (Some(c), _) => {
                 let reproduced = written.is_none_or(|w| constant_near(Some(c), w));
                 p.cells.insert(CellName::new(name), if reproduced { c.clone() } else { unlike(name) });
             }
-            (None, Some(w)) if one_of_two => {
+            (None, Some(w)) => {
                 if let Some(value) = diacraft_doc::Value::from_number(w) {
                     p.cells.insert(CellName::new(name), Cell::constant(value));
                 }
             }
-            (None, _) => {}
+            (None, None) => {}
         }
     }
 }
@@ -503,9 +504,15 @@ fn rebuilt_text(plain: &str) -> Option<Text> {
     (!plain.is_empty()).then(|| Text { parts: vec![TextPart::Chars(Arc::from(plain))], ..Default::default() })
 }
 
-/// A shape's tier 2: what of it the rebuild from `n` does not give. `referenced`: another shape's formula or glue names this shape, so that it keeps its
-/// `ID`.
-pub(crate) fn tier2(shape: &Shape, n: &Native<'_>, referenced: bool) -> Tier2 {
+/// [`tier2_with`] for a shape with no markers.
+#[cfg(test)]
+fn tier2(shape: &Shape, n: &Native<'_>, referenced: bool) -> Tier2 {
+    tier2_with(shape, n, referenced, &[])
+}
+
+/// A shape's tier 2: what of it the rebuild from `n` does not give. `referenced`: another shape's formula or glue names this shape, so that it keeps its `ID`. `markers` are the
+/// deleted-member markers of a shape written as one element because its members are all markers: its shell holds them.
+pub(crate) fn tier2_with(shape: &Shape, n: &Native<'_>, referenced: bool, markers: &[crate::delmarkers::Marker]) -> Tier2 {
     let p = rebuilt(shape, n);
     let delta = sheet_delta(&shape.sheet, &p);
     let mut t = Tier2::default();
@@ -553,7 +560,7 @@ pub(crate) fn tier2(shape: &Shape, n: &Native<'_>, referenced: bool) -> Tier2 {
     // A guide has no element of its own in ODF: the writer writes it as a shape, and the extension says what it is.
     t.kind = (shape.kind == ShapeType::Guide).then_some(ShapeType::Guide);
     // The VSDX data no ODF attribute says, and the foreign data beyond the picture: shells of the shape and of its foreign data.
-    t.vsdx = super::shell::shape_shell(shape, &n.expected).map(Arc::new);
+    t.vsdx = super::shell::shape_shell_with(shape, &n.expected, markers).map(Arc::new);
     let reads = n.picture_bytes.map(|bytes| crate::picturetype::held_kind(bytes).map(|kind| kind.foreign));
     t.foreign = shape.foreign.as_deref().and_then(|f| super::shell::foreign_shell(f, reads));
     gone.sort_by_cached_key(Gone::token);
@@ -567,13 +574,14 @@ pub(crate) fn tier2(shape: &Shape, n: &Native<'_>, referenced: bool) -> Tier2 {
         native: n.style,
         display: n.display.map_or(&[][..], |d| &d.native[..]),
         unjudged: n.display.map_or(&[][..], |d| &d.unjudged[..]),
+        shadow: n.display.and_then(|d| d.shadow.as_deref()),
     };
     super::tier3::stamp_new(&mut t, n.text, n.format, n.name, n.outline, n.picture_bytes, cells);
     t
 }
 
 /// **What DiaCraft's data says of the style cells the engine holds as inherited**. The engine's copy of a new connector holds each cell of the line's look that its master
-/// or the root style gives it as an inherited cell (`F="Inh"`) with the value it shows, so that the writer writes the attribute that draws the line ([`tier2`] takes it as reproduced). The model's
+/// or the root style gives it as an inherited cell (`F="Inh"`) with the value it shows, so that the writer writes the attribute that draws the line ([`tier2_with`] takes it as reproduced). The model's
 /// shape holds none of them: one that shows what the shape reads with no cell of its own is said to be **gone**, so that the file read again inherits it, and one that shows another value (the
 /// cached value of a master's formula that reads the shape's data) is carried whole. Each is stamped with the fingerprint of what the markup gives, so that a value another program changes stands.
 /// One that is carried and not judged (a display form) stays as it is. `shape` is at `at` in `doc`. Returns the steps it took.

@@ -13,6 +13,10 @@ die() {
 # The repository's root: the folder above this one.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
+# The stencil files of a package, and the checks of them: `check_stencils`, `add_stencils` and `check_cli_stencils`. They call `die`, which is defined above.
+# shellcheck source=packaging/stencils.sh
+source "$(dirname "${BASH_SOURCE[0]}")/stencils.sh"
+
 # What goes in a file name: the release's version (0.2.0), or a label for a test build. A tag (v0.2.0) is taken too, and named as its version.
 check_name() { # check_name NAME
     case $1 in

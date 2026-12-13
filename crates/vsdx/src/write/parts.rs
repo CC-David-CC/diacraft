@@ -73,7 +73,7 @@ impl Tree {
 /// Where the XML declaration of a part is, with the line end after it: the range of bytes to cut to leave the part with none, or `None` for a part with no declaration. The declaration
 /// starts the part, after a byte order mark if there is one: `<?xml` and a white space, up to the first `?>`. One that never closes is none (nothing is cut that the end of cannot be found).
 /// The scan stops at the first `?>`, so it is one pass over the part at the most.
-pub(super) fn declaration_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+fn declaration_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
     let bom = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) { 3 } else { 0 };
     let rest = bytes.get(bom..)?;
     if !(rest.starts_with(b"<?xml") && rest.get(5).is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))) {
@@ -91,7 +91,7 @@ pub(super) fn declaration_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
 
 /// The bytes of a part, or the bytes before its root, without the XML declaration and the line end after it (a byte order mark and anything else, a comment, stay): what is left when
 /// [`declaration_span`] is cut. A part with no declaration is returned as it is.
-pub(super) fn without_declaration(bytes: &[u8]) -> Vec<u8> {
+fn without_declaration(bytes: &[u8]) -> Vec<u8> {
     let Some(span) = declaration_span(bytes) else { return bytes.to_vec() };
     let mut out = bytes.get(..span.start).unwrap_or_default().to_vec();
     out.extend_from_slice(bytes.get(span.end..).unwrap_or_default());

@@ -192,7 +192,7 @@ pub(crate) fn pow(base: Quantity, exponent: Quantity) -> Value {
     if b < 0.0 && e.fract() != 0.0 {
         return Value::Error(CellError::Dim);
     }
-    let value = b.powf(e);
+    let value = crate::maths::pow(b, e);
     if value.is_nan() {
         return Value::Error(CellError::Num);
     }

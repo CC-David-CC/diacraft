@@ -191,7 +191,8 @@ pub(crate) fn packed_info_len(dib: &[u8]) -> Option<usize> {
 }
 
 /// Decodes a bitmap given as its info (header, masks, colour table) and its pixel bits. The 32-bit fourth byte is alpha only when
-/// `keep_alpha` is set; otherwise pixels are opaque (the rule for BMP files, and Windows documents the byte as unused).
+/// `keep_alpha` is set; otherwise pixels are opaque: a metafile's bitmap and a pasted one are no BMP files, whose fourth byte is alpha
+/// And Windows documents the byte as unused.
 pub(crate) fn decode(info: &[u8], bits: &[u8], keep_alpha: bool, budget: &mut Budget) -> Result<Decoded, Refusal> {
     masked(info, bits, keep_alpha, 0, budget)
 }
@@ -345,3 +346,6 @@ fn unpremultiply(p: &mut [u8]) {
         *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
     }
 }
+
+#[cfg(kani)]
+mod kani_k4;

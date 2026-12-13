@@ -6,14 +6,20 @@
 //! HSL**; the grid of the Standard tab, 12 hues in six lightnesses and a row of greys, is made in code and is ours too, as the Custom tab's field is: its
 //! horizontal is the hue, its vertical the saturation, and the bar at its right the lightness.
 //!
-//! **What OK does**: one `format.shape` (`fill` or `line`), `format.text` (`color`), or `format.gradient`, `format.shadow` for the pane's other colour buttons, or `format.backgroundColor` for Design ›
-//! Backgrounds › Background Color, with the colour as `#rrggbb`: **a fixed colour**,
+//! **What OK does**: one `format.shape` (`fill` or `line`), `format.text` (`color`), or `format.gradient`, `format.shadow`, `format.glow`, `format.bevel` for the pane's other colour buttons, or
+//! `format.backgroundColor` for Design › Backgrounds › Background Color, with the colour as `#rrggbb`: **a fixed colour**,
 //! which no theme changes, and it enters the Recent Colors. Cancel and Escape change nothing; Enter is OK while no box has the keyboard. A hex text that is no colour is refused in words and
 //! the dialog stays. The dialog opens on the colour the selection has (the **Current** swatch), and on **New**, the same, until something is picked.
 //!
+//! **For Edit Item** (`data_graphic_item_ui.rs`) the targets `data_graphic_fill` and `data_graphic_text` open it for the row of Color assignments last used: OK gives the row the colour and sends
+//! nothing.
+//!
 //! The window command is `window.colorsDialog {target, close?}`; `target` is the palette's key (`fill`, `line`, `color`, `stop_color`, `line_stop_color`, `fill_background`, `shadow_color`,
-//! `background_color`). It opens only when the command its target sends can run now (a selection for a shape's colours, a ground on the page on view for Background Color), and is refused
+//! `glow_colour`, `depth_colour`, `contour_colour`, `background_color`). It opens only when the command its target sends can run now (a selection for a shape's colours, a ground on the page on view for Background Color), and is refused
 //! with that command's reason otherwise.
+//!
+//! **A colour of New Theme Colors** has the targets `theme_accent1` to `theme_accent6`, `theme_dark`, `theme_light` and `theme_background`, which open only over that dialog
+//! (`theme_colours_dialog.rs`): OK gives the colour to its button there and sends nothing, and the colour enters the Recent Colors all the same.
 
 use diacraft_engine::formatting::Rgb;
 use diacraft_engine::{EngineError, Result};
@@ -22,6 +28,7 @@ use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
 use crate::format::Mix;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 
 /// The text box that was open: the page, the shape and the characters selected in it.
@@ -62,6 +69,10 @@ pub struct ColorsDialog {
     /// The text box that was open when a text colour's dialog was asked for: the page, the shape and the characters selected in it. The box was closed to show the dialog and what was
     /// typed in it sent; OK formats those characters, and the box opens again over them when the dialog ends, whichever way.
     text: Option<TextTarget>,
+    /// The place among the nine of the colour of New Theme Colors it was opened for: OK writes the colour there and sends no command.
+    theme_slot: Option<usize>,
+    /// Opened for a colour of Edit Item's Color assignments, the text's when true, the fill's when false: OK writes the colour into the row last used and sends no command.
+    data_graphic: Option<bool>,
 }
 
 /// The command and the key it takes the colour under, for the palette key `target`.
@@ -74,6 +85,9 @@ fn command_for(target: &str) -> Option<(&'static str, &'static str)> {
         "stop_color" => ("format.gradient", "stop_color"),
         "line_stop_color" => ("format.gradient", "line_stop_color"),
         "shadow_color" => ("format.shadow", "shadow_color"),
+        "glow_colour" => ("format.glow", "glow_colour"),
+        "depth_colour" => ("format.bevel", "depth_colour"),
+        "contour_colour" => ("format.bevel", "contour_colour"),
         "background_color" => ("format.backgroundColor", "background_color"),
         _ => return None,
     })
@@ -166,11 +180,57 @@ impl DiacraftApp {
         if self.ui.colors_dialog.is_some() {
             return Ok(());
         }
+        if let Some((slot, key)) = crate::theme_colours_dialog::slot_of_target(target) {
+            let held = self.theme_colour(slot).ok_or_else(|| {
+                bad(ID, "the `theme_` targets are for a colour of the New Theme Colors dialog, which is not open (window.themeColors)")
+            })?;
+            self.ui.colors_dialog = Some(ColorsDialog {
+                target: key,
+                command: "",
+                tab: Tab::Standard,
+                model: Model::Rgb,
+                current: Some(held),
+                new: held,
+                hsl: rgb_to_hsl(held),
+                hex: held.hex(),
+                error: None,
+                text: None,
+                theme_slot: Some(slot),
+                data_graphic: None,
+            });
+            return Ok(());
+        }
+        if let Some((of_text, key)) = match target {
+            "data_graphic_fill" => Some((false, "data_graphic_fill")),
+            "data_graphic_text" => Some((true, "data_graphic_text")),
+            _ => None,
+        } {
+            let held = self.data_graphic_item_colour(of_text).ok_or_else(|| {
+                bad(ID, "the `data_graphic_` targets are for a row of Color assignments of the Edit Item dialog, which is not open on one (window.dataGraphicItem)")
+            })?;
+            let new = held.unwrap_or(Rgb(0x1E, 0x6F, 0xD9));
+            self.ui.colors_dialog = Some(ColorsDialog {
+                target: key,
+                command: "",
+                tab: Tab::Standard,
+                model: Model::Rgb,
+                current: held,
+                new,
+                hsl: rgb_to_hsl(new),
+                hex: new.hex(),
+                error: None,
+                text: None,
+                theme_slot: None,
+                data_graphic: Some(of_text),
+            });
+            return Ok(());
+        }
         let (command, key) = command_for(target).ok_or_else(|| {
             bad(
                 ID,
                 format!(
-                    "`target` must be fill, line, color, stop_color, line_stop_color, fill_background, shadow_color or background_color; not `{}`",
+                    "`target` must be fill, line, color, stop_color, line_stop_color, fill_background, shadow_color, glow_colour, depth_colour, contour_colour, background_color, data_graphic_fill, \
+                     data_graphic_text, or theme_accent1 to theme_accent6, theme_dark, theme_light or theme_background; not `{}`",
                     diacraft_engine::shown(target, 32)
                 ),
             )
@@ -198,8 +258,20 @@ impl DiacraftApp {
             hex: new.hex(),
             error: None,
             text,
+            theme_slot: None,
+            data_graphic: None,
         });
         Ok(())
+    }
+
+    /// Whether the dialog is open over New Theme Colors, for one of its colours.
+    pub(crate) fn colors_dialog_is_for_theme_colours(&self) -> bool {
+        self.ui.colors_dialog.as_ref().is_some_and(|d| d.theme_slot.is_some())
+    }
+
+    /// Whether the dialog is open over Edit Item, for one of its colours.
+    pub(crate) fn colors_dialog_is_for_data_graphic(&self) -> bool {
+        self.ui.colors_dialog.as_ref().is_some_and(|d| d.data_graphic.is_some())
     }
 
     /// Closes the dialog; a text box that was open when it was asked for opens again, over the same characters.
@@ -213,6 +285,20 @@ impl DiacraftApp {
 
     /// OK: the command with the colour, as a fixed colour, and the colour is the newest of the Recent Colors. A refusal stays in the dialog, in words.
     fn apply_colors_dialog(&mut self, ctx: &Context) {
+        if let Some((slot, new)) = self.ui.colors_dialog.as_ref().and_then(|d| d.theme_slot.map(|slot| (slot, d.new))) {
+            self.set_theme_colour(slot, new);
+            self.remember_colour(new);
+            self.close_colors_dialog();
+            ctx.request_repaint();
+            return;
+        }
+        if let Some((of_text, new)) = self.ui.colors_dialog.as_ref().and_then(|d| d.data_graphic.map(|of_text| (of_text, d.new))) {
+            self.set_data_graphic_item_colour(of_text, Some(new.hex()));
+            self.remember_colour(new);
+            self.close_colors_dialog();
+            ctx.request_repaint();
+            return;
+        }
         let Some((command, key, new, text)) = self.ui.colors_dialog.as_ref().map(|d| (d.command, d.target, d.new, d.text)) else { return };
         let result = match text {
             // The characters that were selected in the box that was open: `text.format` of that range.
@@ -280,6 +366,7 @@ impl DiacraftApp {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "colors", Some(if dialog.tab == Tab::Standard { "Standard" } else { "Custom" }));
                 for (label, key, primary) in [("OK", "colors.ok", true), ("Cancel", "colors.cancel", false)] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));
@@ -354,7 +441,7 @@ fn standard_tab(ui: &mut Ui, t: &Tokens, dialog: &mut ColorsDialog, seen: &mut V
         if resp.clicked() {
             picked = Some(*rgb);
         }
-        resp.on_hover_text(rgb.hex());
+        resp.screen_tip(rgb.hex());
     }
     if let Some(rgb) = picked {
         set_new(dialog, rgb);

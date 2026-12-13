@@ -80,18 +80,28 @@ const RIBBON: &str = "crates/ui-egui/src/ribbon/spec.rs";
 const WINDOW_COMMANDS: &str = "crates/ui-egui/src/commands.rs";
 /// The folder of the engine's commands.
 const ENGINE_COMMANDS: &str = "crates/engine/src/cmd";
+/// The window's registry of dialogs (`DIALOGS`).
+const DIALOGS: &str = "crates/ui-egui/src/help/context.rs";
+/// The window's panes.
+const PANES: &str = "crates/ui-egui/src/panes.rs";
+/// The pages of the File view.
+const BACKSTAGE: &str = "crates/ui-egui/src/state.rs";
 
 /// The fewest of each kind the scan of the source accepts: fewer means a declaration changed its shape and the scan sees nothing, which would pass every link.
 const FLOOR_CONTROLS: usize = 200;
 const FLOOR_GROUPS: usize = 20;
 const FLOOR_TABS: usize = 10;
 const FLOOR_COMMANDS: usize = 150;
+const FLOOR_DIALOGS: usize = 40;
+const FLOOR_PANES: usize = 6;
+const FLOOR_PAGES: usize = 4;
 
 /// `cargo xtask help check`.
 pub fn run(root: &Path) -> Result<(), String> {
     let known = Known::scan(root)?;
     let tree = read_tree(root)?;
-    let found = check(&tree, &known, &read_site(root)?);
+    let mut found = check(&tree, &known, &read_site(root)?);
+    found.extend(crate::help::whatsnew::stale(root)?);
     if found.is_empty() {
         let rows = |t: &Option<String>| t.as_deref().map_or(0, |t| t.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).count());
         println!(
@@ -192,8 +202,8 @@ pub fn read_site(root: &Path) -> Result<SiteInfo, String> {
 // ------------------------------------------------------------------------------------------------ what exists, by text
 
 impl Known {
-    /// What the repository at `root` declares: the ribbon's controls, groups and tabs and the registered commands, read from the source as text. Dialogs, panes and
-    /// the File view's pages are not scanned (their coverage test is the window's), so those sets are `None`.
+    /// What the repository at `root` declares: the ribbon's controls, groups and tabs, the registered commands, the dialogs (`DIALOGS`), the panes and the File
+    /// view's pages, read from the source as text.
     pub fn scan(root: &Path) -> Result<Known, String> {
         let ribbon = read_source(root, RIBBON)?;
         let mut commands: BTreeSet<String> = ids_after(&read_source(root, WINDOW_COMMANDS)?, "UiCommand {", Some("id:")).into_iter().collect();
@@ -212,11 +222,17 @@ impl Known {
         let controls: BTreeSet<String> = ids_after(&ribbon, "c(", None).into_iter().collect();
         let groups: BTreeSet<String> = ids_after(&ribbon, "g(", None).into_iter().collect();
         let tabs: BTreeSet<String> = ids_after(&ribbon, "Tab {", Some("id:")).into_iter().collect();
+        let dialogs = dialogs_of(&read_source(root, DIALOGS)?);
+        let panes = arms_between(&read_source(root, PANES)?, "const fn word(self)", "const fn title(self)");
+        let pages = arms_between(&read_source(root, BACKSTAGE)?, "impl BackstagePage", "fn from_name");
         for (what, count, floor) in [
             ("controls", controls.len(), FLOOR_CONTROLS),
             ("groups", groups.len(), FLOOR_GROUPS),
             ("tabs", tabs.len(), FLOOR_TABS),
             ("commands", commands.len(), FLOOR_COMMANDS),
+            ("dialogs", dialogs.len(), FLOOR_DIALOGS),
+            ("panes", panes.len(), FLOOR_PANES),
+            ("pages of the File view", pages.len(), FLOOR_PAGES),
         ] {
             if count < floor {
                 return Err(format!(
@@ -229,11 +245,31 @@ impl Known {
             groups: Some(groups),
             tabs: Some(tabs),
             commands: Some(commands),
-            dialogs: None,
-            panes: None,
-            backstage: None,
+            dialogs: Some(dialogs),
+            panes: Some(panes),
+            backstage: Some(pages),
         })
     }
+}
+
+/// The dialogs of the window's registry: `plain("id")` and `tabbed("id", &["tab", ...])`, as `id` and `id/tab`.
+fn dialogs_of(text: &str) -> BTreeSet<String> {
+    let mut found: BTreeSet<String> = ids_after(text, "plain(", None).into_iter().collect();
+    for (at, _) in text.match_indices("tabbed(\"") {
+        let Some(rest) = text.get(at..).and_then(|r| r.split_once('"')).map(|(_, r)| r) else { continue };
+        let Some((id, rest)) = rest.split_once('"') else { continue };
+        let tabs = rest.split_once('[').and_then(|(_, r)| r.split_once(']')).map_or("", |(list, _)| list);
+        found.insert(id.to_owned());
+        // The literals of the list are every other piece between the quotes.
+        found.extend(tabs.split('"').skip(1).step_by(2).map(|tab| format!("{id}/{tab}")));
+    }
+    found
+}
+
+/// The string literals that follow `=>` between `from` and `to`: the words of a `match` that names things.
+fn arms_between(text: &str, from: &str, to: &str) -> BTreeSet<String> {
+    let block = text.split_once(from).and_then(|(_, r)| r.split_once(to)).map_or("", |(block, _)| block);
+    block.match_indices("=> \"").filter_map(|(at, arrow)| block.get(at + arrow.len()..)?.split_once('"').map(|(word, _)| word.to_owned())).collect()
 }
 
 fn read_source(root: &Path, rel: &str) -> Result<String, String> {

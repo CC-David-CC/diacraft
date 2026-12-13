@@ -364,6 +364,27 @@ fn fx(form: Form) -> Fx {
     fx_of(form, &Spec::default())
 }
 
+/// A file with a container round a Class and each of its items, tied as the reference ties them (F973): the Class (`ID` 1) and its
+/// items (6, 7 and 8: Member, Separator, Member) are all top-level, the container (`ID` 9) names them as its members and each of them names the container. → (session, the folder
+/// the file stands in, the container, the Class, its items)
+pub(crate) fn a_class_of_a_file_in_a_container() -> (Session, Option<Dir>, u32, u32, Vec<u32>) {
+    const CONTAINER: u32 = 9;
+    let (mut shapes, masters) = build(Form::File, &Spec::default());
+    let items = item_ids(shapes.len() - 1);
+    direct(&mut shapes[0], "Relationships", tie_cell(&[(2, &items), (4, &[CONTAINER])]));
+    for shape in shapes.iter_mut().skip(1) {
+        direct(shape, "Relationships", tie_cell(&[(5, &[1]), (4, &[CONTAINER])]));
+    }
+    let size = (mm(CLASS_W_MM) + 0.5, T - 4.0);
+    let mut container = rect(CONTAINER, L - 0.25, T + 0.5, size);
+    words(&mut container, "msvStructureType", "Container");
+    let named: Vec<u32> = items.iter().rev().copied().chain([1]).collect();
+    direct(&mut container, "Relationships", tie_cell(&[(1, &named)]));
+    shapes.push(container);
+    let f = session_of(Form::File, shapes, masters);
+    (f.s, f._dir, CONTAINER, 1, items)
+}
+
 // ---- what is read --------------------------------------------------------------------------------------------------------------------------------------------
 
 fn info(s: &mut Session, id: u32) -> Json {
@@ -546,6 +567,13 @@ fn dropped_mm(s: &mut Session, master: &str, (x, y): (f64, f64)) -> u32 {
     dropped(s, master, mm(x), mm(y))
 }
 
+/// The fixture page counted as metric, 1:1: the census's Class is the metric one, and a US page drops the US variant.
+fn census_session() -> Session {
+    let mut s = blank_session();
+    run(&mut s, "page.scale", json!({ "paper": 1.0, "paper_unit": "mm", "drawing": 1.0, "drawing_unit": "mm" }));
+    s
+}
+
 fn census_class(s: &mut Session) -> u32 {
     dropped_mm(s, "uml-class.class", (CENSUS_MID, CENSUS_BOTTOM + CENSUS_TALL / 2.0))
 }
@@ -575,7 +603,7 @@ fn cls_v34_a_member_or_a_separator_let_go_up_to_10_mm_below_a_class_joins_at_the
         ("uml-class.separator", 2.034, 133.7215),
     ];
     for (master, below, pin) in cases {
-        let mut s = blank_session();
+        let mut s = census_session();
         let class = census_class(&mut s);
         let was = items(&mut s, class);
         let steps = undo_steps(&s);
@@ -606,7 +634,7 @@ fn cls_v34_nothing_joins_above_a_class_beside_it_at_its_corner_or_past_10_mm_bel
         ("10.01 mm below", (CENSUS_MID, CENSUS_BOTTOM - 10.01)),
     ];
     for (what, point) in cases {
-        let mut s = blank_session();
+        let mut s = census_session();
         let class = census_class(&mut s);
         let was = items(&mut s, class);
         let new = dropped_mm(&mut s, "uml-class.member", point);
@@ -619,7 +647,7 @@ fn cls_v34_nothing_joins_above_a_class_beside_it_at_its_corner_or_past_10_mm_bel
 fn cls_v34_a_move_6_mm_below_a_class_joins_at_the_end_a_paste_there_stays_free_and_the_bar_stands_under_the_last_item() {
     let below = (CENSUS_MID, CENSUS_BOTTOM - 6.0);
     // The insertion bar: the end place, drawn under the last item.
-    let mut s = blank_session();
+    let mut s = census_session();
     let class = census_class(&mut s);
     let was = items(&mut s, class);
     let bar = list_place(doc(&s), 1, (mm(below.0), mm(below.1)), &["Member"], &[]).unwrap().expect("a place in the band");
@@ -632,7 +660,7 @@ fn cls_v34_a_move_6_mm_below_a_class_joins_at_the_end_a_paste_there_stays_free_a
     move_mm(&mut s, free, below);
     assert_eq!(items(&mut s, class), [was[0], was[1], was[2], free], "a move into the band");
     // A paste of a copy of the first Member at a place there: a paste joins by the box alone (census).
-    let mut s = blank_session();
+    let mut s = census_session();
     let class = census_class(&mut s);
     let was = items(&mut s, class);
     run(&mut s, "edit.copy", json!({ "ids": [was[0]] }));
@@ -647,7 +675,7 @@ fn cls_v34_a_move_6_mm_below_a_class_joins_at_the_end_a_paste_there_stays_free_a
 
 #[test]
 fn cls_r19_an_item_moved_into_its_own_lists_band_stays_at_the_end_and_leaves_past_it() {
-    let mut s = blank_session();
+    let mut s = census_session();
     let class = census_class(&mut s);
     let [first, separator, last] = <[u32; 3]>::try_from(items(&mut s, class)).unwrap();
     move_mm(&mut s, first, (CENSUS_MID, CENSUS_BOTTOM - 6.0));
@@ -662,7 +690,7 @@ fn cls_r19_an_item_moved_into_its_own_lists_band_stays_at_the_end_and_leaves_pas
 
 #[test]
 fn a_locked_class_keeps_an_item_moved_into_its_band_and_refuses_one_moved_past_it() {
-    let mut s = blank_session();
+    let mut s = census_session();
     let class = census_class(&mut s);
     let was = items(&mut s, class);
     run(&mut s, "container.lock", json!({ "ids": [class], "locked": true }));
@@ -686,7 +714,7 @@ fn a_locked_class_keeps_an_item_moved_into_its_band_and_refuses_one_moved_past_i
 fn a_box_beats_a_band_and_of_two_bands_the_nearer_bottom_edge_wins() {
     // B stands 3 mm under A. A point between them is in A's band alone; one 2 mm inside B is in A's band and B's box.
     let below_a = |gap: f64| {
-        let mut s = blank_session();
+        let mut s = census_session();
         let a = census_class(&mut s);
         let b = dropped_mm(&mut s, "uml-class.class", (CENSUS_MID, CENSUS_BOTTOM - 3.0 - CENSUS_TALL / 2.0));
         let new = dropped_mm(&mut s, "uml-class.member", (CENSUS_MID, CENSUS_BOTTOM - gap));
@@ -697,7 +725,7 @@ fn a_box_beats_a_band_and_of_two_bands_the_nearer_bottom_edge_wins() {
     assert_eq!(below_a(5.0), (false, true), "in B's box: the box wins");
     // Two bands: B beside A, its bottom edge 3 mm under A's. A point under both goes to the nearer bottom edge, B's.
     for (offset, nearer_b) in [(-3.0, true), (3.0, false)] {
-        let mut s = blank_session();
+        let mut s = census_session();
         let a = census_class(&mut s);
         let b = dropped_mm(&mut s, "uml-class.class", (CENSUS_MID + 40.0, CENSUS_BOTTOM + offset + CENSUS_TALL / 2.0));
         let lower = CENSUS_BOTTOM.min(CENSUS_BOTTOM + offset);
@@ -709,7 +737,7 @@ fn a_box_beats_a_band_and_of_two_bands_the_nearer_bottom_edge_wins() {
 
 #[test]
 fn a_list_that_runs_across_has_no_band() {
-    let mut s = blank_session();
+    let mut s = census_session();
     let class = census_class(&mut s);
     let was = items(&mut s, class);
     let across = Cell::constant(Value::from_text("0"));
@@ -723,8 +751,8 @@ fn a_list_that_runs_across_has_no_band() {
 fn the_band_is_10_mm_on_paper_at_another_drawing_scale() {
     // 1:4 is within the range of eight: the Class keeps its size in drawing units (its items grow with a 10 pt text on paper). Drops are given in paper inches; the box is read in drawing units.
     for (below, joins) in [(9.0, true), (11.0, false)] {
-        let mut s = blank_session();
-        run(&mut s, "page.scale", json!({ "paper": 1.0, "drawing": 4.0 }));
+        let mut s = census_session();
+        run(&mut s, "page.scale", json!({ "paper": 1.0, "paper_unit": "mm", "drawing": 4.0, "drawing_unit": "mm" }));
         let class = census_class(&mut s);
         let b = at(&s, class);
         assert!(((b.0 + b.2) / 2.0 - 4.0 * mm(CENSUS_MID)).abs() < 1.0e-6, "drawing units: {b:?}");

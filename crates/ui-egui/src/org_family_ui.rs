@@ -23,6 +23,7 @@ use egui::{
 use serde_json::json;
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::ribbon::controls::{Cx, chosen};
 use crate::theme::{self, Tokens, size};
 
@@ -146,6 +147,7 @@ impl DiacraftApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "org_arrange", None);
                 for (label, key, is_ok) in [("OK", "org_arrange.ok", true), ("Cancel", "org_arrange.cancel", false)] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect));
@@ -202,7 +204,7 @@ fn tile(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, refusal: Option<&str>, (id, 
     if enabled && resp.has_focus() {
         painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(2.0, t.text), StrokeKind::Outside);
     }
-    resp.clone().on_hover_text(match refusal {
+    resp.clone().menu_tip(match refusal {
         None => name.to_owned(),
         Some(why) => format!("{name} ({why})"),
     });

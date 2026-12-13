@@ -194,9 +194,27 @@ const EDGE_PX: f64 = 1.0 / 256.0;
 /// Two device coordinates closer than this are one: a segment whose ends differ by less across it runs along the pixel grid.
 const SAME_PX: f64 = 1.0e-6;
 
+/// The elements of `path`'s sub-paths made only of `MoveTo`, `LineTo` and `ClosePath`: what [`snap_work`] charges for. A sub-path with a curve is left where it
+/// is, and nothing of it is charged.
+pub(crate) fn snap_elements(path: &BezPath) -> usize {
+    let elements = path.elements();
+    let mut total = 0_usize;
+    let mut start = 0;
+    while start < elements.len() {
+        let end = elements.iter().skip(start + 1).position(|el| matches!(el, PathEl::MoveTo(_))).map_or(elements.len(), |k| start + 1 + k);
+        if let Some(subpath) = elements.get(start..end)
+            && subpath.iter().all(|el| matches!(el, PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::ClosePath))
+        {
+            total = total.saturating_add(subpath.len());
+        }
+        start = end;
+    }
+    total
+}
+
 /// Extra work for aligning a shaft to pixels. The per-shape drawing charge includes an ordinary rectangular
 /// outline (a move, four lines and a close). Beyond that, charge each extra element for each level of the
-/// sorts and binary searches. Use the whole shaft count so admission takes no walk or allocation.
+/// sorts and binary searches. The count is [`snap_elements`]'s, so a path of curves is charged nothing.
 pub(crate) fn snap_work(elements: usize) -> u64 {
     let levels = u64::from(usize::BITS - elements.leading_zeros());
     u64::try_from(elements.saturating_sub(6)).unwrap_or(u64::MAX).saturating_mul(levels)
@@ -730,6 +748,28 @@ mod tests {
         let moved = on_pixel_middles(&stairs, letter_120());
         assert!(moved.is_some_and(|p| points(&p).len() == 100_001));
         assert!(started.elapsed() < std::time::Duration::from_millis(500), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_path_of_curves_is_charged_no_snap_work_and_straight_sub_paths_are_charged_as_before() {
+        // A sketch's stroke is curves, which snap_subpath leaves where they are, so it is charged no snap work.
+        let mut curved = BezPath::new();
+        curved.move_to((1.0, 1.0));
+        curved.curve_to((2.0, 1.0), (3.0, 1.0), (3.0, 2.0));
+        curved.curve_to((3.0, 3.0), (2.0, 3.0), (1.0, 2.0));
+        assert_eq!(snap_elements(&curved), 0);
+        assert_eq!(snap_work(snap_elements(&curved)), 0, "a path of curves costs nothing");
+
+        let straight = staircase(4);
+        let elements = straight.elements().len();
+        assert!(snap_work(elements) > 0, "the straight path costs something");
+        assert_eq!(snap_elements(&straight), elements);
+        assert_eq!(snap_work(snap_elements(&straight)), snap_work(elements), "a path of straight lines is charged as before");
+
+        let mut both = straight;
+        both.move_to((10.0, 10.0));
+        both.curve_to((11.0, 10.0), (12.0, 10.0), (12.0, 11.0));
+        assert_eq!(snap_work(snap_elements(&both)), snap_work(elements), "only its straight sub-path is charged");
     }
 
     #[test]

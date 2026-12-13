@@ -69,6 +69,7 @@ pub mod diag;
 pub mod limits;
 pub mod model;
 pub mod ns;
+mod orders;
 pub mod passthrough;
 pub mod patch;
 pub mod price;

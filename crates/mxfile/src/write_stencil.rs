@@ -219,3 +219,6 @@ pub fn stencil_value(stencil: &Stencil) -> Result<String, StencilError> {
     let packed = deflate(encoded.as_bytes()).ok_or(StencilError::TooLarge)?;
     Ok(format!("stencil({})", base64(&packed)))
 }
+
+#[cfg(kani)]
+mod kani_k7;

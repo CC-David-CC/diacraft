@@ -30,6 +30,7 @@ use std::sync::Arc;
 
 pub use colour::{Colour, Spec};
 pub use defaults::CellKind;
+use diacraft_sort::SharedSort as _;
 pub use keys::{Key, Ty};
 
 use crate::error::{DrawioError, shown};
@@ -210,6 +211,25 @@ impl Style {
     /// Every key the style sets, with its value, in the order of [`Key`].
     pub fn entries(&self) -> impl Iterator<Item = (Key, Value<'_>)> {
         self.vals.iter().filter_map(|(key, val)| Some((*key, self.view(val)?)))
+    }
+
+    /// The value the style's own text gives the key `name`, as written: the last pair of that name. `None` for a key it does not name, or gives `none` or nothing. For the parameters of a
+    /// library shape's own drawing (`dy`, `notch`), of which the reader keeps no [`Key`] (they are counted among the ignored keys). A walk of the text, so ask once for each cell.
+    pub fn own_value(&self, name: &str) -> Option<&str> {
+        self.written_value(name).filter(|value| *value != "none")
+    }
+
+    /// [`Style::own_value`] for a key whose `none` is a word of its own (a BPMN shape's `outline=none`): `None` only for a key the style does not name, or gives nothing.
+    pub fn written_value(&self, name: &str) -> Option<&str> {
+        let mut found = None;
+        for piece in grammar::pieces(&self.source) {
+            if let Some((key, value)) = piece.pair()
+                && key == name
+            {
+                found = Some(value);
+            }
+        }
+        found.filter(|value| !value.is_empty())
     }
 
     /// The text of a key that holds text, or `None`.
@@ -447,14 +467,14 @@ impl Style {
             let (named, named_own) = if spec == Spec::Fill { (direct_fill, fill_own) } else { (direct_stroke, stroke_own) };
             *slot = if named_own.is_some() { Some(colour::default_colour(*key)) } else { named };
         }
-        let [fill, stroke, font, gradient, label_background, swimlane_fill] = out;
-        Paints { fill, stroke, font, gradient, label_background, swimlane_fill }
+        let [fill, stroke, font, gradient, label_background, swimlane_fill, label_border] = out;
+        Paints { fill, stroke, font, gradient, label_background, swimlane_fill, label_border }
     }
 }
 
 /// The keys that hold a colour, in the order of [`Paints`].
-const PAINT_KEYS: [Key; 6] =
-    [Key::FillColor, Key::StrokeColor, Key::FontColor, Key::GradientColor, Key::LabelBackgroundColor, Key::SwimlaneFillColor];
+const PAINT_KEYS: [Key; 7] =
+    [Key::FillColor, Key::StrokeColor, Key::FontColor, Key::GradientColor, Key::LabelBackgroundColor, Key::SwimlaneFillColor, Key::LabelBorderColor];
 
 /// The most numbers a `dashPattern` has.
 const MAX_DASHES: usize = 16;
@@ -592,6 +612,8 @@ pub struct Paints {
     pub label_background: Option<Colour>,
     /// `swimlaneFillColor`.
     pub swimlane_fill: Option<Colour>,
+    /// `labelBorderColor`.
+    pub label_border: Option<Colour>,
 }
 
 impl Paints {
@@ -604,6 +626,7 @@ impl Paints {
             Key::GradientColor => self.gradient,
             Key::LabelBackgroundColor => self.label_background,
             Key::SwimlaneFillColor => self.swimlane_fill,
+            Key::LabelBorderColor => self.label_border,
             _ => None,
         }
     }
@@ -713,7 +736,7 @@ impl StyleCache {
             return Ok(());
         }
         let mut ranked: Vec<(&str, u64)> = totals.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        ranked.shared_sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         let room = TOP_IGNORED.min(reading.limits.max_cases);
         let max_cases = reading.limits.max_cases;
         let noted = reading.report.warnings.entry(warn::STYLE_KEYS_IGNORED).or_default();

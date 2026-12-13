@@ -1,4 +1,6 @@
 //! What a theme part answers.
+//! The effects beside the
+//! shadow are in `theme_effects.rs`.
 //!
 //! **The route.** A call finds its parts by the scheme numbers of the sheet (`vt:schemeID`'s `schemeEnum`, never a part's place; a number no part holds takes the first part):
 //! the colour scheme's part for colours, the theme scheme's part for the style variants
@@ -32,15 +34,15 @@ use crate::value::{CellError, Rgb, Value};
 const EMU_PER_INCH: f64 = 914_400.0;
 
 /// 60000ths of a degree to a degree (DrawingML's angle unit).
-const DIR_PER_DEGREE: f64 = 60_000.0;
+pub(crate) const DIR_PER_DEGREE: f64 = 60_000.0;
 
 /// MS-VSDX's contrast limits, 16.66 and 72.92 percent, on the 0 to 240 scale (our reading).
 const CONTRAST_GAP: i64 = 40;
 const DARK_BACKGROUND_TOP: i64 = 175;
 
-type Out<T> = Result<T, Value>;
+pub(crate) type Out<T> = Result<T, Value>;
 
-fn unsupported() -> Value {
+pub(crate) fn unsupported() -> Value {
     Value::unsupported("THEMEVAL")
 }
 
@@ -80,10 +82,65 @@ pub(crate) struct Sel<'d> {
     /// The part of the font scheme.
     pub font: &'d Theme,
     pub connector: bool,
+    /// The master of a custom colour set (`ColorSchemeIndex` 65535): its `User` rows give the nine colours and the variant colours in
+    /// place of the colour scheme's part.
+    pub custom: Option<u32>,
+}
+
+/// The number of a colour scheme a master gives.
+const CUSTOM_SCHEME: f64 = 65535.0;
+
+/// The `User` rows of a custom set's master in the order of the Quick Style colour numbers 0 to 8.
+const CUSTOM_COLOUR_ROWS: [&str; 9] = [
+    "msvThemeDarkColor",
+    "msvThemeLightColor",
+    "msvThemeAccentColor",
+    "msvThemeAccentColor2",
+    "msvThemeAccentColor3",
+    "msvThemeAccentColor4",
+    "msvThemeAccentColor5",
+    "msvThemeAccentColor6",
+    "msvThemeBackgroundColor",
+];
+
+/// The rows of the seven variant colours of a custom set, which has no colour variants in its part.
+const CUSTOM_VARIANT_ROWS: [&str; 7] = [
+    "msvThemeVariantColor1",
+    "msvThemeVariantColor2",
+    "msvThemeVariantColor3",
+    "msvThemeVariantColor4",
+    "msvThemeVariantColor5",
+    "msvThemeVariantColor6",
+    "msvThemeVariantColor7",
+];
+
+/// The theme's own colours where a custom set cannot be read: the part of the page's theme whose colour scheme has the theme's number, else
+/// the first part of the page's theme that is no custom set's, else the first part that is none, else the first part. The first of these is asked for
+/// because a colour set's copy of the theme is no custom set's and holds other colours.
+fn own_colours(doc: &Document, theme: f64) -> Option<&Theme> {
+    let wanted = index_of(theme).and_then(|n| u32::try_from(n).ok());
+    let plain = || doc.themes.iter().filter(|t| color_id(t).is_none_or(|i| f64::from(i.scheme_enum) != CUSTOM_SCHEME));
+    let of_theme = || plain().filter(|t| theme_id(t).map(|i| i.scheme_enum) == wanted);
+    of_theme()
+        .find(|t| wanted.is_some() && color_id(t).map(|i| i.scheme_enum) == wanted)
+        .or_else(|| of_theme().next())
+        .or_else(|| plain().next())
+        .or_else(|| doc.themes.get(0))
+        .map(|t| &**t)
+}
+
+/// The number a Quick Style matrix cell names, before any list is asked for it.
+pub(crate) enum Picked {
+    /// Matrix 0: the root style's cell.
+    Root,
+    /// A number that names no entry.
+    Past,
+    /// An entry, counting from 1.
+    Number(usize),
 }
 
 /// An entry the matrix picked, or why there is none.
-enum Found<'d, T> {
+pub(crate) enum Found<'d, T> {
     /// Matrix 0: the root style's cell.
     Root,
     /// A number past the list, or an entry that names none: no entry.
@@ -92,11 +149,11 @@ enum Found<'d, T> {
     Entry(&'d T, usize),
 }
 
-fn length(emu: i64) -> Value {
+pub(crate) fn length(emu: i64) -> Value {
     Value::Number(Quantity::new(emu as f64 / EMU_PER_INCH, Unit::DrawingDefault))
 }
 
-fn whole(n: u32) -> Value {
+pub(crate) fn whole(n: u32) -> Value {
     Value::num(f64::from(n))
 }
 
@@ -129,6 +186,34 @@ fn font_id(t: &Theme) -> Option<&SchemeId> {
     t.font_scheme_id.as_ref()
 }
 
+/// The part whose effect or connector lists answer: the part of the page's own theme (`ThemeIndex`) where it carries the number wanted, as a
+/// page whose effects or connectors are another scheme's is kept (one part, under the theme's number,
+/// with the lists chosen), else [`part_for`]'s answer. **Of several such parts the one that carries the page's colour scheme (`colours`) answers**:
+/// a page's one part holds all it selects, and an entry that names a colour of the scheme takes that part's. The theme's own part and a
+/// colour set's copy of it carry the same lists. One walk of the parts, as [`part_for`] makes.
+fn lists_part(doc: &Document, theme: f64, colours: f64, number: f64, id: fn(&Theme) -> Option<&SchemeId>) -> Option<(&Theme, bool)> {
+    let scheme = |n: f64| index_of(n).and_then(|n| u32::try_from(n).ok());
+    let (theme, colours, wanted) = (scheme(theme), scheme(colours), scheme(number));
+    let holds = |t: &Theme, id: fn(&Theme) -> Option<&SchemeId>, n: Option<u32>| n.is_some_and(|n| id(t).is_some_and(|i| i.scheme_enum == n));
+    // A custom set's part is a copy of a theme's with colours of its own: its lists answer only where no other part holds them, so that an
+    // entry that names a colour of the scheme does not take a set's colour on a page that does not select the set.
+    let custom = |t: &Theme| color_id(t).is_some_and(|i| f64::from(i.scheme_enum) == CUSTOM_SCHEME);
+    let (mut themed, mut first, mut first_custom, mut themed_custom) = (None, None, None, None);
+    for part in doc.themes.iter().filter(|t| holds(t, id, wanted)) {
+        match (holds(part, theme_id, theme), custom(part)) {
+            (true, false) if holds(part, color_id, colours) => return Some((&**part, false)),
+            (true, false) => themed.get_or_insert(&**part),
+            (true, true) => themed_custom.get_or_insert(&**part),
+            (false, false) => first.get_or_insert(&**part),
+            (false, true) => first_custom.get_or_insert(&**part),
+        };
+    }
+    match themed.or(themed_custom).or(first).or(first_custom) {
+        Some(t) => Some((t, false)),
+        None => doc.themes.get(0).map(|t| (&**t, true)),
+    }
+}
+
 /// The part a scheme number selects: the first whose id has that `schemeEnum`; a number no part holds takes the first part,
 /// and the flag says that it did.
 fn part_for(doc: &Document, number: f64, id: fn(&Theme) -> Option<&SchemeId>) -> Option<(&Theme, bool)> {
@@ -147,7 +232,7 @@ impl<'d> Evaluator<'d, '_> {
     }
 
     /// Counts a fallback the theme batch says to warn of (`EvalStats::theme_fallbacks`).
-    fn note_fallback(&mut self, happened: bool) {
+    pub(crate) fn note_fallback(&mut self, happened: bool) {
         if happened {
             self.ctx.stats.theme_fallbacks = self.ctx.stats.theme_fallbacks.saturating_add(1);
         }
@@ -169,11 +254,12 @@ impl<'d> Evaluator<'d, '_> {
             .any(|cell| self.res.resolve(sheet, &CellAddr::direct(cell)).is_some_and(|r| r.formula.cell.is_some() || r.value.cell.is_some()))
     }
 
-    /// The parts and the kind of shape a call on `sheet` reads. `None` where the file has no theme part at all, and
-    /// for a custom colour scheme, which is a master's.
+    /// The parts and the kind of shape a call on `sheet` reads. `None` where the file has no theme part at all. A
+    /// custom colour scheme (65535) reads its colours from the master the cell names, and the theme's own where there is none
+    /// Which is counted.
     pub(crate) fn select(&mut self, sheet: &SheetRef, cells: [f64; 5]) -> Out<Sel<'d>> {
         let doc: &'d Document = self.doc;
-        if doc.themes.is_empty() || cells[1] == 65535.0 {
+        if doc.themes.is_empty() {
             return Err(unsupported());
         }
         // Four scans of the part list, one for each scheme the call reads.
@@ -186,15 +272,67 @@ impl<'d> Evaluator<'d, '_> {
             1 | 2 => false,
             _ => self.is_one_dimensional(sheet),
         };
-        let (colour, missed_colour) = part_for(doc, cells[1], color_id).ok_or_else(unsupported)?;
+        let (colour, missed_colour, custom) = if cells[1] == CUSTOM_SCHEME {
+            self.custom_part(sheet, cells[0])?
+        } else {
+            let (part, missed) = part_for(doc, cells[1], color_id).ok_or_else(unsupported)?;
+            (part, missed, None)
+        };
         let (theme, missed_theme) = part_for(doc, cells[0], theme_id).ok_or_else(unsupported)?;
-        let (lists, missed_lists) =
-            if connector { part_for(doc, cells[3], connector_id) } else { part_for(doc, cells[2], effect_id) }.ok_or_else(unsupported)?;
+        let (number, id): (f64, fn(&Theme) -> Option<&SchemeId>) = if connector { (cells[3], connector_id) } else { (cells[2], effect_id) };
+        let (lists, missed_lists) = lists_part(doc, cells[0], cells[1], number, id).ok_or_else(unsupported)?;
         let (font, missed_font) = part_for(doc, cells[4], font_id).ok_or_else(unsupported)?;
         for missed in [missed_colour, missed_theme, missed_lists, missed_font] {
             self.note_fallback(missed);
         }
-        Ok(Sel { sheet: sheet.clone(), colour, theme, lists, font, connector })
+        Ok(Sel { sheet: sheet.clone(), colour, theme, lists, font, connector, custom })
+    }
+
+    /// For a colour scheme of 65535 on `sheet`: the part that stands for the set (the one numbered 65535 whose `schemeGUID` names the master the
+    /// cell names), the theme's own part where there is none, whether the set is missing, and the set's master.
+    fn custom_part(&mut self, sheet: &SheetRef, theme: f64) -> Out<(&'d Theme, bool, Option<u32>)> {
+        let doc: &'d Document = self.doc;
+        let master = self.custom_scheme_master(sheet);
+        let mut part = None;
+        if let Some(master) = master {
+            if !self.steps(doc.themes.len()) {
+                return Err(spent());
+            }
+            for t in doc.themes.iter() {
+                let guid = color_id(t).filter(|i| f64::from(i.scheme_enum) == CUSTOM_SCHEME).and_then(|i| i.scheme_guid.as_deref());
+                if guid.is_some_and(|g| self.master_named_or_unique(g) == Some(master)) {
+                    part = Some(&**t);
+                    break;
+                }
+            }
+        }
+        let part = part.or_else(|| own_colours(doc, theme)).ok_or_else(unsupported)?;
+        Ok((part, master.is_none(), master))
+    }
+
+    /// The colour of a slot of the scheme that a custom set gives: the dark and light colours and the six accents.
+    fn custom_slot(&mut self, sel: &Sel<'d>, slot: SchemeSlot) -> Option<Rgb> {
+        let master = sel.custom?;
+        let at = match slot {
+            SchemeSlot::Dk1 => 0,
+            SchemeSlot::Lt1 => 1,
+            SchemeSlot::Accent1 => 2,
+            SchemeSlot::Accent2 => 3,
+            SchemeSlot::Accent3 => 4,
+            SchemeSlot::Accent4 => 5,
+            SchemeSlot::Accent5 => 6,
+            SchemeSlot::Accent6 => 7,
+            _ => return None,
+        };
+        self.master_colour(master, CUSTOM_COLOUR_ROWS.get(at)?)
+    }
+
+    /// The background of the colour scheme: the custom set's, else the part's.
+    fn background(&mut self, sel: &Sel<'d>) -> Out<Rgb> {
+        match sel.custom {
+            Some(master) => self.master_colour(master, CUSTOM_COLOUR_ROWS[8]).ok_or_else(unsupported),
+            None => sel.colour.entries.background.map(rgb).ok_or_else(unsupported),
+        }
     }
 
     // ---- colours ---------------------------------------------------------------------------------------------------------
@@ -206,8 +344,11 @@ impl<'d> Evaluator<'d, '_> {
             return Err(unsupported());
         }
         match number.trunc() as i64 {
-            n @ 0..=7 => sel.colour.slot_colour(slot_of(n as usize)).map(rgb).ok_or_else(unsupported),
-            8 => sel.colour.entries.background.map(rgb).ok_or_else(unsupported),
+            n @ 0..=7 => match sel.custom {
+                Some(master) => CUSTOM_COLOUR_ROWS.get(n as usize).and_then(|row| self.master_colour(master, row)).ok_or_else(unsupported),
+                None => sel.colour.slot_colour(slot_of(n as usize)).map(rgb).ok_or_else(unsupported),
+            },
+            8 => self.background(sel),
             n @ 100..=106 => self.variant_colour(sel, (n - 100) as usize, true),
             n @ 200..=206 => self.variant_colour(sel, (n - 200) as usize, false),
             _ => Err(unsupported()),
@@ -216,6 +357,10 @@ impl<'d> Evaluator<'d, '_> {
 
     /// The colour `k` (0 to 6) of the variant `VariationColorIndex` picks; a monotone variant gives its first where `monotone_step` is set.
     fn variant_colour(&mut self, sel: &Sel<'d>, k: usize, monotone_step: bool) -> Out<Rgb> {
+        // A custom set has one list of variant colours, its master's, and no monotone one.
+        if let Some(master) = sel.custom {
+            return CUSTOM_VARIANT_ROWS.get(k).and_then(|row| self.master_colour(master, row)).ok_or_else(unsupported);
+        }
         let at = index_of(self.scheme_cell(&sel.sheet, "VariationColorIndex")).ok_or_else(unsupported)?;
         let variant = sel.colour.entries.colour_variants.get(at).and_then(Option::as_ref).ok_or_else(unsupported)?;
         let k = if variant.monotone && monotone_step { 0 } else { k };
@@ -229,14 +374,17 @@ impl<'d> Evaluator<'d, '_> {
     }
 
     /// A colour of an entry with its modifiers, and the alpha they state (1 where none does). `phClr` is what `which` picks.
-    fn resolve(&mut self, sel: &Sel<'d>, colour: &ThemeColour, which: QColour) -> Out<(Rgb, f64)> {
+    pub(crate) fn resolve(&mut self, sel: &Sel<'d>, colour: &ThemeColour, which: QColour) -> Out<(Rgb, f64)> {
         if !self.steps(1 + colour.modifiers.len()) {
             return Err(spent());
         }
         let base = match colour.base {
             ThemeBase::Rgb(c) => rgb(c),
             ThemeBase::Slot(SchemeSlot::PhClr) => self.selected(sel, which)?,
-            ThemeBase::Slot(slot) => sel.lists.slot_colour(slot).or_else(|| sel.colour.slot_colour(slot)).map(rgb).ok_or_else(unsupported)?,
+            ThemeBase::Slot(slot) => match self.custom_slot(sel, slot) {
+                Some(c) => c,
+                None => sel.lists.slot_colour(slot).or_else(|| sel.colour.slot_colour(slot)).map(rgb).ok_or_else(unsupported)?,
+            },
         };
         Ok(apply(base, &colour.modifiers))
     }
@@ -252,28 +400,37 @@ impl<'d> Evaluator<'d, '_> {
 
     // ---- entries ---------------------------------------------------------------------------------------------------------
 
-    /// The entry a Quick Style matrix cell picks from `list`: 0 is the root style, 1 to 99 an entry counting from 1, and 100 to 103
-    /// read the first to fourth `vt:varStyle` of the variant `VariationStyleIndex` picks from the `ThemeIndex` part, whose number
-    /// (`pick`) is the entry.
-    fn entry<'t, T>(&mut self, sel: &Sel<'d>, matrix: &str, list: &'t [Option<T>], pick: fn(&VarStyle) -> Option<u32>) -> Out<Found<'t, T>> {
+    /// The number a Quick Style matrix cell names: 0 is the root style, 1 to 99 an entry counting from 1, and 100 to 103 read the first to
+    /// fourth `vt:varStyle` of the variant `VariationStyleIndex` picks from the `ThemeIndex` part, whose number (`pick`) is the entry.
+    /// `no_list` says that the list the number is for is empty, which answers no number but 0.
+    pub(crate) fn matrix_number(&mut self, sel: &Sel<'d>, matrix: &str, pick: fn(&VarStyle) -> Option<u32>, no_list: bool) -> Out<Picked> {
         let m = self.theme_number(&sel.sheet, matrix);
         if !m.is_finite() {
-            return self.past();
+            return Ok(Picked::Past);
         }
-        let n = match m.trunc() as i64 {
-            0 => return Ok(Found::Root),
-            _ if list.is_empty() => return Err(unsupported()),
-            n @ 1..=99 => n as usize,
+        Ok(match m.trunc() as i64 {
+            0 => Picked::Root,
+            _ if no_list => return Err(unsupported()),
+            n @ 1..=99 => Picked::Number(n as usize),
             n @ 100..=103 => {
                 let at = index_of(self.scheme_cell(&sel.sheet, "VariationStyleIndex")).ok_or_else(unsupported)?;
                 let variant = sel.theme.entries.style_variants.get(at).and_then(Option::as_ref).ok_or_else(unsupported)?;
                 let style = variant.styles.get((n - 100) as usize).ok_or_else(unsupported)?;
                 match pick(style) {
-                    Some(k) if k >= 1 => k as usize,
-                    _ => return self.past(),
+                    Some(k) if k >= 1 => Picked::Number(k as usize),
+                    _ => Picked::Past,
                 }
             }
-            _ => return self.past(),
+            _ => Picked::Past,
+        })
+    }
+
+    /// The entry a Quick Style matrix cell picks from `list` (see [`Evaluator::matrix_number`]).
+    fn entry<'t, T>(&mut self, sel: &Sel<'d>, matrix: &str, list: &'t [Option<T>], pick: fn(&VarStyle) -> Option<u32>) -> Out<Found<'t, T>> {
+        let n = match self.matrix_number(sel, matrix, pick, list.is_empty())? {
+            Picked::Root => return Ok(Found::Root),
+            Picked::Past => return self.past(),
+            Picked::Number(n) => n,
         };
         match list.get(n - 1) {
             None => self.past(),
@@ -292,7 +449,7 @@ impl<'d> Evaluator<'d, '_> {
         self.entry(sel, "QuickStyleLineMatrix", list, |v| v.line_idx)
     }
 
-    fn effect_entry(&mut self, sel: &Sel<'d>) -> Out<Found<'d, EffectEntry>> {
+    pub(crate) fn effect_entry(&mut self, sel: &Sel<'d>) -> Out<Found<'d, EffectEntry>> {
         let list: &'d [Option<EffectEntry>] = &sel.lists.entries.lists(sel.connector).effects;
         self.entry(sel, "QuickStyleEffectsMatrix", list, |v| v.effect_idx)
     }
@@ -322,7 +479,9 @@ impl<'d> Evaluator<'d, '_> {
                 // A solid naming a colour gives that colour, plain (its modifiers are not applied, our reading).
                 Found::Entry(FillEntry::Solid(c), _) => match c.base {
                     ThemeBase::Rgb(x) => Ok(Value::Color(rgb(x))),
-                    ThemeBase::Slot(s) => sel.lists.slot_colour(s).map(|x| Value::Color(rgb(x))).ok_or_else(unsupported),
+                    ThemeBase::Slot(s) => {
+                        self.custom_slot(sel, s).or_else(|| sel.lists.slot_colour(s).map(rgb)).map(Value::Color).ok_or_else(unsupported)
+                    }
                 },
                 Found::Entry(e, _) => Ok(Value::Color(self.fill_colour_of(sel, Some(e), QColour::Fill)?.0)),
             },
@@ -371,7 +530,7 @@ impl<'d> Evaluator<'d, '_> {
         if !variation.is_finite() || (variation.trunc() as i64) & bit == 0 {
             return Ok(base);
         }
-        let background = sel.colour.entries.background.map(rgb).ok_or_else(unsupported)?;
+        let background = self.background(sel)?;
         let light = |c: Rgb| to_hls(c).1;
         let (own, back) = (light(c), light(background));
         if (own - back).abs() >= CONTRAST_GAP {
@@ -419,13 +578,16 @@ impl<'d> Evaluator<'d, '_> {
             | P::LineGradEnabled
             | P::LineGradDir
             | P::LineGradAngle => self.line_property(sel, p),
-            P::FillPattern | P::FillTrans | P::FillGradEnabled | P::FillGradDir | P::FillGradAngle | P::RotateGradient => self.fill_property(sel, p),
+            P::FillPattern | P::FillTrans | P::FillTransBkgnd | P::FillGradEnabled | P::FillGradDir | P::FillGradAngle | P::RotateGradient => {
+                self.fill_property(sel, p)
+            }
             P::ShadowPattern | P::ShadowStyle | P::ShadowTrans | P::ShadowX | P::ShadowY | P::ShadowMag | P::ShadowDir | P::ShadowBlur => {
                 self.shadow_property(sel, p)
             }
             P::LatinFont => sel.font.minor_font.as_deref().map(Value::text).ok_or_else(unsupported),
             P::TextStyle => self.text_style(sel, p),
-            P::FillTransBkgnd | P::Other => Err(unsupported()),
+            P::Effect(effect) => self.effect_property(sel, p, effect),
+            P::Other => Err(unsupported()),
         }
     }
 
@@ -444,7 +606,7 @@ impl<'d> Evaluator<'d, '_> {
     }
 
     /// The alpha an entry's colour states, as a transparency: 0 where it states none.
-    fn transparency(alpha: f64) -> Value {
+    pub(crate) fn transparency(alpha: f64) -> Value {
         Value::num((1.0 - alpha).clamp(0.0, 1.0))
     }
 
@@ -537,7 +699,8 @@ impl<'d> Evaluator<'d, '_> {
                 let props = sel.lists.entries.fill_props.get(n - 1).and_then(Option::as_ref).ok_or_else(unsupported)?;
                 props.pattern.map_or_else(|| self.fallback(p, true), |x| Ok(whole(x)))
             }
-            P::FillTrans => match entry {
+            // `FillBkgndTrans` answers as `FillForegndTrans` does: both read the alpha of the entry the fill matrix picks.
+            P::FillTrans | P::FillTransBkgnd => match entry {
                 FillEntry::Solid(c) => Ok(Self::transparency(self.resolve(sel, c, QColour::Fill)?.1)),
                 _ => Ok(Value::num(0.0)),
             },
@@ -646,6 +809,9 @@ impl<'d> Evaluator<'d, '_> {
     /// `THEMEPROP("Multiformat")`: 1 where the variant `VariationColorIndex` picks is not `monotone`, which is also where it states none (M1
     ///); 0 where it is (our reasoning).
     pub(crate) fn multiformat(&mut self, sel: &Sel<'d>) -> Out<Value> {
+        if sel.custom.is_some() {
+            return Ok(Value::num(1.0));
+        }
         let at = index_of(self.scheme_cell(&sel.sheet, "VariationColorIndex")).ok_or_else(unsupported)?;
         let variant = sel.colour.entries.colour_variants.get(at).and_then(Option::as_ref).ok_or_else(unsupported)?;
         Ok(Value::num(if variant.monotone { 0.0 } else { 1.0 }))

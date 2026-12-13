@@ -43,3 +43,10 @@ path = "fuzz_targets/clipboard_fragment.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "native_lazy"
+path = "fuzz_targets/native_lazy.rs"
+test = false
+doc = false
+bench = false

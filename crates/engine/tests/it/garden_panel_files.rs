@@ -509,7 +509,7 @@ fn sweep(name: &str, masters_in_file: usize, ext: &str) {
 /// The sweep over every crop stencil of the bundled table: 250 crops in all.
 fn sweep_crops(ext: &str) {
     let rows: Vec<(&str, usize)> =
-        diacraft_engine::stencil::bundled::BUNDLED.iter().filter(|row| row.id.starts_with("crops-")).map(|row| (row.id, row.masters)).collect();
+        diacraft_engine::stencil::bundled_rows::rows().iter().filter(|row| row.id.starts_with("crops-")).map(|row| (row.id, row.masters)).collect();
     assert_eq!(rows.iter().map(|row| row.1).sum::<usize>(), 250, "the crops of the table: {rows:?}");
     for (id, masters) in rows {
         sweep(id, masters, ext);
@@ -1434,7 +1434,7 @@ fn open_warnings(answer: &Value) -> Vec<&str> {
 #[test]
 fn a_drawing_opens_again_with_every_stencil_it_listed() {
     let mut faults = Vec::new();
-    for row in &diacraft_engine::stencil::bundled::BUNDLED {
+    for row in diacraft_engine::stencil::bundled_rows::rows() {
         for ext in FORMATS {
             let what = format!("{} as {ext}", row.id);
             let mut s = pinned();
@@ -1686,6 +1686,62 @@ fn measure_the_save_of_retyped_labels() {
     save_cost(400, 400, true);
     save_cost(400, 1, true);
     save_cost(400, 400, false);
+}
+
+// ------------------------------------------------------------------------------------------------------------------ a plant's spacing in the page's units
+
+/// The unit and the shown words of the `Spacing` of the shape `id` of the first page, as `shapedata.list` says them.
+fn spacing_of(s: &mut Session, id: u32) -> (String, String) {
+    let page = page_id(s, 0);
+    let listed = run(s, "shapedata.list", json!({ "id": id, "page": page }));
+    let field = listed["fields"].as_array().unwrap().iter().find(|f| f["row"] == "Spacing").unwrap_or_else(|| panic!("{listed}"));
+    (field["unit"].as_str().unwrap_or_default().to_owned(), field["shown"].as_str().unwrap_or_default().to_owned())
+}
+
+fn top_ids(s: &Session) -> Vec<u32> {
+    s.document().unwrap().pages.get(0).unwrap().shapes.iter().map(|shape| shape.id).collect()
+}
+
+/// **A plant dropped on a page of metric units has its Spacing in centimetres**, a US page in inches (the master holds `0`, `IN`: not set). A number typed alone is taken in that unit, a plant of the
+/// same variety takes the values with their unit, Change Shape keeps the unit, and the three save formats give it back.
+#[test]
+fn a_dropped_plant_has_its_spacing_in_the_units_of_the_page() {
+    for (units, unit, unset, typed) in [("metric", "CM", "0 cm.", "15 cm."), ("us", "IN", "0 in.", "15 in.")] {
+        let mut s = Session::isolated();
+        run(&mut s, "file.new", json!({ "template": "raised_bed_garden", "units": units }));
+        let crops = open_bundled(&mut s, PLANTS);
+        // Change Shape of a plant with no spacing to another crop keeps the unit. The plant is taken off again: the checks below are of the one variety.
+        let other = drop_on(&mut s, 0, PLANTS, &crops[1].0, (1.0, 1.0));
+        let before = top_ids(&s);
+        let page = page_id(&s, 0);
+        run(&mut s, "shape.change", json!({ "ids": [other], "page": page, "stencil": PLANTS, "master": crops[2].0 }));
+        let changed = *top_ids(&s).iter().find(|i| !before.contains(i)).unwrap_or_else(|| panic!("{units}: the changed plant takes a new ID"));
+        assert_eq!(spacing_of(&mut s, changed), (unit.to_owned(), unset.to_owned()), "{units}: after Change Shape");
+        run(&mut s, "shape.delete", json!({ "ids": [changed], "page": page }));
+
+        let id = drop_on(&mut s, 0, PLANTS, &crops[0].0, (3.0, 3.0));
+        assert_eq!(spacing_of(&mut s, id), (unit.to_owned(), unset.to_owned()), "{units}: as dropped");
+        set_data(&mut s, 0, id, &[("Spacing", "15")]);
+        assert_eq!(spacing_of(&mut s, id), (unit.to_owned(), typed.to_owned()), "{units}: a number typed alone");
+        let twin = drop_on(&mut s, 0, PLANTS, &crops[0].0, (6.0, 3.0));
+        assert_eq!(spacing_of(&mut s, twin), (unit.to_owned(), typed.to_owned()), "{units}: a plant of the same variety");
+
+        for format in FORMATS {
+            let dir = Dir::new();
+            let path = dir.path(&format!("garden.{format}"));
+            run(&mut s, "file.save_as", json!({ "path": path }));
+            let mut t = opened(&path);
+            for id in top_ids(&t) {
+                assert_eq!(spacing_of(&mut t, id), (unit.to_owned(), typed.to_owned()), "{units} {format}: shape {id}");
+            }
+        }
+    }
+    // A blank metric drawing has the same rule as the template: it is the page's units, not the template.
+    let mut s = Session::isolated();
+    run(&mut s, "file.new", json!({ "units": "metric" }));
+    let crops = open_bundled(&mut s, PLANTS);
+    let id = drop_on(&mut s, 0, PLANTS, &crops[0].0, (3.0, 3.0));
+    assert_eq!(spacing_of(&mut s, id), ("CM".to_owned(), "0 cm.".to_owned()), "a blank metric page");
 }
 
 // ------------------------------------------------------------------------------------------------------------------ the released examples

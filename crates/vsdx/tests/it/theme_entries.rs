@@ -207,6 +207,72 @@ fn a_list_past_its_cap_is_cut_and_warned_of() {
     assert_eq!(c.modifiers.len(), MAX_THEME_MODIFIERS);
 }
 
+/// An `a:effectStyle` of this inner XML after an empty `a:effectLst`.
+fn style_with(inner: &str) -> String {
+    format!("<a:effectStyle><a:effectLst/>{inner}</a:effectStyle>")
+}
+
+#[test]
+fn a_shape_3d_with_nothing_said_reads_no_material_and_a_bare_bevel_takes_the_schemas_defaults() {
+    let x = ThemeXml { effects: vec![style_with("<a:sp3d/>"), style_with("<a:sp3d><a:bevelT/></a:sp3d>")], ..ThemeXml::default() };
+    let theme = x.part();
+    let first = theme.entries.effect.effects[0].as_ref().unwrap().sp3d.as_ref().unwrap();
+    assert_eq!(first.material, None, "the material the part does not state is absent: what a cell makes of that is the evaluator's");
+    assert!(first.bevel_top.is_none() && first.bevel_bottom.is_none() && first.contour_width_emu.is_none());
+    let second = theme.entries.effect.effects[1].as_ref().unwrap().sp3d.as_ref().unwrap();
+    assert_eq!(
+        second.bevel_top,
+        Some(diacraft_doc::BevelEntry { width_emu: 76_200, height_emu: 76_200, preset: "circle".to_owned() }),
+        "a:bevelT with no attributes"
+    );
+}
+
+#[test]
+fn a_reflection_that_states_one_attribute_takes_the_schemas_default_for_every_other() {
+    let x = ThemeXml {
+        effects: vec!["<a:effectStyle><a:effectLst><a:reflection endPos=\"28000\"/></a:effectLst></a:effectStyle>".to_owned()],
+        ..ThemeXml::default()
+    };
+    let entry = x.part().entries.effect.effects[0].clone().unwrap();
+    assert_eq!(
+        entry.reflection.as_deref(),
+        Some(&diacraft_doc::ReflectionEntry {
+            blur_emu: 0,
+            start_alpha: 100_000,
+            start_pos: 0,
+            end_alpha: 0,
+            end_pos: 28_000,
+            dist_emu: 0,
+            dir: 0,
+            fade_dir: 5_400_000,
+            scale_x: 100_000,
+            scale_y: 100_000,
+            skew_x: 0,
+            skew_y: 0,
+            align: "b".to_owned(),
+            rotate_with_shape: true,
+        })
+    );
+}
+
+#[test]
+fn a_new_effect_that_cannot_be_read_is_left_out_and_counted_while_the_entry_keeps_its_shadow() {
+    // The shadow is what the theme functions read today: a glow, a soft edge or a bevel with a number that is none must not take it with it.
+    let shadow = "<a:outerShdw blurRad=\"50800\" dist=\"12700\" dir=\"0\"><a:srgbClr val=\"000000\"/></a:outerShdw>";
+    let bad = format!(
+        "<a:effectStyle><a:effectLst><a:glow rad=\"wide\"><a:srgbClr val=\"000000\"/></a:glow>{shadow}<a:softEdge rad=\"1.5\"/></a:effectLst>\
+         <a:sp3d contourW=\"x\"/></a:effectStyle>"
+    );
+    let x = ThemeXml { effects: vec![bad], ..ThemeXml::default() };
+    let package = VsdxBuilder::new().theme(x.xml().as_bytes()).build();
+    let (d, report) = read_ok(&package);
+    let entry = d.themes.get(0).unwrap().entries.effect.effects[0].clone().expect("the entry is read");
+    assert!(entry.outer_shadow.is_some());
+    assert!(entry.glow.is_none() && entry.soft_edge_emu.is_none() && entry.sp3d.is_none());
+    assert_eq!(report.warning_count("theme_entry_unreadable"), 1, "{:?}", report.warnings);
+    assert!(report.warnings.iter().any(|w| w.contains("3 entries")), "{:?}", report.warnings);
+}
+
 #[test]
 fn several_parts_are_each_read_for_themselves() {
     let a = ThemeXml::default();

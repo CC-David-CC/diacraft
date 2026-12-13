@@ -401,3 +401,25 @@ fn a_session_with_no_profile_keeps_its_words_in_memory_within_a_budget() {
     assert!((8..=64).contains(&n), "{n}");
     assert!(matches!(err, PrefsError::Refused(_)) && err.to_string().contains("more than"), "{err}");
 }
+
+/// A host that has no settings holds none (the browser of a person who has set nothing); a change that is `unsaved` is the run's own and is written with the next change that is
+/// somebody's, so that opening writes nothing and the first thing a person sets takes it along.
+#[test]
+fn a_host_profile_knows_what_the_host_held_and_an_unsaved_change_waits_for_the_next() {
+    let host = Arc::new(MemoryHost::default());
+    let (mut p, _) = host_profile(&host);
+    assert!(!p.was_stored(), "the host held nothing");
+    let named = p.update_unsaved(|v| v.proofing.grammar = true);
+    assert_eq!(named.len(), 1, "the change is named like any other");
+    assert!(p.get().proofing.grammar, "the run has it");
+    p.tick();
+    assert_eq!(host.config_text(), None, "nothing is written for it");
+    p.update(|v| v.autocorrect.smart_quotes = false);
+    p.flush().unwrap();
+    let text = host.config_text().unwrap();
+    assert!(text.contains("grammar = true") && text.contains("smart_quotes = false"), "{text}");
+    let (again, _) = host_profile(&host);
+    assert!(again.was_stored(), "the host holds settings now");
+    host.set_config("not toml at all [[[");
+    assert!(host_profile(&host).0.was_stored(), "text that is no settings is still what the host held");
+}

@@ -135,7 +135,12 @@ fn geom_rows_by(rows: &[EffectiveRow<'_>], worked: impl Fn(&EffectiveRow<'_>, &C
 /// worked out on the sheet (`Cx::val`, which keeps the answers).
 fn section_rows(cx: &Cx<'_, '_>, at: &SheetRef, key: &SectionKey, rows: &[EffectiveRow<'_>], who: &dyn Fn() -> String) -> Vec<GeomRow> {
     let worked = |row: &EffectiveRow<'_>, name: &CellName, found: &Resolved<'_>| {
-        found.holds_unsaved_formula().then(|| cx.val(at, &CellAddr { section: Some(key.clone()), row: Some(row.key.clone()), cell: name.clone() }))
+        // The address is made only for a cell that is a cache of a formula or has none: a cell read as saved costs no clone of the names.
+        if !found.needs_working_out() && !found.inherits_formula_cache() {
+            return None;
+        }
+        let addr = CellAddr { section: Some(key.clone()), row: Some(row.key.clone()), cell: name.clone() };
+        cx.needs_working_out(at, &addr, found).then(|| cx.val(at, &addr))
     };
     let (out, skipped) = geom_rows_by(rows, worked);
     if skipped > 0 {

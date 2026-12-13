@@ -178,8 +178,7 @@ fn a_visit_through_diacraft_of_what_the_rule_makes_no_content_is_the_same_conten
     let mut t = opened(&dir.path("x.diacraft"));
     run(&mut t, "file.save_as", json!({ "path": dir.path("b.vsdx") }));
     let out = dir.read("b.vsdx");
-    let d = diacraft_vsdx::compare_content(&source, &out, &diacraft_vsdx::Limits::default()).unwrap();
-    assert!(d.same(), "{:?}", d.shown);
+    crate::native_common::same_but_for_the_save_time(&source, &out);
     // The writer did write them its own way: the control that the check had something to forgive.
     assert_ne!(source, out);
 }

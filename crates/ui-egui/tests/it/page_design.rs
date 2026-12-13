@@ -135,7 +135,8 @@ fn the_backgrounds_gallery_has_a_tile_for_no_background_and_one_for_each_design_
     let mut w = design_window();
     open_gallery(&mut w, "BackgroundsGallery");
     let tiles = elements_named(&w, "menu.design.background.");
-    assert_eq!(tiles.len(), 25, "No Background and 24 designs: {tiles:?}");
+    assert_eq!(tiles.len(), 26, "No Background and 25 designs: {tiles:?}");
+    assert_eq!(tiles.last().map(|t| t.0.as_str()), Some("menu.design.background.sketch-paper"), "the Sketch Paper is last");
     assert!(tiles.iter().all(|(_, _, enabled)| *enabled), "{tiles:?}");
     // The first row is the blank one, and the designs stand in board order, four across.
     let listed = w.state_mut().execute("page.designs", &json!({})).unwrap();
@@ -279,9 +280,10 @@ fn the_keyboard_moves_the_small_window_list_to_the_last_design() {
         open_gallery(&mut w, control);
         let ids = design_ids(&mut w, listed);
         let last = format!("menu.design.{family}.{}", ids.last().unwrap());
-        arrow(&mut w, Key::ArrowDown, 25);
+        // The blank tile and then each design: one press each.
+        arrow(&mut w, Key::ArrowDown, ids.len() + 1);
         let rect = w.state().element(&last).unwrap_or_else(|| panic!("{last} is not drawn")).rect;
-        assert_eq!(focused_rect(&w), Some(rect), "{control}: 25 Down presses reach the last design");
+        assert_eq!(focused_rect(&w), Some(rect), "{control}: Down reaches the last design");
         assert!(rect.min.y >= 0.0 && rect.max.y <= 420.0, "{control}: the list scrolled to it: {rect:?}");
         assert!(has_width(&rings(&w, rect), 15), "{control}: the focused last tile has the focus ring");
         arrow(&mut w, Key::Enter, 1);
@@ -390,4 +392,73 @@ fn more_colors_paints_the_ground_with_the_colour_typed() {
     let refused = w.state_mut().execute("window.colorsDialog", &json!({"target": "background_color"})).unwrap_err();
     assert!(refused.to_string().contains("no background design"), "{refused}");
     assert!(w.state().window_state()["colorsDialog"].is_null());
+}
+
+// ---- The Sketch Paper (`hand-drawn.md`) ------------------------------------------------------------------------------------------------------------------
+
+/// The window command `format.paper` (Add Paper and Remove Paper): `page.design_background` with `sketch-paper` for the page on view, or `none` where the page shows it. One undo step a
+/// change, and a call that changes nothing makes none.
+#[test]
+fn format_paper_adds_the_sketch_paper_to_the_page_on_view_and_takes_it_off_again() {
+    let mut w = design_window();
+    let second = u32::try_from(w.state_mut().execute("page.add", &json!({})).unwrap()["id"].as_u64().unwrap()).unwrap();
+    run_command(&mut w, "page.select", json!({"id": second}));
+    assert_eq!(w.state().paper_caption(), "Add Paper");
+    let steps = undo_steps(&w);
+    run_command(&mut w, "format.paper", json!({}));
+    let shown = |w: &Window| diacraft_engine::draw::decor::shown(w.state().session().document().unwrap(), second).background;
+    assert_eq!(shown(&w).as_deref(), Some("sketch-paper"), "the page on view");
+    assert_eq!(background_of_first(&w), None, "and no other page");
+    assert_eq!(undo_steps(&w), steps + 1);
+    assert_eq!(w.state().paper_caption(), "Remove Paper");
+    // Turned the way it is already: no change and no step.
+    run_command(&mut w, "format.paper", json!({"on": true}));
+    assert_eq!(undo_steps(&w), steps + 1);
+    run_command(&mut w, "format.paper", json!({}));
+    assert_eq!(shown(&w), None);
+    assert_eq!(undo_steps(&w), steps + 2);
+    assert_eq!(w.state().paper_caption(), "Add Paper");
+    run_command(&mut w, "format.paper", json!({"on": false}));
+    assert_eq!(undo_steps(&w), steps + 2);
+}
+
+/// `on` false takes off the Sketch Paper only: another background design stays, and Add Paper puts the paper in its place.
+#[test]
+fn format_paper_leaves_another_background_design_and_add_paper_replaces_it() {
+    let mut w = design_window();
+    let page = 1;
+    run_command(&mut w, "page.design_background", json!({"design": "reed-dots", "page": page}));
+    let steps = undo_steps(&w);
+    assert_eq!(w.state().paper_caption(), "Add Paper", "the page shows another design");
+    run_command(&mut w, "format.paper", json!({"on": false}));
+    assert!(marks(&w).iter().any(|m| m == "background:reed-dots"), "{:?}", marks(&w));
+    assert_eq!(undo_steps(&w), steps);
+    run_command(&mut w, "format.paper", json!({}));
+    assert!(marks(&w).iter().any(|m| m == "background:sketch-paper"), "{:?}", marks(&w));
+    assert!(!marks(&w).iter().any(|m| m.ends_with("reed-dots")), "{:?}", marks(&w));
+    assert_eq!(undo_steps(&w), steps + 1);
+}
+
+#[test]
+fn format_paper_needs_a_drawing_and_a_true_or_false() {
+    let session = diacraft_engine::Session::new();
+    let app = diacraft_ui_egui::DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+    let mut w = crate::support::fast_window(app, [1400.0, 900.0]);
+    w.rest();
+    assert!(w.state().command_enabled("format.paper").is_err(), "no drawing is open");
+    assert!(w.state_mut().execute("format.paper", &json!({})).is_err());
+    let mut w = design_window();
+    assert_eq!(w.state().command_enabled("format.paper"), Ok(()));
+    let steps = undo_steps(&w);
+    let said = w.state_mut().execute("format.paper", &json!({"on": "yes"})).unwrap_err();
+    assert!(said.to_string().contains("on"), "{said}");
+    assert_eq!(undo_steps(&w), steps);
+}
+
+/// The window lists the command, so the control channel and the MCP bridge reach it.
+#[test]
+fn format_paper_is_listed_with_the_commands() {
+    let command = diacraft_ui_egui::commands::find_ui_command("format.paper").expect("a window command");
+    assert_eq!(command.label, "Add Paper");
+    assert_eq!(command.menu, &["Design", "Hand-Drawn"]);
 }

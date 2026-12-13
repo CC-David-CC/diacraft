@@ -2,16 +2,17 @@
 //!
 //! **Original figures** (`docs/provenance.md`, "Original material that could be taken for copied"). Every glyph is plain geometry made by a function from rectangles, circles, arcs and
 //! strokes, in inches of its icon box, and nothing is traced, measured or copied from any icon set or any maker's mark. The forms are generic metaphors that every network diagram uses:
-//! a low box with a row of ports, a tower with drive bays, a screen on a stand, signal arcs for radio, a wall of bricks for a firewall, a globe for the internet, a cloud of arcs, a cylinder
-//! for a database, a folder, an envelope, a window and a printer as the badge of a server's role. No vendor's mark is drawn and no letter is set in the style of one.
+//! a low box with a row of ports, a tower with drive bays, a screen on a stand, signal arcs for radio, a wall of bricks for a firewall, a globe for the internet and a cloud of arcs. No vendor's mark is drawn and no
+//! letter is set in the style of one.
 //!
-//! **How a glyph is built.** The body is one or more closed, filled sections that take the style's fill. The details (ports, bays, slots, bricks, arrows, vents, badges) are stroke-only
+//! **How a glyph is built.** The body is one or more closed, filled sections that take the style's fill. The details (ports, bays, slots, bricks, arrows, vents) are stroke-only
 //! sections, `NoFill` 1, in the line colour, so a device follows every theme and a format a person applies. A coordinate is a share of the box ([`Pane::x`] and [`Pane::y`]), written to nine
 //! places so that a cell's cached value is what its formula gives, and an arc is the arc of an ellipse whose axes follow the box's (a circle at the default size, stretched with the box).
 //! Everything stays inside the box (`every_glyphs_strokes_lie_inside_its_icon_box`), and a master is held to the caps of the catalogue (64 sections, 1,024 rows).
 //!
 //! The kit is `pub(in crate::stencil)` so that Cloud Services draws its services from the same pieces.
 
+use crate::stencil::maths::SameMaths;
 use crate::stencil::{Co, Flag, OwnedPath, Seg, fh, fr, fw};
 
 /// A point or a length pair, in inches of the icon box.
@@ -70,7 +71,6 @@ pub(in crate::stencil) const ETHERNET: Pane = Pane::new(6.0, 0.12);
 pub(in crate::stencil) const SERVER: Pane = Pane::new(0.6, 1.0);
 pub(in crate::stencil) const DESKTOP: Pane = Pane::new(1.0, 0.9);
 pub(in crate::stencil) const LAPTOP: Pane = Pane::new(1.1, 0.75);
-pub(in crate::stencil) const TOWER: Pane = Pane::new(0.8, 1.0);
 pub(in crate::stencil) const RACK: Pane = Pane::new(1.2, 0.35);
 pub(in crate::stencil) const TABLET: Pane = Pane::new(0.6, 0.8);
 pub(in crate::stencil) const PHONE: Pane = Pane::new(0.4, 0.75);
@@ -137,7 +137,7 @@ fn rounded(p: Pane, (x0, y0, x1, y1): (f64, f64, f64, f64), r: f64) -> Run {
 /// The point at `degrees` (anticlockwise from the right) on the ellipse of centre `c` and radii `rx`, `ry`.
 fn on_ellipse(c: P2, (rx, ry): P2, degrees: f64) -> P2 {
     let a = degrees.to_radians();
-    (c.0 + rx * a.cos(), c.1 + ry * a.sin())
+    (c.0 + rx * a.same_cos(), c.1 + ry * a.same_sin())
 }
 
 /// An axis-aligned ellipse of centre `c` and radii `rx`, `ry` inches, closed: two half ellipses, from the right end.
@@ -163,13 +163,13 @@ fn arc(p: Pane, c: P2, r: f64, (from, to): P2) -> Run {
 /// The two barbs of an arrowhead whose tip is `tip` and which comes from `tail`: a polyline barb, tip, barb, with barbs `len` inches long at 28 degrees to the shaft.
 fn head(p: Pane, tip: P2, tail: P2, len: f64) -> Run {
     let (dx, dy) = (tip.0 - tail.0, tip.1 - tail.1);
-    let length = dx.hypot(dy);
+    let length = dx.same_hypot(dy);
     if length <= 0.0 || !length.is_finite() {
         return Vec::new();
     }
     let (ux, uy) = (dx / length, dy / length);
     let barb = |turn: f64| {
-        let (c, s) = (turn.to_radians().cos(), turn.to_radians().sin());
+        let (c, s) = (turn.to_radians().same_cos(), turn.to_radians().same_sin());
         (tip.0 - len * (ux * c - uy * s), tip.1 - len * (ux * s + uy * c))
     };
     polyline(p, &[barb(28.0), tip, barb(-28.0)])
@@ -240,7 +240,7 @@ pub(in crate::stencil) fn outer_intersection(a: (f64, f64, f64), b: (f64, f64, f
         return None;
     }
     let (dx, dy) = (x2 - x1, y2 - y1);
-    let d = dx.hypot(dy);
+    let d = dx.same_hypot(dy);
     if d <= f64::EPSILON || d > r1 + r2 || d < (r1 - r2).abs() {
         return None;
     }
@@ -249,18 +249,18 @@ pub(in crate::stencil) fn outer_intersection(a: (f64, f64, f64), b: (f64, f64, f
     let (mx, my) = (x1 + along * dx / d, y1 + along * dy / d);
     let first = (mx - across * dy / d, my + across * dx / d);
     let second = (mx + across * dy / d, my - across * dx / d);
-    let far = |q: P2| (q.0 - away.0).hypot(q.1 - away.1);
+    let far = |q: P2| (q.0 - away.0).same_hypot(q.1 - away.1);
     Some(if far(first) >= far(second) { first } else { second })
 }
 
 /// The arc of lobe `lobe` clockwise from `from` to `to`, both on its circle: the segment, which passes through the point at the middle of the sweep.
 fn lobe_arc(p: Pane, lobe: (f64, f64, f64), from: P2, to: P2) -> Seg {
     let (cx, cy, r) = lobe;
-    let a0 = (from.1 - cy).atan2(from.0 - cx);
-    let a1 = (to.1 - cy).atan2(to.0 - cx);
+    let a0 = (from.1 - cy).same_atan2(from.0 - cx);
+    let a1 = (to.1 - cy).same_atan2(to.0 - cx);
     let sweep = (a0 - a1).rem_euclid(std::f64::consts::TAU);
     let mid = a0 - sweep / 2.0;
-    Seg::Half { to: p.at(to), via: p.at((cx + r * mid.cos(), cy + r * mid.sin())), rx: p.x(r), ry: p.y(r) }
+    Seg::Half { to: p.at(to), via: p.at((cx + r * mid.same_cos(), cy + r * mid.same_sin())), rx: p.x(r), ry: p.y(r) }
 }
 
 /// Cloud: five arcs over a flat base. Each lobe is a circle; the arcs run between the places where neighbours cross.
@@ -340,119 +340,13 @@ pub(in crate::stencil) fn internet() -> Vec<OwnedPath> {
 
 // ---- the computers and devices -------------------------------------------------------------------------------------------------------
 
-/// A tower of `width` inches: three drive bays at the top and a power dot. A plain server (`vents`) also has three vents below the bays and its dot in the middle.
-///
-/// **A section drawn later does not hide the line of one drawn earlier** (a shape has one fill and one line, so the fills come first and every line over them), so a badge over a tower's edge
-/// would show the edge through it. A badged tower (no `vents`) is therefore a filled rectangle that draws no line, and its outline is a run of its own that stops where the badge begins and
-/// starts again where it ends: the left side, the top, and the right side above and below the badge.
-fn tower(p: Pane, width: f64, vents: bool) -> Vec<OwnedPath> {
-    let mut details: Vec<Run> = [0.86, 0.74, 0.62].iter().map(|&y| rect(p, (0.07, y, width - 0.07, y + 0.09))).collect();
-    let body = rect(p, (0.0, 0.0, width, p.h));
-    if vents {
-        details.extend([0.30, 0.34, 0.38].iter().map(|&y| line(p, (0.15, y), (width - 0.15, y))));
-        details.push(circle(p, (width / 2.0, 0.14), 0.04));
-        return vec![filled(body), stroke(details)];
-    }
-    details.push(circle(p, (0.17, 0.20), 0.04));
-    let (_, badge_bottom, _, badge_top) = BADGE_BOX;
-    let outline = polyline(p, &[(width, badge_bottom), (width, 0.0), (0.0, 0.0), (0.0, p.h), (width, p.h), (width, badge_top)]);
-    details.push(outline);
-    vec![OwnedPath { no_line: Flag::On, ..filled(body) }, stroke(details)]
-}
-
-/// Server: a tower with drive bays and a power dot.
+/// Server: a tower with three drive bays at the top, three vents below them and a power dot.
 pub(in crate::stencil) fn server() -> Vec<OwnedPath> {
-    tower(SERVER, SERVER.w, true)
-}
-
-/// The badge of a server's role, drawn inside the area (`x0`, `y0`, `x1`, `y1`) in strokes.
-#[derive(Clone, Copy)]
-pub(in crate::stencil) enum Badge {
-    Cylinder,
-    Globe,
-    Folder,
-    Envelope,
-    Window,
-    Printer,
-}
-
-/// The area of a badge on a tower: a square at the lower right, over the tower's edge.
-const BADGE_BOX: (f64, f64, f64, f64) = (0.36, 0.12, 0.80, 0.56);
-
-/// The strokes of `badge` inside the area `a`, which they stay inside. A point of the area is given as shares of its width and height.
-fn badge_runs(p: Pane, badge: Badge, a: (f64, f64, f64, f64)) -> Vec<Run> {
-    let (w, h) = (a.2 - a.0, a.3 - a.1);
-    let at = |fx: f64, fy: f64| (a.0 + w * fx, a.1 + h * fy);
-    match badge {
-        Badge::Cylinder => {
-            let (rx, ry) = (w * 0.4, h * 0.14);
-            let (top, bottom) = (at(0.5, 0.82), at(0.5, 0.18));
-            vec![
-                vec![
-                    move_to(p, (top.0 - rx, top.1)),
-                    line_to(p, (bottom.0 - rx, bottom.1)),
-                    Seg::Half { to: p.at((bottom.0 + rx, bottom.1)), via: p.at((bottom.0, bottom.1 - ry)), rx: p.x(rx), ry: p.y(ry) },
-                    line_to(p, (top.0 + rx, top.1)),
-                ],
-                ellipse(p, top, (rx, ry)),
-                vec![move_to(p, at(0.1, 0.5)), Seg::Half { to: p.at(at(0.9, 0.5)), via: p.at(at(0.5, 0.36)), rx: p.x(rx), ry: p.y(ry) }],
-            ]
-        }
-        Badge::Globe => {
-            let (c, r) = (at(0.5, 0.5), w.min(h) * 0.45);
-            vec![circle(p, c, r), ellipse(p, c, (r * 0.45, r)), line(p, (c.0 - r, c.1), (c.0 + r, c.1))]
-        }
-        Badge::Folder => vec![polygon(p, &[at(0.08, 0.12), at(0.92, 0.12), at(0.92, 0.72), at(0.55, 0.72), at(0.46, 0.92), at(0.08, 0.92)])],
-        Badge::Envelope => vec![
-            rect(p, (a.0 + w * 0.05, a.1 + h * 0.15, a.0 + w * 0.95, a.1 + h * 0.85)),
-            polyline(p, &[at(0.05, 0.85), at(0.5, 0.48), at(0.95, 0.85)]),
-        ],
-        Badge::Window => vec![
-            rect(p, (a.0 + w * 0.05, a.1 + h * 0.10, a.0 + w * 0.95, a.1 + h * 0.90)),
-            line(p, at(0.05, 0.70), at(0.95, 0.70)),
-            rect(p, (a.0 + w * 0.12, a.1 + h * 0.76, a.0 + w * 0.22, a.1 + h * 0.84)),
-        ],
-        Badge::Printer => vec![
-            rect(p, (a.0 + w * 0.05, a.1 + h * 0.12, a.0 + w * 0.95, a.1 + h * 0.55)),
-            rect(p, (a.0 + w * 0.25, a.1 + h * 0.55, a.0 + w * 0.75, a.1 + h * 0.92)),
-            line(p, at(0.12, 0.30), at(0.88, 0.30)),
-        ],
-    }
-}
-
-/// A server of one role: a tower, and a badge of the role on a backing at its lower right.
-pub(in crate::stencil) fn badged_server(badge: Badge) -> Vec<OwnedPath> {
-    let p = TOWER;
-    let mut parts = tower(p, 0.56, false);
-    let (x0, y0, x1, y1) = BADGE_BOX;
-    parts.push(filled(rounded(p, BADGE_BOX, 0.05)));
-    let inner = (x0 + 0.06, y0 + 0.06, x1 - 0.06, y1 - 0.06);
-    parts.push(stroke(badge_runs(p, badge, inner)));
-    parts
-}
-
-pub(in crate::stencil) fn database_server() -> Vec<OwnedPath> {
-    badged_server(Badge::Cylinder)
-}
-
-pub(in crate::stencil) fn web_server() -> Vec<OwnedPath> {
-    badged_server(Badge::Globe)
-}
-
-pub(in crate::stencil) fn file_server() -> Vec<OwnedPath> {
-    badged_server(Badge::Folder)
-}
-
-pub(in crate::stencil) fn mail_server() -> Vec<OwnedPath> {
-    badged_server(Badge::Envelope)
-}
-
-pub(in crate::stencil) fn application_server() -> Vec<OwnedPath> {
-    badged_server(Badge::Window)
-}
-
-pub(in crate::stencil) fn print_server() -> Vec<OwnedPath> {
-    badged_server(Badge::Printer)
+    let p = SERVER;
+    let mut details: Vec<Run> = [0.86, 0.74, 0.62].iter().map(|&y| rect(p, (0.07, y, p.w - 0.07, y + 0.09))).collect();
+    details.extend([0.30, 0.34, 0.38].iter().map(|&y| line(p, (0.15, y), (p.w - 0.15, y))));
+    details.push(circle(p, (p.w / 2.0, 0.14), 0.04));
+    vec![filled(whole(p)), stroke(details)]
 }
 
 /// Desktop: a screen on a stand. The neck and the base are drawn first, so the screen is over their tops.
@@ -600,7 +494,7 @@ mod tests {
     fn every_glyph_is_within_the_caps_of_a_master_and_its_filled_sections_are_one_closed_run() {
         /// A glyph by name.
         type Glyph = (&'static str, fn() -> Vec<OwnedPath>);
-        let glyphs: [Glyph; 26] = [
+        let glyphs: [Glyph; 20] = [
             ("router", router),
             ("switch", switch),
             ("firewall", firewall),
@@ -612,12 +506,6 @@ mod tests {
             ("server", server),
             ("desktop", desktop),
             ("laptop", laptop),
-            ("database_server", database_server),
-            ("web_server", web_server),
-            ("file_server", file_server),
-            ("mail_server", mail_server),
-            ("application_server", application_server),
-            ("print_server", print_server),
             ("rack_server", rack_server),
             ("tablet", tablet),
             ("mobile_phone", mobile_phone),

@@ -191,6 +191,20 @@ impl FileHost for NoFiles {
     fn release(&self, _: &Path) {}
 }
 
+/// The stencil files of a page whose network never answers: it is asked for nothing in these tests, and has nothing.
+#[derive(Default)]
+pub(crate) struct NoStencils;
+
+impl diacraft_ui_egui::StencilHost for NoStencils {
+    fn want(&self, _: &egui::Context, _: &diacraft_engine::stencil::store::Want) {}
+
+    fn state(&self, _: &str) -> diacraft_ui_egui::StencilFetch {
+        diacraft_ui_egui::StencilFetch::Waiting
+    }
+
+    fn release(&self, _: &str) {}
+}
+
 /// The page of a tab, as far as the window asks: no window of its own, no full screen, nothing to close.
 pub(crate) struct InATab;
 
@@ -258,7 +272,7 @@ impl diacraft_ui_egui::PageHost for Leaving {
     }
 }
 
-/// And -12: with its three hosts, the page's window starts on a drawing named `Drawing1` with no File view, and in its first three frames it asks
+/// And -12: with its four hosts, the page's window starts on a drawing named `Drawing1` with no File view, and in its first three frames it asks
 /// the browser nothing about leaving the page, since nothing has been changed.
 #[test]
 fn the_window_the_browser_gets_starts_on_a_blank_drawing_and_asks_nothing_about_leaving() {
@@ -266,7 +280,7 @@ fn the_window_the_browser_gets_starts_on_a_blank_drawing_and_asks_nothing_about_
     let page = leaving.clone();
     let mut window = egui_kittest::Harness::builder()
         .with_size([900.0, 600.0])
-        .build_eframe(move |_| new_app_in_browser(Arc::new(NoFiles), Arc::new(Asked::default()), page));
+        .build_eframe(move |_| new_app_in_browser(Arc::new(NoFiles), Arc::new(Asked::default()), page, Arc::new(NoStencils)));
     for _ in 0..3 {
         window.step();
     }
@@ -328,18 +342,18 @@ impl AssetHost for Asked {
     }
 }
 
-/// The window the shell makes in the browser has its three hosts (files, assets, the page), starts with the splash waiting for its picture, and asks for the picture and nothing else at its first frame.
+/// The window the shell makes in the browser has its four hosts (files, assets, the page, the stencil files), starts with the splash waiting for its picture, and asks for the picture and nothing else at its first frame.
 /// With a blank drawing that has Basic Shapes open, the Shapes window has tiles to show and does not ask for its empty state's picture.
 #[test]
-fn the_window_the_browser_gets_has_its_three_hosts_and_asks_for_the_splash_picture_first() {
+fn the_window_the_browser_gets_has_its_four_hosts_and_asks_for_the_splash_picture_first() {
     let asked = Arc::new(Asked::default());
     let host = asked.clone();
     let mut window = egui_kittest::Harness::builder()
         .with_size([900.0, 600.0])
-        .build_eframe(move |_| new_app_in_browser(Arc::new(NoFiles), host, Arc::new(InATab)));
+        .build_eframe(move |_| new_app_in_browser(Arc::new(NoFiles), host, Arc::new(InATab), Arc::new(NoStencils)));
     window.step();
     window.step();
-    assert!(window.state().has_file_host() && window.state().has_asset_host() && window.state().in_browser());
+    assert!(window.state().has_file_host() && window.state().has_asset_host() && window.state().has_stencil_host() && window.state().in_browser());
     assert_eq!(window.state().splash_kind(), Some(diacraft_ui_egui::splash::SplashKind::Start));
     let asked = asked.0.lock().unwrap().clone();
     assert!(

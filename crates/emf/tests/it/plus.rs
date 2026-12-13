@@ -11,7 +11,7 @@ use diacraft_render::{Paint, Pixmap, Target};
 use kurbo::{Affine, Cap, Join};
 
 use crate::r;
-use crate::support::{gdi_half, line, poly, read, records, target_dual};
+use crate::support::{check_the_text_bounds, check_the_text_map, gdi_half, line, poly, read, records, target_dual};
 
 const RED: Rgba = Rgba { r: 255, g: 0, b: 0, a: 255 };
 const BLACK: Rgba = Rgba { r: 0, g: 0, b: 0, a: 255 };
@@ -998,6 +998,8 @@ fn v26_a_run_is_gdi_text_in_a_section_drawn_once() {
     let types: Vec<u32> = records(&bytes).iter().map(|r| r.ty).collect();
     assert_eq!(&types[FIRST + 11..], &[82, 37, 24, 84, 37, 40, 34, 70, 14]);
     assert_eq!(w[32], end(Some(1)));
+    // The run's cell in device pixels, in the section as in a plain file.
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 60, 28]]);
     no_plus_text(&bytes);
     let pic = read_plus(&bytes);
     let found = texts(&pic);
@@ -1029,6 +1031,7 @@ fn v27_a_run_under_a_clip_is_in_a_section_that_lays_the_clip_again() {
     assert_eq!(tail(&bytes, FIRST + 10)[..17], [vec![r!(33), r!(75; 0, 5)], prologue(192, 48), v27_gdi_clip()].concat()[..]);
     assert_eq!(w[48], comment(&[close(2), prec(0x4026, 0, &[1])]));
     assert_eq!(w[50], end(None));
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 60, 28]], "the cell, not the clip's box");
     no_plus_text(&bytes);
     let pic = read_plus(&bytes);
     assert_eq!(texts(&pic).len(), 1, "drawn once");
@@ -1054,6 +1057,8 @@ fn v28_a_labelled_rectangle_draws_its_label_once() {
     assert_eq!(w[FIRST + 17], comment(&[close(1), open(1, &I), prec(0x4004, 0, &[])]));
     assert_eq!(w[FIRST + 17][1], 204);
     assert_eq!(w[49], end(Some(1)));
+    // The label's cell from (1080, 792) twips over 677, in its section.
+    assert_eq!(check_the_text_bounds(&bytes), vec![[72, 40, 118, 56]]);
     no_plus_text(&bytes);
     let pic = read_plus(&bytes);
     assert_eq!(pic.items.len(), 3, "the fill, the line and the label");
@@ -1065,5 +1070,140 @@ fn v28_a_labelled_rectangle_draws_its_label_once() {
     assert_eq!(o.len(), want.len(), "five origins");
     for (o, x) in o.iter().zip(want) {
         assert!((o[0] - x).abs() < 1.0e-3 && (o[1] - 52.8).abs() < 1.0e-9, "{o:?}");
+    }
+}
+
+// ---- Text above 12 pt in a Dual file ----
+
+/// The comments of a file, which carry its EMF+ records.
+fn comments(bytes: &[u8]) -> Vec<Vec<u32>> {
+    words(bytes).into_iter().filter(|w| w[0] == 70).collect()
+}
+
+/// V32 in a Dual file: the section with the run's five steps in it, and the EMF+ records byte for byte.
+#[test]
+fn v33_a_run_above_12_pt_in_a_dual_file() {
+    let (f, l) = crate::text::v5();
+    let at = Affine::translate((0.25, 0.25));
+    let draw = |pt: f64| {
+        let mut t = target_dual(2.0, 0.5);
+        assert!(t.text_run(&crate::text::run_at(&f, &l, at, pt)));
+        t.finish().unwrap()
+    };
+    let (bytes, small) = (draw(15.0), draw(12.0));
+    assert_eq!((records(&bytes).len(), bytes.len()), (36, 1_440));
+    assert_eq!(comments(&bytes), comments(&small), "The EMF+ records");
+    let w = words(&bytes);
+    assert_eq!(w[FIRST], comment(&[open(1, &I), prec(0x4004, 0, &[])]));
+    assert_eq!(tail(&bytes, FIRST + 1)[..10], [vec![r!(33), r!(75; 0, 5)], prologue(192, 48)].concat()[..]);
+    // The plain file's records of the run, from the map to the map back.
+    let mut plain = crate::support::target(2.0, 0.5);
+    assert!(plain.text_run(&crate::text::run_at(&f, &l, at, 15.0)));
+    let plain = plain.finish().unwrap();
+    assert_eq!(tail(&bytes, FIRST + 11)[..8], tail(&plain, 9)[..8]);
+    assert_eq!(tail(&bytes, FIRST + 19)[..1], [r!(34; -1)]);
+    assert_eq!(w[34], end(Some(1)));
+    no_plus_text(&bytes);
+    assert_eq!(check_the_text_map(&bytes), 1);
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 8, 60, 28]]);
+    for pic in [read_plus(&bytes), read(&gdi_half(&bytes))] {
+        let found = texts(&pic);
+        assert_eq!(found.len(), 1, "drawn once");
+        assert_eq!((found[0].size, found[0].text.as_str()), (150.0, "Abç✓"));
+        let o = origins(&found[0]);
+        assert!((o[0][0] - 24.0).abs() < 1.0e-9 && (o[3][0] - 48.0).abs() < 1.0e-9, "{o:?}");
+    }
+}
+
+/// In a Dual file: the three runs and the picture share one section, and each run above 12 pt has its own map.
+#[test]
+fn v35_labels_of_different_sizes_in_one_section_of_a_dual_file() {
+    let mut t = target_dual(2.0, 1.0);
+    crate::text::v35_draw(&mut t);
+    let bytes = t.finish().unwrap();
+    assert_eq!((records(&bytes).len(), bytes.len()), (49, 2_560));
+    let types: Vec<u32> = records(&bytes).iter().skip(FIRST).map(|r| r.ty).collect();
+    assert_eq!(types.iter().filter(|t| **t == 33).count(), 1, "one section: {types:?}");
+    assert_eq!(check_the_text_map(&bytes), 2);
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 36, 28], [24, 33, 36, 52], [24, 42, 36, 80]]);
+    no_plus_text(&bytes);
+    let pic = read_plus(&bytes);
+    assert_eq!(texts(&pic).iter().map(|t| t.size).collect::<Vec<_>>(), vec![240.0, 140.0, 140.0]);
+    assert_eq!(pic.items.len(), 4);
+    assert_eq!(read(&gdi_half(&bytes)).items.len(), 4);
+}
+
+/// A 15 pt run under a clip: the clip's records and the ones laid again in the section are those of the 12 pt run's file, in twips,
+/// and the run's five steps come after them.
+#[test]
+fn v39_a_run_above_12_pt_under_a_clip() {
+    let (f, l) = crate::text::v5();
+    let draw = |pt: f64| {
+        let mut t = target_dual(2.0, 0.5);
+        t.push_clip(&v27_clip());
+        assert!(t.text_run(&crate::text::run_at(&f, &l, Affine::translate((0.25, 0.25)), pt)));
+        t.pop_clip();
+        t.finish().unwrap()
+    };
+    let (bytes, v27) = (draw(15.0), draw(12.0));
+    assert_eq!((records(&bytes).len(), bytes.len()), (54, 1_828));
+    let (new, old) = (tail(&bytes, 0), tail(&v27, 0));
+    // Everything to the run's map, the clip's records and the ones laid again among them, is the 12 pt run's file's, the header's counts aside.
+    let map = FIRST + 10 + 17;
+    assert_eq!(new[1..map], old[1..map]);
+    assert_eq!(new[map..map + 1], [r!(11; 384, 96)]);
+    assert_eq!(new[map + 8..], old[map + 6..], "and everything after the run");
+    assert_eq!(check_the_text_map(&bytes), 1);
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 8, 60, 28]]);
+    no_plus_text(&bytes);
+    let pic = read_plus(&bytes);
+    let found = texts(&pic);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].size, 150.0);
+    let clip = &pic.clips[pic.items[0].clip as usize];
+    assert_eq!(clip.parts.len(), 1);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for s in &clip.parts[0].path.segs {
+        if let Seg::Move(p) | Seg::Line(p) = s {
+            (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
+        }
+    }
+    assert!((x0 - 24.0).abs() < 1.0e-3 && (x1 - 96.0).abs() < 1.0e-3 && (y0 - 9.6).abs() < 1.0e-3 && (y1 - 38.4).abs() < 1.0e-3);
+}
+
+/// The owner's ruling Q58 (a): nothing else of an EMF changes. A picture with a fill and its line, a clip, a picture, a see-through fill over
+/// a label above 12 pt: every record but the label's own is the one of the same picture with a 12 pt label, the EMF+ records among them.
+#[test]
+fn text_above_12_pt_changes_no_record_but_the_label_s() {
+    let (f, l) = crate::text::v5();
+    let green = Rgba { r: 0, g: 192, b: 0, a: 128 };
+    let scene = |pt: f64, dual: bool| {
+        let mut t = if dual { target_dual(2.0, 1.0) } else { crate::support::target(2.0, 1.0) };
+        v1_draw(&mut t);
+        t.push_clip(&v27_clip());
+        assert!(t.text_run(&crate::text::run_at(&f, &l, Affine::translate((0.25, 0.25)), pt)));
+        t.image(&pixmap(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]), v7_place(2.0, 1.0));
+        t.fill(&poly(&[(0.2, 0.1), (0.9, 0.1), (0.9, 0.45), (0.2, 0.45)], true), &Paint::Solid(green), false);
+        t.pop_clip();
+        v1_draw(&mut t);
+        t.finish().unwrap()
+    };
+    // The records that say nothing of a run's font, map or letters: the header's counts aside.
+    let rest = |bytes: &[u8]| -> Vec<(u32, Vec<u32>)> {
+        records(bytes)
+            .iter()
+            .skip(1)
+            .filter(|r| !matches!(r.ty, 11 | 24 | 82 | 84) && !(matches!(r.ty, 37 | 40) && [5, 6, 0x8000_000E].contains(&r.words()[0])))
+            .map(|r| (r.ty, r.words()))
+            .collect()
+    };
+    for dual in [false, true] {
+        let (small, large) = (scene(12.0, dual), scene(18.0, dual));
+        assert_ne!(small, large);
+        assert_eq!(check_the_text_map(&large), 2, "the label and its redraw");
+        assert_eq!(check_the_text_bounds(&small), vec![[24, 59, 60, 76]; 2], "the 12 pt label and its redraw");
+        assert_eq!(check_the_text_bounds(&large), vec![[24, 52, 60, 77]; 2], "the 18 pt label and its redraw");
+        assert_eq!(rest(&small), rest(&large), "dual {dual}");
+        assert_eq!(small[8..40], large[8..40], "the bounds and the frame");
     }
 }

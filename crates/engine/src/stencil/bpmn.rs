@@ -14,8 +14,11 @@
 //!   fills with its own line colour; a catching one is outlined and hollow.
 //! * **The borders** (DD7). A sub-process or a call activity has a thin, a thick (call), a dotted (**event**: pattern 3, not dashed) or a double (transaction) border by
 //!   `BpmnBoundaryType`, each a member of its own, since a member has one line weight and pattern. A non-interrupting event's ring is **dashed** (pattern 2).
-//! * **The markers along the bottom of an activity** are centred together: a loop or multi-instance marker, the ad hoc tilde, the compensation marker and, on a sub-process, the
-//!   collapsed marker, each 0.2 inch from the next, the row as wide as the markers that are shown. Their places are formulas of the Shape Data.
+//! * **The three activities are one figure**. The Task, the Sub-Process and the Call Activity have the same members, and `BpmnActivityType` says which of two things each one is:
+//!   exactly Task draws the task-type marker of `BpmnTaskType` and no collapsed marker; exactly Sub-Process the collapsed marker (the boxed plus) and no task-type marker, whatever the task
+//!   type holds; any other word neither. The Activity Type items write the row, so a Task becomes a sub-process and back, and each activity's menu follows it too (`bpmn/tables.rs`).
+//! * **The markers along the bottom of an activity** are centred together: a loop or multi-instance marker, the ad hoc tilde, the compensation marker and the collapsed marker,
+//!   each 0.2 inch from the next, the row as wide as the markers that are shown. Their places are formulas of the Shape Data.
 //! * **Containers.** The Expanded Sub-Process and the Group are container masters (a shape dropped inside joins them). The Expanded Sub-Process is one shape: a thick border is two outlines
 //!   drawn inside the first, a transaction's second border one, and its markers stand in a slot each along the bottom (loop, ad hoc, compensation).
 //! * **The flows** are connector masters whose `LinePattern` is `GUARD`ed: sequence flow solid, message flow dashed, association and data association dotted, so that a format
@@ -24,8 +27,6 @@
 //!   put into it (`cmd/swimlane.rs`). Their masters here are the pictures the window shows, and what a lane dropped anywhere else is (a shape).
 //! * **Search words**, in [`keywords`], include the names of the inventory's samples (Task, Gateway, Start Event, Sequence Flow, End Event, Pool / Lane, Collapsed Sub-Process, Data Store).
 
-use diacraft_doc::{CellAddr, Document, RowKey};
-
 use super::container::Side;
 use super::group_master::{MemberFrame, MemberSpec};
 use super::kit::{self, LABEL_BELOW};
@@ -33,10 +34,6 @@ use super::{
     CharRow, Co, ConnectorLook, Dress, FieldDef, FieldKind, Flag, LineEnd, MasterSpec, More, Outline, OwnedPath, PartKind, PathSpec, Point, Role,
     Seg, TextBox, TextSpec, fh, fk, fr, fw,
 };
-use crate::draw::Problem;
-use crate::draw::actions::Handler;
-use crate::draw::sheet::Write;
-use crate::sheetview::Target;
 
 mod markers;
 pub(super) mod tables;
@@ -117,14 +114,22 @@ macro_rules! loop_on {
     };
 }
 
-/// How many markers stand along the bottom of a sub-process: the loop, the ad hoc tilde, the compensation and the collapsed marker, which is always there.
-macro_rules! row_count {
+/// The activity is a collapsed sub-process: `BpmnActivityType` is Sub-Process, as a Sub-Process and a Call Activity are dropped and as a Task is set by the Collapsed Sub-Process item of its
+/// Activity Type (the item writes the row, and the figure follows the row). Any other word, a Task's, shows no plus.
+macro_rules! sub_on {
     () => {
-        concat!("(IF(", loop_on!(), ",1,0)+IF(Sheet.5!Prop.BpmnAdHoc,1,0)+IF(Sheet.5!Prop.BpmnIsForCompensation,1,0)+1)")
+        "STRSAME(Sheet.5!Prop.BpmnActivityType,\"Sub-Process\")"
     };
 }
 
-/// The markers of a sub-process stand 0.2 inch apart and are centred together: each one's place is the middle, and the markers before it less half the row. **The 0.2 inch follows the page's drop
+/// How many markers stand along the bottom of an activity: the loop, the ad hoc tilde, the compensation and the collapsed marker, which is there while the activity is a collapsed sub-process.
+macro_rules! row_count {
+    () => {
+        concat!("(IF(", loop_on!(), ",1,0)+IF(Sheet.5!Prop.BpmnAdHoc,1,0)+IF(Sheet.5!Prop.BpmnIsForCompensation,1,0)+IF(", sub_on!(), ",1,0))")
+    };
+}
+
+/// The markers of an activity stand 0.2 inch apart and are centred together: each one's place is the middle, and the markers before it less half the row. **The 0.2 inch follows the page's drop
 /// scale** (`scaled!`).
 macro_rules! loop_x {
     () => {
@@ -147,43 +152,15 @@ macro_rules! plus_x {
     };
 }
 
+/// A task-type marker is hidden unless `BpmnTaskType` holds its word and the activity is a task: a collapsed sub-process draws none, whatever the row holds.
+macro_rules! unless_task {
+    ($word:literal) => {
+        concat!("OR(", unless!("BpmnTaskType", $word), ",", unless!("BpmnActivityType", "Task"), ")")
+    };
+}
+
 const fn hide(formula: &'static str) -> Flag {
     Flag::Formula(formula)
-}
-
-// ---- what a menu row does that sets more than one row (M11) -------------------------------------------------------------
-
-/// Gateway Type's Exclusive Data, Exclusive Data (with Marker) and Exclusive Event: each sets the gateway's type, its exclusive type and whether its X shows, in one step.
-pub(super) const EXCLUSIVE_DATA: Handler = Handler { word: "exclusive_data", run: exclusive_data };
-pub(super) const EXCLUSIVE_DATA_MARKER: Handler = Handler { word: "exclusive_data_marker", run: exclusive_data_marker };
-pub(super) const EXCLUSIVE_EVENT: Handler = Handler { word: "exclusive_event", run: exclusive_event };
-
-fn exclusive_data(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
-    exclusive(doc, page, id, "Data", false)
-}
-
-fn exclusive_data_marker(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
-    exclusive(doc, page, id, "Data", true)
-}
-
-fn exclusive_event(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
-    exclusive(doc, page, id, "Event", false)
-}
-
-/// Writes an exclusive gateway's three rows on the shape `id` of `page`, as the ShapeSheet window would.
-fn exclusive(doc: &mut Document, page: u32, id: u32, kind: &str, marker: bool) -> Result<(), Problem> {
-    let write = |row: &str, text: String| Write {
-        target: Target::Shape { id, page: Some(page), master: None },
-        addr: CellAddr::in_row("Property", None, RowKey::name(row), "Value"),
-        text,
-        force: false,
-    };
-    let writes = [
-        write("BpmnGatewayType", "\"Exclusive\"".to_owned()),
-        write("BpmnExclusiveType", format!("\"{kind}\"")),
-        write("BpmnMarkerVisible", u8::from(marker).to_string()),
-    ];
-    crate::draw::sheet::apply(doc, &writes, true).map(|_| ())
 }
 
 // ---- Shape Data ------------------------------------------------------------------------------------------------------------------------
@@ -351,11 +328,6 @@ fn body() -> Vec<OwnedPath> {
     hidden_by(kit::rounded_box(0.1), hide("OR(STRSAME(Sheet.5!Prop.BpmnBoundaryType,\"Call\"),STRSAME(Sheet.5!Prop.BpmnBoundaryType,\"Event\"))"))
 }
 
-/// The same box when it is a plain task: shown unless the task is a Call, whose thick border takes its place.
-fn task_body() -> Vec<OwnedPath> {
-    hidden_by(kit::rounded_box(0.1), hide("STRSAME(Sheet.5!Prop.BpmnBoundaryType,\"Call\")"))
-}
-
 fn body_thick() -> Vec<OwnedPath> {
     hidden_by(kit::rounded_box(0.1), hide(unless!("BpmnBoundaryType", "Call")))
 }
@@ -371,16 +343,16 @@ fn inner_border() -> Vec<OwnedPath> {
 
 /// What a task's type marker shows by `BpmnTaskType`: every type but send, outlined.
 static TASK_TYPE_MARKS: [(&Glyph, Flag); 7] = [
-    (&GEARS, hide(unless!("BpmnTaskType", "Service"))),
-    (&ENVELOPE, hide(unless!("BpmnTaskType", "Receive"))),
-    (&CIRCLED_ENVELOPE, hide(unless!("BpmnTaskType", "Instantiating Receive"))),
-    (&PERSON, hide(unless!("BpmnTaskType", "User"))),
-    (&HAND_GLYPH, hide(unless!("BpmnTaskType", "Manual"))),
-    (&GRID, hide(unless!("BpmnTaskType", "Business Rule"))),
-    (&LINED_PAGE, hide(unless!("BpmnTaskType", "Script"))),
+    (&GEARS, hide(unless_task!("Service"))),
+    (&ENVELOPE, hide(unless_task!("Receive"))),
+    (&CIRCLED_ENVELOPE, hide(unless_task!("Instantiating Receive"))),
+    (&PERSON, hide(unless_task!("User"))),
+    (&HAND_GLYPH, hide(unless_task!("Manual"))),
+    (&GRID, hide(unless_task!("Business Rule"))),
+    (&LINED_PAGE, hide(unless_task!("Script"))),
 ];
 /// A send task's envelope is dark.
-static TASK_SENT_MARKS: [(&Glyph, Flag); 1] = [(&ENVELOPE, hide(unless!("BpmnTaskType", "Send")))];
+static TASK_SENT_MARKS: [(&Glyph, Flag); 1] = [(&ENVELOPE, hide(unless_task!("Send")))];
 static LOOP_MARKS: [(&Glyph, Flag); 3] = [
     (&LOOP, hide(unless!("BpmnLoopType", "Standard"))),
     (&BARS_UPRIGHT, hide(unless!("BpmnLoopType", "Parallel MultiInstance"))),
@@ -388,7 +360,8 @@ static LOOP_MARKS: [(&Glyph, Flag); 3] = [
 ];
 static COMPENSATION_MARKS: [(&Glyph, Flag); 1] = [(&REWIND, hide("NOT(Sheet.5!Prop.BpmnIsForCompensation)"))];
 static AD_HOC_MARKS: [(&Glyph, Flag); 1] = [(&WAVE, hide("NOT(Sheet.5!Prop.BpmnAdHoc)"))];
-static COLLAPSED_MARKS: [(&Glyph, Flag); 1] = [(&PLUS_BOX, Flag::Off)];
+/// The plus box of a collapsed sub-process: shown while `BpmnActivityType` is Sub-Process, on a Task too.
+static COLLAPSED_MARKS: [(&Glyph, Flag); 1] = [(&PLUS_BOX, hide(unless!("BpmnActivityType", "Sub-Process")))];
 
 fn task_type() -> Vec<OwnedPath> {
     markers::member(&TASK_TYPE_MARKS, false, Place::Share)
@@ -595,32 +568,15 @@ const fn marks(build: fn() -> Vec<OwnedPath>) -> Outline {
     Outline::Code { build, text: TextBox::FULL }
 }
 
-static TASK_MEMBERS: [MemberSpec; 7] = [
-    member("Body", FULL, marks(task_body), &Dress::NONE),
-    member("Body (thick)", FULL, marks(body_thick), &THICK_BORDER),
-    member("Type", TASK_TYPE, marks(task_type), &OUTLINE_MARK),
-    member("Type (dark)", TASK_TYPE, marks(task_sent), &DARK_MARK),
-    member(
-        "Loop",
-        bottom_mark(concat!("Sheet.5!Width*0.5-IF(Sheet.5!Prop.BpmnIsForCompensation,", scaled!("0.1"), ",0)")),
-        marks(loop_marks),
-        &BARS_MARK,
-    ),
-    member(
-        "Compensation",
-        bottom_mark(concat!("Sheet.5!Width*0.5+IF(", loop_on!(), ",", scaled!("0.1"), ",0)")),
-        marks(compensation_marks),
-        &OUTLINE_MARK,
-    ),
-    member("Label", TASK_LABEL, Outline::Polygon(RECT), &LABEL_DRESS),
-];
-
-/// The members of a sub-process and of a call activity: the four borders, the four markers along the bottom and the name.
-static SUB_PROCESS_MEMBERS: [MemberSpec; 9] = [
+/// The members of the Task, the Sub-Process and the Call Activity: the four borders, the task-type marker in its two forms, the four markers along the bottom (the plus while
+/// `BpmnActivityType` is Sub-Process) and the name. One list, since an Activity Type item makes any of them either kind.
+static ACTIVITY_MEMBERS: [MemberSpec; 11] = [
     member("Body", FULL, marks(body), &Dress::NONE),
     member("Body (thick)", FULL, marks(body_thick), &THICK_BORDER),
     member("Body (dotted)", FULL, marks(body_dotted), &DOTTED_BORDER),
     member("Inner border", INSET_BOX, marks(inner_border), &INNER_BORDER),
+    member("Type", TASK_TYPE, marks(task_type), &OUTLINE_MARK),
+    member("Type (dark)", TASK_TYPE, marks(task_sent), &DARK_MARK),
     member("Loop", bottom_mark(loop_x!()), marks(loop_marks), &BARS_MARK),
     member("Ad hoc", bottom_mark(adhoc_x!()), marks(ad_hoc_marks), &OUTLINE_MARK),
     member("Compensation", bottom_mark(comp_x!()), marks(compensation_marks), &OUTLINE_MARK),
@@ -811,7 +767,7 @@ pub(super) static MASTERS: [MasterSpec; 19] = [
         "bpmn.task",
         super::names::master("bpmn.task"),
         tables::SIZE_TASK,
-        group(&TASK_MEMBERS, TextBox::FULL),
+        group(&ACTIVITY_MEMBERS, TextBox::FULL),
         &tables::POINTS_TASK,
         &TASK_MORE,
     ),
@@ -856,7 +812,7 @@ pub(super) static MASTERS: [MasterSpec; 19] = [
         "bpmn.sub-process",
         super::names::master("bpmn.sub-process"),
         tables::SIZE_SUB_PROCESS,
-        group(&SUB_PROCESS_MEMBERS, TextBox::FULL),
+        group(&ACTIVITY_MEMBERS, TextBox::FULL),
         &tables::POINTS_SUB_PROCESS,
         &SUB_PROCESS_MORE,
     ),
@@ -874,7 +830,7 @@ pub(super) static MASTERS: [MasterSpec; 19] = [
         "bpmn.call-activity",
         super::names::master("bpmn.call-activity"),
         tables::SIZE_CALL_ACTIVITY,
-        group(&SUB_PROCESS_MEMBERS, TextBox::FULL),
+        group(&ACTIVITY_MEMBERS, TextBox::FULL),
         &tables::POINTS_CALL_ACTIVITY,
         &CALL_MORE,
     ),
@@ -928,7 +884,7 @@ pub(super) static MASTERS: [MasterSpec; 19] = [
         33,
         "bpmn.pool",
         super::names::master("bpmn.pool"),
-        (tables::SIZE_POOL.0 + crate::draw::container::BAND_INCHES, tables::SIZE_POOL.1),
+        tables::SIZE_POOL,
         Outline::Paths { paths: &POOL_PATHS, text: TextBox::FULL },
         &super::xfunc::FRAME_POINTS,
         &POOL_MORE,

@@ -61,7 +61,7 @@ pub fn serve_with(mut input: impl BufRead, mut output: impl Write, backend: &mut
     loop {
         let reply = match read_line(&mut input, &mut line, MAX_LINE_BYTES)? {
             Next::End => return Ok(()),
-            Next::Line => handle_line(backend, &line),
+            Next::Line { .. } => handle_line(backend, &line),
             Next::TooLong { rest_unread } => {
                 // Answered first, so that a client sending on and on is told before the end of the line, which may
                 // never come, and then the rest of it is read and thrown away without holding it.
@@ -82,18 +82,18 @@ pub fn serve_with(mut input: impl BufRead, mut output: impl Write, backend: &mut
 }
 
 /// What one read of the input came to.
-enum Next {
+pub(crate) enum Next {
     /// The input has ended.
     End,
-    /// A line is in the buffer, without its line ending.
-    Line,
+    /// A line is in the buffer, without its line ending. `ended`: it had one, and was not cut off by the end of the input.
+    Line { ended: bool },
     /// The line is longer than the limit. `rest_unread`: its end has not been read yet (see [`skip_line`]).
     TooLong { rest_unread: bool },
 }
 
 /// Reads one line into `buf` (the `\n`, and a `\r` before it, taken off): at most `max` bytes of it, and no more
 /// than `max` plus its line ending is ever buffered however long the line is.
-fn read_line(input: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -> io::Result<Next> {
+pub(crate) fn read_line(input: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -> io::Result<Next> {
     buf.clear();
     // A line within the limit is at most `max` bytes and `\r\n`; one byte more shows a line over it.
     let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(3);
@@ -112,7 +112,7 @@ fn read_line(input: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -> io::Res
         // Unread: no line ending yet, and the input did not end (the limit, not the input, stopped the read).
         return Ok(Next::TooLong { rest_unread: !ended && u64::try_from(n).is_ok_and(|n| n == limit) });
     }
-    Ok(Next::Line)
+    Ok(Next::Line { ended })
 }
 
 /// Reads and drops the rest of a line, a buffer at a time.
@@ -300,6 +300,7 @@ fn initialize(backend: &Backend, params: &Map<String, Value>) -> Outcome {
         "instructions": format!(
             "DiaCraft is a diagramming app. Every action is a command: list them with command_list, run one with command_run, \
              several as one undo step with command_batch, and look at the document with doc_inspect. \
+             To learn what DiaCraft can do and how, run the commands help.search (words to look for) and help.topic (the id of a topic) with command_run. \
              ui_inspect and ui_screenshot work only with the app attached. Backend: {}.",
             backend.describe()
         ),

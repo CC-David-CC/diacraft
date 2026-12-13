@@ -985,3 +985,200 @@ fn a_site_that_is_not_the_app_is_not_asked_for_the_proof() {
     live::check(&pages).unwrap();
     assert!(!pages.asked.borrow().iter().any(|path| path.contains("well-known")), "{:?}", pages.asked.borrow());
 }
+
+// ------------------------------------------------------------------------------------------------------------------- one stencil file of the app's site
+
+/// A file of the stencil index of `bytes`, as the generator names it.
+fn stencil_of(id: &str, bytes: &[u8]) -> xtask::stencils::IndexFile {
+    let sha256 = xtask::sha256(bytes);
+    xtask::stencils::IndexFile {
+        stencil: id.to_owned(),
+        title: "Arrow Shapes".to_owned(),
+        name: format!("{id}.{}.diacraft-stencil", &sha256[..16]),
+        bytes: bytes.len() as u64,
+        sha256,
+    }
+}
+
+const STENCIL_BYTES: &[u8] = b"PK the stencil file of arrows";
+
+/// The app's site with its proof and, when `served` says so, the stencil file at `/stencils/<name>` with `cache` and those bytes.
+fn stencil_site(served: Option<(&str, &[u8])>) -> (Fake, xtask::stencils::IndexFile) {
+    let record = "v=MCPv1; k=ed25519; p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n";
+    let mut site = proof_site(Some(("text/plain; charset=utf-8", record)));
+    let file = stencil_of("arrows", STENCIL_BYTES);
+    if let Some((cache, bytes)) = served {
+        let path = format!("/stencils/{}", file.name);
+        site.put(&path, "", cache, None);
+        site.files.get_mut(&path).unwrap().body = bytes.to_vec();
+    }
+    (site, file)
+}
+
+#[test]
+fn the_apps_site_is_asked_for_one_stencil_file_which_passes_when_it_is_the_indexs_and_kept_for_a_year() {
+    let (site, file) = stencil_site(Some((KEEP, STENCIL_BYTES)));
+    let report = live::check_with(&site, Some(&file)).unwrap();
+    let path = format!("/stencils/{}", file.name);
+    assert_eq!(failures_of(&report, &path), Vec::<String>::new());
+    assert_eq!(report.failures(), 0, "{:?}", report.lines());
+    assert!(site.asked.borrow().contains(&path), "{:?}", site.asked.borrow());
+    assert!(report.lines().iter().any(|line| line.starts_with("ok ") && line.ends_with(&path)), "{:?}", report.lines());
+}
+
+#[test]
+fn a_stencil_file_that_is_not_there_not_kept_or_not_the_indexs_is_a_failure_that_says_so() {
+    let (_, file) = stencil_site(None);
+    let path = format!("/stencils/{}", file.name);
+    // Not deployed: a 404 (a server of one's own) ...
+    let (missing, _) = stencil_site(None);
+    let failures = failures_of(&live::check_with(&missing, Some(&file)).unwrap(), &path);
+    assert!(failures.iter().any(|f| f.contains("404")), "{failures:?}");
+    // ... or the app's page, which a site that answers every path with it sends: the bytes are not the index's.
+    let (page, _) = stencil_site(Some((KEEP, b"<!DOCTYPE html><html><body><canvas id=\"diacraft_canvas\"></canvas></body></html>")));
+    let failures = failures_of(&live::check_with(&page, Some(&file)).unwrap(), &path);
+    assert!(
+        failures.iter().any(|f| f.contains("are not the file of Arrow Shapes the stencil index names") && f.contains("the app's page")),
+        "{failures:?}"
+    );
+    // Asked about on every visit, as a file whose name is no hash would be: a file named by its hash is kept for a year.
+    let (revalidated, _) = stencil_site(Some((REVALIDATE, STENCIL_BYTES)));
+    let failures = failures_of(&live::check_with(&revalidated, Some(&file)).unwrap(), &path);
+    assert!(failures.iter().any(|f| f.contains("immutable") && f.contains("for a year")), "{failures:?}");
+    // A file of another size.
+    let (shorter, _) = stencil_site(Some((KEEP, &STENCIL_BYTES[..10])));
+    let failures = failures_of(&live::check_with(&shorter, Some(&file)).unwrap(), &path);
+    assert!(failures.iter().any(|f| f.contains("10 bytes")), "{failures:?}");
+}
+
+#[test]
+fn the_apps_site_must_answer_404_for_a_path_with_no_file_and_not_its_page() {
+    let record = "v=MCPv1; k=ed25519; p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n";
+    let site = proof_site(Some(("text/plain; charset=utf-8", record)));
+    let report = live::check(&site).unwrap();
+    assert_eq!(failures_of(&report, live::MISSING_FILE), Vec::<String>::new(), "{:?}", report.lines());
+    assert!(site.asked.borrow().iter().any(|path| path == live::MISSING_FILE), "{:?}", site.asked.borrow());
+    // A site with no `404.html` is sent its page with a 200 for every path with no file.
+    let mut page = proof_site(Some(("text/plain; charset=utf-8", record)));
+    page.put(live::MISSING_FILE, "<!DOCTYPE html><html><body><canvas id=\"diacraft_canvas\"></canvas></body></html>", REVALIDATE, None);
+    let failures = failures_of(&live::check(&page).unwrap(), live::MISSING_FILE);
+    assert!(failures.iter().any(|f| f.contains("answered 200 and not 404") && f.contains("404.html")), "{failures:?}");
+    // The pages' own site is not asked.
+    let mut pages = Fake::default();
+    pages.put("/", "<html><body><p>The pages</p></body></html>", REVALIDATE, None);
+    live::check(&pages).unwrap();
+    assert!(!pages.asked.borrow().iter().any(|path| path == live::MISSING_FILE), "{:?}", pages.asked.borrow());
+}
+
+#[test]
+fn the_pages_site_is_not_asked_for_a_stencil_file_and_without_one_the_app_is_not_either() {
+    let file = stencil_of("arrows", STENCIL_BYTES);
+    let mut pages = Fake::default();
+    pages.put("/", "<html><body><p>The pages</p></body></html>", REVALIDATE, None);
+    live::check_with(&pages, Some(&file)).unwrap();
+    assert!(!pages.asked.borrow().iter().any(|path| path.contains("stencils")), "{:?}", pages.asked.borrow());
+    let (app, _) = stencil_site(Some((KEEP, STENCIL_BYTES)));
+    live::check_with(&app, None).unwrap();
+    assert!(!app.asked.borrow().iter().any(|path| path.contains("stencils") && path != live::MISSING_FILE), "{:?}", app.asked.borrow());
+}
+
+#[test]
+fn the_stencil_file_asked_for_is_the_smallest_of_the_index_that_the_check_reads_whole() {
+    let mut small = stencil_of("b-small", b"small");
+    let tie = stencil_of("a-small", b"tiny!");
+    let mut large = stencil_of("large", b"large file");
+    assert_eq!(
+        live::chosen_stencil(&[large.clone(), small.clone(), tie.clone()]).map(|f| f.name.as_str()),
+        Some(tie.name.as_str()),
+        "the name first of two of one size"
+    );
+    small.bytes = 3;
+    assert_eq!(live::chosen_stencil(&[large.clone(), small.clone(), tie]).map(|f| f.stencil.as_str()), Some("b-small"));
+    large.bytes = 64 * 1024 * 1024;
+    assert_eq!(live::chosen_stencil(std::slice::from_ref(&large)), None, "a file larger than the check reads is not asked for");
+    assert_eq!(live::chosen_stencil(&[]), None);
+}
+
+/// A server of the test's own that serves an app's site as Pages does for these paths: the page with the canvas, the proof as text, and the stencil file at `/stencils/<name>` with `stencil`
+/// as its bytes and a cache header that keeps it for a year, each with an ETag that it answers 304 to. It serves until `stop` is set and returns the paths asked for.
+fn serve_an_app(name: String, stencil: Vec<u8>) -> (u16, std::sync::Arc<std::sync::atomic::AtomicBool>, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let handle = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        let page = b"<!DOCTYPE html><html><body><canvas id=\"diacraft_canvas\"></canvas></body></html>".to_vec();
+        let proof = b"v=MCPv1; k=ed25519; p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n".to_vec();
+        let stencil_path = format!("/stencils/{name}");
+        while !flag.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let mut conditional = false;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header.trim().is_empty() {
+                    break;
+                }
+                conditional |= header.to_ascii_lowercase().starts_with("if-none-match:");
+            }
+            requests.push(path.clone());
+            let (kind, cache, body) = match path.as_str() {
+                "/" => ("text/html", "public, max-age=0, must-revalidate", page.clone()),
+                "/.well-known/mcp-registry-auth" => ("text/plain; charset=utf-8", "public, max-age=0, must-revalidate", proof.clone()),
+                p if p == stencil_path => ("application/octet-stream", "public, max-age=31536000, immutable", stencil.clone()),
+                _ => ("", "", Vec::new()),
+            };
+            let head = if kind.is_empty() {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+            } else if conditional {
+                format!("HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n")
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nCache-Control: {cache}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+            };
+            stream.write_all(head.as_bytes()).unwrap();
+            if !kind.is_empty() && !conditional {
+                stream.write_all(&body).unwrap();
+            }
+        }
+        requests
+    });
+    (port, stop, handle)
+}
+
+#[test]
+fn curl_fetches_the_stencil_file_of_a_local_server_and_holds_it_to_the_index() {
+    if std::process::Command::new("curl").arg("--version").output().is_err() {
+        return;
+    }
+    let file = stencil_of("arrows", STENCIL_BYTES);
+    // The file the index names: the entry passes.
+    let (port, stop, server) = serve_an_app(file.name.clone(), STENCIL_BYTES.to_vec());
+    let report = live::check_with(&Curl::new(&format!("http://127.0.0.1:{port}")).unwrap(), Some(&file));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let requests = server.join().unwrap();
+    let report = report.unwrap();
+    let path = format!("/stencils/{}", file.name);
+    assert_eq!(failures_of(&report, &path), Vec::<String>::new(), "{:?}", report.lines());
+    assert!(requests.iter().filter(|asked| **asked == path).count() >= 2, "asked for its head and its bytes: {requests:?}");
+    // The same name with other bytes: a file of another release.
+    let (port, stop, server) = serve_an_app(file.name.clone(), b"PK a stencil file of another release".to_vec());
+    let report = live::check_with(&Curl::new(&format!("http://127.0.0.1:{port}")).unwrap(), Some(&file));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    server.join().unwrap();
+    let failures = failures_of(&report.unwrap(), &path);
+    assert!(failures.iter().any(|f| f.contains("are not the file of Arrow Shapes")), "{failures:?}");
+}

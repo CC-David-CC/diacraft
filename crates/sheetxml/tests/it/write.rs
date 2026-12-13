@@ -35,7 +35,7 @@ fn read_sheet(xml: &str) -> Sheet {
 fn a_sheet_written_and_read_again_is_the_sheet_and_its_text_is_the_text_it_was_read_from() {
     let sheet = read_sheet(RICH);
     let written = sheet_only_el("PageSheet", &sheet);
-    // Cells first, in the order of their names, then the sections; the unknown nodes are put back after as many typed children as they followed.
+    // Cells first, in the order they were read, then the sections; the unknown nodes are put back after as many typed children as they followed.
     assert_eq!(read_sheet(&text_of(&written)), sheet);
     let again = parse(&text_of(&written));
     assert_eq!(again, written);

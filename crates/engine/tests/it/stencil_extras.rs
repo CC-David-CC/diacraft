@@ -596,14 +596,21 @@ fn the_routed_connector_and_the_dimension_follow_the_drawing_scale() {
         let id = drop_at(&mut s, "connectors.dynamic-connector", 4.0, 5.0);
         let [bx, by, ex, ey] = ends(&s, id);
         assert!((ex - bx - drawing).abs() < 1e-12 && (ey - by + drawing).abs() < 1e-12, "1:{drawing}: {} {}", ex - bx, ey - by);
-        // Its frame is the connector tool's, between its ends, and holds every digit of their distance: on paper it is as long at every scale as at 1:1, to the last places (at 1:0.05 a
-        // frame written to nine places of a drawing inch was 2.4 billionths of an inch short on paper).
+        // Its frame is the run of its ends, and holds every digit of it: on paper it is as large at every scale as at 1:1, to the last places (at 1:0.05 a frame written to nine places of a
+        // drawing inch was 2.4 billionths of an inch short on paper). Its text block is as long as the line.
         let distance = (ex - bx).hypot(ey - by);
         assert!(same_digits(distance / drawing, SQRT_2), "1:{drawing}: the ends are {distance} apart");
-        for (name, share) in [("Width", 1.0), ("LocPinX", 0.5), ("TxtWidth", 1.0), ("TxtPinX", 0.5), ("TxtLocPinX", 0.5)] {
+        for (name, want, on_paper) in [
+            ("Width", ex - bx, 1.0),
+            ("Height", ey - by, -1.0),
+            ("LocPinX", (ex - bx) / 2.0, 0.5),
+            ("TxtWidth", distance, SQRT_2),
+            ("TxtPinX", (ex - bx) / 2.0, 0.5),
+            ("TxtLocPinX", distance / 2.0, SQRT_2 / 2.0),
+        ] {
             let got = cell(&s, id, name);
-            assert!(same_digits(got, distance * share), "1:{drawing}: {name} is {got}, for ends {distance} apart");
-            assert!(same_digits(got / drawing, SQRT_2 * share), "1:{drawing}: {name} is {} on paper", got / drawing);
+            assert!(same_digits(got, want), "1:{drawing}: {name} is {got}, for ends {distance} apart");
+            assert!(same_digits(got / drawing, on_paper), "1:{drawing}: {name} is {} on paper", got / drawing);
         }
         let path = run(&mut s, "connector.path", json!({ "id": id }));
         let points = path["points"].as_array().unwrap();

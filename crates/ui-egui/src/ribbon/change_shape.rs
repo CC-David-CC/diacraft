@@ -11,6 +11,7 @@ use serde_json::json;
 
 use super::controls::{Cx, chosen};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::shapes_window::paint_art;
 use crate::stencils::MasterInfo;
 use crate::theme::{self, size};
@@ -91,7 +92,7 @@ fn tile(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, rect: Rect, master: &MasterI
     app.note(format!("ribbon.{}.changeShape.{}", cx.tab, master.key()), rect, enabled);
     let name = master.name.clone();
     let clicked = resp.clicked();
-    resp.on_hover_text(name);
+    resp.menu_tip(name);
     if clicked && enabled {
         app.run_ribbon_params(ui.ctx(), "arrange.changeShape", &json!({"master": master.id, "stencil": master.stencil}));
         chosen(app, ui);

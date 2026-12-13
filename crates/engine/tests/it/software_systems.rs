@@ -333,28 +333,9 @@ fn check(vector: &str, master: &str, want: Want) -> Option<String> {
     .map(|bad| format!("{vector} ({master}): {bad}"))
 }
 
-/// The vectors DiaCraft does not meet, each with what it does instead (the report's gaps): the three dynamic connectors are DiaCraft's own routed connector, whose frame is along its
-/// line (its length and no height), where the reference's reads the box of its ends. Keyed by master because the public export shortens vector ids.
-#[allow(clippy::approx_constant, reason = "the length DiaCraft's connector reads, to the four places the specs write")]
-const DIFFERS: [(&str, Want); 3] = [
-    ("enterprise-application.communication-link", Want::Cells(1.4142, 0.0)),
-    ("conceptual-web-site.dynamic-connector", Want::Cells(1.4142, 0.0)),
-    ("web-site-map.dynamic-connector", Want::Cells(1.4142, 0.0)),
-];
-
-/// Runs every vector of one kind and gathers what is wrong: a vector of a master in [`DIFFERS`], of the entry's kind, is held to what DiaCraft does instead.
+/// Runs every vector of one kind and gathers what is wrong.
 fn vectors_of(kind: fn(&Want) -> bool) {
-    let bad: Vec<String> = VECTORS
-        .iter()
-        .filter(|(_, _, w)| kind(w))
-        .filter_map(|(v, m, w)| {
-            let want = DIFFERS
-                .iter()
-                .find(|(master, instead)| master == m && matches!(*w, Want::Cells(..)) && matches!(*instead, Want::Cells(..)))
-                .map_or(*w, |(_, instead)| *instead);
-            check(v, m, want)
-        })
-        .collect();
+    let bad: Vec<String> = VECTORS.iter().filter(|(_, _, w)| kind(w)).filter_map(|(v, m, w)| check(v, m, *w)).collect();
     assert!(bad.is_empty(), "{} vectors fail:\n{}", bad.len(), bad.join("\n"));
 }
 

@@ -195,7 +195,7 @@ fn a_collection_that_names_the_same_megabyte_in_every_record_is_catalogued_in_a_
     let read = diacraft_fonts::work::file_bytes_read();
     let expected = (1 << 20) + (12 + 4 * 64) + 64 * (12 + 512 * 16);
     assert_eq!(read, expected, "bytes read of a file whose one megabyte is named by 64 faces");
-    assert_eq!(db.families().len(), 2, "only the bundled faces: none of the 64 is a font");
+    assert_eq!(db.families().len(), crate::bundled().families().len(), "only the bundled faces: none of the 64 is a font");
 }
 
 #[test]

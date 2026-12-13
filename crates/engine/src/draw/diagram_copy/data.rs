@@ -3,7 +3,8 @@
 //!
 //! * **Properties**: each `Prop` row, the shape's or its master's, in row order. Its name is the row's `Label`, else the row's name, held by W-R9; its value the text the shape data
 //!   window shows. A row that is not plain text is counted once for the shape. A shape of more rows than the window lists, and a row longer than the window reads, write the text the cells
-//!   store.
+//!   store. **A shape that keeps a draw.io library name** (`User.drawio_shape`: a library shape drawn as one of DiaCraft's masters) **writes only the rows it holds itself**, the file's and
+//!   the person's: the rows its master gives it are DiaCraft's and no part of the draw.io shape, so a draw.io file that is opened and saved gains no data.
 //! * **The tooltip** is the `Comment`; a wrapper whose label has placeholders doubles its percent signs.
 //! * **One link**: the first `Hyperlink` row that leads anywhere. An `http`, `https` or `mailto` address as it is, else a page of the drawing that the file writes. The other rows, and a
 //!   link that cannot be written, are counted.
@@ -13,13 +14,14 @@
 //! word. Every `Prop` row read for the shapes and pages of one write comes out of one drawing budget (`DRAWING_DATA_ROWS`), checked before a shape's or a page's rows are read; past it
 //! the write is refused in words too. The text of a shape's rows is held to [`MAX_PROPERTY_BYTES`]: past it the writer refuses the page.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use diacraft_doc::{Document, MAX_ROWS_PER_SECTION, RowKey, SectionKey, ShapeRef, SheetRef};
+use diacraft_doc::{Document, MAX_ROWS_PER_SECTION, Origin, RowKey, SectionKey, ShapeRef, SheetRef};
 use diacraft_mxfile::write_file::{Wrapper, property_name};
 use diacraft_mxfile::write_html::placeholder_text;
 
 use super::outline;
+use super::shape::keeps_library_name;
 use super::text;
 use crate::draw::read::Reader;
 use crate::draw::{Problem, links, shapedata};
@@ -63,7 +65,8 @@ pub(super) fn wrapper(
 ) -> Result<(Wrapper, Option<String>, PropNames), Problem> {
     let sheet = SheetRef::Shape(at.clone());
     let case = text::case_of(reader, at);
-    let data = properties(reader, &sheet, &case, budget)?;
+    let own = keeps_library_name(reader, &sheet).then(|| own_rows(reader, at));
+    let data = properties(reader, &sheet, &case, budget, own.as_ref())?;
     if data.as_text {
         let case = case.clone();
         written.note("drawio_write_data_as_text", || case);
@@ -83,7 +86,7 @@ pub(super) fn page_data(
     budget: &outline::RowBudget,
 ) -> Result<Vec<(String, String)>, Problem> {
     let name = || reader.doc().page(page).map_or_else(String::new, |p| shown(&p.name, CASE_CHARS));
-    let data = properties(reader, &SheetRef::Page(page), &format!("the page \"{}\"", name()), budget)?;
+    let data = properties(reader, &SheetRef::Page(page), &format!("the page \"{}\"", name()), budget, None)?;
     if data.as_text {
         written.note("drawio_write_data_as_text", name);
     }
@@ -116,9 +119,29 @@ struct Data {
     as_text: bool,
 }
 
-/// The `Prop` rows of a shape or a page as properties, in row order. `Err` when the section has more rows than are read, in the words of [`too_many_rows`], or when they would pass
+/// The names of the `Property` rows the sheet of the shape at `at` holds itself: a row of its own with a cell of its own (a value, or a formula, that is not the master's). A row that
+/// only says what the master's says (a cell inherited), or is deleted here, is none of them.
+fn own_rows(reader: &Reader<'_>, at: &ShapeRef) -> HashSet<String> {
+    let Some(shape) = reader.resolver().shape(at) else { return HashSet::new() };
+    let Some(section) = shape.sheet.section(&SectionKey::new("Property", None)) else { return HashSet::new() };
+    section
+        .rows
+        .iter()
+        .filter(|row| !row.del && row.cells.values().any(|cell| cell.origin() == Origin::Local))
+        .filter_map(|row| row.name.as_deref().map(str::to_owned))
+        .collect()
+}
+
+/// The `Prop` rows of a shape or a page as properties, in row order, and only the rows of `own` when it is given (a shape that keeps a library name, whose master's rows are no data of
+/// the file's). `Err` when the section has more rows than are read, in the words of [`too_many_rows`], or when they would pass
 /// what is left of the drawing's budget, in the words of [`too_many_rows_in_drawing`]. The rows of the shape or page that would pass are counted before any is read.
-fn properties(reader: &Reader<'_>, sheet: &SheetRef, what: &str, budget: &outline::RowBudget) -> Result<Data, Problem> {
+fn properties(
+    reader: &Reader<'_>,
+    sheet: &SheetRef,
+    what: &str,
+    budget: &outline::RowBudget,
+    own: Option<&HashSet<String>>,
+) -> Result<Data, Problem> {
     let key = SectionKey::new("Property", None);
     let mut data = Data::default();
     let held = reader.resolver().rows_held(sheet, &key).unwrap_or(0);
@@ -147,6 +170,9 @@ fn properties(reader: &Reader<'_>, sheet: &SheetRef, what: &str, budget: &outlin
     let mut bytes = 0usize;
     for effective in &rows {
         let RowKey::Name(row_name) = &effective.key else { continue };
+        if own.is_some_and(|own| !own.contains(row_name.as_ref() as &str)) {
+            continue;
+        }
         let (label, value, plain) = match listed.get(row_name.as_ref() as &str).filter(|field| !is_cut(field)) {
             Some(field) => (field.label.clone(), field.shown.clone(), is_plain(field)),
             None => {

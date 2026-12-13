@@ -19,7 +19,8 @@
 //! * The Object Info `Type` field is `TYPEDESC()`: the specs do not say which of `TYPE` and `TYPEDESC` the field uses, and the text is what a person reads.
 //! * The clock is the session's (`Session::now`), **in UTC**: the build reads no time zone. A drawing that has no creation or last edit date yet (a new one) shows the time it
 //!   is made at, and a print date it has not got shows nothing. `FILENAME()` and `DIRECTORY()` are the session's file, empty for a drawing never saved.
-//! * A field **updates by itself** when what it reads changes through an edit that moves or sizes its shape, and when a page is added, renamed, taken away,
+//! * A field **updates by itself** when what it reads changes through an edit, of its shape or of another that its shape is glued to or reads
+//!   ([`follow_edit`]: the dimension of a shape that moved shows the new length), and when a page is added, renamed, taken away,
 //!   copied or moved: the text shown is worked out again from the row. A field that reads the clock or the file's name is worked out again by `text.update_fields`, which is also the way to
 //!   bring every field up to date after a file is opened (a file's own text is kept as it was saved until then). **A field on a background page that reads the page** (`PAGENUMBER`,
 //!   `PAGENAME`: an OpenDocument master page's page number among them) shows the page that uses the background, so no refresh works it out to the background page's own
@@ -33,7 +34,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use diacraft_calc::{Budget, CellAddress, EvalCtx, EvalOptions, Evaluator, FileInfo, Value as Calc, field_text};
+use diacraft_calc::{Budget, CellAddress, EvalCtx, EvalOptions, Evaluator, FileInfo, Value as Calc, colour_as_number, field_text};
 use diacraft_doc::{
     Cell, CellAddr, CellEdit, CellWrite, Document, FormulaSlot, Owner, Resolver, RowKey, SectionKey, ShapeList, ShapeRef, SheetRef, Text, TextPart,
     Value, WriteOrigin,
@@ -41,6 +42,10 @@ use diacraft_doc::{
 
 use super::worked::Worked as CellReader;
 use super::{Problem, require_page, require_shape, shape_mut, shown_parts, write_cells};
+
+mod follow;
+
+pub(crate) use follow::follow_edit;
 
 /// The most fields one shape holds.
 pub const MAX_FIELDS: usize = 1_024;
@@ -226,6 +231,34 @@ pub const DATE_FORMATS: [(u32, &str); 14] = [
     (216, "HH:mm:ss"),
 ];
 
+/// The date pictures of the Shape Data format menu, in their order: the field picture codes 200 to 216, spelled out. A pick
+/// writes the picture between double braces, as the files hold a date field's. Three differ from the table, which does not show what the menu showed: code 201 has `d` where the
+/// table has `dd` (SDD D1: `October 3`, not `October 03`), and codes 213 and 214 have `h` and `mm` where the table has `H` and `m`, since the table's `H` is an hour of 24
+/// and its pictures show `17:00 PM` and `17:0:00 PM` where the menu showed `5:00 PM` and `5:00:00 PM`. All three are provisional until census ask 1 reads the text each entry writes:
+/// the flip is that text.
+pub const SHAPE_DATE_PICTURES: [(u32, &str); 17] = [
+    (200, "M/d/yyyy"),
+    // Provisional (census ask 1).
+    (201, "dddd, MMMM d, yyyy"),
+    (202, "MMMM d, yyyy"),
+    (203, "M/d/yy"),
+    (204, "yyyy-MM-dd"),
+    (205, "d-MMM-yy"),
+    (206, "M.d.yyyy"),
+    (207, "MMM. d, yy"),
+    (208, "D MMMM yyyy"),
+    (209, "MMMM yy"),
+    (210, "MMM-yy"),
+    (211, "M/d/yyyy h:mm am/pm"),
+    (212, "M/d/yyyy h:mm:ss am/pm"),
+    // Provisional (census ask 1).
+    (213, "h:mm am/pm"),
+    // Provisional (census ask 1).
+    (214, "h:mm:ss am/pm"),
+    (215, "HH:mm"),
+    (216, "HH:mm:ss"),
+];
+
 /// The number formats, by code.
 pub const NUMBER_FORMATS: [(u32, &str); 8] =
     [(2, "0"), (4, "0.0"), (6, "0.00"), (3, "0 u"), (5, "0.0 u"), (7, "0.00 u"), (12, "degrees"), (15, "0 #/#")];
@@ -263,7 +296,8 @@ impl Env {
         EvalOptions { clock, file: FileInfo { name, directory }, ..crate::measure::eval_options() }
     }
 
-    /// The document the evaluator reads: a drawing with no creation or last edit date shows the time it is made at.
+    /// The document the evaluator reads: a drawing with no creation or last edit date shows the time it is made at, and one never
+    /// saved has the creation time for its last save.
     fn document<'d>(&self, doc: &'d Document) -> Cow<'d, Document> {
         let Some(iso) = self.now.and_then(diacraft_calc::utc_iso) else { return Cow::Borrowed(doc) };
         if doc.props.created.is_some() && doc.props.modified.is_some() {
@@ -271,8 +305,8 @@ impl Env {
         }
         let mut copy = doc.clone();
         let props = Arc::make_mut(&mut copy.props);
-        props.created.get_or_insert_with(|| Arc::from(iso.as_str()));
-        props.modified.get_or_insert_with(|| Arc::from(iso.as_str()));
+        let made = Arc::clone(props.created.get_or_insert_with(|| Arc::from(iso.as_str())));
+        props.modified.get_or_insert(made);
         Cow::Owned(copy)
     }
 }
@@ -531,7 +565,8 @@ fn keeps_its_text(res: &Resolver<'_>, at: &ShapeRef, ix: u32, names_only: bool, 
 fn work_row(ev: &mut Evaluator<'_, '_>, res: &Resolver<'_>, cells: &CellReader<'_>, at: &ShapeRef, ix: u32, language: Option<&str>) -> Worked {
     let value = ev.evaluate(&CellAddress::new(SheetRef::Shape(at.clone()), row_addr(ix, "Value")));
     let format = format_of(res, cells, at, ix);
-    let shown = field_text(&value, &format, language);
+    // A colour is shown as the number that names it; the cell's own value stays the colour.
+    let shown = field_text(&colour_as_number(res.document(), value.clone()), &format, language);
     Worked { value, format, shown }
 }
 
@@ -736,7 +771,7 @@ pub fn insert_field(doc: &mut Document, page: u32, id: u32, at_char: Option<usiz
     if format.trim().is_empty() {
         format = default_format(kind).to_owned();
         writes.push((sheet.clone(), row_addr(ix, "Format"), CellEdit::Value(Value::from_text(&format))));
-        shown = field_text(&worked.value, &format, language.as_deref());
+        shown = field_text(&colour_as_number(doc, worked.value.clone()), &format, language.as_deref());
     }
     write_cells(doc, writes)?;
     write_results(doc, results)?;
@@ -1157,12 +1192,13 @@ fn ev_exhausted(ev: &Evaluator<'_, '_>) -> bool {
 }
 
 /// The edit's own refresh for the shapes whose cells an edit changed: at most [`MAX_AUTO_SHAPES`] of them, each looked at where it is (no search), with no clock and no
-/// file name. A failure leaves the texts as they were.
-pub fn refresh_changed(doc: &mut Document, page: u32, cells: &[(SheetRef, CellAddr)]) {
+/// file name. A failure leaves the texts as they were. The shapes past them, and those that only the recalculation changed, are brought up to date when the edit ends ([`follow_edit`]);
+/// this refresh comes before the connectors are routed, which a shape sized to its text can move.
+pub fn refresh_changed(doc: &mut Document, page: u32, changed: &[(SheetRef, CellAddr)]) {
     let mut refs: Vec<ShapeRef> = Vec::new();
     {
         let res = Resolver::new(doc);
-        for (sheet, _) in cells {
+        for (sheet, _) in changed {
             let SheetRef::Shape(at) = sheet else { continue };
             if at.owner != Owner::Page(page) || refs.contains(at) {
                 continue;
@@ -1210,11 +1246,11 @@ pub(crate) fn refresh_shapes(doc: &mut Document, page: u32, refs: &[ShapeRef]) {
 /// [`refresh_changed`] for a page **a commit reached** (a cell of its shapes was worked out because it reads one of another page, so the text of a field that shows it is stale): the
 /// shapes of it whose cells the commit changed, `cells`, are refreshed as those of the edited page are, within what the edit has left for all the pages it reached: `take` says how many of the shapes
 /// asked for it may be refreshed (at most [`MAX_AUTO_SHAPES`] in all, whatever the pages and the commits one inside another), and `steps` is the evaluator's. Past either the fields are left as
-/// they are, for `text.update_fields`.
+/// they are, for the end of the edit ([`follow_edit`]).
 pub(super) fn refresh_reached(
     doc: &mut Document,
     page: u32,
-    cells: &[(SheetRef, CellAddr)],
+    changed: &[(SheetRef, CellAddr)],
     take: fn(usize) -> usize,
     steps: &mut u64,
 ) -> Result<(), Problem> {
@@ -1222,7 +1258,7 @@ pub(super) fn refresh_reached(
     {
         let res = Resolver::new(doc);
         let mut seen: HashSet<&ShapeRef> = HashSet::new();
-        for (sheet, _) in cells {
+        for (sheet, _) in changed {
             if refs.len() >= MAX_AUTO_SHAPES {
                 break;
             }

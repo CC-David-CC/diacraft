@@ -242,7 +242,7 @@ fn shadows_past_the_frames_pixel_budget_are_hard_edged_and_noted() {
     // pays for MAX_BLUR_PIXELS_PER_FRAME / 513,000 = 65. The rest are drawn with a hard edge, and the frame says so.
     let shapes: Vec<_> = (1..=90).map(|i| soft(i, 0.2, 0.9, 3.0, "1")).collect();
     let started = std::time::Instant::now();
-    let pic = draw(&one_page(shapes));
+    let pic = draw_with(&mut untimed(), &one_page(shapes));
     let took = started.elapsed();
     let hard = pic.r.count(SkipKind::ShadowApproximate);
     assert!((10..=60).contains(&hard), "some of the 90 are hard-edged, not none and not all: {hard}, {:?}", pic.r.skipped);

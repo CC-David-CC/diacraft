@@ -12,7 +12,7 @@ use craft_settings::Settings;
 use diacraft_prefs::{
     AutoCorrectExceptions, AutoCorrectPrefs, Change, DictionaryEntry, EnginePrefs, FileKind, FileName, LanguagePrefs, LocaleSource, Location,
     MAX_CONFIG_BYTES, MAX_DICTIONARIES, MAX_EDITING_LANGUAGES, MAX_EXCEPTIONS, MemoryHost, OpenOptions, Prefs, PrefsError, Probe, Profile,
-    ProfileChange, ProofingPrefs, Report, SCHEMA_VERSION, diff, location_for,
+    ProfileChange, ProofingPrefs, Report, SCHEMA_VERSION, ThemesPrefs, diff, location_for,
 };
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +104,7 @@ fn lived_in() -> EnginePrefs {
             exceptions: AutoCorrectExceptions { initial_caps: vec!["IDs".into(), "KBs".into()], first_letter: vec!["e.g.".into()] },
         },
         language: LanguagePrefs { editing: vec!["pt-BR".into(), "en-GB".into()] },
+        themes: ThemesPrefs { apply_to_new_shapes: false },
     }
 }
 
@@ -129,6 +130,7 @@ fn the_defaults_are_the_designs() {
     );
     assert!(d.language.editing.is_empty(), "the first editing language comes from the system when a profile is opened");
     assert_eq!(d.language.preferred(), "en-US", "and en-US when nothing says");
+    assert!(d.themes.apply_to_new_shapes, "Apply Theme to New Shapes is on at first");
     assert_eq!(EnginePrefs::APP_ID, "diacraft");
     assert_eq!(EnginePrefs::SCHEMA_VERSION, SCHEMA_VERSION);
 }
@@ -144,10 +146,11 @@ fn a_store_in_a_folder_round_trips_every_section() {
     assert_ne!(before.proofing, after.proofing);
     assert_ne!(before.autocorrect, after.autocorrect);
     assert_ne!(before.language, after.language);
+    assert_ne!(before.themes, after.themes);
     p.update(|e| *e = lived_in());
     p.flush().unwrap();
     let text = tmp.text();
-    for section in ["schema_version = 1", "[proofing]", "[autocorrect]", "[autocorrect.exceptions]", "[language]"] {
+    for section in ["schema_version = 1", "[proofing]", "[autocorrect]", "[autocorrect.exceptions]", "[language]", "[themes]"] {
         assert!(text.contains(section), "{section} in\n{text}");
     }
     let (q, report) = open(tmp.path());
@@ -710,4 +713,17 @@ fn what_changed_is_read_off_the_keys_whatever_they_are() {
     many.engine.autocorrect.exceptions.initial_caps = vec!["y".repeat(64); MAX_EXCEPTIONS];
     let changes = diff(&before, &many);
     assert!(changes.iter().all(|c| c.to.as_ref().is_none_or(|t| t.chars().count() <= 200)), "{changes:?}");
+}
+
+/// Whether settings existed when a profile was opened: an empty folder and a profile in memory held none, a folder that has `config.toml` held some.
+#[test]
+fn a_profile_knows_whether_settings_existed_when_it_was_opened() {
+    let tmp = TempDir::new();
+    let (mut first, _) = open(tmp.path());
+    assert!(!first.was_stored(), "an empty folder holds no settings");
+    first.update(|p| p.proofing.grammar = true);
+    first.flush().unwrap();
+    let (second, _) = open(tmp.path());
+    assert!(second.was_stored(), "the folder has `config.toml` now");
+    assert!(!Profile::<EnginePrefs>::in_memory(fixed("en_US")).was_stored(), "a profile in memory has no settings of its own");
 }

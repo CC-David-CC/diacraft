@@ -87,9 +87,15 @@ impl Expr {
         count
     }
 
-    /// Whether a call of `name` (in any letter case) is anywhere in the tree: as the formula itself, inside an argument, an operand, or the arguments of a call that
-    /// a reference is qualified by. The walk keeps its own stack and does not recurse, so a tree of any depth is searched. A name in a string or a reference is no call.
+    /// Whether a call of `name` (in any letter case) is anywhere in the tree: as the formula itself, inside an argument, an operand, or a call that a reference is
+    /// qualified by (`CONTAINERSHEETREF(1)!Width`) and its arguments. The walk keeps its own stack and does not recurse, so a tree of any depth is searched. A name in a
+    /// string or a reference is no call.
     pub fn calls(&self, name: &str) -> bool {
+        self.calls_any(&[name])
+    }
+
+    /// [`Expr::calls`] for any of `names`, in one walk of the tree.
+    pub fn calls_any(&self, names: &[&str]) -> bool {
         let mut stack: Vec<&Expr> = vec![self];
         while let Some(e) = stack.pop() {
             match e {
@@ -98,9 +104,14 @@ impl Expr {
                     stack.push(a);
                     stack.push(b);
                 }
-                Expr::Ref(r) => push_qualifier_args(&r.qualifiers, &mut stack),
+                Expr::Ref(r) => {
+                    if qualified_by(&r.qualifiers, names) {
+                        return true;
+                    }
+                    push_qualifier_args(&r.qualifiers, &mut stack);
+                }
                 Expr::Call(c) => {
-                    if c.is(name) {
+                    if names.iter().any(|name| c.is(name)) || qualified_by(&c.qualifiers, names) {
                         return true;
                     }
                     push_qualifier_args(&c.qualifiers, &mut stack);
@@ -111,6 +122,11 @@ impl Expr {
         }
         false
     }
+}
+
+/// Whether one of the calls among some qualifiers is a call of one of `names`, in any letter case.
+fn qualified_by(qualifiers: &[Qualifier], names: &[&str]) -> bool {
+    qualifiers.iter().any(|q| matches!(q, Qualifier::Call { name, .. } if names.iter().any(|n| name.eq_ignore_ascii_case(n))))
 }
 
 /// The argument expressions of the calls among some qualifiers, put on `stack`.

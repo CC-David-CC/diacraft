@@ -610,13 +610,13 @@ fn odg_shapes_a_group_has_no_transform_and_groups_in_a_row_are_not_groups_in_a_g
 #[test]
 fn odg_shapes_what_an_object_holds_is_kept_whole_and_it_reads_no_text() {
     let (doc, report) = read(concat!(
-        r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry draw:extrusion="true"/><text:p>x</text:p></draw:custom-shape>"#,
+        r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry draw:text-path="true"/><text:p>x</text:p></draw:custom-shape>"#,
         r#"<draw:g><text:p>y</text:p><draw:rect svg:width="1cm" svg:height="1cm"/></draw:g>"#,
         r#"<draw:caption svg:width="3cm" svg:height="2cm"><text:p>z</text:p><svg:title>T</svg:title></draw:caption>"#
     ));
-    let extruded = nth(&doc, 0, 0);
-    assert!(extruded.text.is_none(), "an object reads no text");
-    assert_eq!(odf(extruded).kept.len(), 2, "the geometry and the paragraph are kept as written");
+    let fontwork = nth(&doc, 0, 0);
+    assert!(fontwork.text.is_none(), "an object reads no text");
+    assert_eq!(odf(fontwork).kept.len(), 2, "the geometry and the paragraph are kept as written");
     let group = nth(&doc, 0, 1);
     assert!(group.text.is_none());
     let caption = nth(&doc, 0, 2);

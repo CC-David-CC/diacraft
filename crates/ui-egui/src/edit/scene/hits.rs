@@ -430,3 +430,20 @@ fn reading_the_text_blocks_of_two_hundred_labelled_shapes_builds_no_lookup_for_e
     assert!(scene.items.iter().all(|item| item.text_blocks.len() == 1));
     assert!(lookups <= 64, "{lookups} lookups built to read 200 shapes with their text blocks");
 }
+
+/// A shape of a themed page paints what its theme gives it, and the scene says so as the picture does. The `LinePattern` and `FillPattern` of a Basic Flowchart Process and
+/// Decision hold the theme's marker, which the scene read as 0: neither path was painted, so a preview of a drag drew the shape's box and not its outline.
+#[test]
+fn a_themed_shape_paints_its_paths_as_the_picture_does() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"template": "basic_flowchart", "units": "us"})).unwrap();
+    let page = s.document().unwrap().first_foreground_page().unwrap().id;
+    for (master, x) in [("Process", 2.0), ("Decision", 5.0)] {
+        let made = s.execute("shape.drop", &json!({"master": master, "stencil": "flowchart", "page": page, "x": x, "y": 3.0})).unwrap();
+        let id = u32::try_from(made["id"].as_u64().unwrap()).unwrap();
+        let scene = scene_of(&s, page);
+        let item = scene.get(id).unwrap();
+        assert!(!item.painted.is_empty() && item.painted.iter().all(|painted| *painted), "{master}: {:?}", item.painted);
+        assert_eq!(item.painted_paths().count(), item.outline.len(), "{master}: a preview draws its outline");
+    }
+}

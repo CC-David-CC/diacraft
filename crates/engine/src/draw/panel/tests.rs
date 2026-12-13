@@ -2,15 +2,14 @@
 
 //! What a session cannot set up: a drawing that already holds what the rules forbid (a file made elsewhere), and the finding of the shapes an edit changed.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use diacraft_doc::{Cell, CellName, Document, Row, Section, Shape, ShapeList, Sheet, Value};
+use diacraft_doc::{Cell, CellName, Cells, Document, Row, Section, Shape, ShapeList, Sheet, Value};
 
 use super::*;
 use crate::draw::shape_frame;
 
-fn cells(list: Vec<(&str, Cell)>) -> BTreeMap<CellName, Cell> {
+fn cells(list: Vec<(&str, Cell)>) -> Cells {
     list.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect()
 }
 

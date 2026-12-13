@@ -357,3 +357,6 @@ mod tests {
         assert_eq!(out.refused, Some(Refusal::Points));
     }
 }
+
+#[cfg(kani)]
+mod kani_k10;

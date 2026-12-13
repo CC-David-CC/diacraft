@@ -29,6 +29,10 @@
 //! domains and its app id prefix) may not be in any file of the repository, in any kind of text and any case.
 //! The few lines that say DiaCraft is not that suite's product, or keep a copyright notice, are listed with
 //! their text in [`NAME_EXCEPTIONS`].
+//!
+//! A third scan refuses known-wrong domains ([`WRONG_DOMAINS`]): a domain that no longer serves the project it named is a hit
+//! anywhere in any tracked file, in any case. The line of this file that names each domain is excepted ([`WRONG_DOMAIN_EXCEPTIONS`]);
+//! every other line that holds one is an error, with the address to use instead.
 
 use std::path::Path;
 
@@ -65,6 +69,11 @@ pub const PROVIDER_NAMES: [&str; 3] = ["aws", "amazon", "azure"];
 /// names of the providers' masters, which DiaCraft matches only when it reads a drawing and never shows (the owner's
 /// ruling of 2026-11-29 on the import keys). One exact path and no pattern: no other file is let through, and this one is not scanned.
 pub const IMPORT_KEY_FILE: &str = "crates/engine/src/stencil/family_cloud/import_keys.tsv";
+
+/// **The one other file that may hold those names as data**: the key table of the draw.io reader, whose keys are the names a `.drawio` file
+/// writes for the shapes of the providers' icon libraries (`mxgraph.<library>.<name>`), each with the id of the generic cloud master it opens as. It is read only while a `.drawio` file is
+/// read, and no listing, search, tooltip or text shows a key. One exact path and no pattern, like [`IMPORT_KEY_FILE`].
+pub const LIBRARY_KEY_FILE: &str = "crates/mxfile/src/model/library_keys.tsv";
 
 /// The names of [`DENY`] that are hits in the file `path`: every one, but the [`SITE_PAGE_NAMES`] in a page of the website and the [`COMPARED_NAMES`] in a file of the comparison;
 /// and, in the program's own text and data, the [`PROVIDER_NAMES`].
@@ -105,6 +114,11 @@ const CLIPBOARD_COMMANDS: &str = "crates/engine/src/cmd/clipboard.rs";
 const COPY_HELP: &str = "help/topics/shapes/copy-and-paste.md";
 /// The help's tips.
 const HELP_TIPS: &str = "help/tips.tsv";
+/// The guides of the help, which the website's guides are made from.
+const GUIDES_INDEX: &str = "help/topics/guides/guides.md";
+const GUIDE_FORMATS: &str = "help/topics/guides/file-formats.md";
+/// The engine's sentences of the card an opened draw.io file shows (`import::words`).
+const IMPORT_WORDS: &str = "crates/engine/src/drawiofile/words.rs";
 /// The command line's help.
 const CLI_HELP: &str = "apps/diacraft-cli/src/help/text.rs";
 /// The About box.
@@ -174,11 +188,27 @@ pub const PRODUCT_USES: &[(&str, &str)] = &[
     (COPY_HELP, "A diagram copied in draw.io pastes as shapes you can edit."),
     (HELP_TIPS, "diagram text that draw.io pastes as shapes you can edit"),
     (CLI_HELP, "the Visio types .vsdx, .vsdm, .vssx, .vssm, .vstx and .vstm"),
+    // The in-app help's design, section 11.3: the guides' own words, now in the help tree, which `cargo xtask help --write` makes the site's guides from. The
+    // format list of the formats guide's first section; the names of the tool whose diagrams DiaCraft opens and saves, in the guides' words; and the
+    // titles and descriptions the site's pages have, which the help's check allows in those two header fields and the export keeps by these entries.
+    (GUIDE_FORMATS, "Visio drawings, stencils and templates"),
+    (GUIDE_FORMATS, "Open and convert Visio, draw.io and .odg files"),
+    (GUIDE_FORMATS, "Open Visio, draw.io and OpenDocument drawings"),
+    (GUIDE_FORMATS, "Open and save a draw.io diagram"),
+    (GUIDE_FORMATS, "a draw.io diagram you open"),
+    (GUIDE_FORMATS, "A draw.io diagram you opened"),
+    (GUIDES_INDEX, "Visio files"),
+    (GUIDES_INDEX, "Open VSDX, draw.io and OpenDocument files"),
+    (GUIDES_INDEX, "Guides: draw, open Visio and draw.io files"),
+    (GUIDES_INDEX, "open Visio, draw.io and OpenDocument files"),
     // The lists of the formats DiaCraft opens and saves, in the docs. The site's pages need none since the owner's ruling of 2026-11-25
     // ([`SITE_PAGE_NAMES`]): a page may name the product anywhere, and the notice in its footer, which names the company too, is the one
     // entry a page has.
     ("README.md", "Visio drawings, stencils and templates (`.vsdx`, `.vsdm`, `.vssx`, `.vssm`, `.vstx`, `.vstm`)"),
     ("docs/file-format-parity.md", "Visio drawings, stencils and templates (`.vsdx`, `.vsdm`, `.vssx`, `.vssm`, `.vstx`, `.vstm`)"),
+    // The owner, 2026-12-07 (Q-DL5 (a)): the card's line that says how many shapes of the libraries of the tool a file came from are drawn with DiaCraft's
+    // own shapes, text that says truthfully where the shapes came from.
+    (IMPORT_WORDS, "from draw.io's shape libraries"),
     // The trademark line.
     ("NOTICE", TRADEMARK),
     (ABOUT, TRADEMARK),
@@ -203,9 +233,19 @@ pub const PRODUCT_USES: &[(&str, &str)] = &[
     (COMPARE_PAGE, COMPARE_NOTICE),
 ];
 
-/// The texts of [`PRODUCT_USES`] that `path` may hold.
+/// Whether `path` is a page that `cargo xtask help --write` makes under `site/help/`.
+pub fn is_help_page(path: &str) -> bool {
+    path.starts_with("site/help/") && path.ends_with(".html")
+}
+
+/// The texts of [`PRODUCT_USES`] that `path` may hold. A page of the help has the trademark notice in its footer as every page of the site does
+/// ([`SITE_PAGES`] lists the others), so that a published topic needs no entry of its own.
 pub fn allowed_in(path: &str) -> Vec<&'static str> {
-    PRODUCT_USES.iter().filter(|(file, _)| *file == path).map(|(_, text)| *text).collect()
+    let mut allowed: Vec<&'static str> = PRODUCT_USES.iter().filter(|(file, _)| *file == path).map(|(_, text)| *text).collect();
+    if is_help_page(path) {
+        allowed.push(TRADEMARK);
+    }
+    allowed
 }
 
 /// `text` with every occurrence of the `allowed` texts blanked (each byte of it a space), so that what is left is what the scan of
@@ -252,6 +292,11 @@ pub const MARK_ABOVE: &[&str] = &["packaging/linux/app.diacraft.desktop"];
 /// or id anywhere). `getartcraft` holds `artcraft`; it is listed because the rule names a link to the site.
 pub const BANNED_NAMES: &[&str] = &["artcraft", "getartcraft", "ai.storyteller", "discord.gg"];
 
+/// The domains that no longer serve the project they named, lowercase, and the address to link instead. An entry is added when a
+/// link check finds a domain that no longer serves the project it named: a line that keeps it sends the reader to a site that is not
+/// the project's, so the scan refuses it wherever it is and says where to link.
+pub const WRONG_DOMAINS: &[(&str, &str)] = &[("trunkrs.dev", "https://github.com/trunk-rs/trunk")];
+
 /// The lines that may hold a banned name, as (file, text the line contains). Each is a statement that DiaCraft is not the
 /// other project's product or may not use its marks, a deny list that checks for them, the notice of the copyright of
 /// code that was copied (the licence keeps it), or a line of the design and the plans, which record what was decided. A new
@@ -268,6 +313,10 @@ pub const NAME_EXCEPTIONS: &[(&str, &str)] = &[
     ("THIRD-PARTY-LICENSES-WEB.txt", "ArtCraft Team and the craft-libs contributors"),
     ("apps/diacraft-web/tests/it/html.rs", "const OTHER_NAMES"),
 ];
+
+/// The lines that may hold a known-wrong domain, as (file, text the line contains): the one line of this file where
+/// [`WRONG_DOMAINS`] names each domain. A domain anywhere else is an error: change the line to the address the list gives.
+pub const WRONG_DOMAIN_EXCEPTIONS: &[(&str, &str)] = &[(SELF, "pub const WRONG_DOMAINS")];
 
 /// Most bytes of a file the scan of names reads: a larger file is an error, not a pass.
 const MOST_SCANNED_BYTES: u64 = 32 * 1024 * 1024;
@@ -287,13 +336,15 @@ pub fn run(root: &Path) -> Result<(), String> {
     let files = crate::repo_files(root)?;
     let hits = scan(root, &files)?;
     let names = scan_names(root, &files, BANNED_NAMES, NAME_EXCEPTIONS)?;
+    let domains = scan_wrong_domains(root, &files, WRONG_DOMAIN_EXCEPTIONS)?;
     let uses = stale_uses(root, &files, PRODUCT_USES)?;
-    if hits.is_empty() && names.hits.is_empty() && names.stale.is_empty() && uses.is_empty() {
+    if hits.is_empty() && names.hits.is_empty() && names.stale.is_empty() && domains.hits.is_empty() && domains.stale.is_empty() && uses.is_empty() {
         println!(
-            "brands: no vendor names in user-visible text but the {} uses the owner allows, and none of {} in any file ({} lines excepted)",
+            "brands: no vendor names in user-visible text but the {} uses the owner allows, none of {} in any file ({} lines excepted), and no known-wrong domain ({} checked)",
             PRODUCT_USES.len(),
             BANNED_NAMES.join(", "),
-            names.exempt.len()
+            names.exempt.len(),
+            WRONG_DOMAINS.len()
         );
         return Ok(());
     }
@@ -320,6 +371,20 @@ pub fn run(root: &Path) -> Result<(), String> {
     if !names.stale.is_empty() {
         let stale: Vec<String> = names.stale.iter().map(|(path, text)| format!("{path}: no line contains \"{}\"", short(text))).collect();
         problems.push(format!("{} entries of NAME_EXCEPTIONS match no line (remove or update them):\n  {}", stale.len(), stale.join("\n  ")));
+    }
+    if !domains.hits.is_empty() {
+        let list: Vec<String> =
+            domains.hits.iter().map(|h| format!("{}:{}: {} is a known-wrong domain; use {}", h.path, h.line, h.domain, h.replacement)).collect();
+        problems.push(format!(
+            "{} line(s) name a known-wrong domain (a link must name the project's current address; change the line, or add a line that has to keep it to \
+             WRONG_DOMAIN_EXCEPTIONS in xtask/src/brands.rs):\n  {}",
+            domains.hits.len(),
+            list.join("\n  ")
+        ));
+    }
+    if !domains.stale.is_empty() {
+        let stale: Vec<String> = domains.stale.iter().map(|(path, text)| format!("{path}: no line contains \"{}\"", short(text))).collect();
+        problems.push(format!("{} entries of WRONG_DOMAIN_EXCEPTIONS match no line (remove or update them):\n  {}", stale.len(), stale.join("\n  ")));
     }
     if !uses.is_empty() {
         let stale: Vec<String> = uses.iter().map(|(path, text)| format!("{path}: does not hold \"{}\"", short(text))).collect();
@@ -384,6 +449,73 @@ pub fn scan_names(root: &Path, files: &[String], banned: &[&'static str], except
     Ok(names)
 }
 
+/// A known-wrong domain found in a file.
+#[derive(Debug, PartialEq)]
+pub struct DomainHit {
+    pub path: String,
+    /// 1-based.
+    pub line: usize,
+    pub domain: &'static str,
+    /// The address [`WRONG_DOMAINS`] gives for `domain`.
+    pub replacement: &'static str,
+    /// The line it was found in.
+    pub context: String,
+}
+
+/// What the scan of known-wrong domains found.
+#[derive(Debug, Default)]
+pub struct Domains {
+    /// A known-wrong domain on a line that no exception covers.
+    pub hits: Vec<DomainHit>,
+    /// A known-wrong domain on a line that an exception covers: what the list lets through, for the record.
+    pub exempt: Vec<DomainHit>,
+    /// The (file, text) of each exception whose file is among the files and none of whose lines holds its text.
+    pub stale: Vec<(String, String)>,
+}
+
+/// The lines of `files` (paths relative to `root`) that hold one of the [`WRONG_DOMAINS`] in any case and anywhere in the line, split by
+/// whether one of the `exceptions` (file, text) covers them: an exception covers a line of its file that contains its text. Unlike
+/// [`scan_names`], this reads every file, this file included: [`WRONG_DOMAIN_EXCEPTIONS`] excepts the line where the list is written. A
+/// file that cannot be read, or is larger than 32 MiB, is an error and not a pass. Files are read as text, lossily: a domain is ASCII
+/// in any encoding.
+pub fn scan_wrong_domains(root: &Path, files: &[String], exceptions: &[(&str, &str)]) -> Result<Domains, String> {
+    let mut domains = Domains::default();
+    let mut used = vec![false; exceptions.len()];
+    for path in files {
+        let file = root.join(path);
+        let size = std::fs::metadata(&file).map_err(|e| format!("{path}: cannot read: {e}"))?.len();
+        if size > MOST_SCANNED_BYTES {
+            return Err(format!("{path}: is {size} bytes, more than the {MOST_SCANNED_BYTES} the scan of known-wrong domains reads"));
+        }
+        let bytes = std::fs::read(&file).map_err(|e| format!("{path}: cannot read: {e}"))?;
+        let text = String::from_utf8_lossy(&bytes);
+        for (n, line) in text.lines().enumerate() {
+            let lower = line.to_ascii_lowercase();
+            let terms: Vec<(&'static str, &'static str)> = WRONG_DOMAINS.iter().copied().filter(|(domain, _)| lower.contains(domain)).collect();
+            if terms.is_empty() {
+                continue;
+            }
+            let covering: Vec<usize> =
+                (0..exceptions.len()).filter(|&i| exceptions.get(i).is_some_and(|(p, t)| p == path && line.contains(t))).collect();
+            for &i in &covering {
+                if let Some(flag) = used.get_mut(i) {
+                    *flag = true;
+                }
+            }
+            for (domain, replacement) in terms {
+                let hit = DomainHit { path: path.clone(), line: n + 1, domain, replacement, context: line.trim().to_string() };
+                if covering.is_empty() { domains.hits.push(hit) } else { domains.exempt.push(hit) }
+            }
+        }
+    }
+    for (i, (path, text)) in exceptions.iter().enumerate() {
+        if !used.get(i).copied().unwrap_or(false) && files.iter().any(|f| f == path) {
+            domains.stale.push(((*path).to_owned(), (*text).to_owned()));
+        }
+    }
+    Ok(domains)
+}
+
 /// Every hit in `files` (paths relative to `root`). A file of a scanned kind that cannot be read is an
 /// error, not a pass: a gate must not skip what it cannot see. Text files (packaging, docs) may be in
 /// another encoding or be binary, and are scanned lossily; Rust sources and manifests must be UTF-8.
@@ -438,7 +570,7 @@ pub enum Kind {
     Help,
     /// Every line.
     Text,
-    /// Every line of a data file the program reads in (a `.tsv` under `crates/` or `apps/`, outside the tests), but [`IMPORT_KEY_FILE`].
+    /// Every line of a data file the program reads in (a `.tsv` under `crates/` or `apps/`, outside the tests), but [`IMPORT_KEY_FILE`] and [`LIBRARY_KEY_FILE`].
     Data,
 }
 
@@ -459,7 +591,7 @@ pub fn kind_of(path: &str) -> Option<Kind> {
         text.then_some(Kind::Text)
     } else if path == "Cargo.toml" || path.ends_with("/Cargo.toml") {
         Some(Kind::Manifest)
-    } else if path == IMPORT_KEY_FILE {
+    } else if path == IMPORT_KEY_FILE || path == LIBRARY_KEY_FILE {
         None
     } else if path.ends_with(".tsv") && ["crates/", "apps/"].iter().any(|d| path.starts_with(d)) && !is_test_path(path) {
         Some(Kind::Data)

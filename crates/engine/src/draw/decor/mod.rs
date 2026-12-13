@@ -1,4 +1,4 @@
-//! Page designs: the 24 page backgrounds and the 24 borders with titles of DiaCraft's own, put on a page as real shapes (`page.design_background`, `page.design_border`, `page.design_title`;
+//! Page designs: the 25 page backgrounds and the 24 borders with titles of DiaCraft's own, put on a page as real shapes (`page.design_background`, `page.design_border`, `page.design_title`;
 //! `docs/editing-commands.md`, "Page designs"). The shapes are ordinary cells, so a person edits them, a save holds them and a resize draws them again.
 //!
 //! * Our rule. A design belongs to one *design page*: a background page (`VBackground-N`) that holds the background and the border of the pages
@@ -19,6 +19,8 @@
 //!   the old shape are not carried).
 //! * [`gallery`]: what the galleries take from the reference galleries. A design is one page-sized group of its pieces, a
 //!   background is locked, a border holds a footer of the page number and the date and the Hide Footer item, and a design a drawing holds by the reference's name is the page's design.
+//! * The Sketch Paper is the last background: a paper ground, 140 fibres in one shape and 160 specks in one shape, scattered by a fixed seed. Its group, its ground and
+//!   its two shapes hold `SketchEnabled` 0 of their own, so the sketch of a theme or of the drawing's styles leaves the texture plain.
 //! * Our rule (Background Color). A colour picked is written into the ground of the page's background design ([`ground_of`],
 //!   [`set_ground_colour`]): a solid ground's fill, a gradient ground's first ink (its second stays), a theme colour as the formula, and `default` the design's own first ink. A design
 //!   page another page names is copied first (provisional until the census says what the reference application does). A tile chosen again draws the ground again.
@@ -32,7 +34,8 @@ mod shape;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use diacraft_doc::{Document, MAX_SHAPES_PER_PAGE, Page, Shape, TextPart};
+use diacraft_doc::{Cell, CellAddr, Document, MAX_SHAPES_PER_PAGE, Page, Shape, TextPart, Value};
+use diacraft_sort::SharedSort as _;
 
 use self::shape::{Fill, Piece, TitleBox, TitleWords, piece_shape, title_shape};
 use super::page_setup::{follow_size, size_cells};
@@ -41,6 +44,7 @@ use super::shapes::page_stats;
 use super::{Problem, delete_shapes, page_mut, read_setup, require_page, set_text};
 use super::{add_background_page, duplicate_page, set_background};
 
+pub use backgrounds::SKETCH_PAPER;
 pub(crate) use gallery::declared_rows;
 pub use gallery::{BACKGROUND_KEYS, BORDER_KEYS};
 pub use shape::Ink;
@@ -128,7 +132,10 @@ pub struct Design {
     title: Option<fn() -> TitleBox>,
 }
 
-/// The designs of a family, in board order.
+/// The designs of a family that were drawn from the boards, which come first in it: twelve designs a board.
+const BOARD_DESIGNS: usize = 24;
+
+/// The designs of a family, in board order; the Sketch Paper stands last among the backgrounds.
 pub fn designs(family: Family) -> &'static [Design] {
     match family {
         Family::Background => &backgrounds::BACKGROUNDS,
@@ -141,10 +148,13 @@ pub fn design(family: Family, id: &str) -> Option<&'static Design> {
     designs(family).iter().find(|d| d.id == id)
 }
 
-/// The board a design was drawn from, and its row and column on it (twelve designs a board, four across): the `index` is its place among the family's.
-pub fn board_place(family: Family, index: usize) -> (String, usize, usize) {
-    let board = format!("{}/folio-a-0{}", family.board_group(), index / 12 + 1);
-    (board, index % 12 / 4 + 1, index % 4 + 1)
+/// The board a design was drawn from, and its row and column on it (twelve designs a board, four across): the `index` is its place among the family's. `None` for a design drawn from no
+/// board (the Sketch Paper).
+pub fn board_place(family: Family, index: usize) -> Option<(String, usize, usize)> {
+    (index < BOARD_DESIGNS).then(|| {
+        let board = format!("{}/folio-a-0{}", family.board_group(), index / 12 + 1);
+        (board, index % 12 / 4 + 1, index % 4 + 1)
+    })
 }
 
 /// What the mark of a shape says.
@@ -179,6 +189,25 @@ fn mark_of(shape: &Shape) -> Option<&str> {
     let user = shape.sheet.sections.iter().find(|s| s.name.as_str() == "User")?;
     let row = user.rows.iter().find(|r| r.name.as_deref() == Some(MARK_ROW))?;
     row.cells.get("Value").and_then(|c| c.value.as_ref()).map(|v| v.text())
+}
+
+/// Whether the shape is one a background design made: one of its shapes or its ground (the marks `background:` and `ground:`).
+pub(crate) fn is_background_design(shape: &Shape) -> bool {
+    mark_of(shape).is_some_and(|mark| mark.starts_with("background:") || mark.starts_with("ground:"))
+}
+
+/// The `SketchEnabled` 0 a background design's shape holds, so that neither a theme nor `document.sketch` draws it by hand.
+pub(crate) fn sketch_off_cell() -> Cell {
+    Cell::constant(Value::from_text("0")).with_unit("BOOL")
+}
+
+/// **The one rule of what keeps a background design plain**: a shape of one that holds no `SketchEnabled` gets 0 ([`sketch_off_cell`]), and one that holds a value keeps it. Whatever makes
+/// such a shape calls this once the shape has its mark.
+pub(crate) fn hold_sketch_off(shape: &mut Shape) {
+    if is_background_design(shape) && shape.sheet.cell("SketchEnabled").is_none() {
+        // A direct cell of a name the model holds: the write cannot be refused.
+        let _ = Arc::make_mut(&mut shape.sheet).set_cell(&CellAddr::direct("SketchEnabled"), sketch_off_cell());
+    }
 }
 
 fn layer_of(shape: &Shape) -> Option<Layer<'_>> {
@@ -449,8 +478,10 @@ fn redraw(doc: &mut Document, target: u32, page_for: u32, changed: Family, want:
             members.push(title_shape(take()?, &place(), &words, &format!("title:{}", chosen.id), size, k));
         }
         members_made = members.len();
+        members.iter_mut().for_each(hold_sketch_off);
         made.push(gallery::design_group(group, changed, &mark, members, size));
     }
+    made.iter_mut().for_each(hold_sketch_off);
     if count.saturating_add(made.len()).saturating_add(members_made) > MAX_SHAPES_PER_PAGE {
         return Err(Problem::failed(format!("a page holds at most {MAX_SHAPES_PER_PAGE} shapes")));
     }
@@ -469,7 +500,7 @@ fn redraw(doc: &mut Document, target: u32, page_for: u32, changed: Family, want:
         let mut shapes: Vec<Arc<Shape>> = list.iter().cloned().collect();
         shapes.extend(made.into_iter().map(Arc::new));
         // A stable sort keeps the order within each layer, and a person's own shapes in theirs.
-        shapes.sort_by_key(|s| ranks.get(&s.id).copied().unwrap_or(4));
+        shapes.shared_sort_by_key(|s| ranks.get(&s.id).copied().unwrap_or(4));
         *list = diacraft_doc::ShapeList::from_vec(shapes);
     });
     Ok(Applied { changed: true, drawn_on: Some(target), highest })

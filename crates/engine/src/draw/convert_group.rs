@@ -10,6 +10,15 @@
 //! what reached it by its `ID` reaches the group, as for Change Shape (`change_ids.rs`): the glue of connectors, the formulas that named it, the ties of containers, lists and callouts and the anchors
 //! of comments.
 //!
+//! **A plain shape** ((B); what the reference application does with a rectangle, with two and with a line): a shape that is no picture, group or guide,
+//! is in no group, comes from no master and is no connector becomes a group that holds no members, in place: its kind changes and nothing else of it, so it has the same `ID`, name, place in the
+//! stacking order, cells, geometry, text and style. A line stays one-dimensional, with its two ends. Several named become as many groups, each of its own, in the one step. The reference was read only
+//! for these and for an instance of a master: the others stay refused in words that name them until it is read for them. A plain shape named with a picture of an SVG is left as it is.
+//!
+//! **An instance of a master** ((B): the reference application asks first, since converting it breaks its link to its master) is converted only when the call says so with
+//! `break_master`: it is given what its master gave it ([`super::local::unlink_master`]), loses the link and becomes a group as a plain shape does. Without it the shape is left, in words that say so.
+//! The window asks the person and then says so ([`breaks_a_master`]).
+//!
 //! **Left as it is**: a shape that is no SVG picture, a picture on a locked layer, one with `LockDelete` and one inside a group whose `LockGroup` is on, each with the words of
 //! why. A call that converts nothing is refused in the words of the first. A picture with content that has no editable form, and one the reader will not read, refuses the whole call.
 //!
@@ -20,17 +29,20 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use diacraft_calc::Changes;
+use diacraft_doc::cells_of;
 use diacraft_doc::standin::Original;
 use diacraft_doc::{
-    Cell, CellAddr, CellName, Document, Links, MAX_SHAPES_PER_PAGE, Resolver, Row, RowKey, Section, SectionKey, Shape, ShapeList, ShapeRef,
-    ShapeType, Sheet, SheetRef, Source, Value,
+    Cell, CellAddr, Document, Links, MAX_SHAPES_PER_PAGE, Resolver, Row, RowKey, Section, SectionKey, Shape, ShapeList, ShapeRef, ShapeType, Sheet,
+    SheetRef, Source, Value,
 };
 use diacraft_svg::read::{Limits, Note, NoteKind, ReadError, Selection, Stretch, read as read_svg, read_stretched};
 
 use super::change::kept_cell;
 use super::change_ids::{self, Move};
+use super::connector_split::is_connector;
 use super::group::{MAX_GROUP_DEPTH, levels};
 use super::layers::{self, Locks};
+use super::local::unlink_master;
 use super::protect::{self, Lock, Passed, Why, passed_words};
 use super::read::Reader;
 use super::scan::Named;
@@ -44,14 +56,14 @@ pub const MAX_PICTURES: usize = 1_024;
 /// The most bytes of SVG one call reads, all its pictures together (the same picture shown twice counts twice, as it is read twice): four times the most one SVG may be.
 pub const MAX_BYTES: u64 = 4 * Limits::CEILING.max_input_bytes as u64;
 
-/// A picture that became a group.
+/// A picture or a plain shape that became a group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Converted {
-    /// The `ID` the picture had.
+    /// The `ID` it had.
     pub picture: u32,
-    /// The `ID` of the group that takes its place.
+    /// The `ID` of the group that takes its place: the same for a plain shape, which keeps its own.
     pub group: u32,
-    /// How many shapes the group holds, at every depth.
+    /// How many shapes the group holds, at every depth: none for a plain shape.
     pub shapes: usize,
 }
 
@@ -127,8 +139,53 @@ const SAME: f64 = 1.0e-6;
 /// What a shape named is.
 enum Kind {
     Svg(Arc<diacraft_doc::Media>),
-    /// Left as it is, with the words of why, and whether a Protection lock is the why (a call that is refused whole for one ends as every refusal by a lock ends: [`protect::CLEAR_LOCK`]).
-    Skip(String, bool),
+    /// A plain shape, with its name: converted when no picture of an SVG is named with it ((B)).
+    Plain(String),
+    /// A plain shape that is an instance of a master, with its name: converted as a plain shape is when the call breaks the link.
+    Instance(String),
+    /// Left as it is.
+    Skip(Skip),
+}
+
+/// Why a shape is left as it is.
+struct Skip {
+    /// The words `skipped` gives it beside a picture that is converted.
+    says: String,
+    /// The words it is given when no picture is named, when they say more than `says`: they name the case it is ((B)). A call that converts nothing is refused in these.
+    refuses: Option<String>,
+    /// Whether a Protection lock is the why (a call that is refused whole for one ends as every refusal by a lock ends: [`protect::CLEAR_LOCK`]).
+    by_protection: bool,
+}
+
+impl Skip {
+    fn new(says: String) -> Skip {
+        Skip { says, refuses: None, by_protection: false }
+    }
+
+    /// A shape that is no picture and cannot be turned into a group, with the case `why`.
+    fn not_picture(name: &str, why: &str) -> Skip {
+        Skip { refuses: Some(format!("{PLAIN_ONLY}; {why}")), ..Skip::new(format!("{name} is not a picture")) }
+    }
+}
+
+/// The words that begin why a shape that is no picture is not turned into a group ((B)).
+const PLAIN_ONLY: &str = "Convert to Group takes plain shapes drawn on the page";
+
+/// Why the shape at `at`, which holds no picture, is not turned into a group: `None` for a plain shape, what the reference application was read to convert.
+fn not_plain(reader: &Reader<'_>, shape: &Shape, at: &ShapeRef, name: &str) -> Option<String> {
+    if shape.kind == ShapeType::Group || !shape.children.is_empty() {
+        Some(format!("{name} is a group already"))
+    } else if shape.kind == ShapeType::Guide {
+        Some(format!("{name} is a guide"))
+    } else if shape.kind != ShapeType::Shape || shape.foreign.is_some() {
+        Some(format!("{name} is an object, not a plain shape"))
+    } else if at.path.len() > 1 {
+        Some(format!("{name} is in a group"))
+    } else if reader.is_one_d(&SheetRef::Shape(at.clone())) && is_connector(reader, &SheetRef::Shape(at.clone())) {
+        Some(format!("{name} is a connector"))
+    } else {
+        None
+    }
 }
 
 /// The word of the format of a picture that is not an SVG, with its article.
@@ -149,14 +206,18 @@ fn classify(doc: &Document, reader: &Reader<'_>, worked: &Worked<'_>, locks: &mu
     let name = protect::name_of(doc, at, id);
     // A shape on a locked layer is left as it is whatever it is, in the words of the lock, as every command that names shapes does.
     if let Some(layer) = locks.of(worked, page, shape, || SheetRef::Shape(at.clone()))? {
-        return Ok(Kind::Skip(layers::locked_words(id, &layer), false));
+        return Ok(Kind::Skip(Skip::new(layers::locked_words(id, &layer))));
     }
     let Some(media) = shape.foreign.as_ref().and_then(|f| f.picture.as_ref()) else {
-        return Ok(Kind::Skip(format!("{name} is not a picture"), false));
+        return Ok(match not_plain(reader, shape, at, &name) {
+            Some(why) => Kind::Skip(Skip::not_picture(&name, &why)),
+            None if shape.master.is_some() || shape.master_shape.is_some() => Kind::Instance(name),
+            None => Kind::Plain(name),
+        });
     };
     if Original::of_media(media) != Some(Original::Svg) {
         let word = format_words(media);
-        return Ok(Kind::Skip(format!("the picture {name} is {word}: Convert to Group converts only SVG pictures"), false));
+        return Ok(Kind::Skip(Skip::new(format!("the picture {name} is {word}: Convert to Group converts only SVG pictures"))));
     }
     let sheet = SheetRef::Shape(at.clone());
     let passed = if protect::is_on(reader, &sheet, Lock::Delete) {
@@ -167,9 +228,52 @@ fn classify(doc: &Document, reader: &Reader<'_>, worked: &Worked<'_>, locks: &mu
         protect::locked_group_above(doc, reader, at).map(|group| (Passed { id, name: name.clone(), why: Why::InGroup { group } }, "converted"))
     };
     if let Some((passed, done)) = passed {
-        return Ok(Kind::Skip(passed_words(&[passed], done).unwrap_or_default(), true));
+        return Ok(Kind::Skip(Skip { by_protection: true, ..Skip::new(passed_words(&[passed], done).unwrap_or_default()) }));
     }
     Ok(Kind::Svg(Arc::clone(media)))
+}
+
+/// B: turns each of the plain shapes into a group of no members: its kind changes and nothing else of it, but an instance first loses its master, keeping what it gave.
+fn convert_plain(doc: &mut Document, page: u32, plain: &[(u32, ShapeRef)], outcome: &mut Outcome) -> Result<(), Problem> {
+    let mut changed = Vec::new();
+    for (id, at) in plain {
+        if doc.shape(at).is_some_and(|shape| shape.master.is_some() || shape.master_shape.is_some()) {
+            changed.extend(unlink_master(doc, page, at)?);
+        }
+        shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed("the shape went away"))?.kind = ShapeType::Group;
+        outcome.converted.push(Converted { picture: *id, group: *id, shapes: 0 });
+    }
+    if !changed.is_empty() {
+        commit(doc, page, &Changes { cells: changed, ..Changes::default() })?;
+    }
+    Ok(())
+}
+
+/// What each shape of `ids` (distinct, on `page`) is.
+fn kinds_of(doc: &Document, page: u32, ids: &[u32]) -> Result<Vec<(u32, ShapeRef, Kind)>, Problem> {
+    let named = Named::of(doc, page, ids.iter().copied())?;
+    let reader = Reader::new(doc);
+    let worked = Worked::new(doc);
+    let mut locks = Locks::default();
+    let mut kinds = Vec::with_capacity(ids.len());
+    for id in ids {
+        let at = named.require(*id)?;
+        let kind = classify(doc, &reader, &worked, &mut locks, page, *id, &at)?;
+        kinds.push((*id, at, kind));
+    }
+    Ok(kinds)
+}
+
+/// Whether Convert to Group of the shapes `ids` of `page` with `break_master` would break one of them from its master, which the window asks the person about first. Never with a
+/// picture of an SVG among them, since the call then converts pictures; and no for shapes that cannot be looked at, which the command refuses in its own words.
+pub fn breaks_a_master(doc: &Document, page: u32, ids: &[u32]) -> bool {
+    let ids = super::scan::distinct(ids);
+    if ids.len() > MAX_PICTURES {
+        return false;
+    }
+    kinds_of(doc, page, &ids).is_ok_and(|kinds| {
+        !kinds.iter().any(|(_, _, kind)| matches!(kind, Kind::Svg(_))) && kinds.iter().any(|(_, _, kind)| matches!(kind, Kind::Instance(_)))
+    })
 }
 
 /// One picture read, and where its shapes go.
@@ -289,7 +393,7 @@ fn carried_rows(res: &Resolver<'_>, sheet: &SheetRef, name: &str) -> Option<Sect
     }
     let mut section = Section::new(name, None);
     for row in rows {
-        let cells: BTreeMap<CellName, Cell> = row.cells.iter().filter_map(|(n, found)| kept_cell(found).map(|c| (n.clone(), c))).collect();
+        let cells = cells_of(row.cells.iter().filter_map(|(n, found)| kept_cell(found).map(|c| (n.clone(), c))));
         let mut made = Row { cells, row_type: row.row_type.clone(), ..Row::default() };
         match &row.key {
             RowKey::Name(n) => made.name = Some(Arc::clone(n)),
@@ -361,8 +465,8 @@ fn frame_changes(doc: &Document, groups: &[ShapeRef]) -> Vec<(SheetRef, CellAddr
 }
 
 /// Converts the SVG pictures among `ids` of `page` into groups. The new groups and their shapes take `ID`s above `above` and above every `ID` of the page. A
-/// refusal leaves the document as it was (the caller edits a copy).
-pub fn convert_to_group(doc: &mut Document, page: u32, ids: &[u32], above: u32) -> Result<Outcome, Problem> {
+/// refusal leaves the document as it was (the caller edits a copy). `break_master` lets an instance of a master be converted, losing its link.
+pub fn convert_to_group(doc: &mut Document, page: u32, ids: &[u32], above: u32, break_master: bool) -> Result<Outcome, Problem> {
     require_page(doc, page)?;
     let ids = super::scan::distinct(ids);
     if ids.is_empty() {
@@ -371,25 +475,47 @@ pub fn convert_to_group(doc: &mut Document, page: u32, ids: &[u32], above: u32) 
     if ids.len() > MAX_PICTURES {
         return Err(Problem::bad(format!("`ids` names {} shapes, and at most {MAX_PICTURES} are converted at once", ids.len())));
     }
-    let named = Named::of(doc, page, ids.iter().copied())?;
     let mut outcome = Outcome::default();
+    let kinds = kinds_of(doc, page, &ids)?;
+    // With a picture of an SVG named, the call converts pictures; with none, plain shapes.
+    let pictures = kinds.iter().any(|(_, _, kind)| matches!(kind, Kind::Svg(_)));
     // Whether the first shape left as it is was left for a Protection lock.
     let mut first_by_protection: Option<bool> = None;
     let mut wanted: Vec<(u32, ShapeRef, Arc<diacraft_doc::Media>)> = Vec::new();
-    {
-        let reader = Reader::new(doc);
-        let worked = Worked::new(doc);
-        let mut locks = Locks::default();
-        for id in &ids {
-            let at = named.require(*id)?;
-            match classify(doc, &reader, &worked, &mut locks, page, *id, &at)? {
-                Kind::Svg(media) => wanted.push((*id, at, media)),
-                Kind::Skip(words, by_protection) => {
-                    first_by_protection = first_by_protection.or(Some(by_protection));
-                    outcome.skipped.push((*id, words));
-                }
+    let mut plain: Vec<(u32, ShapeRef)> = Vec::new();
+    for (id, at, kind) in kinds {
+        let skip = match kind {
+            Kind::Svg(media) => {
+                wanted.push((id, at, media));
+                continue;
             }
-        }
+            Kind::Plain(_) if !pictures => {
+                plain.push((id, at));
+                continue;
+            }
+            Kind::Instance(_) if !pictures && break_master => {
+                plain.push((id, at));
+                continue;
+            }
+            Kind::Instance(name) => Skip {
+                refuses: Some(format!(
+                    "{name} was made from a master, and Convert to Group breaks its link to the master: pass break_master true to do that"
+                )),
+                ..Skip::new(format!("{name} is not a picture"))
+            },
+            Kind::Plain(name) => Skip::new(format!("{name} is not a picture")),
+            Kind::Skip(skip) => skip,
+        };
+        first_by_protection = first_by_protection.or(Some(skip.by_protection));
+        let says = match skip.refuses {
+            Some(case) if !pictures => case,
+            _ => skip.says,
+        };
+        outcome.skipped.push((id, says));
+    }
+    if !plain.is_empty() {
+        convert_plain(doc, page, &plain, &mut outcome)?;
+        return Ok(outcome);
     }
     if wanted.is_empty() {
         // Refused in the words of the first shape left as it is, as `hyperlink.add` refuses when it adds to none; for a Protection lock, as every refusal by one ends.

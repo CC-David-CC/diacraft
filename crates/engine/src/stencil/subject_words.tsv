@@ -1,0 +1,277 @@
+# The subject words of the built-in stencils, one stencil to a line: its id, a tab, its words in lower case with commas between them.
+# Every shape of a stencil is searched by its words as by its own.
+basic	basic, geometry
+flowchart	flowchart, flow, chart, basic
+decorative	decorative, decoration
+gane-sarson	gane, sarson, dfd, data, flow, dataflow
+cross-functional	cross, functional, flowchart, swimlane, swim, lane
+orgchart	org, organization, organisation, chart, orgchart
+uml-class	uml, class
+uml-usecase	uml, use, case
+uml-sequence	uml, sequence
+uml-activity	uml, activity
+uml-state	uml, state, machine
+uml-component	uml, component
+bpmn	bpmn, business, process, notation
+c4	c4, architecture, model
+network	network, peripheral, peripherals, device
+computers	computer, computers, monitor, monitors, network
+cloud	cloud
+crows-foot	crow's, foot, crowsfoot, database, db, er, entity, relationship
+chen	chen's, chen, database, db, er, entity, relationship
+embellishments	embellishment, embellishments, ornament, decoration
+flowchart-misc	flowchart, flow, chart
+idef0	idef0, flowchart
+sdl	sdl, specification, flowchart
+pin-marking	pin, marker, marking
+process-steps	process, step, steps
+workflow-departments	department, departments, workflow
+workflow-departments-3d	department, departments, workflow
+workflow-objects	workflow, work, flow, object, objects
+workflow-objects-3d	workflow, work, flow, object, objects
+workflow-steps	workflow, work, flow, step, steps
+workflow-steps-3d	workflow, work, flow, step, steps
+workflow-actions	workflow, action, actions
+workflow-actions-classic	workflow, action, actions
+workflow-conditions	workflow, condition, conditions
+workflow-conditions-classic	workflow, condition, conditions
+workflow-stages-steps	workflow, stage, stages, step, steps
+workflow-terminators-classic	workflow, terminator, terminators
+connectors	connector, connectors, connection, connect, join
+callouts	callout, callouts, comment, note, footnote
+blocks	block, blocks
+blocks-raised	block, blocks, raised
+blocks-perspective	block, blocks, perspective
+graph-math	graph, math, maths, mathematics
+venn	venn
+compliance	compliance, audit
+epc	epc, event, driven, process, chain
+fault-tree	fault, tree, fta
+cause-effect	cause, effect, fishbone, ishikawa
+audit	audit, flowchart
+it-service	it, service, management, itsm
+process-improvement	process, improvement, flowchart
+house-of-quality	house, quality, qfd
+tqm	tqm, quality, total, management
+value-stream	value, stream, vsm, lean
+work-flow-diagram	workflow, work, flow
+drill-down	drill, down, drilldown
+orgchart-shaded	org, organization, organisation, chart, orgchart
+orgchart-compact	org, organization, organisation, chart, orgchart
+orgchart-round	org, organization, organisation, chart, orgchart
+orgchart-tab	org, organization, organisation, chart, orgchart
+orgchart-stack	org, organization, organisation, chart, orgchart
+orgchart-raised	org, organization, organisation, chart, orgchart
+orgchart-spacious	org, organization, organisation, chart, orgchart
+orgchart-side-bar	org, organization, organisation, chart, orgchart
+orgchart-split	org, organization, organisation, chart, orgchart
+orgchart-underline	org, organization, organisation, chart, orgchart
+com-ole	com, ole
+enterprise-application	enterprise, application
+language-level	language, level, programming
+memory-objects	memory
+conceptual-web-site	web, site, website, conceptual
+web-site-map	web, site, website, sitemap, map
+uml-deployment	uml, deployment
+uml-communication	uml, communication
+uml-database	uml, database, db, er, entity, relationship
+idef1x	idef1x, database, db, er, entity, relationship
+entity-relationship	entity, relationship, er, database, db
+object-relational	object, relational, database, db
+data-flow	data, flow, dfd, dataflow
+yourdon-coad	yourdon, coad, dfd, data, flow, dataflow
+brainstorming	brainstorm, brainstorming, mind, mindmap
+legend	legend
+business-frameworks	business, framework, frameworks, strategy
+sticky-notes	sticky, note, notes
+charting	chart, charts, charting, graph
+marketing	marketing
+cycle	cycle, circular
+matrix	matrix
+pyramid	pyramid
+calendar	calendar, schedule, date
+gantt	gantt, schedule, project
+pert	pert, schedule, project
+timeline	timeline, schedule, project, milestone
+network-3d	network, peripheral, peripherals, device
+computers-3d	computer, computers, monitor, monitors, network
+network-symbols	network, symbol, symbols
+network-symbols-3d	network, symbol, symbols
+network-locations	network, location, locations
+network-locations-3d	network, location, locations
+servers	server, servers, network
+servers-3d	server, servers, network
+detailed-network	network, detailed
+detailed-network-3d	network, detailed
+rack-servers	rack, server, servers, network
+rack-servers-3d	rack, server, servers, network
+rack-equipment	rack, equipment, network
+free-standing-equipment	equipment, network
+network-room	network, room
+ldap	ldap, directory
+space-plan-resources	space, plan, resource, resources
+walls-doors-windows	wall, walls, door, doors, window, windows, floor, plan
+walls-shell-structure	wall, walls, shell, structure, floor, plan
+building-core	building, core, floor, plan
+electrical-telecom	electrical, telecom, lighting, floor, plan
+office-furniture	office, furniture
+office-accessories	office, accessories, accessory
+office-equipment	office, equipment
+cubicles	cubicle, cubicles, workstation
+furniture	furniture
+appliances	appliances, appliance
+bath-kitchen	bath, bathroom, kitchen, floor, plan
+cabinets	cabinets, cabinet
+crime-scene-evidence	crime, scene, evidence
+crime-scene-indoor	crime, scene, indoor
+crime-scene-outdoor	crime, scene, outdoor
+building-core-classic	building, core, floor, plan
+office-furniture-classic	office, furniture
+office-accessories-classic	office, accessories, accessory
+office-equipment-classic	office, equipment
+cubicles-classic	cubicle, cubicles, workstation
+furniture-classic	furniture
+appliances-classic	appliances, appliance
+bath-kitchen-classic	bath, bathroom, kitchen, floor, plan
+cabinets-classic	cabinets, cabinet
+me-fluid-power-valve-assembly	fluid, power, valve, assembly, mechanical, engineering
+me-fluid-power-equipment	fluid, power, equipment, mechanical, engineering
+me-fluid-power-valves	fluid, power, valves, valve, mechanical, engineering
+me-fasteners-1	fastener, fasteners, mechanical, engineering
+me-fasteners-2	fastener, fasteners, mechanical, engineering
+me-springs-bearings	springs, spring, bearings, bearing, mechanical, engineering
+me-welding-symbols	welding, weld, symbol, symbols, mechanical, engineering
+me-gdt	geometric, dimensioning, tolerancing, gd&t, mechanical, engineering
+pe-equipment-general	equipment, process, engineering, p&id, pid
+pe-heat-exchangers	heat, exchanger, exchangers, equipment, process, engineering, p&id, pid
+pe-pumps	pump, pumps, equipment, process, engineering, p&id, pid
+pe-vessels	vessel, vessels, equipment, process, engineering, p&id, pid
+pe-instruments	instrument, instruments, instrumentation, process, engineering, p&id, pid
+pe-pipelines	pipeline, pipelines, pipe, piping, process, engineering, p&id, pid
+pe-valves-fittings	valve, valves, fitting, fittings, process, engineering, p&id, pid, piping
+pe-annotations	annotation, annotations, process, engineering, p&id, pid
+ee-fundamental-items	electrical, circuit, wiring, schematic
+ee-fundamental-items-classic	electrical, circuit, wiring, schematic
+ee-semiconductors	semiconductors, semiconductor, electron, tubes, tube, electrical, circuit, wiring, schematic
+ee-semiconductors-classic	semiconductors, semiconductor, electron, tubes, tube, electrical, circuit, wiring, schematic
+ee-switches-relays	switches, switch, relays, relay, electrical, circuit, wiring, schematic
+ee-switches-relays-classic	switches, switch, relays, relay, electrical, circuit, wiring, schematic
+ee-transmission-paths	transmission, paths, path, electrical, circuit, wiring, schematic
+ee-transmission-paths-classic	transmission, paths, path, electrical, circuit, wiring, schematic
+ee-qualifying-symbols	qualifying, symbols, symbol, electrical, circuit, wiring, schematic
+ee-qualifying-symbols-classic	qualifying, symbols, symbol, electrical, circuit, wiring, schematic
+ee-ic-components	integrated, circuit, ic, component, components, electrical, wiring, schematic
+ee-composite-assemblies	composite, assemblies, assembly, electrical, circuit, wiring, schematic
+ee-analog-digital-logic	analog, analogue, digital, logic, gate, electrical, circuit, wiring
+ee-maintenance-symbols	maintenance, symbol, symbols, electrical, wiring
+ee-maps-charts	radio, station, map, chart, electrical
+ee-rotating-mechanical	rotating, equipment, mechanical, electrical, circuit, wiring, schematic
+ee-telecom	telecom, telecommunications, switch, peripheral, equipment, electrical
+ee-terminals-connectors	terminals, terminal, connectors, connector, electrical, circuit, wiring, schematic
+ee-transformers-windings	transformers, transformer, windings, winding, electrical, circuit, wiring, schematic
+ee-vhf-uhf-shf	vhf, uhf, shf, radio, microwave, electrical, circuit
+icons-accessibility	accessibility, icon, icons
+icons-body-parts	body, part, parts, anatomy, icon, icons
+icons-bugs	bug, bugs, insect, insects, icon, icons
+icons-holidays	holiday, holidays, icon, icons
+icons-landscape	landscape, nature, icon, icons
+icons-process	process, icon, icons
+icons-games	puzzle, puzzles, game, games, icon, icons
+ui-dialogs	dialog, dialogs, ui, wireframe, mockup
+ui-toolbars	toolbar, toolbars, ui, wireframe, mockup
+ui-controls	control, controls, ui, wireframe, mockup
+wireframe-web-containers	web, containers, container, wireframe, mockup, ui
+wireframe-web-controls	web, controls, control, wireframe, mockup, ui
+wireframe-web-media	web, media, wireframe, mockup, ui
+wireframe-web-navigation	web, navigation, wireframe, mockup, ui
+wireframe-web-text-and-annotations	web, text, annotations, annotation, wireframe, mockup, ui
+wireframe-mobile-cards-and-containers	mobile, cards, card, containers, container, wireframe, mockup, ui
+wireframe-mobile-controls	mobile, controls, control, wireframe, mockup, ui
+wireframe-mobile-media	mobile, media, wireframe, mockup, ui
+wireframe-mobile-navigation	mobile, navigation, wireframe, mockup, ui
+wireframe-mobile-text-and-annotations	mobile, text, annotations, annotation, wireframe, mockup, ui
+metro-shapes	metro, subway, map
+irrigation	irrigation, sprinkler, garden, landscaping
+road-shapes	road, roads, map
+parking-roads	parking, roads, road
+vehicles	vehicles, vehicle
+site-accessories	site, accessory, accessories, landscaping
+planting	planting, plant, plants, garden, landscaping
+garden-accessories	garden, accessory, accessories, landscaping
+sport-fields-recreation	sport, fields, field, recreation
+points-of-interest	points, point, interest
+landmark-shapes	landmark, landmarks, building, map
+recreation-shapes	recreation, map
+transportation-shapes	transportation, transport, map
+directional-map-3d	directional, map, directions
+parking-roads-classic	parking, roads, road
+vehicles-classic	vehicles, vehicle
+site-accessories-classic	site, accessory, accessories, landscaping
+planting-classic	planting, plant, plants, garden, landscaping
+garden-accessories-classic	garden, accessory, accessories, landscaping
+sport-fields-recreation-classic	sport, fields, field, recreation
+points-of-interest-classic	points, point, interest
+hvac-ductwork	hvac, ductwork, duct, air
+hvac-equipment	hvac, equipment, heating, cooling
+registers-grills-diffusers	register, registers, grill, grille, diffuser, diffusers, hvac, air
+hvac-controls	hvac, control, controls
+hvac-controls-equipment	hvac, control, controls, equipment
+plumbing	plumbing
+pipes-1	pipe, pipes, piping, valves
+pipes-2	pipe, pipes, piping, valves
+valves-1	valve, valves, pipe, pipes, piping
+valves-2	valve, valves, pipe, pipes, piping
+shop-floor-machines	shop, floor, machine, machines, equipment, factory
+warehouse-shipping	warehouse, shipping, receiving
+shop-floor-storage	shop, floor, storage, distribution, factory, warehouse
+alarm-access-control	alarm, access, control, security
+initiation-annunciation	initiation, annunciation, security, alarm
+video-surveillance	video, surveillance, camera, cctv, security
+data-legend	legend
+ui-cursors	cursor, cursors, pointer, ui, wireframe, mockup
+ui-common-icons	icon, icons, ui, wireframe, mockup
+ui-web-media-icons	web, media, icon, icons, ui, wireframe, mockup
+wireframe-common-icons	icon, icons, wireframe, mockup, ui
+wireframe-web-media-icons	web, media, icon, icons, wireframe, mockup, ui
+wireframe-cursors-gestures	cursor, cursors, gesture, gestures, wireframe, mockup, ui
+cloud-ai	cloud, ai, machine, learning, ml
+cloud-analytics	cloud, analytics
+cloud-apps-media	cloud, application, applications, app, apps, media
+cloud-compute	cloud, compute
+cloud-containers	cloud, containers, container
+cloud-databases	cloud, databases, database
+cloud-devtools	cloud, developer, tools, devops
+cloud-groups	cloud, groups, group
+cloud-integration	cloud, integration
+cloud-iot	cloud, iot, edge
+cloud-management	cloud, management, governance
+cloud-migration	cloud, migration, transfer
+cloud-networking	cloud, networking
+cloud-security	cloud, security, identity
+cloud-specialised	cloud, specialised, specialized, services
+cloud-status	cloud, status, indicator, indicators
+cloud-storage	cloud, storage
+annotations	annotation, annotations, note, label, caption, redline
+banners	banner, banners
+line-patterns	line, pattern, patterns
+fill-patterns-scaled	fill, pattern, patterns, hatch, hatching, scaled
+fill-patterns-unscaled	fill, pattern, patterns, hatch, hatching, unscaled
+dimensioning-engineering	dimension, dimensions, dimensioning, engineering
+drawing-tools	drawing, tool, tools
+icon-sets	icon, icons, status
+symbols	symbol, symbols, sign
+title-blocks	title, block, blocks, documentation
+dimensioning-architectural	dimension, dimensions, dimensioning, architectural
+pictogram	pictogram, pictograms, infographic, infographics
+statistical-infographic	statistical, statistics, infographic, infographics, chart
+step-infographic	step, steps, infographic, infographics
+todo-list	to-do, todo, checklist, task, tasks, infographic, infographics
+kubernetes	kubernetes, k8s, icon, icons
+garden-planning	garden, gardening, planning, landscaping
+residential-equipment	residential, electrical, panel, breaker, box, house, home
+crops-flowers	flower, flowers, crop, crops, garden, plant
+crops-field-fibre	field, fibre, fiber, crop, crops, farm
+crops-kitchen-garden	kitchen, garden, crop, crops, vegetable, herb
+crops-vegetables	vegetable, vegetables, crop, crops, garden
+crops-fruit	fruit, fruits, crop, crops, garden, orchard
+residential-electrical-clipart	residential, electrical, clipart, house, home

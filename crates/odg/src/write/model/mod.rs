@@ -11,7 +11,7 @@
 //!    ([`manifest`]) are written from what the model holds in their place; the model's own package entries (`Basic/`, `Scripts/`, the folders of embedded objects and their replacement
 //!    pictures, `Configurations2/`, embedded fonts, signatures, `manifest.rdf`, the thumbnail, any other) are put in as they are, each with its row. This is the package **at document and package
 //!    level**: what a splice would call the file as it was read.
-//! 3. **The splice**: the package is read, as a file the drawing was opened from is, and [`super::write_counted`] is given it as the original. Every page of the model but the one the package was
+//! 3. **The splice**: the package is read, as a file the drawing was opened from is, and [`super::write_counted`]'s splice is given it as the original. Every page of the model but the one the package was
 //!    made for is a new page, every shape a new shape, and what the model holds of the document that the package lacks is DiaCraft's document file's, as for any save. **A shape the splice
 //!    writer cannot write as a new one is refused in its words** ([`SaveNote::NewShapeUnwritten`](crate::SaveNote::NewShapeUnwritten) says what a new shape held that was not written):
 //!    closed those, shapes and text (a shape's text is written from the model by `write/text/model.rs`).
@@ -32,7 +32,7 @@ mod document;
 mod forms;
 mod layer_set;
 mod manifest;
-mod meta;
+pub(super) mod meta;
 mod objects;
 mod package;
 mod plan;
@@ -52,7 +52,7 @@ use std::sync::Arc;
 
 use diacraft_doc::{Document, RawAttrs, RawElement, RawNode};
 
-use super::{Form, OriginalPackage, SaveNote, WriteError, WriteOptions, WriteWork, Written, write_counted};
+use super::{Form, OriginalPackage, SaveNote, WriteError, WriteOptions, WriteWork, Written};
 use crate::{Limits, OdgError, read};
 
 /// The words of a refusal of a flat document: a drawing with no file is a package.
@@ -361,16 +361,21 @@ pub(super) fn write(doc: &Document, options: &WriteOptions, work: &mut WriteWork
         variant: None,
         form: None,
         content_unchanged: false,
+        // The dates are the model's, which the caller sets: this splice makes a package of the model and is no save of a file.
+        modified: None,
+        save_as: false,
         limits: limits.clone(),
         pattern_tiles: options.pattern_tiles.clone(),
         group_figures: std::sync::Arc::clone(&options.group_figures),
         hidden_text: std::sync::Arc::clone(&options.hidden_text),
         group_sides: std::sync::Arc::clone(&options.group_sides),
+        shown_effects: std::sync::Arc::clone(&options.shown_effects),
+        shown_effects_before: std::sync::Arc::clone(&options.shown_effects_before),
     };
     work.keep_meta = stamped;
     work.model_path = true;
     let first_work = work.clone();
-    let mut spliced = write_counted(&model, Some(&OriginalPackage { bytes: &base, index: &index }), &splice, work);
+    let mut spliced = super::write_taken(&model, Some(&OriginalPackage { bytes: &base, index: &index }), &splice, work);
     // **A text carried in DiaCraft's data is stamped with the formatting its markup says**: what the first pass wrote is read as any file is, and the second pass writes the same file
     // with each such shape's `diacraft:fp-format` made from what the read gave. A read that cannot be made (a file past what a save may hold beside the model, or a drawing the reader refuses) leaves the
     // first pass's file, which has no `fp-format`: the carried text is then judged by its characters alone, as it was.
@@ -387,7 +392,7 @@ pub(super) fn write(doc: &Document, options: &WriteOptions, work: &mut WriteWork
         work.carry_consumed(&after_first);
         work.formats = formats;
         work.outline_known = Some(chosen);
-        match write_counted(&model, Some(&OriginalPackage { bytes: &base, index: &index }), &second, work) {
+        match super::write_taken(&model, Some(&OriginalPackage { bytes: &base, index: &index }), &second, work) {
             Err(e) if super::budget::past_what_a_save_may_take(&e) => {
                 let attempt = std::mem::replace(work, after_first);
                 work.carry_consumed(&attempt);

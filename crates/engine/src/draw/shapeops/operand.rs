@@ -209,6 +209,14 @@ fn refusal(
     Ok(None)
 }
 
+/// Why a command that edits the geometry of **one shape on its own** (Edit Points) cannot work on the shape `id` at `at` of a page, as [`refusal`] says it, with the page's
+/// connectors and locked layers read for it: `None` when it may be worked on.
+pub(crate) fn why_not(doc: &Document, page: u32, id: u32, at: &ShapeRef) -> Result<Option<String>, Problem> {
+    let reader = Reader::new(doc);
+    let (glued, locked) = (glued_connectors(doc, page), locked_layers(&reader, page)?);
+    refusal(&reader, id, at, &glued, &locked, &mut MemberBudget::default())
+}
+
 /// Finds the shapes named, checks them against what the command needs, and says why not in words: the document is not changed and nothing
 /// is built. The first of `ids` is the first shape.
 pub(super) fn validate(doc: &Document, page: u32, op: Op, ids: &[u32]) -> Result<Picked, Problem> {
@@ -393,6 +401,27 @@ pub(super) fn read(doc: &Document, op: Op, picked: &Picked, budget: &mut Budget)
     }
     needs(op, &operands)?;
     Ok(operands)
+}
+
+/// The area each shape covers in the container's coordinates, for a check that only looks (OverlappingShapes): the fill rings of the shown sections that have a fill
+/// area, together, to be filled by the odd-crossings rule; `None` for a shape that covers no area (an open path, no geometry) or whose geometry a command would refuse to read. Each shape
+/// is read within a budget of its own, so a shape that is over it is left out and says nothing of the others. **Locks and layers are not looked at**: a shape on a locked layer has its area.
+pub(super) fn fill_areas(doc: &Document, shapes: &[(u32, ShapeRef)]) -> Vec<Option<BezPath>> {
+    let reader = Reader::new(doc);
+    shapes
+        .iter()
+        .map(|(id, at)| {
+            let sheet = SheetRef::Shape(at.clone());
+            let map = pose_map(&reader.pose(&sheet));
+            let size = (reader.number(&sheet, "Width"), reader.number(&sheet, "Height"));
+            if !(map.as_coeffs().iter().all(|c| c.is_finite()) && size.0.is_finite() && size.1.is_finite()) {
+                return None;
+            }
+            let sections = sections(&reader, *id, at, size, map, &mut Budget::new(), false).ok()?;
+            let operand = Operand { id: *id, at: at.clone(), size, map, sections };
+            operand.has_fill().then(|| operand.fill())
+        })
+        .collect()
 }
 
 /// Whether the shape at `at` shows some path, judged from the types of the rows alone: some shown `Geometry` section (not `NoShow`) with a row that is not a `MoveTo`, in the

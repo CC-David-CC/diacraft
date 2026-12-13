@@ -105,8 +105,32 @@ pub enum SkipKind {
     CompoundApproximate,
     /// A gradient direction drawn by an approximation (rectangular and path gradients).
     GradientApproximate,
-    /// A shadow type the spec leaves open (inner shadows and perspective), drawn as a simple one; or a blur drawn as a soft edge.
+    /// A shadow type the spec leaves open (perspective), drawn as a simple one; or a blur drawn as a soft edge.
     ShadowApproximate,
+    /// An inner shadow that is not drawn (the target cannot draw it, the frame had no room left for its layer, or the outline has too many
+    /// pieces), or one whose blur is drawn narrower to bound its cost (`shadow-inner`).
+    ShadowInner,
+    /// A blur the target cannot draw (a PDF, a black and white sheet): what it softens is drawn hard-edged.
+    BlurFlattened,
+    /// An active glow that is not drawn: the target cannot draw it, or the frame had no room left for its layer (`glow`).
+    Glow,
+    /// Active soft edges that are not drawn: the target cannot draw them, the frame had no room left for their layer, or the shape's outline
+    /// could not be shrunk (`soft-edges`).
+    SoftEdges,
+    /// An active reflection that is not drawn (the target cannot draw it, the frame had no room left for its layer, or the outline has too
+    /// many pieces), or one drawn with a narrower blur or hard edges to bound its cost (`reflection`).
+    Reflection,
+    /// A bevel or a contour that is not drawn as its cells say: a lighting or a material of a number there is none of (drawn as Three Point and Matte), a bevel or a contour on a 3-D
+    /// turn of an unknown type, or a contour whose outline could not be made one (`bevel`). A bevel that is drawn as its cells say is not counted.
+    Bevel,
+    /// A 3-D turn (`RotationType` other than 0), or a part of one, that is not drawn as its cells say: a kind there is none of, a field of view
+    /// past 120 degrees (drawn as 120), a solid that comes too near the eye in perspective, a picture on a face seen in perspective (placed by
+    /// the straight map of its middle), a depth past 2000 points, or an outline too large to build (`rotation-3d`). A turn that is drawn
+    /// as its cells say is not counted.
+    Rotation3d,
+    /// An active sketch (`SketchEnabled`) whose shape is drawn plain: it needs more points than a shape takes, or the frame had no work left for
+    /// them. A sketch that is drawn is not counted.
+    Sketch,
     /// A value that came from the theme and which the theme could not answer: the root style's value stands.
     ThemeUnanswered,
     /// A cell with a formula and no saved value that the frame's steps for such cells did not reach: it was read as it would have been read with no formula

@@ -590,14 +590,13 @@ impl Emitter<'_, '_, '_, '_, '_> {
         }
         drop(table);
         // The model is unchanged when the document part is the bytes it was (its size and checksum, and its stamp, which a checksum made to collide does not share) and every
-        // page and master is as it was read, whoever zipped the package. **A part that held the namespace of the builds before the id moved to `diacraft.app` is the bytes it was
-        // when it is those bytes with the current namespace in its place**, which is what this write makes of a drawing that did not change: the file keeps its picture.
+        // page and master is as it was read, whoever zipped the package.
         let made = Print { stamp, size: big(document.len()), crc: crc32fast::hash(document) };
         let unchanged = as_read
             && self.prior.as_ref().is_some_and(|p| {
                 p.decoded.document.as_ref().is_some_and(|d| {
                     let as_read = p.decoded.document_stamp.map(|stamp| Print { stamp, size: d.size, crc: d.crc });
-                    (as_read == Some(made) || p.decoded.document_as_current == Some(made)) && p.verified(d).is_some()
+                    as_read == Some(made) && p.verified(d).is_some()
                 })
             });
         self.preview = if self.options.preview.is_some() {

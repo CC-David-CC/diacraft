@@ -51,9 +51,10 @@ fn a_small_drawing_that_keeps_unknown_xml_is_written_to_the_bytes_the_writer_wit
     let (a, b) = (fnv(&bytes), fnv(&diacraft_vsdx::write(&drawing(), None).expect("again")));
     assert_eq!(a, b, "a write is deterministic");
     println!("HASH {a:016x} of {} bytes", bytes.len());
-    assert_eq!(a, EXPECTED, "the bytes are not what the writer of this build makes of this drawing");
     // The same drawing with a page's scale cells in decimal inches, as a new drawing held them before a change, is written to the earlier pin's bytes.
     let decimal = diacraft_vsdx::write(&diacraft_testkit::fixtures::with_decimal_inch_scale(drawing()), None).expect("a small drawing is written");
+    println!("DECIMAL {:016x} of {} bytes", fnv(&decimal), decimal.len());
+    assert_eq!(a, EXPECTED, "the bytes are not what the writer of this build makes of this drawing");
     assert_eq!(fnv(&decimal), BEFORE_USFRACTIONAL, "only the units of the page's two scale cells moved");
 }
 
@@ -66,7 +67,9 @@ fn a_small_drawing_that_keeps_unknown_xml_is_written_to_the_bytes_the_writer_wit
 /// `determinism`), and what the cells moved here is said by `root_style.rs`. **Moved it**: a new drawing's page holds `PageScale` and
 /// `DrawingScale` in fractional inches (`IN_F`); the parts differ from the earlier pin's in those two `U` attributes alone, and the drawing with them back in `IN`
 /// (`diacraft_testkit::fixtures::with_decimal_inch_scale`) is still written to the earlier pin's bytes ([`BEFORE_USFRACTIONAL`]).
-const EXPECTED: u64 = 0xda4e_c0d8_59f5_be40;
+/// **Moved both** (`0xda4ec0d859f5be40` and `0x406c5fdcf3cb3951` before): a place's cells are written in the order gives, and no longer by name; the model's
+/// content stamp did not move.
+const EXPECTED: u64 = 0xb242_c50c_1234_c0c1;
 
 /// The pin before a change, of the drawing whose page holds its scale cells in decimal inches.
-const BEFORE_USFRACTIONAL: u64 = 0x406c_5fdc_f3cb_3951;
+const BEFORE_USFRACTIONAL: u64 = 0x1003_27fa_6ddb_0bfb;

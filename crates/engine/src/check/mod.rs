@@ -28,12 +28,12 @@
 //! * [`kept`]: whether what a format keeps beside the cells came back.
 //! * [`compare`]: the walk.
 
-mod cells;
+pub(crate) mod cells;
 mod class;
 mod comments;
-mod compare;
+pub(crate) mod compare;
 mod kept;
-mod meter;
+pub(crate) mod meter;
 #[cfg(test)]
 mod tests;
 
@@ -263,9 +263,12 @@ pub fn explain_splice(before: &Document, baseline: Option<&Document>, (earlier, 
     walk.trace
 }
 
+/// What the shapes show of the effect cells they do not hold, now and as the drawing was read or saved (`diacraft_odg::WriteOptions::shown_effects`).
+pub(crate) type Shown<'a> = (&'a diacraft_odg::ShownEffects, &'a diacraft_odg::ShownEffects);
+
 /// The check of an `.odg` the `.odg` writer made from `before`: the file read back as an Open reads it, and compared. **The read is the save's own**, made beside the drawing the save holds: the save
 /// refused before it began what would not fit a second copy of the drawing beside the first, and the writer's own check of the file made one such copy already, which has been let go.
-pub(crate) fn check_odg(before: &Document, bytes: &[u8], macros_left_out: bool) -> Outcome {
+pub(crate) fn check_odg(before: &Document, bytes: &[u8], macros_left_out: bool, shown: Shown<'_>) -> Outcome {
     let limits = diacraft_odg::Limits { threads: 1, ..diacraft_odg::Limits::default() };
     // An `.odg` reads its background pages after its other pages, wherever the drawing has them: the pages are compared in that order.
     let ordered = diacraft_odg::file_order(before);
@@ -274,7 +277,7 @@ pub(crate) fn check_odg(before: &Document, bytes: &[u8], macros_left_out: bool) 
         Ok((after, _)) => {
             let changed = tampered(&after);
             let after = changed.as_ref().unwrap_or(&after);
-            finish(compare::Compare::new(before, after, macros_left_out, compare::budget(before, after)).for_odg_model(), false)
+            finish(compare::Compare::new(before, after, macros_left_out, compare::budget(before, after)).for_odg_model().with_shown(shown), false)
         }
         Err(e) => unread(e.class()),
     }
@@ -289,6 +292,7 @@ pub(crate) fn check_odg_splice(
     (earlier, said): (&Rewritten, &Said),
     bytes: &[u8],
     macros_left_out: bool,
+    shown: Shown<'_>,
 ) -> (Outcome, Rewritten) {
     let limits = diacraft_odg::Limits { threads: 1, ..diacraft_odg::Limits::default() };
     let ordered = diacraft_odg::file_order(before);
@@ -298,7 +302,9 @@ pub(crate) fn check_odg_splice(
             let changed = tampered(&after);
             let after = changed.as_ref().unwrap_or(&after);
             finish_with(
-                compare::Compare::new(before, after, macros_left_out, compare::budget(before, after)).for_splice(baseline, earlier, said),
+                compare::Compare::new(before, after, macros_left_out, compare::budget(before, after))
+                    .for_splice(baseline, earlier, said)
+                    .with_shown(shown),
                 true,
             )
         }

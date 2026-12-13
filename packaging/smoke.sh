@@ -6,11 +6,21 @@
 #
 #   packaging/smoke.sh BIN_DIR [EXPECTED_TAG]
 #   packaging/smoke.sh --licences DIR
+#   packaging/smoke.sh --stencils CLI
+#   packaging/smoke.sh --stencil-files DIR
 #
 #   BIN_DIR       the folder holding diacraft and diacraft-cli (with .exe on Windows).
 #   EXPECTED_TAG  a release tag such as v0.2.0: the programs must say its version (0.2.0) and the command line's app.version must say the build line of that tag, the version
 #                 without the v (0.2.0: the build says a build of its tag by the plain version; a build of any other commit says more, apps/diacraft/build_info.rs).
 #   --licences    only checks that DIR holds the licence files of a download (below), and stops. The macOS job uses it: its programs are in an app.
+#   --stencils    only checks that the command line CLI finds the stencil files by its own place (below), and stops. The macOS job uses it on the command line of the disk image.
+#   --stencil-files  only checks that the folder DIR holds exactly the stencil files the stencil index names (packaging/stencils.sh), and stops: the folder of an installed package
+#                 (`/usr/share/diacraft/stencils`, `usr/share/diacraft/stencils` of an unpacked AppImage, `share/diacraft/stencils` of an install prefix).
+#
+# **The stencil files**: a program of a release reads the stencils outside the basic set from `.diacraft-stencil` files beside it, so the run drops a master of
+# one and opens a bundled stencil with no folder named, and then runs a copy of the command line where no stencil file is: the same drop must be refused with `stencil_unavailable`, or the
+# program holds the tables of the stencils, which a release leaves out, and the files would prove nothing (packaging/stencils.sh, `check_cli_stencils`). Run on a build that has no `stencils/`
+# beside the programs, it stops and says to run `cargo xtask stencils`.
 #
 # The environment variable SMOKE_PACKAGE_DIR names the folder of an unpacked download: before anything runs, the licence files must be in it, each there
 # and not empty (LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md and THIRD-PARTY-LICENSES.txt, which must also look like the list of licences and not a stub).
@@ -27,6 +37,9 @@ die() {
     echo "smoke: FAILED: $*" >&2
     exit 1
 }
+
+# shellcheck source=packaging/stencils.sh
+source "$(dirname "$0")/stencils.sh"
 
 # The licence files that every download holds: the two licences DiaCraft is offered under, its credits, the attributions of its pictures and fonts, and the
 # licence texts of the crates it is built from.
@@ -46,13 +59,46 @@ check_licences() { # check_licences DIR
     echo "smoke: licence files in $1: ok"
 }
 
+# The stencil files of an unpacked download or a mounted disk image, where there are some: the files of its folder `stencils` (the Linux archive, the Windows zip and the installed folder of
+# the .msi) or of the app's Resources (macOS) are exactly the files the stencil index names (packaging/stencils.sh).
+check_download_stencils() { # check_download_stencils DIR
+    local found=""
+    for folder in "$1/stencils" "$1/DiaCraft.app/Contents/Resources/stencils"; do
+        if [ -d "$folder" ]; then
+            check_stencils "$folder" "the download"
+            echo "smoke: stencil files in $folder: ok"
+            found=yes
+        fi
+    done
+    [ -n "$found" ] || true
+}
+
 if [ "${1:-}" = "--licences" ]; then
     [ $# -eq 2 ] || die "usage: smoke.sh --licences DIR"
     check_licences "$2"
+    check_download_stencils "$2"
     exit 0
 fi
 
-[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: smoke.sh BIN_DIR [EXPECTED_TAG] | --licences DIR"
+if [ "${1:-}" = "--stencil-files" ]; then
+    [ $# -eq 2 ] || die "usage: smoke.sh --stencil-files DIR"
+    check_stencils "$2" "the folder $2"
+    echo "smoke: stencil files in $2: ok"
+    exit 0
+fi
+
+if [ "${1:-}" = "--stencils" ]; then
+    [ $# -eq 2 ] || die "usage: smoke.sh --stencils CLI"
+    only_cli=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+    [ -f "$only_cli" ] || die "no such file: $2"
+    only_work=$(mktemp -d "${TMPDIR:-/tmp}/diacraft-smoke.XXXXXX")
+    trap 'rm -rf "$only_work"' EXIT
+    check_cli_stencils "$only_cli" "$only_work"
+    echo "smoke: stencil files of $2: ok"
+    exit 0
+fi
+
+[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: smoke.sh BIN_DIR [EXPECTED_TAG] | --licences DIR | --stencils CLI | --stencil-files DIR"
 bin=$(cd "$1" && pwd)
 expected_tag=${2:-}
 # The folder of an unpacked download, made absolute here as `bin` is: the script leaves the folder it was started in (below), and the workflows name this one by a path
@@ -88,6 +134,7 @@ step() { echo "smoke: $*"; }
 if [ -n "$package_dir" ]; then
     step "the licence files of the download"
     check_licences "$package_dir"
+    check_download_stencils "$package_dir"
 fi
 
 # 1. The versions.
@@ -145,6 +192,10 @@ a_vsdx=$(native "$work/a.vsdx")
     --cmd shape.set_text --params '{"id":1,"text":"Start"}' \
     --cmd file.save_as --params "{\"path\":\"$a_vsdx\"}" >run.out || die "building and saving the drawing failed"
 [ -s a.vsdx ] || die "a.vsdx was not written"
+
+# 3b. The stencils that are files: a master of Arrow Shapes is dropped and Flowers is opened from the files beside the program, and a copy of the program where no file is cannot.
+step "a master of a stencil that is a file"
+check_cli_stencils "$cli" "$work"
 
 # 4. .vsdx to .diacraft and back; the two .vsdx files hold the same content.
 step "convert .vsdx to .diacraft and back"

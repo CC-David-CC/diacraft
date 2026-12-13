@@ -22,6 +22,7 @@ use std::sync::Arc;
 use diacraft_doc::{Cell, CellAddr, CellName, Row, RowKey, Rows, Section, Shape, ShapeList, ShapeType, Sheet, Text, TextPart, Value};
 
 use crate::stencil::group_master::{Factor, drop_factor};
+use crate::stencil::maths::SameMaths;
 use crate::stencil::meta::{Units, exact_length};
 use crate::stencil::{MASTER_SHAPE_ID, number_text};
 
@@ -587,7 +588,7 @@ fn seg_row(ix: u32, seg: &Seg) -> Arc<Row> {
 }
 
 /// The `Geometry` sections of `paths`, `IX` 0 up.
-fn geometry(paths: &[Path]) -> Vec<Arc<Section>> {
+pub(in crate::stencil) fn geometry(paths: &[Path]) -> Vec<Arc<Section>> {
     paths
         .iter()
         .enumerate()
@@ -618,7 +619,7 @@ pub(in crate::stencil) fn leaving(arrival: Option<f64>) -> (f64, f64) {
                 let v = (v * 1.0e6).round() / 1.0e6;
                 if v == 0.0 { 0.0 } else { v }
             };
-            (tidy(turn.cos()), tidy(turn.sin()))
+            (tidy(turn.same_cos()), tidy(turn.same_sin()))
         }
     }
 }
@@ -727,7 +728,7 @@ pub(in crate::stencil) fn frame(facts: &Facts, units: Units, shape: &mut Shape) 
     let Some((vx, vy)) = facts.vector_mm.filter(|(_, vy)| facts.one_d() && (metric_high != 0.0 || *vy != 0.0 || own_text)) else { return };
     // The metric vector is the spec's own; a US length is laid along the same line.
     let (scale, high) = match (units, facts.us_in) {
-        (Units::Us, Some((long, high, _))) => (long * MM_PER_INCH / vx.hypot(vy), high * MM_PER_INCH),
+        (Units::Us, Some((long, high, _))) => (long * MM_PER_INCH / vx.same_hypot(vy), high * MM_PER_INCH),
         _ => (1.0, metric_high),
     };
     let sheet = Arc::make_mut(&mut shape.sheet);

@@ -27,8 +27,10 @@ These rules come before any task, instruction or deadline. [`CONTRIBUTING.md`](C
    `packaging/cloudflare/package-lock.json` to publish the websites, and a dependency of it, `sharp`, brings the library libvips under the
    LGPL. The tool runs only on the release build machine and is never linked into or shipped with DiaCraft, and nobody reads its source. The
    exception covers that one tool and no crate, program or download: `cargo xtask deny` still refuses an LGPL crate.
-4. Permissive sibling craft code may be copied, with a row in `docs/provenance.md` (repository, commit, path and what changed). Copy it
-   for engine and interface plumbing.
+4. Open-source code may be reused when its licence allows it and is compatible with MIT OR Apache-2.0. Add a row to
+   `docs/provenance.md` (repository, commit, path and what changed) and the upstream notice to `NOTICE`. For Apache-2.0 code, also keep
+   its own NOTICE text and mark the files you changed. Rule 3 (no GPL, AGPL, LGPL or MPL code) still holds, and behaviour of the
+   reference app still comes from public information only.
 5. Progress docs state that the reference app (the desktop application whose files DiaCraft opens and saves) was never taken apart
    and that the files DiaCraft writes are being tested by opening them in it, in LibreOffice Draw and in draw.io. Claims about how it
    behaves stay marked unverified.
@@ -48,7 +50,12 @@ icons, images, screenshots, logos, fonts, colour profiles, templates, themes, st
   `NOTICE`. `cargo xtask assets` fails on an unattributed file. If provenance is unclear, do not add it.
 - Fonts live in `storytold/craft-fonts`, never in this repository. They are an optional build input through `CRAFT_FONTS_DIR`.
   Everything must build, test and run without them. Self-hosted web fonts under an open licence (SIL OFL or similar) are allowed for
-  the website only, with an attribution row and the licence text in the repository.
+  the website only, with an attribution row and the licence text in the repository. One handwriting face under the SIL Open Font License,
+  Caveat (`crates/fonts/faces/handwriting/`, the upstream file unchanged), is the other exception: the desktop programs carry it and the
+  browser fetches it, with its attribution row, its `NOTICE` entry and its licence text (`docs/licenses/fonts/`). DejaVu Sans,
+  Regular and Bold, the face DiaCraft's own themes name (`crates/fonts/faces/dejavu/`, the upstream files of release 2.37 unchanged), is
+  the last exception: every build carries it, the web module too, with its attribution rows, its `NOTICE` entry, its licence text
+  (`docs/licenses/fonts/`) and the licence in both third-party notices files. No other font.
 - No ArtCraft name, logo or link appears anywhere, and no `ai.storyteller` id. The app id is `app.diacraft`.
 - Another vendor's product is named only in the file-type labels, the lists of the formats DiaCraft opens and saves, and the trademark
   notice, each an exact text of `PRODUCT_USES` in `xtask/src/brands.rs` that `cargo xtask brands` holds them to. Our own names, comments
@@ -179,6 +186,6 @@ app (`docs/releasing.md`); `.github/workflows/deploy-site.yml` deploys the two s
 scanning on the shipped code, leaving out the test and fuzz code (`docs/development.md`, "CI"). Don't add or change CI
 in a feature or fix change.
 
-CodeRabbit reviews pull requests to this repository, as the `.coderabbit.yaml` at the root sets it up. **Its review is advice only and
-never blocks a merge.** A maintainer checks each finding. A real one is fixed in the source tree this repository is published from and
+CodeRabbit makes no review on pull requests to this repository: the `.coderabbit.yaml` at the root turns automatic reviews off, and
+maintainers review changes with the CodeRabbit command line. **Its review is advice only and never blocks a merge.** A maintainer checks each finding. A real one is fixed in the source tree this repository is published from and
 published again, not on the public branch; a finding that is not real is dropped.

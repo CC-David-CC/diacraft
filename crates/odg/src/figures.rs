@@ -414,6 +414,19 @@ pub(crate) fn of_masters<'a>(masters: impl IntoIterator<Item = &'a Arc<Master>>)
     figures
 }
 
+/// The figures of `shapes` and the shapes under them, counted as [`of_masters`] counts them.
+pub(crate) fn of_shapes<'a>(shapes: impl IntoIterator<Item = &'a Arc<Shape>>) -> Figures {
+    let mut figures = Figures::default();
+    let mut pictures: HashSet<usize> = HashSet::new();
+    for shape in shapes {
+        figures.shape(shape, &mut pictures);
+        if !figures.shapes_of(&shape.children, &mut pictures) {
+            return Figures::saturated();
+        }
+    }
+    figures
+}
+
 /// The figures of one sheet.
 pub(crate) fn of_sheet(sheet: &Sheet) -> Figures {
     let mut figures = Figures::default();

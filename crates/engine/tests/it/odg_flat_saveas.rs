@@ -107,10 +107,12 @@ fn refusal(s: &mut Session, command: &str, params: Value) -> String {
     }
 }
 
-/// The result of the content check of two OpenDocument drawings: how many differences there are, and the first of them as text.
+/// The result of the content check of two OpenDocument drawings but for the time of the save, which every Save As writes as `dc:date`: how many other
+/// differences there are, and the first of them as text. A flat drawing with no `office:meta` differs in the whole element the Save As made for the time.
 fn content_differences(a: &[u8], b: &[u8]) -> (u64, Vec<String>) {
     let diff = diacraft_odg::compare_content(a, b, &diacraft_odg::Limits::default()).expect("both drawings are read");
-    (diff.count, diff.shown.iter().map(|d| format!("{}: {}", d.part, d.path)).collect())
+    let (time, others): (Vec<_>, Vec<_>) = diff.shown.iter().partition(|d| d.path.contains("/meta[0]/date[") || d.path == "/document[0]/meta[0]");
+    (diff.count - time.len().min(1) as u64, others.iter().map(|d| format!("{}: {}", d.part, d.path)).collect())
 }
 
 // ------------------------------------------------------------------------------------------------------------------ Save As `.diacraft`

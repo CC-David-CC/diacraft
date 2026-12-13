@@ -1048,7 +1048,7 @@ fn date_picture(serial: f64, toks: &[Tok], locale: Locale) -> Result<String, Pic
     let mut out = String::new();
     // The largest unit of an elapsed token takes the whole amount.
     let elapsed_units: Vec<char> = (0..toks.len()).filter_map(|i| bracket_at(toks, i).map(|(l, _)| l)).collect();
-    let largest = ['d', 'h', 'm', 's'].into_iter().find(|u| elapsed_units.contains(u));
+    let largest = ['w', 'd', 'h', 'm', 's'].into_iter().find(|u| elapsed_units.contains(u));
     let mut i = 0;
     while let Some(t) = toks.get(i) {
         let run = |c: char| toks.iter().skip(i).take_while(|t| is_ch(t, c)).count();
@@ -1057,7 +1057,10 @@ fn date_picture(serial: f64, toks: &[Tok], locale: Locale) -> Result<String, Pic
             Tok::Ch('[') => {
                 if let Some((l, n)) = bracket_at(toks, i) {
                     let value = match l {
-                        'd' => total_seconds / 86_400,
+                        // Weeks are the largest unit there is, so they always take the whole amount.
+                        'w' => total_seconds / 604_800,
+                        'd' if largest == Some('d') => total_seconds / 86_400,
+                        'd' => (total_seconds % 604_800) / 86_400,
                         'h' if largest == Some('h') => total_seconds / 3600,
                         'h' => (total_seconds % 86_400) / 3600,
                         'm' if largest == Some('m') => total_seconds / 60,
@@ -1170,7 +1173,7 @@ fn bracket_at(toks: &[Tok], i: usize) -> Option<(char, usize)> {
     }
     let Some(Tok::Ch(c)) = toks.get(i + 1) else { return None };
     let letter = c.to_ascii_lowercase();
-    if !"dhms".contains(letter) {
+    if !"wdhms".contains(letter) {
         return None;
     }
     let n = toks.iter().skip(i + 1).take_while(|t| matches!(t, Tok::Ch(x) if x.to_ascii_lowercase() == letter)).count();

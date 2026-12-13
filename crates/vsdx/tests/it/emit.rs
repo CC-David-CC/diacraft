@@ -7,12 +7,14 @@
 //!
 //! **Position.** An element's unknown children are kept with `Placed::after`, the number of typed children before them in the file. The
 //! emitter puts each one back where that says: after that many typed children, in the order the lists hold them (a sheet's own list first:
-//! its triggers, then the element's). The typed children come in the model's order (cells by name, sections, then text, data, foreign data,
+//! its triggers, then the element's). The typed children come in the model's order (cells as they were read, sections, then text, data, foreign data,
 //! `Shapes`), which is the order a writer that holds nothing else could give, so fixtures keep their known children in it. [`signature`] then
 //! compares the sequence exactly: a comment, an instruction or an unknown element that came back one place off is a different signature.
 //! (Until the first review this put every unknown node after the typed ones, and sorted the cells, so five of six mutants of `after` survived.)
 
-use diacraft_doc::{Cell, Document, ForeignData, Master, Page, Passthrough, Row, Section, Shape, ShapeList, Sheet, Style, Text, TextPart};
+use diacraft_doc::{
+    Cell, CellPlace, Cells, Document, ForeignData, Master, Page, Passthrough, Row, Section, Shape, ShapeList, Sheet, Style, Text, TextPart,
+};
 use diacraft_opc::xml::{El, Node};
 use diacraft_vsdx::passthrough::node_to_tree;
 
@@ -83,6 +85,11 @@ pub fn cell(name: &str, c: &Cell) -> El {
     el("Cell", attrs, children)
 }
 
+/// The cells of a place in the order the model writes them.
+fn cells_of(cells: &Cells, place: CellPlace<'_>) -> Vec<Node> {
+    cells.written(place).into_iter().map(|(n, c)| Node::El(cell(n.as_str(), c))).collect()
+}
+
 fn row(r: &Row) -> El {
     let mut attrs = Vec::new();
     typed_attr(&mut attrs, &r.raw, "N", r.name.as_ref().map(ToString::to_string));
@@ -91,7 +98,7 @@ fn row(r: &Row) -> El {
     typed_attr(&mut attrs, &r.raw, "T", r.row_type.as_ref().map(ToString::to_string));
     typed_attr(&mut attrs, &r.raw, "Del", r.del.then(|| "1".to_owned()));
     raw_attrs(&mut attrs, &r.raw);
-    let typed: Vec<Node> = r.cells.iter().map(|(n, c)| Node::El(cell(n.as_str(), c))).collect();
+    let typed = cells_of(&r.cells, CellPlace::Row(""));
     el("Row", attrs, assemble(typed, &[&r.passthrough]))
 }
 
@@ -101,7 +108,7 @@ fn section(s: &Section) -> El {
     typed_attr(&mut attrs, &s.raw, "Del", s.del.then(|| "1".to_owned()));
     raw_attrs(&mut attrs, &s.raw);
     // A section's cells and rows are typed children in the order the reader met them: cells, then rows, as fixtures write them.
-    let mut typed: Vec<Node> = s.cells.iter().map(|(n, c)| Node::El(cell(n.as_str(), c))).collect();
+    let mut typed = cells_of(&s.cells, CellPlace::Section);
     typed.extend(s.rows.iter().map(|r| Node::El(row(r))));
     el("Section", attrs, assemble(typed, &[&s.passthrough]))
 }
@@ -113,9 +120,9 @@ fn links(attrs: &mut Vec<(String, String)>, sheet: &Sheet) {
     typed_attr(attrs, &sheet.raw, "TextStyle", sheet.links.text.map(|n| n.to_string()));
 }
 
-/// The typed children of a sheet: cells in name order, then sections.
+/// The typed children of a sheet: cells as they were read, then sections.
 fn sheet_typed(sheet: &Sheet) -> Vec<Node> {
-    let mut typed: Vec<Node> = sheet.cells.iter().map(|(n, c)| Node::El(cell(n.as_str(), c))).collect();
+    let mut typed = cells_of(&sheet.cells, CellPlace::Sheet);
     typed.extend(sheet.sections.iter().map(|s| Node::El(section(s))));
     typed
 }

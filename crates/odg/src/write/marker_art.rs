@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 
+use diacraft_sort::SharedSort as _;
 /// A point in units of `S`.
 type Pt = (f64, f64);
 
@@ -473,7 +474,7 @@ fn cut_edges(edges: &[(IPt, IPt)], steps: &mut u64) -> Vec<Cut> {
             }
         }
         // In order along the edge: num/den ascending, by cross multiplication.
-        meets.sort_by(|x, y| (x.num * y.den).cmp(&(y.num * x.den)));
+        meets.shared_sort_by(|x, y| (x.num * y.den).cmp(&(y.num * x.den)));
         let (dx, dy) = ((b.0 - a.0) as f64, (b.1 - a.1) as f64);
         let at = |m: Option<&Meet>| -> (IPt, Pt) {
             match m {

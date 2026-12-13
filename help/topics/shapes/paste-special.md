@@ -32,4 +32,4 @@ What you paste goes where Paste would put it: from the right-click menu, where y
 
 Paste Special works in the desktop app. It is not available in the web app, and a program's call over the control channel does not read the system clipboard, so it never opens the dialog.
 
-See [Copy and paste shapes](topic:copy-and-paste#from-other) for the forms Paste reads and their limits.
+See [Paste from other programs](topic:paste-from-other-programs) for the forms Paste reads and their limits.

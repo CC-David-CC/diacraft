@@ -1184,11 +1184,17 @@ fn r5_the_files_vars_are_read_from_their_json_and_no_other_attribute_of_the_mxfi
     let (vars, _) = vars_of(" { \"k\" : \"v\" , \"k\" : \"w\" , \"j\" : \"x\" } ");
     assert_eq!(vars, [pair("k", "w"), pair("j", "x")], "a name repeated has the last value, as a JSON parse has it, at its first place");
     assert_eq!(vars_of("{}").0, Vec::<(String, String)>::new());
-    // The other attributes change nothing.
+    // `modified` is kept as the text it holds, and the other attributes change nothing.
     let doc = "<mxfile host=\"app\" pages=\"9\" compressed=\"true\" scale=\"2\" border=\"3\" pageGroups=\"1\" agent=\"a\" modified=\"m\" etag=\"e\" version=\"24\" type=\"device\"><diagram name=\"P\"/></mxfile>";
     let (pages, mx, report) = read_all(doc, limits()).unwrap();
-    assert_eq!((pages.len(), mx), (1, Mxfile::default()));
+    assert_eq!((pages.len(), mx), (1, Mxfile { modified: Some("m".to_owned()), ..Mxfile::default() }));
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    // A `modified` past 64 bytes is not kept, and the report says so; a blank one is none.
+    for (value, warned) in [("2".repeat(65), true), ("  ".to_owned(), false)] {
+        let doc = format!("<mxfile modified=\"{value}\"><diagram name=\"P\"/></mxfile>");
+        let (_, mx, report) = read_all(&doc, limits()).unwrap();
+        assert_eq!((mx.modified, report.warnings.is_empty()), (None, !warned), "{value:?}: {:?}", report.warnings);
+    }
     // A bare page has no file around it, and so no vars.
     let (_, mx, _) = read_all(&enc::bare_model(""), limits()).unwrap();
     assert_eq!(mx, Mxfile::default());

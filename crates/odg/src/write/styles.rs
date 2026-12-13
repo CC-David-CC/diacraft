@@ -757,12 +757,12 @@ impl Editor<'_, '_> {
         grow: bool,
         tier2: Option<&super::own::Tier2Edit>,
         page_at: usize,
-        mirror: Option<Op>,
+        extra: Vec<Op>,
     ) -> Result<Option<std::sync::Arc<crate::ext::payload::Tier2>>, WriteError> {
         let mut ops = ops_of(edit)?;
-        // A flipped picture's `style:mirror`.
-        let mirrors = mirror.is_some();
-        ops.extend(mirror);
+        // What the caller says besides the restyle: a flipped picture's `style:mirror` and the colour of an extrusion's sides.
+        let more = !extra.is_empty();
+        ops.extend(extra);
         // The parent the shape's automatic style names after the edit, when its links changed: the name of the style sheet the links name, or none for the root.
         let parent: Option<Option<String>> = match edit.parent {
             None => None,
@@ -788,9 +788,14 @@ impl Editor<'_, '_> {
             }
             (held, held.and_then(|i| book.live.get(i).copied()).unwrap_or(0))
         };
+        // The shadow the style says after the edit, where the edit changed it: DiaCraft's data of the shadow is made against it.
+        let shadow = match tier2 {
+            Some(t) if t.shadow => Some(self.shadow_after(held, &ops)?),
+            _ => None,
+        };
         // What DiaCraft's extension carries of the shape after this edit, when it is not what the style carries now.
         let merged = match tier2 {
-            Some(t) => self.merged_dia(held, t, page_at)?,
+            Some(t) => self.merged_dia(held, t, page_at, shadow.as_ref())?,
             None => None,
         };
         let (dia, carried) = match merged {
@@ -824,7 +829,7 @@ impl Editor<'_, '_> {
         };
         if grow && !has_grow {
             ops.push(Op { prop: GRAPHIC, ns: Ns::Draw, local: "auto-grow-height", val: Val::Text("false".to_owned()) });
-        } else if edit.is_empty() && dia.is_none() && !mirrors {
+        } else if edit.is_empty() && dia.is_none() && !more {
             return Ok(None);
         }
         let mut wrote: Vec<(Ns, &'static str)> = Vec::new();
@@ -869,6 +874,24 @@ impl Editor<'_, '_> {
             }
         }
         Ok(carried)
+    }
+
+    /// The shadow the style at `held` says once `ops` are written to it, as the cells the reader makes of it.
+    fn shadow_after(&mut self, held: Option<usize>, ops: &[Op]) -> Result<diacraft_doc::Sheet, WriteError> {
+        let mut said: Vec<Op> = Vec::new();
+        if let Some(i) = held {
+            let def = self.def_of(i)?;
+            if let Some(props) = def.props.first().copied().flatten() {
+                let tag = TagEdit::untracked(self.bytes, props.open, props.scope, self.work)?;
+                for local in ["shadow", "shadow-color", "shadow-opacity", "shadow-offset-x", "shadow-offset-y"] {
+                    if let Some(at) = tag.find(&mut self.scopes, Ns::Draw, local, self.work) {
+                        said.push(Op { prop: GRAPHIC, ns: Ns::Draw, local, val: Val::Text(tag.text(at)) });
+                    }
+                }
+            }
+        }
+        said.extend(ops.iter().filter(|o| o.prop == GRAPHIC).cloned());
+        Ok(super::shadow::markup_cells(&said))
     }
 
     /// The attributes of DiaCraft's extension the writer owns on the properties of the automatic style at `held`, as local names and values.
@@ -920,7 +943,13 @@ impl Editor<'_, '_> {
     /// The work is linear in what the style, the model and the edit hold: the sections of each are indexed by their keys once and looked up in the index, the
     /// removals are taken out in one pass over a set, and every loop is charged to the save's steps before it runs (the security review: a `find` or an `any` in a
     /// loop was a pass for each turn of it, and was not counted).
-    fn merged_dia(&mut self, held: Option<usize>, t: &super::own::Tier2Edit, page_at: usize) -> Result<Option<MergedDia>, WriteError> {
+    fn merged_dia(
+        &mut self,
+        held: Option<usize>,
+        t: &super::own::Tier2Edit,
+        page_at: usize,
+        shadow: Option<&diacraft_doc::Sheet>,
+    ) -> Result<Option<MergedDia>, WriteError> {
         // A copy holds none of what its style carries: that is the data of the shape it is a copy of, and its `ID`. What it is given is its own: the edit's
         // additions and its own `ID`, in a style of its own (or none, when it adds nothing, so that it no longer repeats the other shape's `ID`).
         let was = if t.copy {
@@ -928,7 +957,12 @@ impl Editor<'_, '_> {
         } else {
             self.held_dia(held)?
         };
-        if was.pairs.is_empty() && t.delta.is_empty() && !t.stamp {
+        if was.pairs.is_empty()
+            && t.delta.is_empty()
+            && !t.stamp
+            && !super::extrude::brings_a_record(t)
+            && shadow.is_none_or(|markup| !super::shadow::needs_data(&t.model.sheet, markup))
+        {
             return Ok(None);
         }
         let mut t1 = was.tier2.clone();
@@ -964,8 +998,16 @@ impl Editor<'_, '_> {
             t1.gone.retain(|g| !matches!(g, crate::ext::names::Gone::Cell(n) if t.rebuilt.contains(&n.as_str())));
         }
         follow_fields(&mut t1, m, d.fields);
+        // The shadow's cells against the shadow the style says now, in place of what the edit and the style carried of them.
+        if let Some(markup) = shadow {
+            self.work.charge_steps(t1.cells.len().saturating_add(t1.gone.len()))?;
+            super::shadow::restate(&mut t1, &m.sheet, markup);
+        }
         // The ends that lost their glue lose it in the data that carries it, too (a segment the file holds as a polyline).
         t1.connects.retain(|glue| !t.unglued[usize::from(!glue.begin)]);
+        // What the data says of an extrusion is whole once it says anything of one, and its record is as this save leaves the extrusion.
+        self.work.charge_steps(crate::extrusion::CELLS.len().saturating_add(t.stale.len()))?;
+        let restated = super::extrude::restate(&mut t1, t);
         self.work.charge_steps(t1.gone.len())?;
         t1.gone.sort_by_cached_key(crate::ext::names::Gone::token);
         t1.gone.dedup();
@@ -978,6 +1020,10 @@ impl Editor<'_, '_> {
         // where the save writes the output from the model, taken out where what it writes is not known.
         let outline = Self::outline_now(t);
         crate::ext::tier3::restamp(&mut t1, &was.tier2, t.natives.as_ref(), outline);
+        if let Some(markup) = shadow {
+            self.work.charge_steps(t1.gone.len())?;
+            super::shadow::stamp(&mut t1, markup);
+        }
         // **The words the save writes are not those the file's fingerprint of their formatting counted**. Kept, it judged the rows of the text stale at the next read: a formula of
         // a run was lost without a word, or the save was refused as not read back. So it is taken out. Where the file held one, it is made again from what a read of the file this save makes
         // gives, so that a change another program makes later is still seen: the first pass leaves it out (the rows are then taken as they are) and asks for a second, which writes what that
@@ -1000,6 +1046,20 @@ impl Editor<'_, '_> {
             if let Some(shown) = t1.cells.get(name).and_then(|c| c.value.clone()) {
                 let written = crate::ext::fingerprint::cell_fp(name.as_str(), Some(&diacraft_doc::Cell::constant(shown)));
                 t1.fps.insert(crate::ext::fingerprint::Key::Cell(name.as_str().to_owned()).attr(), written.text());
+            }
+        }
+        super::extrude::stamp_restated(&mut t1, &restated, t.natives.as_ref());
+        // The fingerprints of an extrusion this save writes, each for a cell the data carries.
+        self.work.charge_steps(t.extruded.len())?;
+        for (cell, fp) in &t.extruded {
+            let key = crate::ext::fingerprint::Key::Cell((*cell).to_owned()).attr();
+            match fp.filter(|_| t1.cells.contains_key(*cell)) {
+                Some(fp) => {
+                    t1.fps.insert(key, fp.text());
+                }
+                None => {
+                    t1.fps.remove(&key);
+                }
             }
         }
         let mut attrs = match crate::ext::payload::encode(&t1) {
@@ -1620,7 +1680,7 @@ fn follow_model(t1: &mut crate::ext::payload::Tier2, m: &diacraft_doc::Shape) {
         }
     } else if let Some(text) = m.text.as_ref().filter(|text| shows_nothing(text) && (m.master.is_some() || m.master_shape.is_some())) {
         // A shape of a master whose text was taken away holds a text of its own with nothing in it, which says that its master's plays no part. The markup says no text, which reads
-        // back as none, and a shape with a master that holds none shows the master's: the text is carried as the model writer carries it (`ext::native::tier2`), and is no longer said to be gone.
+        // back as none, and a shape with a master that holds none shows the master's: the text is carried as the model writer carries it (`ext::native::tier2_with`), and is no longer said to be gone.
         t1.text = Some((**text).clone());
         t1.gone.retain(|g| *g != Gone::Text);
     }

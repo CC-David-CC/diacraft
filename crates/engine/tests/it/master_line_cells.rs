@@ -187,9 +187,10 @@ pub(crate) fn swept_connectors() -> Vec<&'static MasterSpec> {
 
 /// The 0.2.6 one-dimensional masters that hold `FillPattern` 1 on their master shape, which a drop gives No Fill of its own: **0.2.6's drop rule** (`draw::shapes::drop_connector`, beside
 /// `stencil::drops_filled`: the fill of a fresh drop is the stock rule's, whatever the master holds, and No Fill is the connector tool's), which the lead kept on the 0.2.5 sync
-/// (2026-11-30; whether these masters should hold `FillPattern` 0 themselves is on the 0.2.7 backlog). 0.2.5's check that the instance holds no fill of its own passes over them.
-pub(crate) const OWN_NO_FILL: [&str; 19] = [
-    "brainstorming.dynamic-connector",
+/// (2026-11-30; whether these masters should hold `FillPattern` 0 themselves is on the 0.2.7 backlog). The five routed dynamic connectors of Brainstorming, Marketing, Gantt, PERT and Timeline
+/// are no longer among them: their drop keeps the master's fill cell (the owner's ruling of 2026-12-07, Q-CONNFILL (a), [`KEEPS_THE_MASTERS_FILL`]). 0.2.5's check that the instance holds no
+/// fill of its own passes over them.
+pub(crate) const OWN_NO_FILL: [&str; 14] = [
     "brainstorming.association-line",
     "charting.pie-slice",
     "charting.special-pie-slice",
@@ -202,12 +203,18 @@ pub(crate) const OWN_NO_FILL: [&str; 19] = [
     "charting.1-d-word-balloon",
     "charting.horizontal-callout",
     "charting.annotation",
+    "rack-equipment.dimensioning-horizontal",
+    "rack-equipment.dimensioning-vertical",
+];
+
+/// The five routed dynamic connector masters whose drop keeps the master's fill cell (the owner's ruling of 2026-12-07, Q-CONNFILL (a); `draw::shapes::KEEPS_THE_MASTERS_FILL`): an instance holds
+/// no `FillPattern` of its own and reads the master's 1. The masters keep `FillPattern` 1 and their identities.
+pub(crate) const KEEPS_THE_MASTERS_FILL: [&str; 5] = [
+    "brainstorming.dynamic-connector",
     "marketing.dynamic-connector",
     "gantt.dynamic-connector",
     "pert.dynamic-connector",
     "timeline.dynamic-connector",
-    "rack-equipment.dimensioning-horizontal",
-    "rack-equipment.dimensioning-vertical",
 ];
 
 /// Whether the instance of `name` holding `own` as its own value of `cell` is [`OWN_NO_FILL`]'s: No Fill of its own over a master that says another fill.
@@ -271,6 +278,57 @@ fn assert_instances_take_the_masters_look(path: &str, instances: &[(&'static str
         }
     }
     assert!(wrong.is_empty(), "{} problems in {path}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The routed dynamic connectors of five 0.2.6 stencils (the owner's ruling of 2026-12-07, Q-CONNFILL (a)): a drop of one writes no `FillPattern` of its own, so the instance reads the master's 1.
+#[test]
+fn the_routed_dynamic_connectors_keep_the_masters_fill_cell() {
+    let mut s = blank_session();
+    for (n, name) in KEEPS_THE_MASTERS_FILL.into_iter().enumerate() {
+        let made = run(&mut s, "shape.drop", json!({"master": name, "page": 1, "x": 2.0 + n as f64 * 1.0, "y": 4.0}));
+        let id = u32::try_from(made["id"].as_u64().unwrap()).unwrap();
+        let master = u32::try_from(made["master"].as_u64().unwrap()).unwrap();
+        let d = doc(&s);
+        let at = d.find_shape(Owner::Page(1), id).unwrap();
+        let shape = d.shape(&at).unwrap();
+        assert!(shape.sheet.cell("FillPattern").is_none(), "{name}: the instance holds no `FillPattern` of its own");
+        let held = d.master(master).unwrap().shapes.get(0).unwrap().sheet.cell("FillPattern").and_then(|c| c.value.as_ref()).and_then(Value::number);
+        assert_eq!(held, Some(1.0), "{name}: the master holds `FillPattern` 1");
+        assert_eq!(reads(d, id, "FillPattern"), Some(1.0), "{name}: the instance reads the master's fill");
+    }
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+/// One of the five, saved to `.vsdx`: its shape holds no `FillPattern` cell, and its master holds 1.
+#[test]
+fn a_saved_routed_dynamic_connector_holds_no_fill_pattern_cell() {
+    let mut s = blank_session();
+    let name = "brainstorming.dynamic-connector";
+    let made = run(&mut s, "shape.drop", json!({"master": name, "page": 1, "x": 4.0, "y": 4.0}));
+    let id = u32::try_from(made["id"].as_u64().unwrap()).unwrap();
+    let master = u32::try_from(made["master"].as_u64().unwrap()).unwrap();
+    let dir = Dir::new();
+    let path = dir.path("kept.vsdx");
+    run(&mut s, "file.save_as", json!({"path": path}));
+    let pkg = Package::read(&std::fs::read(&path).unwrap(), &Limits::default()).unwrap();
+    let (tag, own) = shape_in(&part(&pkg, PAGE_PART), id).unwrap_or_else(|| panic!("no shape {id} in the page"));
+    assert_eq!(attr(&tag, "Master"), Some(master.to_string().as_str()), "{name}: {tag}");
+    assert!(!own.contains_key("FillPattern"), "{name}: the instance holds no `FillPattern` cell in the file: {:?}", own.get("FillPattern"));
+    let cells = master_cells(&pkg, master);
+    assert_eq!(cells.get("FillPattern").and_then(|c| attr(c, "V")), Some("1"), "{name}: the master holds `FillPattern` 1");
+}
+
+/// A master of [`OWN_NO_FILL`] that is not one of the five keeps the drop rule's No Fill of its own, as every other master does.
+#[test]
+fn a_connector_master_outside_the_five_still_gets_no_fill_of_its_own() {
+    let mut s = blank_session();
+    let name = *OWN_NO_FILL.first().unwrap();
+    let made = run(&mut s, "shape.drop", json!({"master": name, "page": 1, "x": 4.0, "y": 4.0}));
+    let id = u32::try_from(made["id"].as_u64().unwrap()).unwrap();
+    let d = doc(&s);
+    let at = d.find_shape(Owner::Page(1), id).unwrap();
+    let held = d.shape(&at).unwrap().sheet.cell("FillPattern").and_then(|c| c.value.as_ref()).and_then(Value::number);
+    assert_eq!(held, Some(0.0), "{name}: the instance holds No Fill of its own");
 }
 
 #[test]

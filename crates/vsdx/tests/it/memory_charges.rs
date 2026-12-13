@@ -21,6 +21,11 @@ fn taken(n: u64) -> u64 {
     n + n.div_ceil(8)
 }
 
+/// What the order of a place of `n` cells costs the first time a read meets it: its list and its entry in the table of orders; nothing for a place with no cell.
+fn order(n: usize) -> u64 {
+    if n == 0 { 0 } else { taken(price::order_list_bytes(n) + price::ORDER_ENTRY_BYTES) }
+}
+
 fn report_of(bytes: &[u8]) -> ReadReport {
     read_ok(bytes).1
 }
@@ -94,7 +99,8 @@ fn a_cell_is_charged_its_place_in_the_nodes_of_its_map_its_name_and_its_value() 
     for have in [0usize, 1, 5, 10, 11, 12, 13, 15, 16, 30] {
         let one = |n: usize| shape_of_cells(n, |i| cell(&format!("C{i}"), "1.5"));
         let name = format!("C{have}").len();
-        assert_eq!(extra(&one(have), &one(have + 1)), taken(cell_node_bytes(have) + arc_str(name) + arc_str(3)), "the cell after {have}");
+        let longer = order(have + 1) - order(have);
+        assert_eq!(extra(&one(have), &one(have + 1)), taken(cell_node_bytes(have) + arc_str(name) + arc_str(3)) + longer, "the cell after {have}");
     }
 }
 
@@ -103,7 +109,8 @@ fn a_cell_with_a_name_the_catalogue_lists_holds_no_allocation_for_it() {
     let listed = extra(&shape(1, ""), &shape(1, &cell("PinX", "1")));
     let unlisted = extra(&shape(1, ""), &shape(1, &cell("PinZ", "1")));
     // A listed name holds no allocation, and the cell is charged at least the engine's count of its element and its characters (the name and the value: five).
-    assert_eq!((listed, unlisted), (taken(cell_node_bytes(0) + price::cell_floor(5)), taken(cell_node_bytes(0) + arc_str(1) + arc_str(4))));
+    let (with_floor, with_names) = (taken(cell_node_bytes(0) + price::cell_floor(5)), taken(cell_node_bytes(0) + arc_str(1) + arc_str(4)));
+    assert_eq!((listed, unlisted), (with_floor + order(1), with_names + order(1)));
 }
 
 #[test]
@@ -601,7 +608,8 @@ fn what_a_small_file_is_charged_is_pinned_where_a_word_is_eight_bytes() {
         // 80, and the room of the seed's list of one `Connect` row grows by 36 (45,932 before it); the seed holds no glue formula, so nothing is derived.
         // A page is priced at what the engine's count gives it and its sheet (655, where it was 360), a node of cells at the law's figure, a cell of the first leaf and the
         // children of a kept element at what the count gives them: 9,819 and 45,968 before it.
-        assert_eq!((bare, seed), (10_098, 47_154));
+        // Each order of cells a file holds is one list and its entry: 10,098 and 47,154 before it (the bare drawing's one is the root style's three).
+        assert_eq!((bare, seed), (10_350, 48_630));
     }
 }
 

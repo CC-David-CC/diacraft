@@ -136,7 +136,7 @@ fn groups_nested_to_the_limit_and_past_it_end_in_a_file() {
 }
 
 #[test]
-fn four_hundred_and_fifty_blurred_shadows_are_all_drawn_hard_edged_and_said_so() {
+fn four_hundred_of_450_blurred_shadows_are_soft_and_the_rest_are_hard_edged_and_said_so() {
     let shapes: Vec<ShapeBuilder> = (0..450u32)
         .map(|i| {
             rect(i + 1, f64::from(i % 30) * 0.12, f64::from(i / 30) * 0.2, 0.08, 0.08)
@@ -151,8 +151,10 @@ fn four_hundred_and_fifty_blurred_shadows_are_all_drawn_hard_edged_and_said_so()
         .collect();
     let (seen, skipped) = exported(&one_page(shapes));
     assert_eq!(seen.with_colour([128, 128, 128]).iter().filter(|p| !p.stroked).count(), 450);
+    assert_eq!(seen.mask_pictures().len(), 400, "a frame blurs at most 400 shadows");
     let said = skipped.iter().find(|s| s.kind == SkipKind::ShadowApproximate).expect("said so");
-    assert_eq!(said.count, 450);
+    assert_eq!(said.count, 50);
+    assert!(skipped.iter().all(|s| s.kind != SkipKind::BlurFlattened), "{skipped:?}");
 }
 
 #[test]

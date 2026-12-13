@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![forbid(unsafe_code)]
 
+mod date_locale;
 mod prefs;
 mod prefs_files;
 mod prefs_fuzz;

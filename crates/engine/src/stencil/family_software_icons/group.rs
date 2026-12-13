@@ -18,6 +18,7 @@ use diacraft_doc::{Cell, Links, Shape, ShapeType, Sheet, Value};
 
 use crate::stencil::family_icons::art::{Glyph, Run};
 use crate::stencil::family_icons::build::{Fit, bounds, closes, sections};
+use crate::stencil::maths::SameMaths;
 use crate::stencil::{MASTER_SHAPE_ID, number_text, put};
 
 /// The fill of a grouped master's body, with no theme: the theme's light colour, white.
@@ -40,7 +41,7 @@ fn is_dot(run: &Run, stroke: f64) -> bool {
 
 /// How far a run reaches: the diagonal of its box.
 fn reach(run: &Run) -> f64 {
-    bounds(std::slice::from_ref(run)).map_or(0.0, |b| b.width().hypot(b.height()))
+    bounds(std::slice::from_ref(run)).map_or(0.0, |b| b.width().same_hypot(b.height()))
 }
 
 /// The parts of a grouped master's picture, in the order they stand from the back: Body, Outline, Detail, each only where it holds a run.

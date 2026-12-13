@@ -89,6 +89,16 @@ fn stored_of(formula: &str) -> f64 {
     }
 }
 
+/// A range from a negative zero is the range from zero: `0..2` holds `-0..1` as it holds `0..1`, so type 1 leaves out the bounds of `-0..1` and 0.5
+/// goes to 0, the closer bound of `0..2`. The sweep sorted -0 ahead of 0, missed the range that holds it and gave 1 (found by a Kani harness of
+/// `src/fn_math/kani_k12.rs`).
+#[test]
+fn bound_type_1_reads_a_range_from_a_negative_zero_as_from_zero() {
+    assert_eq!(stored_of("BOUND(0.5, 1, FALSE, 0, 1, FALSE, 0, 2)"), 0.0);
+    assert_eq!(stored_of("BOUND(0.5, 1, FALSE, -0, 1, FALSE, 0, 2)"), 0.0);
+    assert_eq!(stored_of("BOUND(0.5, 1, FALSE, 0 * -1, 1, FALSE, 0, 2)"), 0.0);
+}
+
 /// An angle comes back from 0 up to but not including a turn, at any size. The old reduction, `x - turn * floor(x / turn)`, rounded
 /// the product and left the range at a size of a few million radians (`-9.3E-10`, and `-2.3E18` at 2E34); a remainder after the exact `fmod` is
 /// the exact angle, rounded once. The expected numbers are `x` modulo the `f64` turn, worked out outside with rational arithmetic and rounded once.

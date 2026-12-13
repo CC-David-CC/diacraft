@@ -24,8 +24,10 @@
 mod bounds;
 pub(crate) mod edit;
 mod freeform;
+pub(crate) mod oned;
 mod pencil;
 mod shapes;
+pub mod vertices;
 
 #[cfg(test)]
 mod tests;
@@ -89,18 +91,6 @@ impl Tool {
     /// Whether the tool makes a path that has an end vertex to go on from (a line, arc, pencil or freeform stroke), as the rectangle and the ellipse do not.
     pub const fn goes_on(self) -> bool {
         matches!(self, Tool::Line | Tool::Freeform | Tool::Arc | Tool::Pencil)
-    }
-
-    /// The label of the undo step the tool's drawing makes.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Tool::Rectangle => "Draw rectangle",
-            Tool::Ellipse => "Draw ellipse",
-            Tool::Line => "Draw line",
-            Tool::Freeform => "Draw freeform",
-            Tool::Arc => "Draw arc",
-            Tool::Pencil => "Draw with pencil",
-        }
     }
 }
 
@@ -197,8 +187,15 @@ pub fn outline(tool: Tool, points: &[P], settings: &Settings) -> Option<Outline>
     Some(Outline { points: bounds::flatten(&drawn.rows), closed: drawn.closed, rows: drawn.rows.len() })
 }
 
+/// Whether what `tool` draws for the stroke `points` is a **line with two ends**: a 1-D shape, an open path of one segment. `shape.draw` takes `begin` and `end`, which glue
+/// those ends, for such a shape only, so the window asks this before it names them.
+pub fn draws_a_line(tool: Tool, points: &[P], settings: &Settings) -> bool {
+    draw(tool, points, settings).is_ok_and(|drawn| edit::one_d_of(&drawn).is_some())
+}
+
 pub use edit::{Vertices, continuable};
 /// For the Kani harnesses of the crate (`crate::kani_proofs`).
 #[cfg(kani)]
 pub(crate) use freeform::{MAX_CUBICS, knot};
+pub use oned::is_drawn_line;
 pub use shapes::{square_corner, step_end};

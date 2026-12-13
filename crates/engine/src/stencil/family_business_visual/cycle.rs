@@ -5,6 +5,7 @@ use super::build::Figure;
 use super::kit::{self, band, filled, oval, part, poly, ring, star_points, tint};
 use super::spec::Extra;
 use crate::stencil::family_general::figure::{Facts, Member};
+use crate::stencil::maths::SameMaths;
 
 /// A member over the whole box that draws `paths` in a tint of the accent `n`.
 fn whole(name: &'static str, paths: Vec<crate::stencil::family_general::figure::Path>, n: usize) -> Member {
@@ -52,7 +53,7 @@ pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figu
             for (k, name) in ["Step 1", "Step 2", "Step 3", "Step 4", "Step 5", "Step 6"].into_iter().enumerate() {
                 #[allow(clippy::cast_precision_loss, reason = "six steps")]
                 let a = (60.0 - k as f64 * 60.0).to_radians();
-                let (cx, cy) = (kit::tidy(0.5 + 0.36 * a.cos()), kit::tidy(0.5 + 0.36 * a.sin()));
+                let (cx, cy) = (kit::tidy(0.5 + 0.36 * a.same_cos()), kit::tidy(0.5 + 0.36 * a.same_sin()));
                 fig.pen.member(part(name, (cx - 0.09, cy - 0.045, cx + 0.09, cy + 0.045), vec![kit::unpainted()]));
             }
         }
@@ -72,7 +73,7 @@ pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figu
                 for k in 0..4 {
                     #[allow(clippy::cast_precision_loss, reason = "four arrows")]
                     let a = (45.0 - k as f64 * 90.0).to_radians();
-                    let (cx, cy) = (kit::tidy(0.5 + 0.38 * a.cos()), kit::tidy(0.5 + 0.38 * a.sin()));
+                    let (cx, cy) = (kit::tidy(0.5 + 0.38 * a.same_cos()), kit::tidy(0.5 + 0.38 * a.same_sin()));
                     fig.pen.member(filled(
                         part("Arrow", (cx - 0.04, cy - 0.04, cx + 0.04, cy + 0.04), vec![poly(&[(0.0, 0.0), (1.0, 0.5), (0.0, 1.0)])]),
                         &kit::accent(1),
@@ -155,7 +156,7 @@ fn quarter(inner: f64) -> crate::stencil::family_general::figure::Path {
     use crate::stencil::family_general::figure::{Path, h, w};
     let ring = |r: f64, degrees: f64| {
         let a = f64::to_radians(degrees);
-        (w(kit::tidy(r * a.cos())), h(kit::tidy(r * a.sin())))
+        (w(kit::tidy(r * a.same_cos())), h(kit::tidy(r * a.same_sin())))
     };
     let mut path = Path::from(ring(1.0, 0.0).0, ring(1.0, 0.0).1).arc(
         ring(1.0, 90.0),

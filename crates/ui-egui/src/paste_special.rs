@@ -72,7 +72,10 @@ fn failed(msg: impl Into<String>) -> EngineError {
 /// An engine error as the dialog says it: its words, as a sentence.
 fn sentence(e: &EngineError) -> String {
     let words = match e {
-        EngineError::Failed { msg, .. } | EngineError::BadParams { msg, .. } => msg.clone(),
+        EngineError::Failed { msg, .. }
+        | EngineError::BadParams { msg, .. }
+        | EngineError::StencilUnavailable { msg, .. }
+        | EngineError::NotLoaded { msg, .. } => msg.clone(),
         EngineError::Disabled { reason, .. } => reason.clone(),
         other => other.to_string(),
     };
@@ -448,6 +451,7 @@ fn said_lines(
 fn buttons(ui: &mut egui::Ui, can_ok: bool, seen: &mut Vec<(String, egui::Rect, bool)>) -> Asked {
     let mut asked = Asked::default();
     ui.horizontal(|ui| {
+        crate::widgets::dialog_help(ui, "paste_special", None);
         for (words, key, primary) in [("OK", "paste_special.ok", true), ("Cancel", "paste_special.cancel", false)] {
             let enabled = !primary || can_ok;
             let b = ui.add_enabled(enabled, egui::Button::new(RichText::new(words).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));

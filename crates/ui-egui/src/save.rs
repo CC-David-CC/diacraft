@@ -3,7 +3,8 @@
 //! The commands are the engine's: `file.save` writes the drawing to the file it came from or was last saved to, and `file.save_as {path}`
 //! writes it where it is told, taking the kind of file from the extension. A drawing that has no file yet has none to save to, so Save
 //! asks for one with the native Save dialog (the app's `SavePicker`, run on a thread of its own as Open's is) and runs `file.save_as`.
-//! Whether there are unsaved changes is the engine's ([`Session::is_dirty`]): an edit and its undo leave the drawing clean again.
+//! The engine tracks unsaved edits ([`Session::is_dirty`]): an edit and its undo leave the drawing clean again. In the browser, a save also stays
+//! dirty until the file host confirms that it handed over the file. If that fails, the drawing stays open and can be saved again.
 //!
 //! **Asking.** `file.new` and `file.open` replace the document without asking (they are commands, and a program that runs one never gets a
 //! dialog), so the window asks first when the drawing has unsaved changes: New, Open (once a file is chosen) and closing the window. The
@@ -64,8 +65,11 @@ pub const DEFAULT_EXTENSION: &str = "diacraft";
 pub enum Then {
     /// A new, empty drawing.
     New,
-    /// A new drawing made from the built-in template with this id (`file.new {template}`; File > New's tiles).
-    Template(String, diacraft_engine::stencil::Units),
+    /// A new drawing made from the built-in template with this id (`file.new {template}`; File > New's tiles), in these units and, where the template has variants and another than its
+    /// own drawing was marked, that variant.
+    Template(String, diacraft_engine::stencil::Units, Option<String>),
+    /// A new drawing made from the sample diagram with this id (`file.new {sample}`; File > New, Sample Diagrams).
+    Sample(String),
     /// Finish the active File > New setup with its completed command parameters.
     FinishWizard(std::sync::Arc<Value>),
     /// Open this file.
@@ -165,6 +169,8 @@ pub(crate) struct Saving {
     pub(crate) asking: Option<Then>,
     /// What to do when the save that is under way has worked.
     pub(crate) after: Option<Then>,
+    /// The engine serialized the current drawing, but the browser failed to hand it over.
+    delivery_failed: bool,
     /// The question about a file that is there, when a name the window gave a file type to names one (M2).
     pub(crate) replacing: Option<Replacing>,
     /// The automation roots in force when each card was raised (`diacraft_engine::file_access`), **one for each card**, so that a card raised later (the person's, with no roots) cannot
@@ -197,9 +203,9 @@ impl DiacraftApp {
         self
     }
 
-    /// Whether the drawing has changes that are not saved. The engine's answer ([`diacraft_engine::Session::is_dirty`]).
+    /// Whether the engine has unsaved changes or the browser has not handed over the latest save.
     pub fn is_dirty(&self) -> bool {
-        self.session.is_dirty()
+        self.session.is_dirty() || self.save_delivery_pending() || self.saving.delivery_failed
     }
 
     /// Whether the question about unsaved changes is on the screen.
@@ -215,7 +221,10 @@ impl DiacraftApp {
     /// Whether Save can be used now: a drawing is open and the engine has the commands.
     pub fn can_save(&self) -> bool {
         // A drawing with a file is saved in place with no dialog; one with none needs the Save dialog, which waits for any other file dialog (`file_dialog.rs`).
-        self.command_enabled("file.save").is_ok() && !self.save_dialog_open() && (self.session.path().is_some() || self.file_dialog().is_none())
+        self.command_enabled("file.save").is_ok()
+            && !self.save_dialog_open()
+            && !self.save_delivery_pending()
+            && (self.session.path().is_some() || self.file_dialog().is_none())
     }
 
     /// Whether Save As can be used now: as [`DiacraftApp::can_save`], and the app has a dialog to ask for the name.
@@ -223,6 +232,7 @@ impl DiacraftApp {
         self.command_enabled("file.save_as").is_ok()
             && (self.saving.picker.is_some() || self.has_file_host())
             && !self.save_dialog_open()
+            && !self.save_delivery_pending()
             && !self.name_card_for(crate::file_host::Purpose::Save)
             && self.file_dialog().is_none()
     }
@@ -244,7 +254,11 @@ impl DiacraftApp {
     pub fn save_as(&mut self, ctx: &Context) {
         self.commit_pending_text();
         // (A drawing that came from a flat `.fodg` is saved as any drawing is, made `file.save_as` usable for it, so nothing here is its own.)
-        if self.command_enabled("file.save_as").is_err() || self.save_dialog_open() || self.name_card_for(crate::file_host::Purpose::Save) {
+        if self.command_enabled("file.save_as").is_err()
+            || self.save_dialog_open()
+            || self.save_delivery_pending()
+            || self.name_card_for(crate::file_host::Purpose::Save)
+        {
             return;
         }
         // One file dialog at a time (`file_dialog.rs`).
@@ -322,7 +336,7 @@ impl DiacraftApp {
 
     /// The name the Save dialog starts with: the drawing's own file name **with the extension of the type it is saved as** (`a.vsdx` of an `.odg` is `a.odg`), or, for a
     /// drawing with no file, its name with `.diacraft` when it has no extension.
-    fn suggested_file_name(&self) -> String {
+    pub(crate) fn suggested_file_name(&self) -> String {
         let name = self.display_name();
         // The title of a drawing made of a diagram is the file's stem, which may hold a dot of its own (`plan.v2`).
         if self.is_unsaved_diagram() {
@@ -448,6 +462,10 @@ impl DiacraftApp {
 
     /// A save worked: say so, and go on with what the question was about.
     fn after_save(&mut self, ctx: &Context, done: &Value) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.session().is_dirty() {
+            self.retire_recovery();
+        }
         let notes = done.get("warning_count").and_then(Value::as_u64).unwrap_or(0);
         if notes > 0 {
             log::warn!("saving {} gave {notes} notes", self.display_name());
@@ -462,16 +480,12 @@ impl DiacraftApp {
             (n, None) => format!(" ({n} notes about the file are in the log.)"),
         };
         let head = format!("Saved {name}.");
-        self.set_drawing_notice(&format!("{head}{suffix}"));
+        let path = self.session.path().map(Path::to_path_buf);
         // A save by the person moves the drawing to the top of the list of recent drawings, and Save As puts the new file there.
-        if let Some(path) = self.session.path().map(std::path::Path::to_path_buf) {
-            self.record_recent(&path);
+        if let Some(path) = path.as_deref() {
+            self.record_recent(path);
         }
         self.opening.banner = None;
-        // In the browser the engine wrote the file in memory: it is handed to the person now (a download, or a write to the file they chose).
-        if let Some(path) = self.session.path().map(std::path::Path::to_path_buf) {
-            self.hand_over(ctx, &path, &head, suffix.trim());
-        }
         // What the file carries (the design's 5.6): the note of this save, in the engine's words for the result's `carried` field; for a diagram, for its `written` field.
         self.set_save_note(done);
         // The card of an import says Save asks before it replaces the file it came from, which is past once the drawing has been saved as a diagram: Save then writes its own file.
@@ -487,8 +501,49 @@ impl DiacraftApp {
             self.opening.banner = Some(words.to_owned());
             self.saving.note_shown = true;
         }
+        // Browser serialization alone is not a save to a file. Wait for the host's delivery before continuing with New, Open or Close.
+        if self.has_file_host() {
+            let Some(path) = path else {
+                self.finish_browser_save(ctx, Some("there was no file to hand over"));
+                return;
+            };
+            self.set_drawing_notice(&format!("Saving {name}…"));
+            self.hand_over_save(ctx, &path, &head, suffix.trim());
+            return;
+        }
+        self.set_drawing_notice(&format!("{head}{suffix}"));
         if let Some(then) = self.saving.after.take() {
             self.proceed(ctx, then);
+        }
+    }
+
+    pub(crate) fn finish_browser_save(&mut self, ctx: &Context, failure: Option<&str>) {
+        self.saving.delivery_failed = failure.is_some();
+        if let Some(why) = failure {
+            // The card says what the file carries, and there is no file.
+            self.saving.note = None;
+            self.set_drawing_notice("The drawing was not saved to a file.");
+            self.tell_save_failure(format!("The file could not be handed over. {} Your drawing is still open; save it again.", sentence(why)));
+        } else if let Some(then) = self.saving.after.take() {
+            // Edits can still arrive while the browser is writing or starting a download.
+            self.ask_then(ctx, then);
+        }
+    }
+
+    /// Lets go of what waited on a save that did not happen, and says why it did not: in the New drawing's setup when that is what waited, which covers the banner, and else in the banner.
+    fn tell_save_failure(&mut self, message: String) {
+        let in_setup = matches!(self.saving.after, Some(Then::FinishWizard(_)));
+        self.discard_save_followup();
+        match &mut self.ui.new_page.wizard {
+            Some(setup) if in_setup => setup.error = Some(message),
+            _ => self.opening.banner = Some(message),
+        }
+    }
+
+    fn discard_save_followup(&mut self) {
+        if let Some(Then::Open(path)) = self.saving.after.take() {
+            // The browser staged these bytes for opening the drawing that was waiting on this save.
+            self.release_file(&path);
         }
     }
 
@@ -497,6 +552,8 @@ impl DiacraftApp {
     /// about the old one's macro project or file, and then do the New, the Open or the close that was waiting. The questions about an export and about
     /// unsaved changes are not about a save of the drawing, and stay.
     pub(crate) fn forget_save_questions(&mut self) {
+        self.forget_save_delivery();
+        self.saving.delivery_failed = false;
         self.saving.macros = None;
         self.saving.changed = None;
         if matches!(self.saving.replacing, Some(Replacing::Save(_) | Replacing::Picture(_) | Replacing::Macros(_) | Replacing::Opened { .. })) {
@@ -504,20 +561,13 @@ impl DiacraftApp {
         }
         // The diagram the drawing that is gone came from (`set_diagram_origin` follows for one that is opened).
         self.saving.diagram = None;
-        self.saving.after = None;
+        self.discard_save_followup();
         // The note is about the file the drawing that is gone was saved to.
         self.saving.note = None;
     }
 
     fn save_failed(&mut self, error: &EngineError) {
-        let message = save_failure_text(&self.display_name(), error);
-        if matches!(self.saving.after.take(), Some(Then::FinishWizard(_)))
-            && let Some(setup) = &mut self.ui.new_page.wizard
-        {
-            setup.error = Some(message);
-        } else {
-            self.opening.banner = Some(message);
-        }
+        self.tell_save_failure(save_failure_text(&self.display_name(), error));
     }
 
     /// Takes the Save dialog's answer when it comes. Runs before every frame.
@@ -552,7 +602,7 @@ impl DiacraftApp {
         self.commit_pending_text();
         if self.is_dirty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if !self.a_card_waits() {
+            if !self.a_card_waits() && !self.save_delivery_pending() {
                 self.saving.asking = Some(Then::Close);
                 self.saving.asking_scope = ScopeHandle::capture();
             }
@@ -563,6 +613,13 @@ impl DiacraftApp {
     /// another is not raised over it** (as `watch_close` does not): the card on the screen is answered first, and what was asked now is said not to have been done, so that a
     /// card a request raised keeps the place, and the roots, it was raised with.
     pub fn ask_then(&mut self, ctx: &Context, then: Then) {
+        if self.save_delivery_pending() {
+            if let Then::Open(path) = then {
+                self.release_file(&path);
+            }
+            self.set_notice("The browser is still saving this drawing. Wait for the save to finish, and then ask again.");
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if matches!(then, Then::Open(_)) {
             self.finish_pane_edits_for_open(ctx);
@@ -592,7 +649,21 @@ impl DiacraftApp {
                 Ok(_) => self.ui.backstage = None,
                 Err(e) => self.set_notice(&e.to_string()),
             },
-            Then::Template(id, units) => match self.execute("file.new", &json!({"template": id,"units":units.word()})) {
+            Then::Template(id, units, variant) => {
+                let mut params = json!({"template": id,"units":units.word()});
+                if let (Some(variant), Some(map)) = (variant, params.as_object_mut()) {
+                    map.insert("variant".to_owned(), Value::String(variant));
+                }
+                // In the browser, a template whose stencils' files are not all here waits for them first, with a card and Cancel, over the File view (`stencil_wait.rs`).
+                if self.wait_for_template(&params) {
+                    return;
+                }
+                match self.execute("file.new", &params) {
+                    Ok(_) => self.ui.backstage = None,
+                    Err(e) => self.set_notice(&e.to_string()),
+                }
+            }
+            Then::Sample(id) => match self.execute("file.new", &json!({"sample": id})) {
                 Ok(_) => self.ui.backstage = None,
                 Err(e) => self.set_notice(&e.to_string()),
             },
@@ -630,7 +701,7 @@ impl DiacraftApp {
         let Some(then) = self.saving.asking.clone() else { return };
         let name = self.display_name();
         let words = match then {
-            Then::New | Then::Template(..) | Then::FinishWizard(_) => "A new drawing replaces this one.",
+            Then::New | Then::Template(..) | Then::Sample(_) | Then::FinishWizard(_) => "A new drawing replaces this one.",
             Then::Open(_) | Then::OpenRecent(_) => "The file you chose replaces this drawing.",
             Then::OpenCopy(_) => "A copy of the file you chose replaces this drawing.",
             Then::Close => "DiaCraft is closing.",
@@ -670,7 +741,10 @@ fn sentence(msg: &str) -> String {
 /// What a person is told when a save did not work: the engine's own words (they hold no path and no class), as a sentence.
 pub fn save_failure_text(name: &str, error: &EngineError) -> String {
     match error {
-        EngineError::Failed { msg, .. } | EngineError::BadParams { msg, .. } => {
+        EngineError::Failed { msg, .. }
+        | EngineError::BadParams { msg, .. }
+        | EngineError::StencilUnavailable { msg, .. }
+        | EngineError::NotLoaded { msg, .. } => {
             format!("{name} was not saved. {} The drawing is as it was, and the file on the disk was not changed.", sentence(&shown(msg, 300)))
         }
         EngineError::Internal { .. } => {

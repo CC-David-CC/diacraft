@@ -75,10 +75,16 @@ fn descendants(shape: &Shape, cap: usize) -> usize {
     count
 }
 
+/// The text that the shape of an instance standing for `of`, a master's shape, holds of its own: `of`'s, where `fields` says so (**a built-in group master's**) and that text holds a
+/// field. The shown form of a field lives in the text that holds it, as a dropped shape's does, so the shape must hold the text for the field to be refreshed when the group's Shape Data
+/// changes. `None` for any other text, which the instance shows from its master.
+fn own_text(of: &Shape, fields: bool) -> Option<Arc<diacraft_doc::Text>> {
+    of.text.clone().filter(|text| fields && text.parts.iter().any(|p| matches!(p, TextPart::Fld { .. })))
+}
+
 /// The members of an instance of the group `list` belongs to: a shape for each of `list` that is not deleted, standing for it, and its own members,
 /// with `ID`s taken from `next` on. Depth-first in the master's order. Recursion is as deep as the model allows and no
-/// deeper. `fields` says whether a member whose master shape's text holds fields keeps that text (**a built-in group master's**: the shown form of a field lives in the
-/// text that holds it, as a dropped shape's does, so the member must hold the text for the field to be refreshed when the group's Shape Data changes).
+/// deeper. `fields` says whether a member keeps a text of its own ([`own_text`]).
 fn members(list: &ShapeList, next: &mut u32, depth: usize, fields: bool) -> Result<ShapeList, Problem> {
     let mut out: Vec<Arc<Shape>> = Vec::with_capacity(list.len());
     for child in list.iter().filter(|c| !c.del) {
@@ -87,9 +93,7 @@ fn members(list: &ShapeList, next: &mut u32, depth: usize, fields: bool) -> Resu
         let mut member = Shape::new(id);
         member.kind = child.kind.clone();
         member.master_shape = Some(child.id);
-        if fields && child.text.as_ref().is_some_and(|t| t.parts.iter().any(|p| matches!(p, TextPart::Fld { .. }))) {
-            member.text = child.text.clone();
-        }
+        member.text = own_text(child, fields);
         if depth < MAX_SHAPE_DEPTH && !child.children.is_empty() {
             member.children = members(&child.children, next, depth + 1, fields)?;
         }
@@ -414,7 +418,14 @@ pub fn drop_opened_following(
     let mut done = drop_into(doc, page, stencil, entry, (x, y), above, follow);
     // A page-sized master of a file stands as a built-in one does. Change Shape's trial is no drop on a page.
     if follow == Follow::Page {
-        done = done.and_then(|mut made| crate::draw::page_sized::stand(doc, page, &mut made.info).map(|()| made));
+        done = done.and_then(|mut made| {
+            crate::draw::page_sized::stand(doc, page, &mut made.info)?;
+            // A plant of a crop stencil shows its spacing in the units of the page.
+            crate::draw::garden::spacing_in_page_units(doc, page, made.info.id)?;
+            // A component of a process diagram takes its tag's number.
+            crate::draw::component_tags::arrive(doc, page, &[made.info.id])?;
+            Ok(made)
+        });
     }
     if done.is_err() {
         *doc = saved;
@@ -442,8 +453,9 @@ fn drop_into(
     if entry.top_shapes == 0 {
         return Err(Problem::failed(format!("master `{named}` holds no shapes, so there is nothing to drop")));
     }
-    let brought = bring_master(doc, stencil.document(), entry.position, stencil.identity(entry))
-        .map_err(|r| Problem::failed(format!("master `{named}` cannot be dropped: {r}")))?;
+    let refused = |why: String| Problem::failed(format!("master `{named}` cannot be dropped: {why}"));
+    let (from, position) = stencil.source(entry).map_err(refused)?;
+    let brought = bring_master(doc, &from, position, stencil.identity(entry)).map_err(|r| refused(r.to_string()))?;
     let placed = Placement { page, master: brought.id, id, count, at: (x, y), named: &named, fields: false, follow };
     let (info, highest_id) = place(doc, &placed)?;
     Ok(OpenedDrop { info, brought, highest_id })
@@ -582,6 +594,8 @@ fn place(doc: &mut Document, placed: &Placement<'_>) -> Result<(DropInfo, u32), 
         if let Some(shape) = live.and_then(|at| master.shapes.get(at))
             && plan.shapes > 1
         {
+            // The group's own shape keeps a text on the same terms as a member of it (a UML Node's name ends in a field).
+            instance.text = own_text(shape, fields);
             instance.children = members(&shape.children, &mut next, 1, fields)?;
         }
     } else {
@@ -654,6 +668,12 @@ fn place(doc: &mut Document, placed: &Placement<'_>) -> Result<(DropInfo, u32), 
     let listed = below(doc, &at);
     if charge_all(doc, &listed).is_ok() {
         localise_geometry(doc, page, &listed)?;
+    }
+    // **The instance holds the answers the drawing gives it** (the owner's ruling of 2026-12-09): the cells of the instance and its members whose
+    // formula calls `DOCLASTSAVE` or `CONTAINERSHEETREF` are worked out, with what reads them, and each answer that differs from the master's cache is the instance's own cell, `F` `Inh`
+    // with the new value, as the file that is saved after the drop holds it. A trial instance (Change Shape's) is no drop on a page.
+    if follow == Follow::Page {
+        drop_scale::recalculate(doc, page, diacraft_calc::answering_cells(doc, &at))?;
     }
     let worked = Worked::new(doc);
     let sheet = SheetRef::Shape(at);

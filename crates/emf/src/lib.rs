@@ -12,8 +12,9 @@
 //! `dual` off the file is the GDI records alone.
 //!
 //! **What the GDI records hold.** Plain EMF records: no gradient record, no shape records. Logical units are twips (1/1440
-//! inch) with the origin at the area's top-left corner, mapped to a reference device of 96 pixels to the inch, so the frame is the area's size
-//! and the same copy makes the same bytes on every machine. Fills are path brackets painted with solid brushes. A line
+//! inch), but for the text records of a run above 12 pt (below), with the origin at the area's top-left corner, mapped to a reference device
+//! of 96 pixels to the inch, so the frame is the area's size and the same copy makes the same bytes on every machine.
+//! Fills are path brackets painted with solid brushes. A line
 //! whose caps and join are all round and that has no dashes is GDI's own shape records—`EMR_POLYGON16`, `EMR_POLYLINE16`/`EMR_POLYLINE` and
 //! `EMR_POLYBEZIER16`—drawn with a LOGPEN (`EMR_CREATEPEN`) (as amend them). Every other
 //! line, a flat or square cap, a mitre or bevel join or a dash pattern, needs a geometric pen, which the reference diagramming program's
@@ -22,7 +23,10 @@
 //! `EMR_EXTCREATEPEN` and no `EMR_SETMITERLIMIT` is written. A see-through fill is opaque pieces, each its colour mixed over what lies under it
 //! (as amends it, `scene`: some programs drop a clipped `EMR_ALPHABLEND`); a see-through or gradient line is its
 //! outline filled the same way; a gradient is bands of solid colour under the path's clip; a picture is a bitmap
-//! And text is text where a GDI font can say it, else outlines.
+//! And text is text where a GDI font can say it, else outlines. A run of text above 12 pt is in units of a whole
+//! number of twips between two viewport extent records, so that no font is more than 240 units high: the reference diagramming program's Ungroup
+//! reads none higher. Each text record's `Bounds` is its own piece's cell in device pixels, whatever the units, since that Ungroup
+//! places the text by it.
 //!
 //! **Caps** ([`limits`]): every one lies inside DiaCraft's own reader's, is checked before the bytes it would add are made, and
 //! refuses the picture whole, with words ([`Refusal`]). A part of a picture is never given.
@@ -239,3 +243,6 @@ mod tests {
         assert_eq!(EmfArea { left: f64::NAN, bottom: 0.0, right: 1.0, top: 1.0 }.pixels(), None);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs;

@@ -50,12 +50,14 @@ fn solid(modifiers: Vec<ColorTransform>) -> FillEntry {
     FillEntry::Solid(ph(modifiers))
 }
 
+/// A gradient that turns with its shape.
+pub(super) fn gradient_of(stops: Vec<ThemeStop>, kind: GradientKind) -> FillEntry {
+    FillEntry::Gradient(GradientEntry { stops, kind, rotate_with_shape: Some(true) })
+}
+
+/// A linear gradient from one colour to another.
 fn gradient(from: ThemeColour, to: ThemeColour, degrees: f64) -> FillEntry {
-    FillEntry::Gradient(GradientEntry {
-        stops: vec![ThemeStop { pos: 0.0, colour: from }, ThemeStop { pos: 1.0, colour: to }],
-        kind: GradientKind::Linear { degrees },
-        rotate_with_shape: Some(true),
-    })
+    gradient_of(vec![ThemeStop { pos: 0.0, colour: from }, ThemeStop { pos: 1.0, colour: to }], GradientKind::Linear { degrees })
 }
 
 /// The six fills of the effect scheme.
@@ -71,27 +73,23 @@ fn fills(look: &Look) -> Vec<FillEntry> {
     ]
 }
 
-fn line(width: i64, dash: &str, fill: FillEntry) -> LineEntry {
-    LineEntry {
-        width_emu: Some(width),
-        cap: Some("flat".to_owned()),
-        compound: Some("sng".to_owned()),
-        dash: Some(dash.to_owned()),
-        fill: Some(fill),
-    }
+/// A line of a list: a single line of this width, cap (`rnd`, `flat` or `sq`), dash and fill.
+pub(super) fn line(width: i64, cap: &str, dash: &str, fill: FillEntry) -> LineEntry {
+    LineEntry { width_emu: Some(width), cap: Some(cap.to_owned()), compound: Some("sng".to_owned()), dash: Some(dash.to_owned()), fill: Some(fill) }
 }
 
 /// The six lines of the effect scheme: a darker shade of the colour, which the first of a variant's styles pairs with a pale tint.
 fn lines(look: &Look) -> Vec<LineEntry> {
     let w = look.widths;
     let edge = || solid(vec![ColorTransform::Shade(75_000)]);
+    let flat = |width: i64, dash: &str, fill: FillEntry| line(width, "flat", dash, fill);
     vec![
-        line(w[0], "solid", edge()),
-        line(w[1], "solid", edge()),
-        line(w[2], "solid", edge()),
-        line(w[3], "dash", edge()),
-        line(w[4], "solid", edge()),
-        line(w[0], "solid", FillEntry::NoFill),
+        flat(w[0], "solid", edge()),
+        flat(w[1], "solid", edge()),
+        flat(w[2], "solid", edge()),
+        flat(w[3], "dash", edge()),
+        flat(w[4], "solid", edge()),
+        flat(w[0], "solid", FillEntry::NoFill),
     ]
 }
 
@@ -108,7 +106,7 @@ fn shadow(blur: i64, dist: i64, alpha: i32) -> EffectEntry {
             skew_y: 0,
             colour: ThemeColour { base: ThemeBase::Rgb(Rgba::BLACK), modifiers: vec![ColorTransform::Alpha(alpha)] },
         }),
-        has_inner_shadow: false,
+        ..EffectEntry::default()
     }
 }
 
@@ -118,13 +116,21 @@ fn effects(look: &Look) -> Vec<EffectEntry> {
     vec![EffectEntry::default(), EffectEntry::default(), pick(0), pick(1), pick(2), EffectEntry::default()]
 }
 
-/// A `vt:lineEx`: the rounding, no line ends and a line pattern (1 solid, 2 dashed, 0 none). The connector scheme's carry the same.
-fn line_ex(look: &Look, pattern: u32) -> Option<LineEx> {
-    Some(LineEx { rounding_emu: Some(look.rounding), start: Some(0), start_size: Some(2), end: Some(0), end_size: Some(2), pattern: Some(pattern) })
+/// A `vt:lineEx`: the rounding, no line ends (but the size an end of the shape's own is drawn at) and a line pattern (1 solid, 2 dashed, 0 none).
+fn line_ex(rounding: i64, end_size: u32, pattern: u32) -> Option<LineEx> {
+    Some(LineEx {
+        rounding_emu: Some(rounding),
+        start: Some(0),
+        start_size: Some(end_size),
+        end: Some(0),
+        end_size: Some(end_size),
+        pattern: Some(pattern),
+        sketch: None,
+    })
 }
 
 /// `vt:lineStyles` run one ahead of the lines: position 1 belongs to no entry, and entry `n` reads position `n + 1`.
-fn line_extensions(look: &Look, entries: u32, dashed: Option<u32>, none: Option<u32>) -> Vec<Option<LineEx>> {
+pub(super) fn line_extensions(rounding: i64, end_size: u32, entries: u32, dashed: Option<u32>, none: Option<u32>) -> Vec<Option<LineEx>> {
     (0..=entries)
         .map(|n| {
             let pattern = if Some(n) == dashed {
@@ -134,7 +140,7 @@ fn line_extensions(look: &Look, entries: u32, dashed: Option<u32>, none: Option<
             } else {
                 1
             };
-            line_ex(look, pattern)
+            line_ex(rounding, end_size, pattern)
         })
         .collect()
 }
@@ -144,7 +150,7 @@ fn font(style: u32, colour: ThemeColour) -> Option<FontProps> {
 }
 
 /// The six font styles of the effect scheme and the three of the connector scheme.
-fn fonts() -> (Vec<Option<FontProps>>, Vec<Option<FontProps>>) {
+pub(super) fn fonts() -> (Vec<Option<FontProps>>, Vec<Option<FontProps>>) {
     let own = || ph(vec![]);
     let dark = || slot(SchemeSlot::Dk1, vec![]);
     let white = || slot(SchemeSlot::Lt1, vec![]);
@@ -204,7 +210,7 @@ pub(super) fn colour_variants(accents: [Rgba; 6], dk2: Rgba) -> Vec<Option<Colou
 /// Everything the theme functions read, for a look and a palette.
 pub(super) fn entries(look: &Look, background: Rgba, accents: [Rgba; 6], dk2: Rgba) -> ThemeEntries {
     let (shape_fonts, connector_fonts) = fonts();
-    let connector_edge = |w: i64| line(w, "solid", solid(vec![]));
+    let connector_edge = |w: i64| line(w, "flat", "solid", solid(vec![]));
     ThemeEntries {
         background: Some(background),
         colour_variants: colour_variants(accents, dk2),
@@ -219,8 +225,8 @@ pub(super) fn entries(look: &Look, background: Rgba, accents: [Rgba; 6], dk2: Rg
             lines: vec![Some(connector_edge(look.widths[0])), Some(connector_edge(look.widths[1])), Some(connector_edge(look.widths[2]))],
             effects: vec![Some(EffectEntry::default()); 3],
         },
-        line_ex: line_extensions(look, 6, Some(4), Some(6)),
-        connector_line_ex: line_extensions(look, 3, None, None),
+        line_ex: line_extensions(look.rounding, 2, 6, Some(4), Some(6)),
+        connector_line_ex: line_extensions(look.rounding, 2, 3, None, None),
         fill_props: vec![Some(FillProps { pattern: Some(1) }); 6],
         fonts: shape_fonts,
         connector_fonts,
@@ -235,6 +241,11 @@ pub(super) fn connector_background_fills() -> Vec<FillEntry> {
 /// `a:bgFillStyleLst`: a plain colour, a gradient of it and a dark shade.
 pub(super) fn background_fills(look: &Look) -> Vec<FillEntry> {
     let (light, _, degrees) = look.gradient;
+    background_gradient_fills(light, degrees)
+}
+
+/// [`background_fills`] whose gradient starts at the tint `light` of the colour, at this angle.
+pub(super) fn background_gradient_fills(light: i32, degrees: f64) -> Vec<FillEntry> {
     vec![
         solid(vec![]),
         gradient(ph(vec![ColorTransform::Tint(light)]), ph(vec![ColorTransform::Shade(90_000)]), degrees),

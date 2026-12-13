@@ -2,6 +2,7 @@
 
 use super::super::pen::{Ink, Pen};
 use super::motifs::{arrow, arrow_bar, block, carton, coin, coin_stack, gear, monitor};
+use crate::stencil::maths::SameMaths;
 
 /// A building with a triangular pediment over four columns and a coin sign in the pediment.
 pub(super) fn bank(p: &mut Pen) {
@@ -161,7 +162,7 @@ pub(super) fn quality_assurance(p: &mut Pen) {
         .map(|n| {
             let a = std::f64::consts::TAU * f64::from(n) / 24.0;
             let r = if n % 2 == 0 { 32.0 } else { 27.0 };
-            (50.0 + r * a.cos(), 62.0 + r * a.sin())
+            (50.0 + r * a.same_cos(), 62.0 + r * a.same_sin())
         })
         .collect();
     p.poly(Ink::Gold, &ring);

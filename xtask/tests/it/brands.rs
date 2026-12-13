@@ -3,8 +3,9 @@
 //! `tests/`, which the scanner skips.
 
 use xtask::brands::{
-    BANNED_NAMES, COMPARED_NAMES, COMPARISON_FILES, DENY, Hit, IMPORT_KEY_FILE, Kind, MARK_ABOVE, NAME_EXCEPTIONS, PRODUCT_USES, PROVIDER_NAMES,
-    SITE_PAGE_NAMES, TRADEMARK, allowed_in, denied_in, is_site_page, kind_of, run, scan, scan_names, scan_text, scan_text_with, stale_uses,
+    BANNED_NAMES, COMPARED_NAMES, COMPARISON_FILES, DENY, Hit, IMPORT_KEY_FILE, Kind, LIBRARY_KEY_FILE, MARK_ABOVE, NAME_EXCEPTIONS, PRODUCT_USES,
+    PROVIDER_NAMES, SITE_PAGE_NAMES, TRADEMARK, WRONG_DOMAIN_EXCEPTIONS, allowed_in, denied_in, is_site_page, kind_of, run, scan, scan_names,
+    scan_text, scan_text_with, scan_wrong_domains, stale_uses,
 };
 
 fn hits(path: &str, text: &str) -> Vec<(usize, &'static str)> {
@@ -313,6 +314,8 @@ fn a_providers_name_is_a_hit_in_the_programs_text_and_data_but_in_the_one_file_o
     assert_eq!(PROVIDER_NAMES, ["aws", "amazon", "azure"]);
     assert_eq!(kind_of(IMPORT_KEY_FILE), None, "the file of import keys is the one exception");
     assert!(hits(IMPORT_KEY_FILE, "Azure Thing\tcloud.x\t12.7\t12.7\n").is_empty());
+    assert_eq!(kind_of(LIBRARY_KEY_FILE), None, "so is the draw.io reader's key table");
+    assert!(hits(LIBRARY_KEY_FILE, "mxgraph.aws4.thing\tcloud.x\tmaster\n").is_empty());
     let beside = "crates/engine/src/stencil/family_cloud/more_keys.tsv";
     assert_eq!(kind_of(beside), Some(Kind::Data), "a data file beside it is scanned");
     assert_eq!(hits(beside, "Azure Thing\tcloud.x\n"), [(1, "azure")]);
@@ -525,6 +528,45 @@ fn a_banned_name_in_a_kani_harness_file_is_not_reported_and_in_the_crate_next_to
     assert_eq!(paths, ["crates/x/src/lib.rs"]);
 }
 
+// ---------- known-wrong domains ----------
+
+const WRONG_DOMAIN_USE: &str = "https://github.com/trunk-rs/trunk";
+
+/// The domain written from pieces, so this file, which the gate scans like any other, does not hold it.
+fn wrong_domain() -> String {
+    ["trunkrs", ".dev"].concat()
+}
+
+/// A link to a domain that no longer serves the project it named fails the gate, in any case and wherever the line is, and says
+/// the address to use instead. A tree without it passes.
+#[test]
+fn a_known_wrong_domain_in_any_tracked_file_fails_the_gate_in_any_case() {
+    let domain = wrong_domain();
+    for (i, text) in [format!("https://{domain}/\n"), format!("See HTTPS://{}/ for the tool.\n", domain.to_uppercase())].into_iter().enumerate() {
+        let dir = crate::git_repo("brands-wrong-domain");
+        let path = format!("docs/links{i}.md");
+        dir.write(&path, &text);
+        let err = run(dir.path()).unwrap_err();
+        assert!(err.contains(&format!("{path}:1: {domain} is a known-wrong domain; use {WRONG_DOMAIN_USE}")), "{err}");
+    }
+    // The address the list names instead passes, and so does a tree with no link at all.
+    let dir = crate::git_repo("brands-wrong-domain-clean");
+    dir.write("docs/links.md", &format!("The tool: {WRONG_DOMAIN_USE}\n"));
+    run(dir.path()).unwrap();
+}
+
+/// The tree names no known-wrong domain but in the line of the list itself, which the exception covers.
+#[test]
+fn the_tree_has_no_wrong_domain_but_in_the_line_the_list_is_written() {
+    let root = xtask::root();
+    let files = xtask::repo_files(&root).unwrap();
+    let domains = scan_wrong_domains(&root, &files, WRONG_DOMAIN_EXCEPTIONS).unwrap();
+    assert!(domains.hits.is_empty(), "{:#?}", domains.hits);
+    assert!(domains.stale.is_empty(), "{:?}", domains.stale);
+    let domain = wrong_domain();
+    assert_eq!(domains.exempt.iter().map(|h| (h.path.as_str(), h.domain)).collect::<Vec<_>>(), [("xtask/src/brands.rs", domain.as_str())]);
+}
+
 // ---------- the uses the owner allows (owner, 2026-11-23: "Labels + site/docs format lists") ----------
 
 const SAVE_KINDS: &str = "crates/ui-egui/src/save_kinds.rs";
@@ -684,8 +726,11 @@ fn a_site_page_may_name_the_product_anywhere_and_no_other_file_may() {
 fn the_sites_pages_name_the_product_and_pass() {
     let root = xtask::root();
     let files = xtask::repo_files(&root).unwrap();
-    let pages: Vec<&String> = files.iter().filter(|f| is_site_page(f)).collect();
+    let pages: Vec<&String> = files.iter().filter(|f| is_site_page(f) && !xtask::brands::is_help_page(f)).collect();
     assert_eq!(pages.len(), xtask::brands::SITE_PAGES.len(), "{pages:?}");
+    // A page of the help has the notice in its footer with no entry of its own, and no other vendor's name outside it.
+    assert!(hits("site/help/a-topic.html", &format!("<p class=\"legal\">{TRADEMARK}</p>\n")).is_empty());
+    assert!(!hits("site/help/a-topic.html", "<p>By Microsoft.</p>\n").is_empty());
     let name = product();
     for page in ["site/index.html", "site/guides/file-formats.html", "site/vsdx-editor.html"] {
         let text = std::fs::read_to_string(root.join(page)).unwrap();

@@ -27,7 +27,7 @@ fn the_description_is_one_clap_accepts_with_and_without_the_registry() {
 }
 
 #[test]
-fn the_commands_are_the_ten_in_the_order_the_help_lists_them() {
+fn the_commands_are_in_the_order_the_help_lists_them() {
     let command = built();
     let names: Vec<&str> = command.get_subcommands().map(Command::get_name).collect();
     assert_eq!(names, COMMANDS);
@@ -215,6 +215,7 @@ fn the_drawing_types_are_the_ones_the_apps_open_dialog_lists() {
     dialog.extend(quoted(source, "DRAWIO_EXTENSIONS"));
     // `export` and `convert` read an SVG or an SVGZ as `file.open` does.
     dialog.extend(quoted(source, "SVG_EXTENSIONS"));
+    dialog.extend(quoted(source, "SCENE_EXTENSIONS"));
     // The dialog lists the template before the stencil; the set is what counts.
     let mut drawings: Vec<String> = DRAWINGS.iter().map(|extension| (*extension).to_owned()).collect();
     drawings.sort();
@@ -227,7 +228,7 @@ fn the_drawing_types_are_the_ones_the_apps_open_dialog_lists() {
 fn the_types_convert_writes_are_the_types_its_out_completes() {
     let (_, _, listed) = FILE_TYPES.iter().find(|(command, arg, _)| *command == "convert" && *arg == "out").expect("convert --out is listed");
     let mut written: Vec<&str> = crate::convert::drawing_types().to_vec();
-    written.extend(PICTURES);
+    written.extend(&EXPORT_TYPES[..3]);
     assert_eq!(*listed, written.as_slice());
 }
 
@@ -261,4 +262,11 @@ fn the_apps_file_is_one_and_every_file_takes_a_drawing() {
     let app = app_command();
     let file = app.get_arguments().find(|arg| arg.get_id() == "file").expect("the app takes a file");
     assert_eq!(file.get_value_hint(), ValueHint::FilePath);
+}
+
+#[test]
+fn roundtrip_does_not_complete_import_only_scene_types() {
+    let (_, _, extensions) = FILE_TYPES.iter().find(|(command, arg, _)| *command == "roundtrip" && *arg == "file").unwrap();
+    assert!(!extensions.contains(&"excalidraw") && !extensions.contains(&"json"));
+    assert!(extensions.contains(&"diacraft") && extensions.contains(&"drawio"));
 }

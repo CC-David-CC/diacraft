@@ -9,7 +9,8 @@
 //! **The targets**, from the document's settings (`settings`; snap on or off, choice of snap targets, dynamic grid):
 //!
 //! * snap to the **grid** and the **ruler's subdivisions** (`grid`): lines at the origin plus multiples of a pitch that follows the zoom and the
-//!   drawing's scale; **guides** (`page`): the page's guide shapes; the **alignment boxes** of other shapes (their edges and middles) and, with the
+//!   drawing's scale; **guides** (`page`): the page's guide shapes, lines and points (a point takes a shape's centre, handles and connection points on both axes at once);
+//!   the **alignment boxes** of other shapes (their edges and middles) and, with the
 //!   **dynamic grid**, also the page margins and the spacing between shapes (a gap equal to another gap); and the **intersections** of shape geometry;
 //! * glue (for the end of a connector): a **connection point**, a **vertex**, a **handle** (a corner or the middle of a side of a shape's box), a
 //!   point on the **outline** (geometry), or a guide.
@@ -28,10 +29,10 @@
 //! The counts are in the result ([`Snapped::examined`], [`Snapped::candidates`]) for the tests that hold a cost to a number.
 //!
 //! **Glue to guides** ([`hold`]): a box being placed that is pulled to a guide on an axis, with the Glue switch and glue to guides on, is held
-//! to it: the result names each guide it is held to ([`Snapped::holds`]), and the commands write the hold ([`hold::hold_shapes`]), so a shape follows
-//! its guide by recalculation. A point (a connector's end) is not held.
+//! to it, and a box placed on a guide point is held to it on both axes: the result names each guide it is held to ([`Snapped::holds`]), and the commands
+//! write the hold ([`hold::hold_shapes`]), so a shape follows its guide by recalculation. A point (a connector's end) is not held.
 //!
-//! **Not done**: shape extension lines and isometric angle lines (`SnapExtensions`, `SnapAngles`: P2), guide points (P2), snapping to the shapes of a
+//! **Not done**: shape extension lines and isometric angle lines (`SnapExtensions`, `SnapAngles`: P2), snapping to the shapes of a
 //! background page, the members of a group (a group is one box), and layers' own snap settings (`docs/gaps.md`).
 
 mod adapter;
@@ -67,7 +68,7 @@ pub use geometry::{
 pub use grid::{Axis, GridCells, GridLook, Ladder, Marks};
 pub use hold::Hold;
 pub use index::{P, Rect, ShapeIndex};
-pub use page::{GuideLine, MAX_GUIDES, Margins, SlantedGuide, SnapPage};
+pub use page::{GuideLine, GuidePoint, MAX_GUIDES, Margins, SlantedGuide, SnapPage};
 pub use reads::{Counts, Kind, MAX_KEPT_BYTES, PageReads, counts, make_ready, reset_counts};
 pub use settings::{
     Home, OPTIONS, OptionDef, STRENGTH_MAX, STRENGTHS, SnapSettings, Strength, StrengthDef, Word, WordChange, blank_drawing, strength_pixels,

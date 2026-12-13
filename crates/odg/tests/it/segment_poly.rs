@@ -277,23 +277,25 @@ fn flatten(shape: &mut Shape) {
     }
 }
 
-/// A polyline whose DiaCraft data carries glue is read as what it can be, with no panic and a note: glue that names a shape the page lacks is left out, a token of glue that is none is left
-/// out, more than two are not read, and a frame no box comes of makes the polyline the markup says. **The writer no longer writes this glue** (a glued segment is a connector),
-/// but a file an earlier build wrote holds it, so the reader still takes it, and the test puts it into the style of an unglued polyline by hand.
+/// A line whose DiaCraft data carries glue is read as what it can be, with no panic and a note: glue that names a shape the page lacks is left out, a token of glue that is none is left
+/// out (**one with no place of its end is none**), and more than two are not read. The writer carries this glue for an end glued to a connector; here the test puts the
+/// tokens into the style of a free line by hand.
 #[test]
-fn a_polyline_whose_carried_glue_and_frame_are_hostile_is_read_as_what_it_can_be() {
+fn a_line_whose_carried_glue_is_hostile_is_read_as_what_it_can_be() {
     let mut open = opened();
     let first = Arc::clone(open.doc.pages.get(0).unwrap().shapes.get(0).unwrap());
     let mut copy = (*first).clone();
     copy.id = 5;
     add(&mut open, copy);
-    add(&mut open, segment(7, (1.0, 2.0), (3.0, 2.5), false));
+    let mut line = segment(7, (1.0, 2.0), (3.0, 2.0), false);
+    flatten(&mut line);
+    add(&mut open, line);
     let saved = real(&open.doc, &open.bytes, &open.index).expect("the save");
     let content = part(&saved.bytes, "content.xml");
-    assert!(!content.contains("diacraft:connects="), "an unglued polyline carries no glue: {content}");
-    // The glue an earlier build wrote, put on the segment's own style.
-    let own = "b5:100:9:Connections_2EX1";
-    let style = attr(&content, "<draw:polyline ", "draw:style-name").expect("the polyline's style");
+    assert!(!content.contains("diacraft:connects="), "an unglued line carries no glue: {content}");
+    // The begin of the line is at (1, 2) in: the place a token names, in millionths of an inch.
+    let own = "b5:100:9:Connections_2EX1:1000000:2000000";
+    let style = attr(&content, "<draw:line ", "draw:style-name").expect("the line's style");
     let from = content.find(&format!("<style:style style:name=\"{style}\"")).expect("the style");
     let props = from + content.get(from..).and_then(|rest| rest.find("<style:graphic-properties")).expect("its graphic properties");
     let at = props + "<style:graphic-properties".len();
@@ -303,17 +305,21 @@ fn a_polyline_whose_carried_glue_and_frame_are_hostile_is_read_as_what_it_can_be
         let package = crate::build::package(crate::build::DRAWING, rebuilt_files(&saved.bytes, &hostile));
         read(&package, &Limits::default()).expect("the file reads")
     };
-    // The glue as it was written is read: the segment is glued to the copy at its begin.
+    // A token with the place of its end is read: the line is glued to the copy at its begin.
     let (back, _report) = read_with(own);
     let connects: Vec<(u32, u32)> = back.pages.get(0).unwrap().connects.iter().map(|c| (c.from_sheet, c.to_sheet)).collect();
-    assert_eq!(connects, [(7, 5)], "the glue an earlier build wrote is still read");
+    assert_eq!(connects, [(7, 5)], "the control: the glue is read");
+    // A token with no place is no glue.
+    let (back, report) = read_with("b5:100:9:Connections_2EX1");
+    assert!(back.pages.get(0).unwrap().connects.is_empty(), "a token with no place");
+    assert!(report.warnings.iter().any(|w| w.contains("glue")), "and it is said: {:?}", report.warnings);
     // A shape the page lacks, a token that is none, a second token for an end, a crowd of tokens: no connection of the page dangles, and no panic.
     for glue in [
-        "b999:100:9:Connections_2EX1",
+        "b999:100:9:Connections_2EX1:1000000:2000000",
         "zz",
         "b5:1:1",
-        &"b5:100:9:Connections_2EX1 ".repeat(5_000),
-        "b5:100:9:Connections_2EX1 b6:1:1:A e5:1:1:B e5:1:1:C",
+        &"b5:100:9:Connections_2EX1:1000000:2000000 ".repeat(5_000),
+        "b5:100:9:Connections_2EX1:1000000:2000000 b6:1:1:A:1000000:2000000 e5:1:1:B:3000000:2000000 e5:1:1:C:3000000:2000000",
     ] {
         let (back, _report) = read_with(glue);
         let page = back.pages.get(0).unwrap();
@@ -322,7 +328,7 @@ fn a_polyline_whose_carried_glue_and_frame_are_hostile_is_read_as_what_it_can_be
         }
         assert!(page.connects.len() <= 2, "{glue:.40}: at most one for each end");
     }
-    let (back, report) = read_with("b999:100:9:Connections_2EX1");
+    let (back, report) = read_with("b999:100:9:Connections_2EX1:1000000:2000000");
     assert!(back.pages.get(0).unwrap().connects.is_empty());
     assert!(report.warnings.iter().any(|w| w.contains("glue")), "the glue that names no shape is said: {:?}", report.warnings);
 }
@@ -563,7 +569,7 @@ fn a_sweep_of_the_fuzz_targets_segments_in_a_part_of_odf_1_0_or_1_1_gains_no_xml
     assert!(paths > 200 && connectors > 200, "the sweep reaches paths ({paths}) and connectors ({connectors})");
 }
 
-/// The attribute DiaCraft's data carries the glue of a polyline's ends in (an earlier build wrote it; the reader still takes it).
+/// The attribute DiaCraft's data carries glue in.
 const GLUE: &str = "diacraft:connects";
 
 /// The files of `bytes` with `content.xml` replaced by `content`: what a package of the same parts with another body is made of.

@@ -46,6 +46,8 @@ fn process_and_decision_alone_have_two_sizes_and_the_extras_hold_no_data() {
         .filter(|m| !stencil::family_drawing_aids::owns(m.id))
         // The Raised Bed has a starting size of each unit system (held by its family's tests).
         .filter(|m| !m.id.starts_with("garden-planning."))
+        // UML Class's Class takes the US size read on a US page (held by the drop size table).
+        .filter(|m| m.id != "uml-class.class")
         .map(|m| m.id)
         .collect();
     assert_eq!(held, ["process", "decision"]);
@@ -105,19 +107,36 @@ fn what_nobody_knows_is_said_and_not_made_up() {
 }
 
 #[test]
-fn each_size_has_its_own_identity_and_the_older_one_stays_the_masters_own() {
+fn each_size_has_its_own_identity_and_a_master_of_one_size_has_one() {
     let m = decision();
-    assert_eq!(m.guid(), "{D1AC0002-0000-4000-8000-000000000002}", "what a drawing of an older version holds");
     let (us, metric) = (m.guid_for(Units::Us), m.guid_for(Units::Metric));
     assert_eq!(us, "{D1AC0002-0001-4000-8000-000000000002}");
     assert_eq!(metric, "{D1AC0002-0002-4000-8000-000000000002}");
-    assert_eq!(m.identities(), [m.guid(), us, metric]);
+    assert_eq!(m.identities(), [us, metric.clone()]);
     let others: HashSet<String> = stencil::all_masters().flat_map(MasterSpec::identities).collect();
     let all: usize = stencil::all_masters().map(|m| m.identities().len()).sum();
     assert_eq!(others.len(), all, "no identity is two masters'");
     let data = find_master("data").unwrap();
     assert_eq!(data.guid_for(Units::Metric), data.guid(), "a master with one size has one identity");
-    assert_eq!(stencil::stencil_of_guid(&m.guid_for(Units::Metric)), Some(stencil::FLOWCHART_ID));
+    assert_eq!(data.identities(), [data.guid()]);
+    assert_eq!(stencil::stencil_of_guid(&metric), Some(stencil::FLOWCHART_ID));
+}
+
+/// No compatibility with older DiaCraft before 1.0.0 (owner, 2026-12-05): a drawing's master under an identity only an older build wrote is no master of DiaCraft's.
+#[test]
+fn a_master_under_an_identity_only_an_older_build_wrote_is_foreign() {
+    for (old, what) in [
+        ("{D1AC0002-0000-4000-8000-000000000002}", "the Decision before its US and metric sizes"),
+        ("{D1AC0009-0000-4000-8000-000000000001}", "the UML Class before it was a list"),
+        ("{D1AC0004-0000-4000-8000-000000000008}", "the generic Ribbon"),
+        ("{D1AC0001-0000-4000-8000-000000000008}", "the Pentagon of 0.2.5"),
+        ("{D1AC000F-0000-4000-8000-000000000001}", "the BPMN Task of 0.2.5"),
+    ] {
+        assert_eq!(stencil::stencil_of_guid(old), None, "{what}");
+        let mut master = diacraft_doc::Master::default();
+        master.raw.push("BaseID", old);
+        assert!(stencil::builtin_of_master(&master).is_none(), "{what}");
+    }
 }
 
 fn page_unit(unit: Option<&str>, paper: Option<&str>) -> Document {

@@ -395,14 +395,14 @@ fn a_line_read_from_an_odg_has_its_text_block_worked_out_by_the_line_it_is() {
 const POOL_SCALES: [f64; 14] = [1.0, 2.0, 4.0, 6.0, 7.0, 8.0, 16.0, 100.0, 90_000.0, 0.5, 0.125, 0.05, 0.001, 8.000_000_004];
 
 /// **The second bug.** The Pool is a structure made by code, and its size is the range of eight's: the master's size in drawing units within the range (an eighth of it on paper at 1:8), and
-/// its size in inches of paper beyond it (7.5677 by 1.25: its lane, M5, and the name strip). A page at 1:6, 1:7 or 1:8 refused it with "`height` must be at least 0.4 inch", the least of a lane held to a drawing size in the page's units.
+/// its size in inches of paper beyond it (7.2677 by 1.25: M5; the name strip is inside it). A page at 1:6, 1:7 or 1:8 refused it with "`height` must be at least 0.4 inch", the least of a lane held to a drawing size in the page's units.
 #[test]
 fn bpmn_pool_is_dropped_at_every_scale_at_the_size_the_range_of_eight_gives() {
     for k in POOL_SCALES {
         let mut s = page_at(k);
         let dropped = run(&mut s, "shape.drop", json!({"master": "bpmn.pool", "stencil": "bpmn", "page": 1, "x": 5.5, "y": 4.25}));
         let within = (0.125..=8.0 + 1e-8).contains(&k);
-        let pool = (7.2677 + 0.3, 1.25);
+        let pool = (7.2677, 1.25);
         let (width, height) = if within { (pool.0 / k, pool.1 / k) } else { pool };
         let reported = (dropped["width"].as_f64().unwrap_or(f64::NAN), dropped["height"].as_f64().unwrap_or(f64::NAN));
         assert!(near(reported.0, width) && near(reported.1, height), "at 1:{k} the pool is {width} by {height} inches on paper: {dropped}");
@@ -862,8 +862,8 @@ fn a_bpmn_task_read_from_an_odg_keeps_its_markers_size_when_it_is_made_twice_as_
     // The drawing never saved, and two drops the same, one saved as `.odg` and one as `.diacraft`, each read again.
     let (mut s, id) = task();
     let before = member_frames(doc(&s), id);
-    // The type marker is the third member, after the thin and the thick body; the name's block is the last.
-    let marker = cell_of(&before, "m2.Width");
+    // The type marker is the fifth member, after the four borders; the name's block is the last, the eleventh.
+    let marker = cell_of(&before, "m4.Width");
     assert!(marker.value.is_some_and(|w| near(w, 0.2)), "the marker is 0.2 inch wide: {marker:?}");
     let mut from_odg = reopened(&mut task().0, &dir, "task.odg");
     let mut from_diacraft = reopened(&mut task().0, &dir, "task.diacraft");
@@ -876,7 +876,7 @@ fn a_bpmn_task_read_from_an_odg_keeps_its_markers_size_when_it_is_made_twice_as_
     let (never, odg, native) = (member_frames(doc(&s), id), member_frames(doc(&from_odg), odg_id), member_frames(doc(&from_diacraft), diacraft_id));
     // The drawing never saved: the marker keeps its size and its place from the top left corner, and the name's block is the new width less 0.1 inch (a task is 1 by 0.75 inch, M5).
     for (key, want) in
-        [("m2.Width", 0.2), ("m2.Height", 0.2), ("m2.PinX", 0.17), ("m2.PinY", 0.75 - 0.17), ("m6.Width", 2.0 - 0.1), ("m0.Width", 2.0)]
+        [("m4.Width", 0.2), ("m4.Height", 0.2), ("m4.PinX", 0.17), ("m4.PinY", 0.75 - 0.17), ("m10.Width", 2.0 - 0.1), ("m0.Width", 2.0)]
     {
         let got = cell_of(&never, key);
         assert!(got.value.is_some_and(|v| near(v, want)), "never saved, after the resize: {key} is {want}: {got:?}");
@@ -888,7 +888,7 @@ fn a_bpmn_task_read_from_an_odg_keeps_its_markers_size_when_it_is_made_twice_as_
         frames_differ(&never, &odg)
     );
     // The formulas are the master's, naming the shapes of the instance.
-    for key in ["m2.Width", "m2.PinY", "m6.Width"] {
+    for key in ["m4.Width", "m4.PinY", "m10.Width"] {
         let (a, b) = (cell_of(&never, key), cell_of(&odg, key));
         assert_eq!(a.formula, b.formula, "{key}: the formula of the drawing never saved and of the one read from the .odg");
     }

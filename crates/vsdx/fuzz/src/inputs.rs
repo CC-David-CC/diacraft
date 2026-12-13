@@ -10,13 +10,13 @@
 //! | 0 | a value that is 7 modulo 8 says the rest is the package, as it is |
 //! | 1 | bit 0: the seed (0 plain, 1 carried); bit 1: 0 replaces the part, 1 splices into it (2 bytes where, 2 bytes how many to cut, the rest is put there); the other six bits: the part, by place |
 //! | 2 | the pool of a second read: 0 none, else this many 4 KiB beside what the read holds |
-//! | the rest | the replacement or the splice: **a byte below 50 is one of [`SNIPPETS`]** (a tag, an entity, a namespace, a number at an edge, the carrier's words), any other byte is itself, so a short input is already XML that changes what the reader sees |
+//! | the rest | the replacement or the splice: **a byte below 48 is one of [`SNIPPETS`]** (a tag, an entity, a namespace, a number at an edge, the carrier's words), any other byte is itself, so a short input is already XML that changes what the reader sees |
 
-use crate::seeds::{pack, seeds};
+use crate::seeds::{SHAPE_DATA_SETS_PART, pack, seeds};
 
 /// Fragments that change what an XML reader sees: a tag, an entity, a namespace, a quote, a number at an edge, and the words of the carrier's items. The first 40 are those of the proptest
 /// properties of `tests/it/fuzz.rs`.
-pub const SNIPPETS: [&str; 50] = [
+pub const SNIPPETS: [&str; 48] = [
     "<",
     ">",
     "</",
@@ -65,12 +65,9 @@ pub const SNIPPETS: [&str; 50] = [
     " name=\"Basic/x\"",
     " TargetMode=\"External\"",
     " fp=\"0000000000000000\"",
-    // The namespace that builds made before the id moved to `diacraft.app` wrote, and the type of the relationship it made (APPID): read as DiaCraft's own.
-    "urn:io.github.one_bit.diacraft:extension",
-    " Type=\"urn:io.github.one_bit.diacraft:extension:blob\"",
 ];
 
-/// The bytes of a payload with a byte below 50 put as the snippet of that number.
+/// The bytes of a payload with a byte below 48 put as the snippet of that number.
 fn expand(payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len());
     for &b in payload {
@@ -101,6 +98,20 @@ fn splice(part: &mut Vec<u8>, payload: &[u8]) {
     let at = ((n(0) << 8) | n(1)) % part.len().saturating_add(1);
     let cut = (((n(2) << 8) | n(3)) % 256).min(part.len().saturating_sub(at));
     part.splice(at..at.saturating_add(cut), insert.iter().copied());
+}
+
+/// The package whose shape data sets part is the seed's changed by the bytes (`vsdx_shape_data_sets`): a first byte that is even says the rest replaces the part, one that is odd that it is spliced into it, as
+/// [`input`] splices. `None` when there is no byte.
+pub fn shape_data_sets_input(data: &[u8]) -> Option<Vec<u8>> {
+    let (&how, payload) = data.split_first()?;
+    let mut items = seeds().shape_data_sets.clone();
+    let part = &mut items.iter_mut().find(|(name, _)| name.ends_with(SHAPE_DATA_SETS_PART))?.1;
+    if how & 1 == 0 {
+        *part = expand(payload);
+    } else {
+        splice(part, payload);
+    }
+    Some(pack(&items))
 }
 
 /// The package a target's bytes make, or `None` when they are too short to say.

@@ -15,6 +15,7 @@ use super::tabs::{self, TAB_H, TabAct, TabsIn};
 use super::view::Sel;
 use super::{Dock, gone_words};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, paint_button_bg};
 
@@ -132,6 +133,11 @@ impl DiacraftApp {
         } else {
             self.sheet_try_begin(Begin::Text { in_bar: true });
         }
+    }
+
+    /// Whether the sheet area is drawn beside the drawing, in a middle band `band_width` points wide.
+    pub(crate) fn sheet_stands_beside(&self, band_width: f32) -> bool {
+        !self.ui.sheet.tabs.is_empty() && dock_for(self.ui.sheet.dock, band_width) == Dock::Beside
     }
 
     /// The sheet area, docked as chosen. → whether it fills the band, so that the drawing and its page tabs are not drawn.
@@ -304,7 +310,7 @@ impl DiacraftApp {
         // The footer's words are whole in its tooltip.
         let resp = ui.interact(footer, ui.scope_id().with("sheet_footer"), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Status: {text}")));
-        resp.on_hover_text(text);
+        resp.screen_tip(text);
         self.note("sheet.footer", footer, false);
     }
 
@@ -390,3 +396,6 @@ mod tests {
         assert!(1000.0 - most >= 240.0 - f32::EPSILON, "the drawing keeps room beside it: {most}");
     }
 }
+
+#[cfg(kani)]
+mod kani_k23;

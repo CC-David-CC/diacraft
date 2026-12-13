@@ -20,6 +20,7 @@ use egui::text::{CCursor, CCursorRange};
 use egui::{Id, Key, Rect, Ui, vec2};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::measure::MAX_CHARS;
 use crate::theme::{self, Tokens, size};
 
@@ -106,6 +107,22 @@ pub(crate) fn label_column(ui: &mut Ui, t: &Tokens, label: &str, enabled: bool) 
     });
 }
 
+/// The most lines a label of the Shape Data window takes before it ends in an ellipsis.
+const LABEL_LINES: usize = 3;
+
+/// [`label_column`] for a label of any length, which the fields of a shape have (the owner's ruling of 2026-12-08): it breaks at spaces onto more lines in the same
+/// column, [`LABEL_LINES`] at most, and then ends in an ellipsis. The tip of the field holds the whole label.
+pub(crate) fn label_column_lines(ui: &mut Ui, t: &Tokens, label: &str, enabled: bool) {
+    ui.allocate_ui_with_layout(vec2(LABEL_W, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_size(vec2(LABEL_W, 22.0));
+        let colour = if enabled { t.text } else { t.text_disabled };
+        let mut job = egui::text::LayoutJob::simple(label.to_owned(), theme::font(size::LABEL), colour, LABEL_W);
+        job.wrap.max_rows = LABEL_LINES;
+        job.break_on_newline = false;
+        ui.add(egui::Label::new(job).wrap());
+    });
+}
+
 /// How a box of a pane looks when it is not the one-line number box the panes mostly have (`DiacraftApp::pane_box`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BoxLook<'a> {
@@ -117,11 +134,13 @@ pub(crate) struct BoxLook<'a> {
     pub limit: usize,
     /// The caller draws the label above the box and the box takes the width of the pane.
     pub stacked: bool,
+    /// The label in front breaks onto more lines ([`label_column_lines`]).
+    pub label_lines: bool,
 }
 
 impl BoxLook<'static> {
     /// The common box: one line, no ghost text, the pane's usual limit, its label in front.
-    pub(crate) const LINE: BoxLook<'static> = BoxLook { rows: None, hint: None, limit: MAX_CHARS, stacked: false };
+    pub(crate) const LINE: BoxLook<'static> = BoxLook { rows: None, hint: None, limit: MAX_CHARS, stacked: false, label_lines: false };
 }
 
 /// What a field shows and whether it works.
@@ -159,6 +178,22 @@ impl DiacraftApp {
     /// [`DiacraftApp::pane_field_tip`] for a box that is not the common one-line number box: several lines, ghost text, its own limit, its label above (`look`). **Everything else is
     /// the same machinery**: the value is sent when the box lets go of the focus, by [`DiacraftApp::flush_edits`], to the shapes the box showed.
     pub(crate) fn pane_box(&mut self, ui: &mut Ui, t: &Tokens, field: Field<'_>, tip: Option<&str>, look: BoxLook<'_>) {
+        self.pane_box_then(ui, t, field, tip, look, 0.0, |_, _, _| {});
+    }
+
+    /// [`DiacraftApp::pane_box`] with something more in the box's row, which `after` draws at the right of the box with the box's own response: the button of the date picker. The box
+    /// leaves `room` points of the row for it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn pane_box_then(
+        &mut self,
+        ui: &mut Ui,
+        t: &Tokens,
+        field: Field<'_>,
+        tip: Option<&str>,
+        look: BoxLook<'_>,
+        room: f32,
+        after: impl FnOnce(&mut DiacraftApp, &mut Ui, &egui::Response),
+    ) {
         let Field { label, name, shown, enabled, why_not, target } = field;
         let shown_text = shown.unwrap_or_default();
         let id = Id::unique(("pane_field", name));
@@ -169,9 +204,13 @@ impl DiacraftApp {
         let mut buffer = held.unwrap_or_else(|| shown_text.clone());
         ui.horizontal(|ui| {
             if !look.stacked {
-                label_column(ui, t, label, enabled);
+                if look.label_lines {
+                    label_column_lines(ui, t, label, enabled);
+                } else {
+                    label_column(ui, t, label, enabled);
+                }
             }
-            let width = if look.stacked { ui.available_width() } else { (ui.available_width() - 6.0).clamp(60.0, 170.0) };
+            let width = if look.stacked { ui.available_width() } else { (ui.available_width() - 6.0 - room).clamp(60.0, 170.0) };
             let edit = match look.rows {
                 Some(rows) => egui::TextEdit::multiline(&mut buffer).desired_rows(rows),
                 None => egui::TextEdit::singleline(&mut buffer),
@@ -193,15 +232,13 @@ impl DiacraftApp {
             let role = if look.rows.is_some() { egui::Role::MultilineTextInput } else { egui::Role::TextInput };
             out.widget_info(|| egui::WidgetInfo::labeled(role, enabled, label));
             self.note(name.to_owned(), out.rect, enabled);
-            if self.ui.panes.fields.now.len() < 256 {
-                self.ui.panes.fields.now.push((name.to_owned(), buffer.clone()));
-            }
+            self.note_shown(name, &buffer);
             let out = match why_not.filter(|_| !enabled) {
-                Some(why) => out.on_disabled_hover_text(why),
+                Some(why) => out.disabled_screen_tip(why),
                 None => out,
             };
             let out = match tip.filter(|_| enabled) {
-                Some(tip) => out.on_hover_text(tip),
+                Some(tip) => out.screen_tip(tip),
                 None => out,
             };
             // A box turned from a drop-down takes the keyboard at once.
@@ -209,6 +246,7 @@ impl DiacraftApp {
                 self.ui.panes.fields.focus_next = None;
                 out.request_focus();
             }
+            after(self, ui, &out);
             // A box that has the focus has an edit: one that took the focus now, and one whose edit was finished or dropped while the box kept the focus (a click
             // that egui did not count as leaving it, a drawing that replaced the open one).
             let has_edit = self.ui.panes.fields.edits.iter().any(|e| e.name == name);
@@ -354,6 +392,13 @@ impl DiacraftApp {
         let stale = self.ui.panes.fields.error.as_ref().is_some_and(|r| Some(r.page) != page || r.ids != self.ui.edit.selection());
         if stale {
             self.ui.panes.fields.error = None;
+        }
+    }
+
+    /// Keeps what the field or list box `name` shows in this frame, for `pane_field_text`.
+    pub(crate) fn note_shown(&mut self, name: &str, text: &str) {
+        if self.ui.panes.fields.now.len() < 256 {
+            self.ui.panes.fields.now.push((name.to_owned(), text.to_owned()));
         }
     }
 

@@ -50,10 +50,13 @@ pub(super) const GLUE: &str =
 pub(super) const PAGES_HEADERS: &str = "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; img-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n";
 
 /// The app's `_headers` (`apps/diacraft-web/_headers`), in short: its own policy and the three headers under `/*`, and the rules that cache the app's hashed files for good.
-pub(super) const HEADERS: &str = "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self'; style-src 'self'; manifest-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n\n/parts/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/diacraft-web-*.js\n  Cache-Control: public, max-age=31536000, immutable\n\n/page-*.css\n  Cache-Control: public, max-age=31536000, immutable\n\n/diacraft-icon-256-*.png\n  Cache-Control: public, max-age=31536000, immutable\n\n/.well-known/mcp-registry-auth\n  Content-Type: text/plain; charset=utf-8\n";
+pub(super) const HEADERS: &str = "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self'; style-src 'self'; manifest-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n\n/parts/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/stencils/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/diacraft-web-*.js\n  Cache-Control: public, max-age=31536000, immutable\n\n/page-*.css\n  Cache-Control: public, max-age=31536000, immutable\n\n/diacraft-icon-256-*.png\n  Cache-Control: public, max-age=31536000, immutable\n\n/.well-known/mcp-registry-auth\n  Content-Type: text/plain; charset=utf-8\n";
 
 /// The registry's proof of the domain (`apps/diacraft-web/mcp-registry-auth`), as a record of its form with a made-up key: 32 bytes of zeros.
 pub(super) const PROOF: &str = "v=MCPv1; k=ed25519; p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n";
+
+/// The app's page for an address with no file (`apps/diacraft-web/404.html`), in short.
+pub(super) const NOT_FOUND: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Page not found · DiaCraft</title></head><body><h1>This page is not here</h1><p><a href=\"/\">Go to the DiaCraft home page</a></p></body></html>\n";
 
 /// A WebAssembly module with only a header: valid, and no memory at all.
 pub(super) const EMPTY_WASM: &[u8] = b"\0asm\x01\0\0\0";
@@ -306,6 +309,14 @@ fn the_apps_file_sets_its_policy_and_three_headers_for_every_path_and_a_cache_he
     }
     let elsewhere = HEADERS.replace("/parts/*", "/other/*");
     assert!(headers::check_app(&elsewhere).unwrap_err().contains("a rule for /other/*"));
+    // The stencil files the page fetches are kept for good as the parts and the data are: a file without the rule says so.
+    let without = HEADERS.replace("\n/stencils/*\n  Cache-Control: public, max-age=31536000, immutable\n", "\n");
+    let error = headers::check_app(&without).unwrap_err();
+    assert!(error.contains("there is no rule for /stencils/*"), "{error}");
+    let weak =
+        HEADERS.replace("/stencils/*\n  Cache-Control: public, max-age=31536000, immutable", "/stencils/*\n  Cache-Control: public, max-age=60");
+    let error = headers::check_app(&weak).unwrap_err();
+    assert!(error.contains("/stencils/*") && error.contains("immutable caching for at least 30 days"), "{error}");
     assert!(headers::check_app("/*\n  not a header\n").is_err());
 }
 
@@ -369,7 +380,7 @@ fn the_record_of_the_repository_is_a_record_and_a_build_of_it_passes() {
 #[test]
 fn the_repositorys_own_headers_and_record_make_an_app_folder_that_passes_the_check() {
     let root = repo();
-    for file in ["apps/diacraft-web/_headers", "apps/diacraft-web/mcp-registry-auth"] {
+    for file in ["apps/diacraft-web/_headers", "apps/diacraft-web/mcp-registry-auth", "apps/diacraft-web/404.html"] {
         root.write(file, fs::read(xtask::root().join(file)).unwrap());
     }
     headers::check_app(&fs::read_to_string(root.path().join("apps/diacraft-web/_headers")).unwrap()).unwrap();
@@ -380,6 +391,51 @@ fn the_repositorys_own_headers_and_record_make_an_app_folder_that_passes_the_che
     let sent = rules.resolve("/.well-known/mcp-registry-auth");
     assert_eq!(sent.get("content-type").map(Vec::as_slice), Some(&["text/plain; charset=utf-8".to_owned()][..]), "{sent:?}");
     assert!(!sent.contains_key("cache-control"), "{sent:?}");
+}
+
+// ------------------------------------------------------------------------------------------------------------- the page for an address with no file
+
+/// The repository's page, which a build puts at the root of the app's site, says what the owner's brief says and links the root of the site; Cloudflare Pages sends it with a 404
+/// for a path with no file, so that a stencil file that is missing is read as missing.
+#[test]
+fn assembling_puts_the_repositorys_page_for_a_missing_file_at_the_root_of_the_app() {
+    let page = fs::read_to_string(xtask::root().join("apps/diacraft-web/404.html")).unwrap();
+    for needle in [
+        "<title>Page not found · DiaCraft</title>",
+        "<h1>This page is not here</h1>",
+        "<p>The address may be mistyped, or the page may have moved.</p>",
+        "<a href=\"/\">Go to the DiaCraft home page</a>",
+    ] {
+        assert!(page.contains(needle), "{needle}");
+    }
+    app::not_found_page(&page).unwrap();
+    let root = repo();
+    root.write("apps/diacraft-web/404.html", &page);
+    assemble(&root, "dist/app").unwrap();
+    let out = root.path().join("dist/app");
+    assert_eq!(fs::read_to_string(out.join("404.html")).unwrap(), page);
+    app::check(&out).unwrap();
+}
+
+#[test]
+fn the_check_refuses_an_app_folder_with_no_page_for_a_missing_file_or_one_that_runs_or_loads_something() {
+    refuses(|o| fs::remove_file(o.path().join("404.html")).unwrap(), "app/404.html");
+    refuses(|o| o.write("404.html", NOT_FOUND.replace("<h1>", "<h2>")), "no heading");
+    refuses(|o| o.write("404.html", NOT_FOUND.replace("href=\"/\"", "href=\"./\"")), "no link to the root of the site");
+    refuses(|o| o.write("404.html", NOT_FOUND.replace("</body>", "<script src=\"/start.js\"></script></body>")), "<script");
+    refuses(|o| o.write("404.html", NOT_FOUND.replace("<body>", "<body style=\"margin:0\">")), "style=");
+}
+
+#[test]
+fn a_build_that_already_has_a_page_for_a_missing_file_and_a_repository_with_none_are_refused_by_name() {
+    let root = repo();
+    root.write("dist/web/404.html", "from the build");
+    let error = assemble(&root, "dist/app").unwrap_err();
+    assert!(error.contains("404.html") && error.contains("already has a file"), "{error}");
+    let root = repo();
+    fs::remove_file(root.path().join("apps/diacraft-web/404.html")).unwrap();
+    let error = assemble(&root, "dist/app").unwrap_err();
+    assert!(error.contains("404.html"), "{error}");
 }
 
 #[test]
@@ -455,8 +511,15 @@ fn the_web_flags_are_read_and_a_bad_line_gets_the_usage() {
             dist: Some("build".into()),
             out: Some("public".into()),
             app_out: Some("app-public".into()),
-            app_url: Some("http://127.0.0.1:8100/".into())
+            app_url: Some("http://127.0.0.1:8100/".into()),
+            stencils: None,
+            module: None,
         })
+    );
+    // The generator's folder and the module with its names.
+    assert_eq!(
+        parse(&["--web", "--stencils", "target/stencils", "--module", "target/web.wasm"]).unwrap(),
+        Mode::Web(Web { stencils: Some("target/stencils".into()), module: Some("target/web.wasm".into()), ..Web::default() })
     );
     for bad in [
         &["--dist", "x"][..],
@@ -466,6 +529,11 @@ fn the_web_flags_are_read_and_a_bad_line_gets_the_usage() {
         &["--web", "--app-out", "a", "--app-out", "b"],
         &["--web", "--app-url"],
         &["--web", "--app-url", "a", "--app-url", "b"],
+        &["--web", "--stencils"],
+        &["--web", "--stencils", "a", "--stencils", "b"],
+        &["--web", "--module", "--stencils", "a"],
+        &["--web", "--module", "a", "--module", "b"],
+        &["--stencils", "a"],
         &["--web", "--other"],
         &["--web", "--out", ""],
         &["--write", "--web"],
@@ -618,10 +686,11 @@ fn a_finished_app_folder_passes_and_reports_each_file_with_its_size() {
     let out = out_dir();
     let report = app::check(out.path()).unwrap();
     let names: Vec<&str> = report.files.iter().map(|(n, _)| n.as_str()).collect();
-    // The names with a hash in them are told by their shape: the module is one part (it is a header), and the data is eight files; the search files are the three beside the page.
-    assert_eq!(names.len(), 24, "{names:?}");
+    // The names with a hash in them are told by their shape: the module is one part (it is a header), and the data is nine files; the search files are the three beside the page, and the page for a missing file is one more.
+    assert_eq!(names.len(), 26, "{names:?}");
     for plain in [
         ".well-known/mcp-registry-auth",
+        "404.html",
         "_headers",
         "diacraft.webmanifest",
         "icon-192.png",
@@ -646,6 +715,7 @@ fn a_finished_app_folder_passes_and_reports_each_file_with_its_size() {
         "assets/diacraft-cover-",
         "assets/diacraft-splash-",
         "assets/third-party-licenses-web-",
+        "assets/help-en-",
         "parts/diacraft-web-1-",
         "diacraft-web-",
         "page-",
@@ -656,6 +726,7 @@ fn a_finished_app_folder_passes_and_reports_each_file_with_its_size() {
     for name in names.iter().filter(|n| {
         ![
             ".well-known/mcp-registry-auth",
+            "404.html",
             "_headers",
             "diacraft.webmanifest",
             "icon-192.png",
@@ -948,15 +1019,15 @@ fn the_check_refuses_names_kinds_and_headers_it_does_not_expect() {
     refuses(|o| o.write("_headers", HEADERS.replace("'wasm-unsafe-eval'", "'unsafe-eval'")), "script-src");
     refuses(|o| o.write("_headers", HEADERS.replace("/*\n", "/app/*\n")), "a rule for /app/*");
     refuses(|o| fs::remove_file(o.path().join("_headers")).unwrap(), "_headers");
-    // Fill the remaining places up to the 64-file limit, then add one more.
+    // Fill the remaining places up to the 1024-file limit (the stencil files are some 275 of them), then add one more.
     let out = out_dir();
     let present = app::check(out.path()).unwrap().files.len();
-    for n in present..64 {
+    for n in present..1024 {
         out.write(&format!("extra{n}.png"), "x");
     }
     app::check(out.path()).unwrap();
     out.write("over-limit.png", "x");
-    assert!(app::check(out.path()).unwrap_err().contains("more than 64 files"));
+    assert!(app::check(out.path()).unwrap_err().contains("more than 1024 files"));
 }
 
 #[cfg(unix)]
@@ -998,12 +1069,19 @@ pub(super) fn repo() -> Dir {
     root.write("apps/diacraft-web/loader.js", LOADER);
     root.write("apps/diacraft-web/_headers", HEADERS);
     root.write("apps/diacraft-web/mcp-registry-auth", PROOF);
+    root.write("apps/diacraft-web/404.html", NOT_FOUND);
     root.write("assets/branding/diacraft-splash.png", b"splash picture");
     for spot in ["empty-start", "empty-search", "empty-quick-shapes", "no-stencils", "imported-file"] {
         root.write(&format!("assets/illustrations/{spot}.png"), spot);
     }
     root.write("assets/branding/diacraft-cover.png", b"cover picture");
+    root.write("help/topics/start/home.md", "---\nid: home\ntitle: DiaCraft help\nsummary: The home.\nunlisted: yes\nsite: no\n---\nHelp.\n");
+    root.write("help/topics/start/use-help.md", "---\nid: use-help\ntitle: Use help\nsummary: How.\nsite: no\n---\nRead.\n");
     root.write("THIRD-PARTY-LICENSES-WEB.txt", "DiaCraft: third-party licences (the web build)\n");
+    // The stencil index the module carries, the generator's folder of the files it names (`--stencils`), and the module with its names (`--module`).
+    super::stencil_dir_tests::index_folder(&root, "crates/engine/stencil-index");
+    super::stencil_dir_tests::generator_folder(&root, "gen");
+    root.write("named.wasm", super::stencil_dir_tests::named_module(&super::stencil_dir_tests::KEPT_NAMES));
     root
 }
 
@@ -1127,6 +1205,8 @@ fn the_two_folders_are_apart_and_a_run_makes_both() {
         out: Some(root.path().join(out)),
         app_out: Some(root.path().join(app_out)),
         app_url: None,
+        stencils: Some(root.path().join("gen")),
+        module: Some(root.path().join("named.wasm")),
     };
     let settings = settings("https://app.example.invalid");
     // The same folder, or one inside the other, would deploy the one site's files with the other's.
@@ -1136,6 +1216,11 @@ fn the_two_folders_are_apart_and_a_run_makes_both() {
     }
     app::run(&site, &settings, None, &web("dist/site", "dist/app")).unwrap();
     assert!(root.path().join("dist/site/index.html").is_file() && !root.path().join("dist/site/app").exists());
+    // The app's folder has the stencil files the index names, and the pages' none.
+    for file in super::stencil_dir_tests::wanted() {
+        assert!(root.path().join("dist/app/stencils").join(&file.name).is_file(), "{}", file.name);
+    }
+    assert!(!root.path().join("dist/site/stencils").exists() && !root.path().join("dist/app/stencils/builders.txt").exists());
     assert!(root.path().join("dist/app/index.html").is_file() && !root.path().join("dist/app/guides").exists());
     // A preview address is the one the copy of the pages has, and the app's folder has nothing of it.
     app::run(&site, &settings, Some("http://127.0.0.1:8100".into()), &web("dist/site2", "dist/app2")).unwrap();
@@ -1158,8 +1243,21 @@ fn a_run_takes_the_previews_address_from_the_option_and_then_from_the_environmen
     let dist = root.path().join("dist/web");
     let line = |out: &str, app_out: &str, extra: &[&str]| {
         let path = |name: &str| root.path().join(name).to_str().unwrap().to_owned();
-        let mut args: Vec<String> =
-            ["--web", "--dist", dist.to_str().unwrap(), "--out", &path(out), "--app-out", &path(app_out)].map(str::to_owned).to_vec();
+        let mut args: Vec<String> = [
+            "--web",
+            "--dist",
+            dist.to_str().unwrap(),
+            "--out",
+            &path(out),
+            "--app-out",
+            &path(app_out),
+            "--stencils",
+            &path("gen"),
+            "--module",
+            &path("named.wasm"),
+        ]
+        .map(str::to_owned)
+        .to_vec();
         args.extend(extra.iter().map(|a| (*a).to_owned()));
         args
     };
@@ -1346,10 +1444,11 @@ fn a_hashed_file_the_page_does_not_name_two_that_come_to_one_name_and_too_many_a
 fn a_finished_folder_reports_what_is_kept_for_good_and_what_is_asked_about() {
     let out = out_dir();
     let report = app::check(out.path()).unwrap();
-    // The module's one part, the eight assets, the glue, the style and the icon are named by their hash; the page, the loader, the manifests, their icons, the snippet, `robots.txt`, `sitemap.xml` and the share picture are not.
-    assert_eq!(report.caching, super::cache::Summary { kept: 12, revalidated: 11, pages: 1 }, "{report:?}");
+    // The module's one part, the nine assets, the glue, the style and the icon are named by their hash; the page, the page for a missing file, the loader, the manifests, their icons, the snippet, `robots.txt`, `sitemap.xml` and the share picture are not.
+    // Both pages are sent with the app's policy.
+    assert_eq!(report.caching, super::cache::Summary { kept: 13, revalidated: 12, pages: 2 }, "{report:?}");
     assert!(
-        report.lines().iter().any(|l| l.contains("12 files named by their own hash are kept for a year, 11 are asked about")),
+        report.lines().iter().any(|l| l.contains("13 files named by their own hash are kept for a year, 12 are asked about")),
         "{:?}",
         report.lines()
     );
@@ -1472,4 +1571,37 @@ fn the_copy_of_the_pages_for_a_preview_links_the_same_release() {
     app::assemble_pages(root.path(), &site, &root.path().join("dist/preview"), &preview).unwrap();
     let copy = fs::read_to_string(root.path().join("dist/preview/index.html")).unwrap();
     assert!(copy.contains("/releases/download/v0.2.0/diacraft-0.2.0-a.zip"), "{copy}");
+}
+
+#[test]
+fn a_run_refuses_a_module_with_the_builders_code_and_a_generators_folder_that_is_not_the_indexs() {
+    let root = repo();
+    root.write("site/site.json", site_json());
+    let site = root.path().join("site");
+    super::settings::apply(&site, &settings("https://app.example.invalid"), true).unwrap();
+    let settings = settings("https://app.example.invalid");
+    let web = |n: usize, module: &str| Web {
+        dist: Some(root.path().join("dist/web")),
+        out: Some(root.path().join(format!("dist/site{n}"))),
+        app_out: Some(root.path().join(format!("dist/app{n}"))),
+        app_url: None,
+        stencils: Some(root.path().join("gen")),
+        module: Some(root.path().join(module)),
+    };
+    // A crate of the web build turned on `stencil-tables`: the module holds a builder's function.
+    root.write("bad.wasm", super::stencil_dir_tests::named_module(&["_RNvNtNtCs4e_15diacraft_engine7stencil13family_garden6finish"]));
+    let error = app::run(&site, &settings, None, &web(1, "bad.wasm")).unwrap_err();
+    assert!(error.contains("bad.wasm: the module holds 1 functions") && error.contains("stencil-tables"), "{error}");
+    // No module with its names where the run looks.
+    let error = app::run(&site, &settings, None, &web(2, "none.wasm")).unwrap_err();
+    assert!(error.contains("none.wasm") && error.contains("--module FILE"), "{error}");
+    // The generator's folder lacks a file the committed index names: it was written by another tree, or the index is stale.
+    let file = super::stencil_dir_tests::wanted().remove(0);
+    fs::remove_file(root.path().join("gen").join(&file.name)).unwrap();
+    let error = app::run(&site, &settings, None, &web(3, "named.wasm")).unwrap_err();
+    assert!(error.contains(&file.name) && error.contains("cargo xtask stencils"), "{error}");
+    // No index at all.
+    fs::remove_dir_all(root.path().join("crates/engine/stencil-index")).unwrap();
+    let error = app::run(&site, &settings, None, &web(4, "named.wasm")).unwrap_err();
+    assert!(error.contains("there is no stencil index"), "{error}");
 }

@@ -21,9 +21,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_doc::{Cell, Cells, Section, SectionKey, Sheet, Value};
+use diacraft_sort::SharedSort as _;
 
 use super::fingerprint::{
-    Fp, Key, OutlineFp, OutlineKind, cell_fp, is_custom_end, is_fingerprinted_cell, join_outline, name_fp, picture_fp, plain_of, text_fp, vsdx_fp,
+    Fp, Key, OutlineFp, OutlineKind, cell_fp, is_custom_end, is_fingerprinted_cell, is_shadow_cell, join_outline, name_fp, picture_fp, plain_of,
+    shadow_fp, text_fp, vsdx_fp,
 };
 use super::names::Gone;
 use super::payload::Tier2;
@@ -160,7 +162,7 @@ impl<'a> Held<'a> {
         }
         let mut cells: HashSet<&str> = HashSet::new();
         for name in self.cells.keys().map(diacraft_doc::CellName::as_str).chain(self.cells_removed.iter().copied()) {
-            if is_fingerprinted_cell(name) && cells.insert(name) {
+            if (is_fingerprinted_cell(name) || is_shadow_cell(name)) && cells.insert(name) {
                 keys.push(Key::Cell(name.to_owned()));
             }
         }
@@ -176,7 +178,7 @@ impl<'a> Held<'a> {
             .map(|((name, ix), section)| (*name, *ix, Some(Arc::as_ref(*section))))
             .chain(self.sections_removed.iter().filter(|(name, _)| TEXT_ROWS.contains(name)).map(|(name, ix)| (*name, *ix, None)))
             .collect();
-        rows.sort_by(|a, b| (a.0, a.1, a.2.is_some()).cmp(&(b.0, b.1, b.2.is_some())));
+        rows.shared_sort_by(|a, b| (a.0, a.1, a.2.is_some()).cmp(&(b.0, b.1, b.2.is_some())));
         rows
     }
 
@@ -231,7 +233,9 @@ fn native_of(key: &Key, natives: &Natives) -> Native {
         Key::Master => outline_native(natives),
         Key::Section(k) if k.name.as_str() == OUTLINE_SECTION => outline_native(natives),
         Key::Section(_) => Native::NotJudged,
-        Key::Cell(name) if is_fingerprinted_cell(name) => natives.cells.get(name).copied().map_or(Native::NotJudged, Native::Now),
+        Key::Cell(name) if is_fingerprinted_cell(name) || is_shadow_cell(name) => {
+            natives.cells.get(name).copied().map_or(Native::NotJudged, Native::Now)
+        }
         Key::Cell(_) => Native::NotJudged,
     }
 }
@@ -263,7 +267,7 @@ pub(crate) fn needs(t: &Tier2) -> Needs {
             Key::Master => n.outline = true,
             Key::Section(k) if k.name.as_str() == OUTLINE_SECTION => n.outline = true,
             Key::Section(_) => {}
-            Key::Cell(name) if is_fingerprinted_cell(name) => n.cells.push(name.clone()),
+            Key::Cell(name) if is_fingerprinted_cell(name) || is_shadow_cell(name) => n.cells.push(name.clone()),
             Key::Cell(_) => {}
         }
     }
@@ -663,6 +667,10 @@ fn take_out(t: &mut Tier2, keys: &[Key]) {
     let text_row = |name: &str| text && TEXT_ROWS.contains(&name);
     t.sections.retain(|s| !sections.contains(&(s.name.as_str(), s.ix)) && !text_row(s.name.as_str()));
     t.cells.retain(|n, _| !cells.contains(n.as_str()));
+    // (The record of an extrusion made from inherited values is named as a cell that no sheet holds, `read::extrude`.)
+    if cells.contains(super::names::INHERITED_EXTRUSION) {
+        t.inherited_extrusion = None;
+    }
     t.gone.retain(|g| match g {
         Gone::Text => !text,
         Gone::Name | Gone::NameU => !name,
@@ -689,6 +697,8 @@ pub(crate) struct Written<'a> {
     pub display: &'a [(&'static str, Option<Cell>)],
     /// The cells that get no fingerprint, and are never judged stale (`native::Display::unjudged`).
     pub unjudged: &'a [&'static str],
+    /// The shadow the style written says, as the reader will make it (`native::Display::shadow`): what the items of the shadow's cells are stamped by, carried or removed.
+    pub shadow: Option<&'a Sheet>,
 }
 
 /// Puts into the tier 2 of a **new shape** the fingerprint of the native outputs each of its items rests on, as the writer wrote them: the plain characters of the
@@ -714,6 +724,7 @@ pub(crate) fn stamp_new(
             Key::Name => Some(name_fp(name)),
             Key::Master | Key::Section(_) => outline,
             Key::Cell(cell) if unjudged.contains(&cell.as_str()) => None,
+            Key::Cell(cell) if is_shadow_cell(cell) => cells.shadow.map(|markup| shadow_fp(cell, markup)),
             Key::Cell(cell) => t.cells.get(cell.as_str()).map(|c| {
                 // The custom end is drawn as number 4's marker, which the reader rebuilds as the cell 4; a cell with a formula whose value the style says (`written`) is rebuilt as
                 // that value; any other carried cell is written as no attribute.
@@ -810,7 +821,7 @@ pub(crate) fn restamp(t: &mut Tier2, was: &Tier2, natives: Option<&Natives>, out
             let fp: Option<String> = match &key {
                 Key::Text if unchanged => natives.and_then(|n| n.text).map(Fp::text).or(kept),
                 Key::Text => Some(text_fp(&t.text.as_ref().map(plain_of).unwrap_or_default()).text()),
-                // The formatting of a text the save writes is not known here (the retext keeps the file's own styles): taken out, and the characters judge the item, as before the ruling.
+                // The formatting of a text the save writes is not known here (the retext keeps the file's own styles): taken out, and the characters judge the item.
                 Key::Format if unchanged => natives.and_then(|n| n.format).map(Fp::text).or(kept),
                 Key::Format => None,
                 // The VSDX data sits beside the name and the outline: the file's own where the save leaves the outline as it is; where the save writes it, it is not known here.
@@ -840,6 +851,16 @@ pub(crate) fn restamp(t: &mut Tier2, was: &Tier2, natives: Option<&Natives>, out
             };
             if let Some(fp) = fp {
                 out.insert(key.attr(), fp);
+            }
+        }
+        // The fingerprints of an extrusion's cells are no natives of the reader's: the one a cell that did not change has is kept, and the writer of an extrusion makes them anew.
+        for (cell, _) in crate::extrusion::JUDGED {
+            let key = Key::Cell(cell.to_owned());
+            if before.holds(&key) && now.holds(&key) && !now.changed_from(&before, &key) {
+                let attr = key.attr();
+                if let Some(raw) = t.fps.get(&attr).filter(|raw| Fp::parse(raw).is_some()) {
+                    out.insert(attr, raw.clone());
+                }
             }
         }
     }
@@ -1772,7 +1793,7 @@ mod tests {
         t.sections.push(Arc::new(section));
         t.master = Some(7);
         t.connects = vec![super::super::payload::Glue {
-            at: None,
+            at: (0, 0),
             begin: true,
             to_sheet: 2,
             to_part: Some(100),

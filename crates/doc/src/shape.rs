@@ -153,7 +153,9 @@ pub struct Shape {
     /// `MasterShape`: the `ID` of the shape in the master of the nearest ancestor holding `Master` that this shape stands for
     /// Ignored on a shape that has `Master`.
     pub master_shape: Option<u32>,
-    /// `Del`: a shape inherited from a master that was deleted locally.
+    /// `Del`: a shape inherited from a master that was deleted locally. Such a `Shape` is a **deleted-member marker and no shape**
+    /// It is left out of every count of shapes, every lookup by `ID` and every check of `ID`s, inherits nothing, is not drawn,
+    /// selected, listed or exported, and no edit writes into it. It is kept for the save only, where it stands among its siblings.
     pub del: bool,
     /// The shape's cells, sections and style links.
     pub sheet: Arc<Sheet>,
@@ -183,5 +185,10 @@ impl Shape {
     /// Whether the shape is an instance: it names a master.
     pub fn is_instance(&self) -> bool {
         self.master.is_some()
+    }
+
+    /// Whether the shape holds a member that is no deleted-member marker ([`Shape::del`]): a marker is no shape of the drawing, so a shape whose members are all markers is no group of it.
+    pub fn has_members(&self) -> bool {
+        self.children.iter().any(|member| !member.del)
     }
 }

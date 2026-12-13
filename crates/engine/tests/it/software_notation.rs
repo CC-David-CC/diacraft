@@ -377,10 +377,12 @@ fn sv1_search_finds_each_master_by_its_name_and_its_reference_name_and_a_drop_by
 }
 
 #[test]
-fn sv2_a_us_drawing_drops_every_master_at_its_metric_size_since_no_spec_records_a_us_size() {
+fn sv2_a_us_drawing_drops_every_master_at_its_metric_size_but_the_class_which_has_a_us_size_of_its_own() {
     let mut bad = Vec::new();
     for v in VECTORS.iter() {
         let Expect::Size2d(w, h) = v.expect else { continue };
+        // UML Class's Class is the one master with a US reading: 2.5 x 1.03125 in.
+        let (w, h) = if v.master == "uml-class.class" { (2.5 * 25.4, 1.03125 * 25.4) } else { (w, h) };
         let mut s = drawing("us");
         let id = drop_at(&mut s, v.stencil, v.master, 4.0, 4.0);
         let (got_w, got_h) = (inches(&mut s, id, "Width") * 25.4, inches(&mut s, id, "Height") * 25.4);

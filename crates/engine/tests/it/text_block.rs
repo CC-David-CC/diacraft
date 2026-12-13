@@ -834,9 +834,9 @@ fn native_text_block_gestures_survive_target_moves_undo_and_reopen() {
 }
 
 #[test]
-fn an_older_native_drawing_recovers_a_displaced_pin_and_a_local_turn() {
+fn a_displaced_pin_and_a_local_turn_with_no_recorded_inputs_are_kept_through_a_reroute() {
     let dir = Dir::new();
-    let path = dir.path("old.diacraft");
+    let path = dir.path("no-inputs.diacraft");
     let (mut s, _, target, c) = crate::connect_style::z_pair();
     run(&mut s, "shape.set_text", json!({"id": c, "text": "Old label"}));
     run(&mut s, "text.block_move", json!({"id": c, "dx": -0.2, "dy": 0.65}));
@@ -1056,4 +1056,37 @@ fn a_block_of_a_member_of_a_flipped_group_is_sized_and_turned_where_it_is_drawn(
         // The pin did not move.
         assert!(near_p(after.pin, p.pin), "{flips}");
     }
+}
+
+/// A resize of a connector's label by its handle records no placement. The first reroute reads the label's place from the connector as it was.
+#[test]
+fn a_connector_label_resized_by_its_handle_keeps_its_place_through_a_reroute() {
+    let (mut s, _, target, c) = crate::connect_style::z_pair();
+    run(&mut s, "shape.set_text", json!({"id": c, "text": "Label"}));
+    run(&mut s, "text.block_resize", json!({"id": c, "x": 4.0, "y": 5.0, "width": 1.0, "height": 0.4}));
+    let put = place(&mut s, c).pin;
+    assert!(near_p(put, (4.5, 5.2)), "the control: the block is where the resize put it, {put:?}");
+    run(&mut s, "shape.move", json!({"ids": [target], "dx": 0, "dy": -2}));
+    run(&mut s, "shape.move", json!({"ids": [target], "dx": 0, "dy": 2}));
+    let back = place(&mut s, c).pin;
+    assert!(near_p(back, put), "the label was put at {put:?} and is at {back:?}");
+}
+
+/// Another program turns the label of a connector made here by writing `TxtAngle` alone, with no formula and no marker. A reroute keeps that turn.
+#[test]
+fn a_connector_label_turned_by_another_program_keeps_its_turn_through_a_reroute() {
+    use diacraft_doc::{CellEdit, SheetRef, Value, WriteOrigin};
+    let (mut s, _, target, c) = crate::connect_style::z_pair();
+    run(&mut s, "shape.set_text", json!({"id": c, "text": "Label"}));
+    // The write goes into the model and not through a command: it is how a file that another program saved holds the cell when it is read.
+    s.edit("test: another program's turn", |d| {
+        let sheet = SheetRef::Shape(d.find_shape(Owner::Page(1), c).unwrap());
+        let turn = Value::from_number(40.0_f64.to_radians()).unwrap();
+        d.write_cell(&sheet, &CellAddr::direct("TxtAngle"), CellEdit::Value(turn), WriteOrigin::Automation).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    run(&mut s, "shape.move", json!({"ids": [target], "dx": 0, "dy": -2}));
+    let turned = place(&mut s, c);
+    assert!(same_direction(turned.angle, 40.0), "{turned:?}");
 }

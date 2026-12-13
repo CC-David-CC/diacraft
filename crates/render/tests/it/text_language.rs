@@ -129,9 +129,12 @@ fn measured_label(lang: Option<&str>) -> ShapeBuilder {
     )
 }
 
-/// What `TEXTWIDTH(TheText)` gives for `measured_label(lang)` on a page of `doc`, in the faces the renderer draws with: the advance of the capital, 0.3 inch for `I` and
-/// 0.9 for `İ` at half an inch of type, and the small term of the measure (5E-5 inch). The ink of the drawing is narrower than the advance, as the probe face's boxes sit
-/// inside it, so what the two are compared by is which capital they hold.
+/// The space the end of a text measures as in `TEXTWIDTH`: the probe face's 600 units at half an inch of type.
+const END_SPACE: f64 = 0.3;
+
+/// What `TEXTWIDTH(TheText)` gives for `measured_label(lang)` on a page of `doc`, in the faces the renderer draws with, less the space its end measures as
+/// ([`END_SPACE`]): the advance of the capital, 0.3 inch for `I` and 0.9 for `İ` at half an inch of type, and the small term of the measure (5E-5 inch). The ink of
+/// the drawing is narrower than the advance, as the probe face's boxes sit inside it, so what the two are compared by is which capital they hold.
 fn measured_width(doc: DocBuilder, lang: Option<&str>) -> f64 {
     let doc = doc.page(1, page(4.0, 4.0).shape(measured_label(lang))).build();
     let at = CellAddress::new(
@@ -140,7 +143,7 @@ fn measured_width(doc: DocBuilder, lang: Option<&str>) -> f64 {
     );
     let mut ctx = EvalCtx::new(EvalOptions { fonts: Some(Fonts::new(probe_db())), ..EvalOptions::default() }, Budget::default());
     match Evaluator::new(&doc, &mut ctx).evaluate(&at) {
-        Value::Number(q) => q.stored,
+        Value::Number(q) => q.stored - END_SPACE,
         other => panic!("the measure is not a number: {other:?}"),
     }
 }

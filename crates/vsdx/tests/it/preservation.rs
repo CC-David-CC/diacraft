@@ -259,7 +259,7 @@ fn random_cell(g: &mut Gen, name: &str) -> String {
     }
 }
 
-/// Unique cell names, in sorted order (the model keeps them so).
+/// Unique cell names, in sorted order.
 fn random_cells(g: &mut Gen) -> String {
     let mut names: Vec<&str> = CELL_NAMES.iter().copied().filter(|_| g.chance(3)).collect();
     names.sort_unstable();

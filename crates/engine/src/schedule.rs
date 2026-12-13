@@ -48,12 +48,9 @@ pub fn follows_another(id: &str) -> bool {
 pub fn builds_on_drop(id: &str) -> bool {
     matches!(calendar::Kind::of(id), Some(kind) if !matches!(kind, calendar::Kind::Appointment | calendar::Kind::Event))
         || id == "gantt.gantt-chart-frame"
-        // A wireframe bar or list fills itself with its items.
-        || crate::stencil::family_wireframe::lists::fills_on_drop(id)
-        // A task list fills itself with its tasks.
-        || crate::stencil::family_infographics::todo::fills_on_drop(id)
-        // UML Class, Interface and Enumeration make their items.
-        || crate::stencil::uml_class::lists::fills_on_drop(id)
+        // A wireframe bar or list fills itself with its items, a task list with its tasks, and UML Class, Interface and Enumeration
+        // and Crow's Foot's entities make their items.
+        || crate::stencil::hooks::fills_on_drop(id)
 }
 
 /// What a drop built, in words for the drop's answer.

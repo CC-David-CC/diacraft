@@ -8,7 +8,7 @@ use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButto
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
-use crate::editing::{at, click_at, drag_tile_to, edit_window, key, shape_ids, type_text};
+use crate::editing::{at, click_at, drag_tile_to, drag_with, edit_window, frame_of, key, shape_ids, type_text};
 use crate::support::{Rest, Window, click, drag, elements_named, input, move_to, press, run_command};
 
 fn near(a: f64, b: f64) -> bool {
@@ -372,7 +372,7 @@ fn cancel_and_escape_send_nothing() {
     assert!(!w.state().is_dirty());
 }
 
-/// A custom size is typed in inches; a text that is not a number is told in words and the dialog stays open.
+/// A custom size on an inch drawing is typed in inches; a text that is not a number is told in words that name the unit, and the dialog stays open.
 #[test]
 fn a_custom_size_is_typed_and_a_bad_number_is_refused_in_words() {
     let mut w = design_window();
@@ -386,7 +386,7 @@ fn a_custom_size_is_typed_and_a_bad_number_is_refused_in_words() {
     ok(&mut w);
     assert_eq!(w.state().window_state()["pageSetup"], "Page Size", "the dialog stays");
     assert_eq!(w.state().session().revision(), revision, "and nothing was sent");
-    w.get_by_label_contains("numbers of inches");
+    w.get_by_label_contains("numbers above 0 in inches");
     // (The words moved the dialog: the fields are found again.)
     let width = rect_of(&w, "pagesetup.size.width").center();
     click(&mut w, width);
@@ -572,9 +572,9 @@ fn a_tab_menu_has_the_rows_of_the_spec_and_only_what_works_is_enabled() {
     let mut rows = elements_named(&w, "page-menu.");
     rows.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
     let names: Vec<&str> = rows.iter().map(|(n, ..)| n.strip_prefix("page-menu.").unwrap()).collect();
-    assert_eq!(names, ["Insert", "Delete", "Rename", "Duplicate", "Page Setup...", "Reorder Pages..."]);
+    assert_eq!(names, ["Insert", "Delete", "Rename", "Duplicate", "Copy Page as Picture", "Page Setup...", "Reorder Pages..."]);
     let enabled: Vec<bool> = rows.iter().map(|(.., e)| *e).collect();
-    assert_eq!(enabled, [true, false, true, true, true, false], "one page: nothing to delete or to put in order");
+    assert_eq!(enabled, [true, false, true, true, true, true, false], "one page: nothing to delete or to put in order");
 }
 
 /// Delete takes the page out; Undo brings it back.
@@ -636,6 +636,24 @@ fn rename_in_the_tab_menu_edits_the_name_in_place() {
     key(&mut w, Key::Escape, Modifiers::NONE);
     assert_eq!(setup(&mut w)["name"], "Overview", "Escape keeps the name it had");
     assert!(w.state().element("page-tab.rename").is_none());
+}
+
+/// Escape in the tab's rename box leaves the box and the page's old name, and is the box's alone: a shape stays selected.
+#[test]
+fn escape_in_the_tab_rename_box_keeps_the_shape_selected() {
+    let mut w = design_window();
+    run_command(&mut w, "shape.drop", json!({"master": "rectangle", "page": 1, "x": 3.0, "y": 5.0}));
+    let id = shape_ids(&w)[0];
+    run_command(&mut w, "edit.select", json!({"ids": [id]}));
+    right_click_on(&mut w, "page-tab.1");
+    click_on(&mut w, "page-menu.Rename");
+    w.rest();
+    assert!(w.state().element("page-tab.rename").is_some(), "the name is in a box over the tab");
+    type_text(&mut w, "Nope");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(w.state().element("page-tab.rename").is_none(), "the box is gone");
+    assert_eq!(setup(&mut w)["name"], "Page-1", "Escape keeps the name it had");
+    assert_eq!(w.state().selection(), [id], "the Escape was the box's: the shape stays selected");
 }
 
 /// A page name has at most 31 characters: the box of a tab and the Name box of Page Setup take no more as it is typed, and what is typed past it is not sent.
@@ -1013,5 +1031,118 @@ fn the_two_simple_variants_are_styles_with_no_direction() {
     assert!(!is_enabled(&w, "pagesetup.routing.direction"));
     ok(&mut w);
     assert_eq!(route_style_code(&mut w, page), 22, "Simple Vertical-Horizontal writes upright first's 22");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+fn drag_page_edge(w: &mut Window, from_left: bool, inches: f64, ctrl: bool) {
+    let setup = setup(w);
+    let [x, y, width, height] = w.state().shown_page_rect().unwrap();
+    let start = Pos2::new(if from_left { x } else { x + width }, y + height * 0.66);
+    let end = start + vec2((inches / number(&setup["width"])) as f32 * width, 0.0);
+    let modifiers = if ctrl { Modifiers { ctrl: true, command: true, ..Modifiers::NONE } } else { Modifiers::NONE };
+    move_to(w, start);
+    input(w, Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers });
+    move_to(w, end);
+    w.step();
+    if ctrl {
+        assert!(w.state().element("canvas.resizePage").is_some(), "the page's draft size is visible while dragging");
+    }
+    input(w, Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers });
+    w.rest();
+}
+
+#[test]
+fn ctrl_drags_resize_the_page_from_right_and_left_but_an_ordinary_drag_does_not() {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "page.size", json!({"page": 1, "width": 8, "height": 6}));
+    drag_tile_to(&mut w, "Rectangle", 4.0, 3.0);
+    let id = shape_ids(&w)[0];
+    run_command(&mut w, "page.auto_size", json!({"page": 1, "on": true}));
+    // Both paper edges must be visible after changing the landscape fixture's size.
+    run_command(&mut w, "view.fitPage", json!({}));
+    let pin_x = |w: &Window| diacraft_engine::draw::shape_frame(w.state().session().document().unwrap(), 1, id).unwrap().pin_x;
+    let before = pin_x(&w);
+    let original_screen = at(&w, before, 3.0);
+
+    drag_page_edge(&mut w, false, 1.0, false);
+    assert!(near(number(&setup(&mut w)["width"]), 8.0));
+    drag_page_edge(&mut w, false, 1.0, true);
+    let right = setup(&mut w);
+    assert!(near(number(&right["width"]), 9.0));
+    assert_eq!(right["auto_size"], false);
+    assert!(near(pin_x(&w), before));
+
+    drag_page_edge(&mut w, true, 1.0, true);
+    assert!(near(number(&setup(&mut w)["width"]), 8.0));
+    assert!(near(pin_x(&w), before - 1.0));
+    let screen = at(&w, before - 1.0, 3.0);
+    assert!(screen.distance(original_screen) < 0.15, "left-edge carry keeps the shape on the same spot on screen");
+}
+
+#[test]
+fn ctrl_drag_the_page_corner_previews_the_minimum_and_escape_keeps_the_page() {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "page.size", json!({"page": 1, "width": 8, "height": 6}));
+    run_command(&mut w, "page.auto_size", json!({"page": 1, "on": true}));
+    let before = setup(&mut w);
+    let [x, y, width, height] = w.state().shown_page_rect().unwrap();
+    let top_right = Pos2::new(x + width, y);
+    let past_opposite = Pos2::new(x - 15.0, y + height + 15.0);
+    // macOS reports Command, not Ctrl, in a pointer event.
+    let mods = Modifiers { command: true, mac_cmd: true, ..Modifiers::NONE };
+    let start = |w: &mut Window| {
+        move_to(w, top_right);
+        input(w, Event::PointerButton { pos: top_right, button: PointerButton::Primary, pressed: true, modifiers: mods });
+        move_to(w, past_opposite);
+        w.step();
+        assert!(w.state().element("canvas.resizePage").is_some());
+    };
+    let release = |w: &mut Window| {
+        input(w, Event::PointerButton { pos: past_opposite, button: PointerButton::Primary, pressed: false, modifiers: mods });
+        w.rest();
+    };
+    start(&mut w);
+    assert_eq!(setup(&mut w), before, "the preview does not edit the page");
+    key(&mut w, Key::Escape, mods);
+    release(&mut w);
+    assert_eq!(setup(&mut w), before);
+    start(&mut w);
+    release(&mut w);
+    let resized = setup(&mut w);
+    let minimum = diacraft_engine::draw::MIN_PAGE_INCHES;
+    assert!(near(number(&resized["width"]), minimum));
+    assert!(near(number(&resized["height"]), minimum));
+    assert_eq!(resized["auto_size"], false);
+}
+
+#[test]
+fn a_ctrl_drag_that_starts_on_a_shape_across_the_page_edge_copies_it_and_leaves_the_page_alone() {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "page.size", json!({"page": 1, "width": 8, "height": 6}));
+    run_command(&mut w, "view.fitPage", json!({}));
+    // The rectangle's middle on the page's right edge: half of it lies outside the paper.
+    drag_tile_to(&mut w, "Rectangle", 8.0, 3.0);
+    let ids = shape_ids(&w);
+    assert_eq!(ids.len(), 1, "the rectangle was dropped");
+    let (x, y, width, height) = frame_of(&w, ids[0]);
+    assert!(x < 8.0 && x + width > 8.0, "the shape lies across the page's right edge: {x} + {width}");
+    let before = setup(&mut w);
+    let (press_y, revision) = (y + height / 2.0, w.state().session().revision());
+
+    // Ctrl and a drag from the edge, on the shape: Duplicate by Ctrl-drag, not a resize of the page.
+    drag_with(&mut w, (8.0, press_y), (6.0, press_y + 1.5), Modifiers::COMMAND);
+    assert_eq!(shape_ids(&w).len(), 2, "a copy was made");
+    let (now_x, now_y, _, _) = frame_of(&w, ids[0]);
+    assert!(near(now_x, x) && near(now_y, y), "the original did not move");
+    assert_eq!(w.state().session().revision(), revision + 1, "one command");
+    assert_eq!(setup(&mut w), before, "the page keeps its size and its Auto Size");
+    undo(&mut w);
+    assert_eq!(shape_ids(&w), ids, "one undo takes the copy away");
+    assert_eq!(setup(&mut w), before);
+
+    // The same keys on the edge away from the shape resize the page.
+    drag_page_edge(&mut w, false, 1.0, true);
+    assert!(near(number(&setup(&mut w)["width"]), 9.0));
+    assert_eq!(shape_ids(&w), ids, "no copy was made");
     assert_eq!(w.state().ui_panics(), 0);
 }

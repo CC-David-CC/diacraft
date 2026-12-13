@@ -48,11 +48,51 @@ pub(crate) mod warn {
 /// The most rows of `Character` or `Paragraph` that a text names: the numbers 0 to 65,535, all a reader takes.
 const MAX_ROWS: usize = 65_536;
 
+/// How the frame a label is placed in stands against the cell's box on the page: turned by whole quarter turns clockwise (a `direction` that turns the frame), and
+/// mirrored by the frame's flips (`FlipX`, `FlipY`). A label stays where the file puts it on the page, so the pins of its block are the page's places carried into this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Turn {
+    /// The quarter turns clockwise, 0 to 3.
+    pub(super) quarters: u8,
+    /// The frame's `FlipX` and `FlipY`.
+    pub(super) flip: (bool, bool),
+}
+
+impl Turn {
+    /// Where a place of the label is in the frame, from the place on the page: shares of the cell's box from its middle, right and down positive. → shares of the frame's `Width` and `Height`
+    /// from its lower left corner, right and up positive (the model's y is up), mirrored by the frame's flips, so that the label stays on the page where the place is.
+    fn pin(self, (right, down): (f64, f64)) -> (f64, f64) {
+        let (x, y) = match self.quarters % 4 {
+            0 => (right, -down),
+            1 => (down, right),
+            2 => (-right, down),
+            _ => (-down, -right),
+        };
+        (0.5 + if self.flip.0 { -x } else { x }, 0.5 + if self.flip.1 { -y } else { y })
+    }
+
+    /// Whether the frame's sides are the cell's swapped.
+    fn swaps(self) -> bool {
+        self.quarters % 2 == 1
+    }
+
+    /// `TxtAngle`, in quarter turns held to above −2 and up to 2, for a label whose text runs level or, when `up`, from bottom to top: the frame's turn taken back, which counts the other way
+    /// round under one flip.
+    fn text_quarters(self, up: bool) -> i32 {
+        let quarters = i32::from(self.quarters) + i32::from(up);
+        let signed = if self.flip.0 == self.flip.1 { quarters } else { -quarters };
+        match signed.rem_euclid(4) {
+            3 => -1,
+            held => held,
+        }
+    }
+}
+
 /// Where the text block of a shape is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Block {
-    /// The shape's own box, `w` by `h` inches, and the height in px of a swimlane's header when the shape is one: this writer places the block.
-    Own { w: f64, h: f64, header: Option<f64> },
+    /// The shape's own box, `w` by `h` inches, and the height in px of a swimlane's header when the shape is one: this writer places the block, in the frame `turn` says.
+    Own { w: f64, h: f64, header: Option<f64>, turn: Turn },
     /// The text of a label cell that is a shape of its own: the connector pass gave the block its box, and the background is this writer's.
     Label,
     /// A connector's own text: the connector pass places the block and sets its background.
@@ -518,59 +558,99 @@ fn block_cells(forms: &mut Forms<'_>, cells: &mut Cells, style: &Style, paints: 
     if style.flag(Key::NoLabel) {
         put(cells, "HideText", plain(1.0));
     }
-    if let Block::Own { w, h, header } = block {
-        own_block(forms, cells, style, (w, h), header)?;
+    if let Block::Own { w, h, header, turn } = block {
+        own_block(forms, cells, style, (w, h), header, turn)?;
     }
     Ok(())
 }
 
-/// The text block of a shape's own box.
-fn own_block(forms: &mut Forms<'_>, cells: &mut Cells, style: &Style, (w, h): (f64, f64), header: Option<f64>) -> Result<(), DrawioError> {
+/// Whether the label of a shape of `style` is in its box and is not turned: the text block is then the box's own and the cells of `own_block` that place it are the block of a shape that
+/// has no place of its own for it (S-R50: a master's own text block shows for a library shape).
+pub(super) fn label_in_box(style: &Style) -> bool {
+    style.flag(Key::Horizontal) && style.vertical_label_position() == VAlign::Middle && style.label_position() == HAlign::Center
+}
+
+/// A pin of the text block as a formula of the frame's side `name` and its value: `share` is the place as a share of that side from the frame's lower left corner (0, a half, 1, one and a half or
+/// minus a half, which is what the places of give). A pin at the corner is the plain number.
+fn pin_cell(forms: &mut Forms<'_>, name: &str, share: f64, side: f64) -> Result<ModelCell, DrawioError> {
+    let near = |to: f64| (share - to).abs() < 1e-9;
+    let formula = if near(0.0) {
+        return Ok(length(0.0));
+    } else if near(0.5) {
+        format!("{name}*0.5")
+    } else if near(1.0) {
+        name.to_owned()
+    } else if near(1.5) {
+        format!("{name}*1.5")
+    } else {
+        format!("-{name}*0.5")
+    };
+    forms.length(&formula, share * side)
+}
+
+/// The text block of a shape's own box, in the frame `turn` says: the block is as it is in the cell's box on the page, so a flip of the frame does not move it (the owner's
+/// ruling (a)) and a frame turned by `direction` carries it level.
+fn own_block(
+    forms: &mut Forms<'_>,
+    cells: &mut Cells,
+    style: &Style,
+    (w, h): (f64, f64),
+    header: Option<f64>,
+    turn: Turn,
+) -> Result<(), DrawioError> {
     let turned = !style.flag(Key::Horizontal);
-    let (across_name, down_name, across, down) = if turned { ("Height", "Width", h, w) } else { ("Width", "Height", w, h) };
+    // The frame's own names for the cell's width and height, and its sides in inches.
+    let (cell_w, cell_h) = if turn.swaps() { ("Height", "Width") } else { ("Width", "Height") };
+    let (frame_w, frame_h) = if turn.swaps() { (h, w) } else { (w, h) };
+    let (across_name, down_name, across, down) = if turned { (cell_h, cell_w, h, w) } else { (cell_w, cell_h, w, h) };
     let width = if style.wraps() { across_name.to_owned() } else { format!("MAX({across_name},TEXTWIDTH(TheText))") };
-    if turned {
-        put(cells, "TxtAngle", angle(std::f64::consts::FRAC_PI_2));
+    let quarters = turn.text_quarters(turned);
+    if quarters != 0 {
+        put(cells, "TxtAngle", angle(f64::from(quarters) * std::f64::consts::FRAC_PI_2));
     }
     if let Some(px) = header {
         return header_block(forms, cells, (turned, w, h), (px, &width));
     }
     let (place_v, place_h) = (style.vertical_label_position(), style.label_position());
     let outside = place_v != VAlign::Middle || place_h != HAlign::Center;
-    if outside || turned || !style.wraps() {
+    if outside || turned || turn.swaps() || !style.wraps() {
         put(cells, "TxtWidth", forms.length(&width, across)?);
     }
-    if outside || turned {
+    if outside || turned || turn.swaps() {
         put(cells, "TxtHeight", forms.length(down_name, down)?);
     }
     if outside {
-        let x = match place_h {
-            HAlign::Left => ("-Width*0.5", -w * 0.5),
-            HAlign::Center => ("Width*0.5", w * 0.5),
-            HAlign::Right => ("Width*1.5", w * 1.5),
+        let right = match place_h {
+            HAlign::Left => -1.0,
+            HAlign::Center => 0.0,
+            HAlign::Right => 1.0,
         };
-        let y = match place_v {
-            VAlign::Top => ("Height*1.5", h * 1.5),
-            VAlign::Middle => ("Height*0.5", h * 0.5),
-            VAlign::Bottom => ("-Height*0.5", -h * 0.5),
+        let down_by = match place_v {
+            VAlign::Top => -1.0,
+            VAlign::Middle => 0.0,
+            VAlign::Bottom => 1.0,
         };
-        put(cells, "TxtPinX", forms.length(x.0, x.1)?);
-        put(cells, "TxtPinY", forms.length(y.0, y.1)?);
+        let (x, y) = turn.pin((right, down_by));
+        put(cells, "TxtPinX", pin_cell(forms, "Width", x, frame_w)?);
+        put(cells, "TxtPinY", pin_cell(forms, "Height", y, frame_h)?);
         put(cells, "TxtLocPinX", forms.length("TxtWidth*0.5", across * 0.5)?);
         put(cells, "TxtLocPinY", forms.length("TxtHeight*0.5", down * 0.5)?);
     } else if !turned && !style.wraps() {
         // A block that is as wide as its text is placed as the label is aligned: its left edge on the box's left edge, its right edge on the right, or the middle on the middle.
-        match style.align() {
-            HAlign::Left => {
-                put(cells, "TxtPinX", length(0.0));
-                put(cells, "TxtLocPinX", length(0.0));
+        let right = match style.align() {
+            HAlign::Left => -0.5,
+            HAlign::Right => 0.5,
+            HAlign::Center => return Ok(()),
+        };
+        let (x, y) = turn.pin((right, 0.0));
+        // The middle of a side is where the block is without a pin of its own.
+        for (name, share, side, cell) in [("Width", x, frame_w, "TxtPinX"), ("Height", y, frame_h, "TxtPinY")] {
+            if (share - 0.5).abs() > 1e-9 {
+                put(cells, cell, pin_cell(forms, name, share, side)?);
             }
-            HAlign::Right => {
-                put(cells, "TxtPinX", forms.length("Width", w)?);
-                put(cells, "TxtLocPinX", forms.length("TxtWidth", w)?);
-            }
-            HAlign::Center => {}
         }
+        // The block's own pin is a place of the block, which no flip moves.
+        put(cells, "TxtLocPinX", if right < 0.0 { length(0.0) } else { forms.length("TxtWidth", w)? });
     }
     Ok(())
 }

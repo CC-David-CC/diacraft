@@ -1,6 +1,7 @@
 //! The small figures the pictograms share: a person, a sheet of paper, a coin, a block arrow, a gear, a lens and the like. Each is drawn at a place and a size of the canvas.
 
 use super::super::pen::{At, Ink, Pen};
+use crate::stencil::maths::SameMaths;
 
 /// A head and shoulders: `height` tall, standing on `base` with its middle at `cx`; the shoulders are 0.75 of the height wide.
 pub(super) fn figure(p: &mut Pen, cx: f64, base: f64, height: f64, ink: Ink) {
@@ -45,7 +46,7 @@ pub(super) fn coin_stack(p: &mut Pen, cx: f64, base: f64, rx: f64, thick: f64, c
 /// A block arrow from `tail` to `tip` with a shaft `shaft` wide and a head twice and a half as wide.
 pub(super) fn arrow(p: &mut Pen, ink: Ink, (x0, y0): At, (x1, y1): At, shaft: f64) {
     let (dx, dy) = (x1 - x0, y1 - y0);
-    let length = dx.hypot(dy);
+    let length = dx.same_hypot(dy);
     if length <= 0.0 {
         return;
     }
@@ -83,7 +84,7 @@ pub(super) fn hubbed_gear(p: &mut Pen, (cx, cy): At, r: f64, teeth: u8, ink: Ink
         let a = step * f64::from(n);
         for (turn, radius) in [(-0.30, inner), (-0.17, r), (0.17, r), (0.30, inner)] {
             let angle = a + step * turn;
-            ring.push((cx + radius * angle.cos(), cy + radius * angle.sin()));
+            ring.push((cx + radius * angle.same_cos(), cy + radius * angle.same_sin()));
         }
     }
     p.poly(ink, &ring);
@@ -102,7 +103,7 @@ pub(super) fn lens(p: &mut Pen, (cx, cy): At, r: f64) {
 /// A straight bar from `from` to `to`, `w` wide.
 pub(super) fn arrow_bar(p: &mut Pen, ink: Ink, (x0, y0): At, (x1, y1): At, w: f64) {
     let (dx, dy) = (x1 - x0, y1 - y0);
-    let length = dx.hypot(dy);
+    let length = dx.same_hypot(dy);
     if length <= 0.0 {
         return;
     }

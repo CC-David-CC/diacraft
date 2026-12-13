@@ -28,7 +28,7 @@ crc32fast = "1.5.6"
 # (`xtask/src/stats.rs` skips a nested `fuzz` folder).
 [workspace]
 
-# The seeds, the properties and the plan of `vsdx_carry` that the three targets share.
+# The seeds, the properties and the plan of `vsdx_carry` that the targets share.
 [lib]
 test = false
 doc = false
@@ -51,6 +51,20 @@ bench = false
 [[bin]]
 name = "vsdx_roundtrip"
 path = "fuzz_targets/vsdx_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vsdx_shape_data_sets"
+path = "fuzz_targets/vsdx_shape_data_sets.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vsdx_rowset"
+path = "fuzz_targets/vsdx_rowset.rs"
 test = false
 doc = false
 bench = false

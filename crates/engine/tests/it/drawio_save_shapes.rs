@@ -28,9 +28,10 @@ pub(crate) fn save(doc: &Document) -> (String, DrawioSave) {
     (xml, saved)
 }
 
-/// The drawing the reader makes of `xml`, finished as an opened file is.
+/// The drawing the reader makes of `xml`, finished as an opened file is: the library shapes it marks are made instances of their masters first (S-R50).
 pub(crate) fn reopen(xml: &str) -> Document {
     let mut read = diacraft_mxfile::read(xml.as_bytes(), &Limits::default()).expect("the written file opens");
+    diacraft_engine::drawiofile::swap_library_shapes(&mut read.doc, &mut read.report, u64::MAX);
     diacraft_engine::drawiofile::finish(&mut read.doc, &read.report);
     read.doc
 }
@@ -428,14 +429,14 @@ fn v28_named_outlines_and_stencils() {
 /// A stand-in goes back to its draw.io library shape.
 #[test]
 fn v29_a_stand_in_goes_back_to_its_library_name() {
-    let cells = r#"<mxCell id="2" value="" style="shape=mxgraph.aws4.lambda_function;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="100" height="100" as="geometry"/></mxCell>"#;
+    let cells = r#"<mxCell id="2" value="" style="shape=mxgraph.aws4.gear;resIcon=mxgraph.aws4.bedrock;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="100" height="100" as="geometry"/></mxCell>"#;
     let source = diacraft_testkit::mxfile::mxfile(&[diacraft_testkit::mxfile::plain_page("Page-1", cells)]);
     let doc = reopen(&source);
     let (xml, saved) = save(&doc);
     let id = doc.first_foreground_page().unwrap().shapes.iter().next().unwrap().id;
     let cell_id = format!("s{id}");
-    assert_eq!(key_of(&xml, &cell_id, "shape").as_deref(), Some("mxgraph.aws4.lambda_function"));
-    assert_eq!(key_of(&xml, &cell_id, "resIcon").as_deref(), Some("mxgraph.aws4.lambda"));
+    assert_eq!(key_of(&xml, &cell_id, "shape").as_deref(), Some("mxgraph.aws4.gear"));
+    assert_eq!(key_of(&xml, &cell_id, "resIcon").as_deref(), Some("mxgraph.aws4.bedrock"));
     assert!(!style_of(&xml, &cell_id).contains("stencil("), "{}", style_of(&xml, &cell_id));
     assert_eq!(count(&saved.written, "drawio_write_outline_as_box"), 0);
 
@@ -449,7 +450,7 @@ fn v29_a_stand_in_goes_back_to_its_library_name() {
     let page = s.document().unwrap().first_foreground_page().unwrap().id;
     run(&mut s, "shape.resize", json!({"id": id, "page": page, "width": 2.0, "height": 1.5, "x": 1.0, "y": 5.0}));
     let (xml, _) = save(s.document().unwrap());
-    assert_eq!(key_of(&xml, &cell_id, "shape").as_deref(), Some("mxgraph.aws4.lambda_function"), "{}", style_of(&xml, &cell_id));
+    assert_eq!(key_of(&xml, &cell_id, "shape").as_deref(), Some("mxgraph.aws4.gear"), "{}", style_of(&xml, &cell_id));
 
     // Its outline changed: a stencil, and no library name.
     let added = run(&mut s, "sheet.add_row", json!({"id": id, "page": page, "section": "Geometry1", "type": "LineTo"}));
@@ -777,6 +778,7 @@ fn every_class_the_mapping_counts_has_its_sentence() {
         "drawio_write_order_changed",
         "drawio_write_lock_dropped",
         "drawio_write_container_flattened",
+        "drawio_write_group_as_line",
         "drawio_write_behaviour_dropped",
         "drawio_write_comment_dropped",
         "drawio_write_scale_dropped",

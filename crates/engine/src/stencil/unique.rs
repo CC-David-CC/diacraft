@@ -5,26 +5,21 @@
 //! there: every master of one built-in stencil, and the masters at one place in two DiaCraft drawings, read as one, so a drop from a stencil file of DiaCraft's gave the first master
 //! dropped and a paste between two DiaCraft drawings gave the destination's master. A `UniqueID` told apart by its first group fixed it, a `BaseID` told apart did not.
 //!
-//! **The rule.** A built-in master's `BaseID` is its fixed identity, `{D1AC<series>-0000-4000-8000-<ordinal>}` ([`MasterSpec::guid`]): it names the master across drawings, and every
-//! build that ever wrote the master wrote that text, so a drawing that holds it is found again by it (`find_same_master`). Its `UniqueID` is a GUID of the version 4 form whose bits are a hash
-//! of the master's identity (series and ordinal) and of what the master holds (the stamp of its part as the sheet codec writes it, with no `UniqueID` and the `ID` 1): **the same built-in
+//! **The rule.** A built-in master's `BaseID` is its fixed identity, `{D1AC<series>-0000-4000-8000-<ordinal>}` ([`MasterSpec::guid`]): it names the master across drawings, and a drawing
+//! that holds it is found again by it (`find_same_master`), never by the form of its `UniqueID`. Its `UniqueID` is a GUID of the version 4 form whose bits are a hash
+//! of the master's identity (series and ordinal) and of what the master holds (the stamp of its part as the sheet codec writes it with its cells by name, with no `UniqueID` and the `ID` 1): **the same built-in
 //! master has the same `UniqueID` in every drawing and file, a master that another build made another way has another, and the first three groups differ from every other master's**
 //! (60 bits of a mixed 64-bit hash for each master of a catalogue of a few hundred; a test holds every master DiaCraft can make to it).
-//!
-//! Drawings saved by 0.2.3 and the first builds of 0.2.4 hold masters whose `UniqueID` is their `BaseID`'s text. They are read as they are, and found by their `BaseID`, never by the
-//! form of the `UniqueID`.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-
-use diacraft_doc::{Digest, Document, Master};
-use diacraft_sheetxml::model::{MemBlobs, encode_master, stamp_of_bytes};
+use diacraft_doc::{Digest, Master};
+use diacraft_sheetxml::model::{MemBlobs, encode_master_by_name, stamp_of_bytes};
 
 use super::MasterSpec;
 
 impl MasterSpec {
     /// The `UniqueID` a drawing of US units gives this master (see the module documentation): the same text in every drawing. A master with a US and a metric size has another in a metric
-    /// drawing, for it holds another size; 0.2.3, whose masters [`repair_old_ids`] repairs, had the US one only.
+    /// drawing, for it holds another size.
+    #[cfg(feature = "stencil-tables")]
     pub fn unique_id(&self) -> String {
         super::build_master_in(self, 1, super::Units::Us).unique_id.as_deref().map(str::to_owned).unwrap_or_default()
     }
@@ -39,13 +34,13 @@ pub(crate) fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 33)
 }
 
-/// The stamp of what `master` holds, as the sheet codec writes its part, taken at the `ID` 1 and with no `UniqueID` (neither says what the master holds): `None` if the codec refuses it,
+/// The stamp of what `master` holds, as the sheet codec writes its part with the cells by name, taken at the `ID` 1 and with no `UniqueID` (neither says what the master holds): `None` if the codec refuses it,
 /// which it does not for a master this catalogue builds (the identity alone then makes the `UniqueID`).
 fn content_stamp(master: &Master) -> Option<u64> {
     let mut probe = master.clone();
     probe.id = 1;
     probe.unique_id = None;
-    let tree = encode_master(&probe, &mut MemBlobs::new()).ok()?;
+    let tree = encode_master_by_name(&probe, &mut MemBlobs::new()).ok()?;
     let mut bytes = Vec::new();
     diacraft_container::xml::write_element(&mut bytes, &tree).ok()?;
     Some(stamp_of_bytes(&bytes).0)
@@ -60,10 +55,7 @@ pub(crate) fn unique_id_of(spec: &MasterSpec, master: &Master) -> String {
 /// The `UniqueID` of `master`, which has the identity `series` and `at` (a master DiaCraft makes without a [`MasterSpec`], as a line-end design's is): the rule is the module's.
 pub(crate) fn unique_id_for(series: u16, at: u16, master: &Master) -> String {
     let content = content_stamp(master).unwrap_or(0);
-    // A series up to 255 is hashed as the one byte 0.2.5 hashed, so that a master keeps the `UniqueID` that build gave it; a series past it (0.2.6's catalogue, `MasterSpec::guid`) as its two
-    // bytes, which no one-byte series' input is as long as.
-    let series_bytes: Vec<u8> = u8::try_from(series).map_or_else(|_| series.to_le_bytes().to_vec(), |one| vec![one]);
-    let hashed = |domain: &str| Digest::new(domain).bytes(&series_bytes).bytes(&at.to_le_bytes()).bytes(&content.to_le_bytes()).finish().0;
+    let hashed = |domain: &str| Digest::new(domain).bytes(&series.to_le_bytes()).bytes(&at.to_le_bytes()).bytes(&content.to_le_bytes()).finish().0;
     guid_text(mix64(hashed("master-unique-id-1")), mix64(hashed("master-unique-id-2")))
 }
 
@@ -95,69 +87,6 @@ pub(crate) fn guid_text(hi: u64, lo: u64) -> String {
         0x8000 | ((lo >> 48) & 0x3FFF),
         lo & 0xFFFF_FFFF_FFFF
     )
-}
-
-/// **The repair of a master of the old form** (owner ruling 2026-11-28): the drawing as a VSDX file is written from it. A master whose `UniqueID` and `BaseID` are both exactly the text
-/// of a built-in master's `BaseID` (`{D1AC<series>-0000-4000-8000-<ordinal>}`, as 0.2.3 and the first builds of 0.2.4 wrote them: DiaCraft's own, and known to be taken for one master with every
-/// other of its series by the application that opens the file) gets the `UniqueID` that master has today ([`MasterSpec::unique_id`]), and keeps its `BaseID`. **Every other master is left as it
-/// is**: one that has the text as its `UniqueID` and another `BaseID`, one in another spelling, one that went through the application that opens the file, and every master of another program's file.
-///
-/// A master of an identity a built-in master has left (the old Class, Interface and Enumeration) is repaired to a `UniqueID` hashed from its own old text.
-///
-/// A repaired `UniqueID` is told from every other master's of the drawing in its first three groups: one that the drawing holds already (a master of another kind that holds the one of today, or a
-/// second master of the old form of one built-in master, which a file may hold) is replaced by a hashed one ([`renewed`]). → the drawing repaired, or `None` when no master is of the old form, which
-/// is nearly always: the drawing is then not copied. One pass over the masters, and a look at the text of each that is no more than its length and its start; the drawing it is given is not changed.
-pub(crate) fn repair_old_ids(doc: &Document) -> Option<Document> {
-    let mut old: Vec<(usize, &'static MasterSpec)> = Vec::new();
-    for (at, master) in doc.masters.iter().enumerate() {
-        let Some(unique) = master.unique_id.as_deref() else { continue };
-        if master.raw.get("BaseID") != Some(unique) {
-            continue;
-        }
-        if let Some(spec) = super::builtin_of_guid(unique) {
-            old.push((at, spec));
-        }
-    }
-    if old.is_empty() {
-        return None;
-    }
-    // What the masters that stay hold in their first three groups, and then what each repaired one takes.
-    let repaired: HashSet<usize> = old.iter().map(|(at, _)| *at).collect();
-    let mut taken: HashSet<String> =
-        doc.masters.iter().enumerate().filter(|(at, _)| !repaired.contains(at)).filter_map(|(_, m)| m.unique_id.as_deref()).map(prefix_key).collect();
-    // For each built-in master met (and, apart, each old identity of one): the `UniqueID` it gets, and the number of the next try. A try is the one of today (0) or a hashed one ([`renewed`], 1 and up). **The count goes on from one
-    // master of the old form of a built-in master to the next**, so that the tries of all of them together are at most the masters of the drawing and a few more: a drawing that holds one master many
-    // times, and masters that hold the ids the tries would take, cannot make the work the product of the two.
-    let mut today: HashMap<String, (String, u64)> = HashMap::new();
-    let limit = u64::try_from(taken.len().saturating_add(old.len())).unwrap_or(u64::MAX).saturating_add(64);
-    let mut copy = Document::clone(doc);
-    for (at, spec) in old {
-        let was = doc.masters.get(at).and_then(|m| m.unique_id.clone()).unwrap_or_default();
-        // A master of an identity the built-in one has left is not the master of today: its `UniqueID` comes from its own old text, never from that one's.
-        let left = spec.guid() != *was;
-        let key = if left { was.to_string() } else { spec.id.to_string() };
-        let (wanted, next) = today.entry(key).or_insert_with(|| (if left { renewed(&was, 0) } else { spec.unique_id() }, 0));
-        let mut free = None;
-        while *next <= limit && free.is_none() {
-            let candidate = if *next == 0 { wanted.clone() } else { renewed(wanted, *next) };
-            *next += 1;
-            #[cfg(test)]
-            TRIES.with(|n| n.set(n.get() + 1));
-            if !taken.contains(&prefix_key(&candidate)) {
-                free = Some(candidate);
-            }
-        }
-        let (Some(new), Some(slot)) = (free, copy.masters.get_mut(at)) else { continue };
-        taken.insert(prefix_key(&new));
-        Arc::make_mut(slot).unique_id = Some(Arc::from(new.as_str()));
-    }
-    Some(copy)
-}
-
-// What the tests count of the work a repair does, for this thread: the `UniqueID`s tried.
-#[cfg(test)]
-thread_local! {
-    static TRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

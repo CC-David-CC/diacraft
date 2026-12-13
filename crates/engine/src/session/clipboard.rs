@@ -136,6 +136,15 @@ impl Session {
         self.clipboard().filter(|c| !c.is_empty()).and_then(Clipboard::picture)
     }
 
+    /// The pictures of the whole page `page`, as they are now, for Copy Page as Picture (`window.copyPagePicture`): the page on its paper with its
+    /// backgrounds behind it, whatever the page holds and whatever is selected, a background page and an empty page included. **No copy is made**: the session's clipboard, the
+    /// drawing, the undo steps and the copy count are as they were, and the system clipboard is the window's to write. Refused in words when no drawing is open or no page has the id.
+    pub fn page_picture(&self, page: u32) -> Result<draw::ClipboardPicture> {
+        const ID: &str = "window.copyPagePicture";
+        let doc = self.document().ok_or_else(|| failed(ID, "no document open"))?;
+        draw::ClipboardPicture::of_page(doc, page).ok_or_else(|| failed(ID, format!("no page has id {page}")))
+    }
+
     /// The window is putting `fragment`, the session's copy, on the system clipboard. Bytes that are not the shapes format, or its marker, are refused in words.
     pub fn clipboard_offered(&mut self, fragment: &[u8]) -> Result<()> {
         let fragment = fragment_of(fragment)?;
@@ -314,9 +323,9 @@ impl Session {
         }
     }
 
-    /// A copy that is not the session's is on its way to the system clipboard (`edit.copy_drawio`): what the session put there is no longer what it holds, and a
-    /// copy still on its way is overtaken. The session's own copy is kept.
-    pub(crate) fn clipboard_handed_over(&mut self) {
+    /// A copy that is not the session's is on its way to the system clipboard (`edit.copy_drawio`, or a window's copy of selected label text): what the session
+    /// put there is no longer what it holds, and a copy still on its way is overtaken. The session's own copy is kept.
+    pub fn clipboard_handed_over(&mut self) {
         if self.state.is_some() {
             self.copies = self.copies.wrapping_add(1);
         }

@@ -47,6 +47,8 @@ fn admitted(face: &Face, script: &Script) -> bool {
         && face.data().len() <= MAX_UI_FACE_BYTES
         && script.letters.iter().all(|&letter| face.glyph_for(letter) != 0)
         && LOGOS.iter().all(|&logo| face.glyph_for(logo) == 0)
+        // The DejaVu Sans every build carries is for a drawing's words, not the interface's (`diacraft_fonts::is_carried_dejavu_sans`).
+        && !diacraft_fonts::is_carried_dejavu_sans(face)
         && safe_interface_outlines(face)
 }
 

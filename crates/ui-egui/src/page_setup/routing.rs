@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 use super::routing_preview::{Inputs, Look, Preview, paint};
 use super::routing_spacing::Spacing;
 use super::{Dialog, heading, label};
+use crate::help::ScreenTips as _;
 use crate::measure::{number_text, parse_length};
 use crate::theme::{self, Tokens, size};
 
@@ -587,7 +588,7 @@ fn routing_group(ui: &mut Ui, t: &Tokens, r: &mut Routing, seen: &mut Seen) {
         let mut shown = if takes { r.direction } else { "" };
         let (_, response) = list(ui, ("pagesetup.routing.direction", "Direction", width), takes, directions(r.style), &mut shown, seen);
         if !takes {
-            response.on_disabled_hover_text(DIRECTION_TIP);
+            response.disabled_screen_tip(DIRECTION_TIP);
         }
         if takes {
             r.direction = known(directions(r.style), shown, "top_to_bottom");
@@ -648,7 +649,7 @@ fn other_group(ui: &mut Ui, t: &Tokens, r: &mut Routing, seen: &mut Seen) {
     for (id, words, tip, on) in
         [("plow", "Move other shapes away on drop", PLOW_TIP, &mut r.plow), ("split", "Enable connector splitting", SPLIT_TIP, &mut r.split)]
     {
-        let boxed = ui.checkbox(on, RichText::new(words).font(theme::font(size::LABEL)).color(t.text)).on_hover_text(tip);
+        let boxed = ui.checkbox(on, RichText::new(words).font(theme::font(size::LABEL)).color(t.text)).screen_tip(tip);
         seen.push((format!("pagesetup.routing.{id}"), boxed.rect, true));
     }
     ui.add(egui::Label::new(RichText::new(OTHER_NOTE).font(theme::font(size::LABEL)).color(t.text_dim)).wrap());

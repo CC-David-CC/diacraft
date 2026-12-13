@@ -44,12 +44,14 @@ use std::sync::Arc;
 
 use diacraft_calc::{Value as Calc, decode, encode, field_text, format_number, iso_to_serial, parse_decimal, read_quantity};
 use diacraft_doc::{
-    Cell, CellAddr, CellEdit, CellName, CellWrite, Document, Resolver, RowKey, SectionKey, ShapeRef, SheetRef, Value, WriteOrigin, WriteOutcome,
+    Cell, CellAddr, CellEdit, CellName, CellWrite, Document, FormulaSlot, Owner, Resolver, RowKey, SectionKey, Shape, ShapeRef, SheetRef, Value,
+    WriteOrigin, WriteOutcome,
 };
+use diacraft_sort::SharedSort as _;
 use diacraft_units::{Measure, Quantity, Unit, parse_unit};
 
 use super::worked::{RowView, Worked};
-use super::{Problem, require_shape, shape_mut};
+use super::{Problem, require_shape, require_shape_indexed};
 
 /// The most fields one shape holds, listed or defined.
 pub const MAX_FIELDS: usize = 512;
@@ -195,23 +197,113 @@ impl Kind {
         matches!(self, Kind::FixedList | Kind::VariableList)
     }
 
-    /// The pictures the dialog offers for the type: `(picture, label)`. A list's `Format` is its items and a truth value has no picture, so those offer none.
-    pub fn formats(self) -> Vec<(String, String)> {
-        let number = ["0", "0.0", "0.00", "0 u", "0.0 u", "0.00 u"];
-        let plain = |list: &[&str]| list.iter().map(|p| ((*p).to_owned(), (*p).to_owned())).collect();
+    /// Whether the Define dialog's Language box is live for the type (a control that does not apply is shown greyed, not hidden).
+    pub const fn has_language(self) -> bool {
+        matches!(self, Kind::String | Kind::FixedList | Kind::VariableList | Kind::Date)
+    }
+
+    /// Whether the Calendar box is live: only a date reads a calendar.
+    pub const fn has_calendar(self) -> bool {
+        matches!(self, Kind::Date)
+    }
+
+    /// Whether the List formats button is live: a list's `Format` is its items and a truth value has no picture, so those offer no menu.
+    pub const fn has_format_menu(self) -> bool {
+        !matches!(self, Kind::FixedList | Kind::VariableList | Kind::Boolean)
+    }
+
+    /// The type's format menu, `(picture, words)` in its order: the picture a pick writes into `Format` and the words the menu shows for it. `unit` is the
+    /// drawing's, which a number's examples are in. Empty where [`Kind::has_format_menu`] is false.
+    pub fn formats(self, unit: Unit) -> Vec<(String, String)> {
+        let named = |list: &[(&str, &str)]| list.iter().map(|(picture, words)| ((*picture).to_owned(), (*words).to_owned())).collect();
         match self {
-            Kind::String => {
-                vec![("@".to_owned(), "As it is".to_owned()), ("@-".to_owned(), "lower case".to_owned()), ("@+".to_owned(), "UPPER CASE".to_owned())]
-            }
-            Kind::Number => plain(&number),
-            Kind::Duration => plain(&number[..3]),
-            Kind::Currency => plain(&["0", "0.00"]),
-            Kind::Date => {
-                super::fields::DATE_FORMATS.iter().map(|(code, label)| (diacraft_calc::field_picture(*code), (*label).to_owned())).collect()
-            }
+            Kind::String => named(&STRING_MENU),
+            Kind::Number => number_menu(unit),
+            Kind::Date => date_menu(),
+            Kind::Duration => named(&DURATION_MENU),
+            // The pictures of the reference's eight currency entries are unread (census ask 1), so the menu keeps the two forms the program has.
+            Kind::Currency => named(&[("0", "0"), ("0.00", "0.00")]),
             Kind::FixedList | Kind::VariableList | Kind::Boolean => Vec::new(),
         }
     }
+}
+
+/// A string's menu, by the reference's words.
+const STRING_MENU: [(&str, &str); 3] = [("@", "Normal"), ("@+", "UPPERCASE"), ("@-", "lowercase")];
+
+/// A duration's menu, by the reference's words. Its elapsed pictures are a project rule until census ask 1 reads the text each entry writes: the flip is each picture.
+const DURATION_MENU: [(&str, &str); 7] = [
+    ("[w]", "Weeks"),
+    ("[d]", "Days"),
+    ("[h]", "Hours"),
+    ("[m]", "Minutes"),
+    ("[s]", "Seconds"),
+    ("[h]:mm", "Hours and minutes (1:23)"),
+    ("[m]:ss", "Minutes and seconds (0:12)"),
+];
+
+/// A number's menu: the codes 0, 1, 2, 3, 6, 7, 15 and 16 as a file holds them, the reference's words, and whether the words end in what [`NUMBER_SAMPLE`] shows
+/// through the picture.
+const NUMBER_MENU: [(&str, &str, bool); 8] = [
+    ("0.####", "General", false),
+    ("0.#### u", "General units", false),
+    ("0", "Whole number", true),
+    ("0 u", "Whole number w/ units", true),
+    ("0.00", "Floating pt", true),
+    ("0.00 u", "Floating pt w/ units", true),
+    ("0 #/#", "Fraction", true),
+    ("0 #/# u", "Fraction w/ units", true),
+];
+
+/// The number the menu's examples show, in the drawing's unit.
+const NUMBER_SAMPLE: f64 = 2.75;
+
+/// The moment a date menu's examples show: Sunday 3 October 1993, 5:00:00 PM.
+const DATE_SAMPLE: &str = "1993-10-03T17:00:00";
+
+/// A number's menu with its examples, made by the formatter that shows a field.
+fn number_menu(unit: Unit) -> Vec<(String, String)> {
+    // A compound unit (feet and inches, picas and points) has no short label of its own: the sample is in its small unit, as the rulers' numbers are.
+    let sample = Calc::Number(Quantity::from_value(NUMBER_SAMPLE, crate::lengths::ruler_unit(unit)));
+    NUMBER_MENU
+        .iter()
+        .map(|(picture, words, has_example)| {
+            let label = match field_text(&sample, picture, None).filter(|_| *has_example) {
+                Some(example) => format!("{words} ({example})"),
+                None => (*words).to_owned(),
+            };
+            ((*picture).to_owned(), label)
+        })
+        .collect()
+}
+
+/// A date's menu: each picture between double braces, labelled by what [`DATE_SAMPLE`] shows through it in US English.
+fn date_menu() -> Vec<(String, String)> {
+    let sample = decode(DATE_SAMPLE, Some("DATE"), None);
+    super::fields::SHAPE_DATE_PICTURES
+        .iter()
+        .map(|(_, picture)| {
+            let written = format!("{{{{{picture}}}}}");
+            let label = field_text(&sample, &written, None).unwrap_or_else(|| written.clone());
+            (written, label)
+        })
+        .collect()
+}
+
+/// The name the Calendar box gives number 0, which MS-VSDX's table calls Western.
+const GREGORIAN: &str = "Gregorian";
+
+/// The calendars a date field's Calendar box offers (a project rule until census ask 2 reads the list of another language: the flip is that list): Gregorian, which writes
+/// 0, for every language, and the calendar the field holds when it is another of the table (1 to 13), so that OK keeps it. A number past the table has no name to show, and the
+/// field keeps it all the same. The whole table stays [`CALENDARS`].
+pub fn offered_calendars(held: Option<u32>) -> Vec<(u32, &'static str)> {
+    let mut offered = vec![(0, GREGORIAN)];
+    if let Some(code) = held.filter(|code| *code != 0)
+        && let Some(name) = calendar_name(code)
+    {
+        offered.push((code, name));
+    }
+    offered
 }
 
 /// One field of a shape, as its row holds it.
@@ -345,7 +437,11 @@ pub(crate) fn read_at(doc: &Document, at: &ShapeRef) -> Result<Listed, Problem> 
 
 /// [`read_at`] for any sheet: a page's own shape data too.
 pub(crate) fn read_sheet(doc: &Document, sheet: &SheetRef) -> Result<Listed, Problem> {
-    let res = Resolver::new(doc);
+    read_sheet_with(doc, &Resolver::new(doc), sheet)
+}
+
+/// [`read_sheet`] read through `res`: a caller that reads the fields of every shape of a page (the web page export) makes one resolver and keeps what it builds.
+pub(crate) fn read_sheet_with(doc: &Document, res: &Resolver<'_>, sheet: &SheetRef) -> Result<Listed, Problem> {
     let rows = match res.effective_rows_within(sheet, &key(), MAX_ROWS) {
         None => return Ok(Listed::default()),
         Some(Err(n)) => return Err(too_many_rows(n)),
@@ -400,7 +496,7 @@ pub(crate) fn read_sheet(doc: &Document, sheet: &SheetRef) -> Result<Listed, Pro
         keyed.push((sort_key.to_lowercase(), Field { sort_key, ..field }));
     }
     // By sort key, the unkeyed last; the sort is stable, so equal keys keep the order of the rows.
-    keyed.sort_by(|(a, _), (b, _)| listed_order(a, b));
+    keyed.shared_sort_by(|(a, _), (b, _)| listed_order(a, b));
     Ok(Listed { fields: keyed.into_iter().map(|(_, f)| f).collect() })
 }
 
@@ -721,7 +817,7 @@ pub struct Applied {
 }
 
 /// Whether `c` may not be in a label, a name, a prompt, a format or a sort key: the controls, and the invisible and direction marks that make a text read as another.
-fn is_hidden(c: char) -> bool {
+pub(crate) fn is_hidden(c: char) -> bool {
     c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
@@ -736,12 +832,12 @@ fn check_text(what: &str, text: &str, most: usize, lines: bool) -> Result<(), Pr
 }
 
 /// Whether `name` is a name a formula can write after `Prop.`: letters, digits and `_`, not starting with a digit.
-fn writable(name: &str) -> bool {
+pub(crate) fn writable(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// A row name made of a label.
-fn name_of(label: &str) -> String {
+pub(crate) fn name_of(label: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
     for c in label.trim().chars() {
@@ -762,7 +858,7 @@ fn name_of(label: &str) -> String {
 }
 
 /// The first of `base`, `base_2`, `base_3`... that `taken` (lower case) does not hold.
-fn free_name(base: &str, taken: &HashSet<String>) -> String {
+pub(crate) fn free_name(base: &str, taken: &HashSet<String>) -> String {
     if !taken.contains(&base.to_lowercase()) {
         return base.to_owned();
     }
@@ -793,6 +889,11 @@ type Write = (SheetRef, CellWrite);
 
 fn cell_write(sheet: &SheetRef, row: &str, cell: &str, edit: CellEdit, origin: WriteOrigin) -> Write {
     (sheet.clone(), CellWrite { addr: CellAddr::in_row("Property", None, RowKey::name(row), cell), edit, origin })
+}
+
+/// Whether a `Value` cell's formula is one a `GUARD` holds, which nothing but a forced write changes.
+pub(crate) fn guards(formula: &str) -> bool {
+    Cell::with_formula(formula, None).is_guarded()
 }
 
 /// The cell a `SETATREF(<cell>)` formula names when it is a cell of the same sheet (a name of letters and digits, `Height`, `Width`): `None` for any other formula.
@@ -948,6 +1049,86 @@ impl Plan<'_> {
     }
 }
 
+/// A field as a list of fields makes it: the field, whether it is new, and the value the list writes into it as a cell holds it (`V` and `U`), `None` to leave the value as it was.
+pub(crate) struct PlannedField {
+    pub field: Field,
+    pub is_new: bool,
+    pub value: Option<(String, Option<String>)>,
+}
+
+/// What `specs` make of the list `current` as `shapedata.define` reads them, without a shape: a shape data set's fields are defined so too. A row the list leaves out is
+/// gone from the answer. → the fields, and the notes of a change of type.
+pub(crate) fn planned(current: &Listed, specs: &[FieldSpec]) -> Result<(Vec<PlannedField>, Vec<String>), Problem> {
+    if specs.len() > MAX_FIELDS {
+        return Err(Problem::bad(format!("a list holds at most {MAX_FIELDS} shape data fields")));
+    }
+    let mut plan = Plan {
+        current,
+        by_row: current.fields.iter().map(|f| (f.row.as_str(), f)).collect(),
+        taken: current.fields.iter().map(|f| f.row.to_lowercase()).collect(),
+        seen: HashSet::new(),
+        whole: true,
+        notes: Vec::new(),
+    };
+    let mut out = Vec::with_capacity(specs.len());
+    for (n, spec) in specs.iter().enumerate() {
+        let made = plan.field(spec, n + 1)?;
+        out.push(PlannedField { value: made.value.map(|s| (s.v, s.u)), is_new: made.is_new, field: made.field });
+    }
+    Ok((out, plan.notes))
+}
+
+/// A value as a person types it, which a field of the kind reads back as the same value: what a shape data set keeps in its `Value` cell, which holds no unit of its own. Empty for no value (a date
+/// never set too).
+pub(crate) fn typed_value(kind: Kind, v: &str, unit: Option<&str>) -> String {
+    if v.is_empty() || is_unset_date(kind, v, unit) {
+        return String::new();
+    }
+    match kind {
+        Kind::Number | Kind::Duration => {
+            let Calc::Number(q) = decode(v, unit, None) else { return v.to_owned() };
+            if q.unit == Unit::Unitless {
+                return v.to_owned();
+            }
+            let word = match q.unit {
+                Unit::ElapsedDay | Unit::DurationDefault => "d".to_owned(),
+                Unit::ElapsedHour => "h".to_owned(),
+                Unit::ElapsedMinute => "min".to_owned(),
+                Unit::ElapsedSecond => "s".to_owned(),
+                Unit::ElapsedWeek => "w".to_owned(),
+                other => other.code().to_ascii_lowercase(),
+            };
+            format!("{} {word}", format_number(q.shown()))
+        }
+        Kind::Currency => match decode(v, unit.or(Some("CY")), None) {
+            Calc::Currency { amount, currency } => match currency.map(|c| c.code).filter(|c| *c != "SYS") {
+                Some(code) => format!("{} {code}", format_number(amount)),
+                None => format_number(amount),
+            },
+            _ => v.to_owned(),
+        },
+        Kind::Boolean => match truth(v) {
+            Some(true) => "1".to_owned(),
+            Some(false) => "0".to_owned(),
+            None => v.to_owned(),
+        },
+        Kind::String | Kind::FixedList | Kind::VariableList | Kind::Date => v.to_owned(),
+    }
+}
+
+/// Whether a field of the kind takes the text `typed` as a value (`items` are a list's).
+pub(crate) fn reads_as(kind: Kind, typed: &str, items: &[String]) -> bool {
+    coerce(kind, typed, None, "", items).is_ok()
+}
+
+/// What a field of the kind shows for the typed text `typed` through `format`, the text as it is when the field does not take it.
+pub(crate) fn shown_typed(kind: Kind, typed: &str, format: &str) -> String {
+    match coerce(kind, typed, None, "", &items_of(format)) {
+        Ok(stored) => shown_of(kind, &stored.v, stored.u.as_deref(), format),
+        Err(_) => typed.to_owned(),
+    }
+}
+
 /// The first of `Base1`, `Base2`... that `taken` (lower case) does not hold.
 fn free_name_numbered(base: &str, taken: &HashSet<String>) -> String {
     let mut k = 1u64;
@@ -1065,8 +1246,9 @@ impl Queue {
         self.values += usize::from(f.value.as_ref().is_some_and(|v| !v.v.is_empty()));
     }
 
-    /// The cells of a row the shape has that differ from what it reads now.
-    fn changed(&mut self, sheet: &SheetRef, f: &Final, now: &Field) {
+    /// The cells of a row the shape has that differ from what it reads now. `linked` says the row is a field linking filled (`DataLinked` 1): a value typed into it takes it out of the
+    /// link, so a refresh that does not overwrite keeps what was typed.
+    fn changed(&mut self, sheet: &SheetRef, f: &Final, now: &Field, linked: bool) {
         let (field, row) = (&f.field, f.field.row.as_str());
         let mut put = |cell: &str, text: &str| {
             self.writes.push(cell_write(sheet, row, cell, CellEdit::Value(Value::from_text(text)), WriteOrigin::Drawing));
@@ -1116,6 +1298,9 @@ impl Queue {
                 self.writes
                     .push((sheet.clone(), CellWrite { addr: CellAddr::direct(target), edit: CellEdit::Cell(cell), origin: WriteOrigin::Drawing }));
                 self.values += 1;
+                if linked {
+                    self.unlink_field(sheet, row);
+                }
             }
             return;
         }
@@ -1127,13 +1312,38 @@ impl Queue {
         // The write keeps the unit the row's own cell has, and a row that is the master's has none of its own yet: the unit is put on the cell as it is now.
         self.unit_patches.push((row.to_owned(), value.u.clone()));
         self.values += 1;
+        // A value read again as a new type is no value typed.
+        if linked && f.given {
+            self.unlink_field(sheet, row);
+        }
+    }
+
+    fn unlink_field(&mut self, sheet: &SheetRef, row: &str) {
+        self.writes.push(cell_write(sheet, row, "DataLinked", CellEdit::Value(Value::from_text("0")), WriteOrigin::AutomationForce));
+    }
+}
+
+/// The shape at `at`, to change, on a page or in a master: every `Arc` on the way is made unique first, so older copies of the document keep what they had.
+pub(crate) fn shape_at_mut<'a>(doc: &'a mut Document, at: &ShapeRef) -> Option<&'a mut Shape> {
+    match at.owner {
+        Owner::Page(page) => super::shape_mut(doc, page, &at.path),
+        Owner::Master(master) => {
+            let k = doc.masters.iter().position(|m| m.id == master)?;
+            let master = Arc::make_mut(doc.masters.get_mut(k)?);
+            let (first, rest) = at.path.split_first()?;
+            let mut shape = Arc::make_mut(master.shapes.get_mut(usize::try_from(*first).ok()?)?);
+            for step in rest {
+                shape = Arc::make_mut(shape.children.get_mut(usize::try_from(*step).ok()?)?);
+            }
+            Some(shape)
+        }
     }
 }
 
 /// Takes the rows `gone` away from the shape: a row of its own is removed, and one it takes from its master is marked deleted here.
-fn take_away(doc: &mut Document, page: u32, at: &ShapeRef, gone: &[&Field]) -> Result<(), Problem> {
+fn take_away(doc: &mut Document, at: &ShapeRef, gone: &[&Field]) -> Result<(), Problem> {
     let names: HashSet<&str> = gone.iter().map(|f| f.row.as_str()).collect();
-    let shape = shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed("the shape went away"))?;
+    let shape = shape_at_mut(doc, at).ok_or_else(|| Problem::failed("the shape went away"))?;
     if shape.sheet.section(&key()).is_some() {
         let mut counted = shape.counted_sheet();
         let section = counted.section_mut(&key()).map_err(|e| Problem::failed(e.to_string()))?;
@@ -1141,7 +1351,7 @@ fn take_away(doc: &mut Document, page: u32, at: &ShapeRef, gone: &[&Field]) -> R
     }
     let still: HashSet<String> = read_at(doc, at)?.fields.into_iter().map(|f| f.row).collect();
     for field in gone.iter().filter(|f| still.contains(&f.row)) {
-        let shape = shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed("the shape went away"))?;
+        let shape = shape_at_mut(doc, at).ok_or_else(|| Problem::failed("the shape went away"))?;
         let mut counted = shape.counted_sheet();
         let row = counted.row_mut(&key(), &RowKey::name(&field.row)).map_err(|e| Problem::failed(e.to_string()))?;
         row.del = true;
@@ -1150,9 +1360,9 @@ fn take_away(doc: &mut Document, page: u32, at: &ShapeRef, gone: &[&Field]) -> R
 }
 
 /// Puts the units on the `Value` cells the writes made, and takes a section that has no row any more away.
-fn finish_cells(doc: &mut Document, page: u32, at: &ShapeRef, patches: Vec<(String, Option<String>)>) -> Result<(), Problem> {
+fn finish_cells(doc: &mut Document, at: &ShapeRef, patches: Vec<(String, Option<String>)>) -> Result<(), Problem> {
     for (row, unit) in patches {
-        let shape = shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed("the shape went away"))?;
+        let shape = shape_at_mut(doc, at).ok_or_else(|| Problem::failed("the shape went away"))?;
         let mut counted = shape.counted_sheet();
         let found = counted.row_mut(&key(), &RowKey::name(&row)).map_err(|e| Problem::failed(e.to_string()))?;
         if let Some(cell) = found.cells.get_mut(&CellName::new("Value")) {
@@ -1160,7 +1370,7 @@ fn finish_cells(doc: &mut Document, page: u32, at: &ShapeRef, patches: Vec<(Stri
         }
     }
     // A section left with no row is no section.
-    if let Some(shape) = shape_mut(doc, page, &at.path)
+    if let Some(shape) = shape_at_mut(doc, at)
         && shape.sheet.section(&key()).is_some_and(|s| s.rows.is_empty() && s.cells.is_empty())
     {
         shape.counted_sheet().retain_sections(|s| s.name.as_str() != "Property");
@@ -1176,7 +1386,15 @@ pub fn apply(doc: &mut Document, page: u32, id: u32, specs: &[FieldSpec], whole:
         return Err(Problem::bad(format!("a shape holds at most {MAX_FIELDS} shape data fields")));
     }
     let at = require_shape(doc, page, id)?;
-    let current = read_at(doc, &at)?;
+    apply_at(doc, &at, specs, whole)
+}
+
+/// [`apply`] to the shape at `at`, on a page or in a master (a shape data set is applied to a master's shape too).
+pub(crate) fn apply_at(doc: &mut Document, at: &ShapeRef, specs: &[FieldSpec], whole: bool) -> Result<Applied, Problem> {
+    if specs.len() > MAX_FIELDS {
+        return Err(Problem::bad(format!("a shape holds at most {MAX_FIELDS} shape data fields")));
+    }
+    let current = read_at(doc, at)?;
     let mut plan = Plan {
         current: &current,
         by_row: current.fields.iter().map(|f| (f.row.as_str(), f)).collect(),
@@ -1192,11 +1410,17 @@ pub fn apply(doc: &mut Document, page: u32, id: u32, specs: &[FieldSpec], whole:
     let gone: Vec<&Field> = if whole { current.fields.iter().filter(|f| !plan.seen.contains(&f.row)).collect() } else { Vec::new() };
     // The writes, in the order of the list.
     let sheet = SheetRef::Shape(at.clone());
+    // The fields linked to data, asked only when a value is typed into a field the shape has.
+    let linked: HashSet<String> = if finals.iter().any(|f| !f.is_new && f.given) {
+        seen_rows(doc, at)?.into_iter().filter(|r| r.linked).map(|r| r.name).collect()
+    } else {
+        HashSet::new()
+    };
     let mut queue = Queue::default();
     for f in &finals {
         match (f.is_new, plan.by_row.get(f.field.row.as_str())) {
             (true, _) => queue.made(&sheet, f),
-            (false, Some(now)) => queue.changed(&sheet, f, now),
+            (false, Some(now)) => queue.changed(&sheet, f, now, linked.contains(&f.field.row)),
             (false, None) => {}
         }
     }
@@ -1204,9 +1428,10 @@ pub fn apply(doc: &mut Document, page: u32, id: u32, specs: &[FieldSpec], whole:
     if queue.writes.is_empty() && gone.is_empty() {
         return Ok(Applied { changed: false, values: 0, notes });
     }
+    let before = doc.clone();
     // The rows left out go first.
     if !gone.is_empty() {
-        take_away(doc, page, &at, &gone)?;
+        take_away(doc, at, &gone)?;
     }
     let touched: Vec<(SheetRef, CellAddr)> = queue
         .writes
@@ -1219,9 +1444,292 @@ pub fn apply(doc: &mut Document, page: u32, id: u32, specs: &[FieldSpec], whole:
     if outcomes.contains(&WriteOutcome::KeptGuarded) {
         return Err(Problem::failed("a cell of the field is protected by GUARD and cannot be changed here"));
     }
-    finish_cells(doc, page, &at, unit_patches)?;
-    super::settle::settle_cells(doc, page, touched)?;
+    finish_cells(doc, at, unit_patches)?;
+    settle_written(doc, &before, at, touched)?;
     Ok(Applied { changed: true, values, notes })
+}
+
+/// Works out what reads the cells `touched` of the shape at `at`: on its page, or, for a master's shape, on the sheets no page works out and on every page that holds an instance of the master.
+pub(crate) fn settle_written(doc: &mut Document, before: &Document, at: &ShapeRef, touched: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
+    match at.owner {
+        Owner::Page(page) => super::settle::settle_cells(doc, page, touched),
+        Owner::Master(master) => {
+            super::unpaged::work_out_written(doc, before, &touched)?;
+            for page in super::sheet::pages_using_master(doc, master) {
+                super::settle::settle(doc, before, page, &[], &[])?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Sets `DataLinked` 0 on the linked fields of the shapes `shapes` of the page `page` that `claimed` picks (given the shape's `ID`, the field's row name and its label): what removing a data set leaves
+/// on the shapes it had linked, and what Unlink leaves. The fields and their values stay. A shape that is not on the page, and a field whose `DataLinked` is 0 already, are left.
+pub(crate) fn unmark_linked(doc: &mut Document, page: u32, shapes: &[u32], claimed: &dyn Fn(u32, &str, &str) -> bool) -> Result<(), Problem> {
+    let mut writes: Vec<Write> = Vec::new();
+    for &id in shapes {
+        let Ok(at) = require_shape_indexed(doc, page, id) else { continue };
+        let sheet = SheetRef::Shape(at);
+        let res = Resolver::new(doc);
+        let rows = match res.effective_rows_within(&sheet, &key(), MAX_ROWS) {
+            None => continue,
+            Some(Err(n)) => return Err(too_many_rows(n)),
+            Some(Ok(rows)) => rows,
+        };
+        let worked = Worked::new(doc);
+        let section = key();
+        let mut spent = 0usize;
+        for effective in &rows {
+            let RowKey::Name(name) = &effective.key else { continue };
+            let row = worked.row(&sheet, &section, effective);
+            if number_of(&row, "DataLinked").is_none_or(|n| n == 0.0) {
+                continue;
+            }
+            let label = text_of(&row, "Label", MAX_TEXT_CHARS, &mut spent)?;
+            if claimed(id, name, &label) {
+                writes.push(cell_write(&sheet, name, "DataLinked", CellEdit::Value(Value::from_text("0")), WriteOrigin::AutomationForce));
+            }
+        }
+    }
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let touched: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(s, w)| (s.clone(), w.addr.clone())).collect();
+    doc.write_batch(writes).map_err(Problem::from)?;
+    super::settle::settle_cells(doc, page, touched)?;
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------------------- the fields linking writes
+
+/// A row of a shape's `Property` section as linking sees it (`draw::data_linking`): what tells it apart and what a write of its value has to mind.
+#[derive(Clone, Debug)]
+pub(crate) struct SeenRow {
+    pub name: String,
+    pub label: String,
+    /// The formula of the `Value` cell, when it has one.
+    pub formula: Option<String>,
+    /// Whether the `DataLinked` cell is on.
+    pub linked: bool,
+    pub invisible: bool,
+    pub kind: Kind,
+    /// What the field shows.
+    pub shown: String,
+}
+
+/// The rows of the shape at `at`, hidden ones too, in the order they are listed.
+pub(crate) fn seen_rows(doc: &Document, at: &ShapeRef) -> Result<Vec<SeenRow>, Problem> {
+    let listed = read_at(doc, at)?;
+    let sheet = SheetRef::Shape(at.clone());
+    let res = Resolver::new(doc);
+    let rows = match res.effective_rows_within(&sheet, &key(), MAX_ROWS) {
+        None => return Ok(Vec::new()),
+        Some(Err(n)) => return Err(too_many_rows(n)),
+        Some(Ok(rows)) => rows,
+    };
+    let worked = Worked::new(doc);
+    let section = key();
+    let mut linked: HashSet<&str> = HashSet::new();
+    for effective in &rows {
+        let RowKey::Name(name) = &effective.key else { continue };
+        if number_of(&worked.row(&sheet, &section, effective), "DataLinked").is_some_and(|n| n != 0.0) {
+            linked.insert(name.as_ref());
+        }
+    }
+    Ok(listed
+        .fields
+        .into_iter()
+        .map(|f| SeenRow {
+            linked: linked.contains(f.row.as_str()),
+            name: f.row,
+            label: f.label,
+            formula: f.formula,
+            invisible: f.invisible,
+            kind: f.kind,
+            shown: f.shown,
+        })
+        .collect())
+}
+
+/// A value of a data set as the cell of a linked field holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LinkedValue(Stored);
+
+impl LinkedValue {
+    /// `text`, the value of a column of type `kind` (`None` for a blank cell), as that type's value with that type's unit, as a typed Shape Data value is: a number
+    /// with no unit takes `unit` (the column's), an amount with no code takes `currency`. A text that is no value of the type is kept as text, and a text no file can hold is cut of what
+    /// it cannot.
+    pub(crate) fn new(kind: Kind, text: Option<&str>, unit: Option<&str>, currency: Option<&str>) -> LinkedValue {
+        let Some(text) = text.map(held).filter(|t| !t.is_empty()) else { return LinkedValue(Stored::clear(kind)) };
+        let with_code = match currency.filter(|_| kind == Kind::Currency && !text.ends_with(|c: char| c.is_ascii_alphabetic())) {
+            Some(code) => format!("{text} {code}"),
+            None => text.clone(),
+        };
+        LinkedValue(coerce(kind, &with_code, unit, "", &[]).unwrap_or_else(|_| Stored::of(text, Some("STR"))))
+    }
+
+    /// What the field would show for the value: the form Link Data compares a value by.
+    pub(crate) fn shown(&self, kind: Kind) -> String {
+        shown_of(kind, &self.0.v, self.0.u.as_deref(), "")
+    }
+
+    /// The number the value stands for: a number in the unit it is stored in (inches for a length, whatever unit was typed), a date as days, a duration in days, an amount of money, and
+    /// 1 or 0 for a Boolean. `None` for a text, an empty value and a value that was kept as text because it is no value of the type.
+    pub(crate) fn number(&self, kind: Kind) -> Option<f64> {
+        let (v, u) = (self.0.v.as_str(), self.0.u.as_deref());
+        if v.is_empty() || is_unset_date(kind, v, u) {
+            return None;
+        }
+        let number = match kind {
+            Kind::String | Kind::FixedList | Kind::VariableList => None,
+            Kind::Boolean => truth(v).map(|on| if on { 1.0 } else { 0.0 }),
+            Kind::Number | Kind::Duration => match decode(v, u, None) {
+                Calc::Number(q) => Some(q.stored),
+                _ => None,
+            },
+            Kind::Date => match decode(v, u.or(Some("DATE")), None) {
+                Calc::Number(q) if q.unit == Unit::Date => Some(q.stored),
+                _ => None,
+            },
+            Kind::Currency => match decode(v, u.or(Some("CY")), None) {
+                Calc::Currency { amount, .. } => Some(amount),
+                _ => None,
+            },
+        };
+        number.filter(|n| n.is_finite())
+    }
+}
+
+/// `text` as a cell can hold it: no control characters but a line break and a tab, nor the two XML cannot, cut at [`MAX_VALUE_CHARS`].
+pub(crate) fn held(text: &str) -> String {
+    text.chars().filter(|&c| !(c.is_control() && !matches!(c, '\n' | '\t')) && !matches!(c, '\u{fffe}' | '\u{ffff}')).take(MAX_VALUE_CHARS).collect()
+}
+
+/// A field linking makes: the row `row` with the cells it writes.
+#[derive(Debug)]
+pub(crate) struct NewField {
+    pub row: String,
+    pub label: String,
+    pub kind: Kind,
+    pub value: LinkedValue,
+    pub calendar: u32,
+}
+
+/// The units to put on the `Value` cells of a shape after a batch of writes, as `(row, unit)`.
+type Units = Vec<(String, Option<String>)>;
+
+/// What linking writes to one field of a shape.
+#[derive(Debug)]
+pub(crate) enum LinkWrite {
+    /// A field linking makes.
+    Make(NewField),
+    /// A field the shape has takes the value of the column and is marked as linked. `formula` is its `Value` cell's: a guarded one keeps its value and `SETATREF` writes the cell it
+    /// names.
+    Fill { row: String, value: LinkedValue, formula: Option<String> },
+    /// The heading of the column changed.
+    Label { row: String, label: String },
+    /// The type of the column changed.
+    Type { row: String, kind: Kind },
+}
+
+/// Writes what linking asks for to the shapes of page `page`, each given by where it is, as one batch: the new rows with the language `language`, the values with their units, and the cells
+/// that read them worked out again.
+pub(crate) fn write_linked(doc: &mut Document, page: u32, shapes: &[(ShapeRef, Vec<LinkWrite>)], language: &str) -> Result<(), Problem> {
+    let mut writes: Vec<Write> = Vec::new();
+    let mut patches: Vec<(&ShapeRef, Units)> = Vec::new();
+    for (at, wanted) in shapes {
+        let sheet = SheetRef::Shape(at.clone());
+        let mut units = Units::new();
+        for write in wanted {
+            match write {
+                LinkWrite::Make(field) => made_row(&mut writes, &sheet, field, language),
+                LinkWrite::Fill { row, value, formula } => {
+                    let held_by_formula = formula.as_deref().is_some_and(guards);
+                    if !held_by_formula {
+                        match formula.as_deref().and_then(setatref_target) {
+                            Some(target) => writes.push((
+                                sheet.clone(),
+                                CellWrite { addr: CellAddr::direct(target), edit: CellEdit::Cell(value_cell(value)), origin: WriteOrigin::Drawing },
+                            )),
+                            None => {
+                                writes.push(cell_write(
+                                    &sheet,
+                                    row,
+                                    "Value",
+                                    CellEdit::Value(Value::from_text(&value.0.v)),
+                                    WriteOrigin::AutomationForce,
+                                ));
+                                units.push((row.clone(), value.0.u.clone()));
+                            }
+                        }
+                    }
+                    writes.push(cell_write(&sheet, row, "DataLinked", CellEdit::Value(Value::from_text("1")), WriteOrigin::AutomationForce));
+                }
+                LinkWrite::Label { row, label } => {
+                    writes.push(cell_write(&sheet, row, "Label", CellEdit::Value(Value::from_text(label)), WriteOrigin::Drawing));
+                }
+                LinkWrite::Type { row, kind } => {
+                    let code = kind.code().to_string();
+                    writes.push(cell_write(&sheet, row, "Type", CellEdit::Value(Value::from_text(&code)), WriteOrigin::Drawing));
+                }
+            }
+        }
+        if !units.is_empty() {
+            patches.push((at, units));
+        }
+    }
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let touched: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(s, w)| (s.clone(), w.addr.clone())).collect();
+    let outcomes = doc.write_batch(writes).map_err(Problem::from)?;
+    if outcomes.contains(&WriteOutcome::KeptGuarded) {
+        return Err(Problem::failed("a cell of a linked field is protected by GUARD and cannot be changed here"));
+    }
+    for (at, units) in patches {
+        finish_cells(doc, at, units)?;
+    }
+    super::settle::settle_cells(doc, page, touched)
+}
+
+fn value_cell(value: &LinkedValue) -> Cell {
+    let cell = Cell::constant(Value::from_text(&value.0.v));
+    match &value.0.u {
+        Some(unit) => cell.with_unit(unit),
+        None => cell,
+    }
+}
+
+/// The cells of a row linking makes: the value with its type's unit, the heading, the type, `DataLinked` 1 and the language, and six cells that say `No Formula`, so the row takes
+/// nothing from a master's row of the same name.
+fn made_row(writes: &mut Vec<Write>, sheet: &SheetRef, field: &NewField, language: &str) {
+    let text = |t: &str| Cell::constant(Value::from_text(t));
+    let blocked = |t: &str| Cell { formula: FormulaSlot::NoFormula, value: Some(Value::from_text(t)), ..Cell::default() };
+    let mut put = |cell: &str, c: Cell| writes.push(cell_write(sheet, &field.row, cell, CellEdit::Cell(c), WriteOrigin::AutomationForce));
+    put("Value", value_cell(&field.value));
+    put("Label", text(&field.label));
+    put("Type", text(&field.kind.code().to_string()));
+    put("DataLinked", text("1"));
+    put("LangID", text(language));
+    for (cell, t) in [("Prompt", ""), ("Format", ""), ("SortKey", ""), ("Invisible", "0"), ("Verify", "0")] {
+        put(cell, blocked(t));
+    }
+    put("Calendar", blocked(&field.calendar.to_string()));
+}
+
+/// Takes the rows `names` of the shape at `at` away: what hiding a column does to the fields linking made.
+pub(crate) fn take_rows(doc: &mut Document, page: u32, at: &ShapeRef, names: &HashSet<String>) -> Result<(), Problem> {
+    let listed = read_at(doc, at)?;
+    let gone: Vec<&Field> = listed.fields.iter().filter(|f| names.contains(&f.row)).collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let sheet = SheetRef::Shape(at.clone());
+    let touched: Vec<(SheetRef, CellAddr)> =
+        gone.iter().map(|f| (sheet.clone(), CellAddr::in_row("Property", None, RowKey::name(&f.row), "Value"))).collect();
+    take_away(doc, at, &gone)?;
+    finish_cells(doc, at, Vec::new())?;
+    super::settle::settle_cells(doc, page, touched)
 }
 
 #[cfg(test)]

@@ -42,9 +42,11 @@
 
 mod base;
 mod canon;
+mod delmarkers;
 pub mod diff;
 mod error;
 mod ext;
+mod extrusion;
 mod figures;
 mod flat;
 mod index;
@@ -72,6 +74,7 @@ pub use diff::{
 };
 pub use error::{ErrorKind, LimitKind, MimetypeFault, Missing, OdgError, Warning};
 pub use ext::docfile::{GroupKeys, groups_needing_a_key};
+pub use extrusion::CELLS as EXTRUSION_CELLS;
 pub use figures::Figures;
 pub use flat::Form;
 pub use index::{OriginalPackage, PageShapes, PageSource, ReadCost, ShapeIndex};
@@ -81,7 +84,7 @@ pub use package_data::{PackageData, read_package_data};
 pub use read::{TEXT_OBJECT_ROW, read, read_partial};
 pub use report::{CarryReport, NOT_KEPT_HEAD, NOT_KEPT_LINE_CHARS, ReadReport, ReadWork, Stats};
 pub use write::{
-    GroupFigures, GroupSides, HiddenText, PatternTile, SaveNote, TileRepeat, WriteError, WriteOptions, WriteWork, Written, file_order,
+    GroupFigures, GroupSides, HiddenText, PatternTile, SaveNote, ShownEffects, TileRepeat, WriteError, WriteOptions, WriteWork, Written, file_order,
     group_frame_reads_back, model_refusal, rows_are_listed_glue, without_carried_objects, write_counted, write_with,
 };
 

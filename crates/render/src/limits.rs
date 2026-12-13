@@ -111,6 +111,25 @@ pub const MAX_BLUR_SPREAD_PX: f64 = 320.0;
 /// on each side. Past this many pixels (128 MB), shadows are drawn hard-edged and the frame says so.
 pub const MAX_BLUR_PIXELS_PER_FRAME: u64 = 32 * 1024 * 1024;
 
+/// The most pieces of path the silhouette of a glow, soft edges, a reflection or an inner shadow is made from: it is stroked, painted, and for
+/// soft edges united and shrunk by `craft_pathops`, whose cost grows faster than the pieces. A shape past it is drawn with none of them and
+/// the frame says so ([`SkipKind::Glow`](crate::SkipKind::Glow), [`SkipKind::SoftEdges`](crate::SkipKind::SoftEdges),
+/// [`SkipKind::Reflection`](crate::SkipKind::Reflection), [`SkipKind::ShadowInner`](crate::SkipKind::ShadowInner)).
+pub const MAX_SILHOUETTE_ELEMENTS: usize = 20_000;
+
+/// The most pixels one masked layer (a glow, soft edges, a reflection, an inner shadow) may take. While it is made it holds two more buffers of its size beside the one the
+/// frame keeps (its mask and its blur), so this bounds what the making takes past [`MAX_BLUR_PIXELS_PER_FRAME`] to as much again.
+pub const MAX_MASKED_LAYER_PIXELS: u64 = MAX_BLUR_PIXELS_PER_FRAME / 2;
+
+/// The most places the outline of such a silhouette may cross itself (the library counts them before it works).
+pub const MAX_SILHOUETTE_CROSSINGS: usize = 1 << 14;
+
+/// The most sweep work (nanoseconds, by the library's meter) one such outline is given: about a quarter of a second.
+pub const MAX_SILHOUETTE_SWEEP_WORK: usize = 1 << 28;
+
+/// The work of one piece of path of a silhouette that is shrunk, charged before it is done.
+pub const WORK_PER_SILHOUETTE_ELEMENT: u64 = 16;
+
 /// The most rings a line end or a hatch draws.
 pub const MAX_MARKS: usize = 4_096;
 
@@ -180,7 +199,7 @@ pub struct Limits {
     /// The most characters of text a frame lays out.
     pub max_text_chars: usize,
     /// The most **units of work** a frame does, each charged before it is done: a shape the walk enters ([`WORK_PER_SHAPE`]), a glyph painted
-    /// ([`WORK_PER_GLYPH`]), a dash of a line ([`WORK_PER_DASH`]), a line of a hatch ([`WORK_PER_MARK`]), an item of a metafile picture
+    /// ([`WORK_PER_GLYPH`]), a dash of a line ([`WORK_PER_DASH`]), a point of a sketch ([`WORK_PER_SKETCH_POINT`]), a line of a hatch ([`WORK_PER_MARK`]), an item of a metafile picture
     /// ([`WORK_PER_META_ITEM`]), the pixels and bytes of the pictures decoded ([`PIXELS_PER_WORK`], [`BYTES_PER_WORK`]) and the pixels pictures cover where they
     /// are drawn ([`DRAWN_PIXELS_PER_WORK`]). What would pass it is not done:
     /// the frame stops there, a point the drawing alone sets, and says so ([`SkipKind::WorkLimit`](crate::SkipKind::WorkLimit)). A unit is about what painting
@@ -201,6 +220,9 @@ pub const WORK_PER_GLYPH: u64 = 1;
 
 /// The work of a dash of a dashed line (a line of 20,000 dashes is 20,000).
 pub const WORK_PER_DASH: u64 = 1;
+
+/// The work of a point a sketch moves, charged before any of a shape's points is made.
+pub const WORK_PER_SKETCH_POINT: u64 = 1;
 
 /// The work of a line of a hatch (a fill pattern of lines): a stroke across the region, clipped to it.
 pub const WORK_PER_MARK: u64 = 2;

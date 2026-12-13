@@ -60,17 +60,17 @@ fn a_page_is_copied_with_its_shapes_connections_and_cells_in_one_undo_step() {
     let copy = id_of(&made);
     assert_ne!(copy, 1);
     assert_eq!(made["from"], 1);
-    assert_eq!(made["name"], "Page-1-2");
+    assert_eq!(made["name"], "Page-2", "the name a new page would take, not the source's and a number");
     // One more page, placed right after the page it was made from, holding what that page holds.
-    assert_eq!(page_names(&s), ["Page-1", "Page-1-2"]);
+    assert_eq!(page_names(&s), ["Page-1", "Page-2"]);
     let (one, two) = (doc(&s).page(1).unwrap(), doc(&s).page(copy).unwrap());
     assert_eq!(two.shapes.len(), one.shapes.len());
     assert_eq!(two.shapes.iter().map(|x| x.id).collect::<Vec<_>>(), one.shapes.iter().map(|x| x.id).collect::<Vec<_>>(), "the shapes keep their ids");
     assert_eq!(two.connects.iter().count(), one.connects.iter().count());
     assert!(one.connects.iter().count() >= 2, "the connector is glued at both ends");
     assert_eq!(two.sheet, one.sheet, "the page cells: size, orientation, scale");
-    assert_eq!(&*two.name, "Page-1-2");
-    assert_eq!(two.name_u.as_deref(), Some("Page-1-2"), "its universal name follows");
+    assert_eq!(&*two.name, "Page-2");
+    assert_eq!(two.name_u.as_deref(), Some("Page-2"), "its universal name follows");
     // The page setup it answers is the source's.
     let setup = run(&mut s, "page.setup", json!({"page": copy}));
     assert_eq!(
@@ -79,11 +79,11 @@ fn a_page_is_copied_with_its_shapes_connections_and_cells_in_one_undo_step() {
     );
     // One undo step, and undo takes the page away whole.
     assert_eq!(undo_steps(&s), before.undo_steps + 1);
-    assert_eq!(s.history().unwrap().next_undo_label(), Some("Duplicate page"));
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Duplicate Page"));
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(snapshot(&s).document, before.document);
     run(&mut s, "edit.redo", json!({}));
-    assert_eq!(page_names(&s), ["Page-1", "Page-1-2"]);
+    assert_eq!(page_names(&s), ["Page-1", "Page-2"]);
     check_session(&s).unwrap();
 }
 
@@ -106,25 +106,28 @@ fn the_copy_is_a_page_of_its_own() {
 }
 
 #[test]
-fn the_copy_takes_the_next_name_that_is_free_and_sits_after_its_source() {
+fn the_copy_takes_the_name_a_new_page_takes_and_sits_after_its_source() {
     let mut s = blank_session();
     run(&mut s, "page.add", json!({"name": "Overview"}));
     run(&mut s, "page.add", json!({"name": "End"}));
+    // The copy is named as `page.add` names a page: `Page-N` for its id N, not for its source and a number.
     let a = id_of(&run(&mut s, "page.duplicate", json!({"id": 2})));
-    assert_eq!(page_names(&s), ["Page-1", "Overview", "Overview-2", "End"], "right after the page it was made from, not at the far right");
+    assert_eq!(page_names(&s), ["Page-1", "Overview", "Page-4", "End"], "right after the page it was made from, not at the far right");
     let b = id_of(&run(&mut s, "page.duplicate", json!({"id": 2})));
-    assert_eq!(page_names(&s), ["Page-1", "Overview", "Overview-3", "Overview-2", "End"]);
-    // A copy of a copy: the name of the copy plus a number.
+    assert_eq!(page_names(&s), ["Page-1", "Overview", "Page-5", "Page-4", "End"]);
+    // A copy of a copy is named the same way.
     let c = run(&mut s, "page.duplicate", json!({"id": a}));
-    assert_eq!(c["name"], "Overview-2-2");
+    assert_eq!(c["name"], "Page-6");
     assert!(a != b && b != id_of(&c));
-    // A name as long as a name can be is cut short to leave room for the number (31 characters).
+    // A source whose name is as long as a name can be makes no difference: the copy's name is short.
     let long = "n".repeat(31);
     run(&mut s, "page.rename", json!({"id": 1, "name": long}));
     let d = run(&mut s, "page.duplicate", json!({"id": 1}));
-    let name = d["name"].as_str().unwrap();
-    assert_eq!(name.chars().count(), 31);
-    assert!(name.ends_with("-2"), "{name}");
+    assert_eq!(d["name"], "Page-7");
+    // A name a page already has, whatever its case, is not taken: the copy takes the next number.
+    run(&mut s, "page.add", json!({"name": "page-9"}));
+    let e = run(&mut s, "page.duplicate", json!({"id": 1}));
+    assert_eq!(e["name"], "Page-10", "the copy has the id 9, and Page-9 is the name of the page added as page-9, so it takes the next number");
     check_session(&s).unwrap();
 }
 
@@ -135,7 +138,7 @@ fn a_page_left_out_is_the_first_page_that_is_not_a_background() {
     assert_eq!(page_names(&s), ["VBackground-1", "Page-1"], "a file lists its backgrounds first");
     let made = run(&mut s, "page.duplicate", json!({}));
     assert_eq!(made["from"], 1);
-    assert_eq!(made["name"], "Page-1-2");
+    assert_eq!(made["name"], "Page-3", "the background page has the id 2");
 }
 
 #[test]
@@ -147,7 +150,7 @@ fn the_copy_of_a_page_that_names_a_background_names_it_too_and_a_background_is_c
     assert_eq!(doc(&s).page(copy).unwrap().back_page, Some(back));
     // The copy of the background page is a background page: it sits with the backgrounds, and no page names it.
     let back_copy = run(&mut s, "page.duplicate", json!({"id": back}));
-    assert_eq!(back_copy["name"], "VBackground-1-2");
+    assert_eq!(back_copy["name"], "VBackground-2", "named as a new background page is (ours)");
     let p = doc(&s).page(id_of(&back_copy)).unwrap();
     assert!(p.background);
     assert!(doc(&s).pages.iter().filter(|p| p.back_page == Some(id_of(&back_copy))).count() == 0);
@@ -273,6 +276,154 @@ fn a_background_page_is_added_named_and_placed_with_the_backgrounds() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(page_names(&s), ["VBackground-1", "VBackground-2", "Page-1", "Two"]);
     check_session(&s).unwrap();
+}
+
+/// Page-1 and Page-2, and the background pages Page-3 and Page-4, each foreground page naming one.
+fn with_two_backgrounds() -> Session {
+    let mut s = blank_session();
+    run(&mut s, "page.add", json!({"name": "Page-2"}));
+    run(&mut s, "page.add", json!({"name": "Page-3", "background": true}));
+    run(&mut s, "page.add", json!({"name": "Page-4", "background": true}));
+    run(&mut s, "page.background", json!({"page": 1, "background": 3}));
+    run(&mut s, "page.background", json!({"page": 2, "background": 4}));
+    s
+}
+
+#[test]
+fn a_new_page_takes_the_background_page_of_the_page_it_is_made_like() {
+    let mut s = with_two_backgrounds();
+    let made = run(&mut s, "page.add", json!({"like": 1}));
+    let new = id_of(&made);
+    assert_eq!((&made["name"], new), (&json!("Page-5"), 5));
+    let setup = run(&mut s, "page.setup", json!({"page": new}));
+    assert_eq!(setup["background"], false);
+    assert_eq!(setup["back_page"], 3, "Page-1's background page, not Page-2's");
+    assert_eq!(run(&mut s, "page.setup", json!({"page": 2}))["back_page"], 4, "Page-2 keeps its own");
+    // The new page comes after the last foreground page and before the background pages in the tabs.
+    let tabs: Vec<String> = doc(&s).numbered_pages().map(|p| p.name.to_string()).collect();
+    assert_eq!(tabs, ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+    // One undo takes the page away and leaves Page-1's background as it was.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(page_names(&s), ["Page-3", "Page-4", "Page-1", "Page-2"]);
+    assert_eq!(run(&mut s, "page.setup", json!({"page": 1}))["back_page"], 3);
+    check_session(&s).unwrap();
+}
+
+#[test]
+fn a_new_page_takes_no_background_from_a_page_that_has_none_and_a_background_page_gets_none() {
+    let mut s = with_two_backgrounds();
+    let four = id_of(&run(&mut s, "page.add", json!({"like": 2})));
+    assert_eq!(run(&mut s, "page.setup", json!({"page": four}))["back_page"], 4);
+    // A foreground page with no background gives none.
+    run(&mut s, "page.background", json!({"page": 2, "background": null}));
+    let plain = id_of(&run(&mut s, "page.add", json!({"like": 2})));
+    assert_eq!(run(&mut s, "page.setup", json!({"page": plain}))["back_page"], Value::Null);
+    // A background page added like a page that names one gets none of its own.
+    let back = id_of(&run(&mut s, "page.add", json!({"like": 1, "background": true})));
+    let setup = run(&mut s, "page.setup", json!({"page": back}));
+    assert_eq!(setup["background"], true);
+    assert_eq!(setup["back_page"], Value::Null);
+    check_session(&s).unwrap();
+}
+
+/// The pages as the tabs show them: the pages that are not backgrounds, then the backgrounds.
+fn tabs(s: &Session) -> Vec<String> {
+    doc(s).numbered_pages().map(|p| p.name.to_string()).collect()
+}
+
+fn label(s: &Session) -> Option<String> {
+    s.history().unwrap().next_undo_label().map(str::to_owned)
+}
+
+/// The plus and Shift+F11: from Page-1 a foreground Page-5 with background Page-3, the tabs Page-1, Page-2, Page-5, Page-3, Page-4, one undo step "New Page".
+#[test]
+fn the_plus_and_shift_f11_add_page_5_after_the_last_foreground_page_in_a_step_called_new_page() {
+    let mut s = with_two_backgrounds();
+    let before = tabs(&s);
+    assert_eq!(before, ["Page-1", "Page-2", "Page-3", "Page-4"]);
+    let steps = undo_steps(&s);
+    let made = run(&mut s, "page.add", json!({"like": 1}));
+    assert_eq!((id_of(&made), &made["name"]), (5, &json!("Page-5")));
+    assert_eq!(run(&mut s, "page.setup", json!({"page": 5}))["back_page"], 3);
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+    assert_eq!((undo_steps(&s), label(&s).as_deref()), (steps + 1, Some("New Page")));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(tabs(&s), before, "one Undo gives back the four tabs");
+    check_session(&s).unwrap();
+}
+
+/// V36, New Page from the background page Page-3: a foreground Page-5 with no background, the same tabs, "New Page".
+#[test]
+fn new_page_made_like_a_background_page_is_a_foreground_page_with_none_in_a_step_called_new_page() {
+    let mut s = with_two_backgrounds();
+    let made = run(&mut s, "page.add", json!({"like": 3}));
+    assert_eq!((id_of(&made), &made["name"]), (5, &json!("Page-5")));
+    let setup = run(&mut s, "page.setup", json!({"page": 5}));
+    assert_eq!((&setup["background"], &setup["back_page"]), (&json!(false), &Value::Null));
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+    assert_eq!(label(&s).as_deref(), Some("New Page"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-3", "Page-4"]);
+}
+
+/// V36, a page tab's Insert: `after` puts Page-5 right after Page-1, with Page-1's setup and background page Page-3.
+#[test]
+fn a_page_added_after_a_page_stands_right_after_it_and_takes_its_setup_and_background() {
+    let mut s = with_two_backgrounds();
+    run(&mut s, "page.size", json!({"preset": "a4", "page": 1}));
+    let made = run(&mut s, "page.add", json!({"like": 1, "after": 1}));
+    assert_eq!((id_of(&made), &made["name"]), (5, &json!("Page-5")), "its name is the next default, wherever it stands");
+    let setup = run(&mut s, "page.setup", json!({"page": 5}));
+    assert_eq!((&setup["back_page"], &setup["size"]["id"]), (&json!(3), &json!("a4")));
+    assert_eq!(tabs(&s), ["Page-1", "Page-5", "Page-2", "Page-3", "Page-4"]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-3", "Page-4"], "one Undo gives back the four tabs");
+    check_session(&s).unwrap();
+    // After the second page it is the same as without `after`; after the last page that is not a background too.
+    run(&mut s, "page.add", json!({"after": 2}));
+    run(&mut s, "page.add", json!({"after": 5}));
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-5", "Page-6", "Page-3", "Page-4"]);
+    run(&mut s, "page.add", json!({"after": 2, "name": "Inserted"}));
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Inserted", "Page-5", "Page-6", "Page-3", "Page-4"]);
+}
+
+#[test]
+fn a_page_cannot_be_put_after_a_background_page_or_a_page_that_is_not_there_and_a_background_page_has_no_place() {
+    let mut s = with_two_backgrounds();
+    let before = snapshot(&s);
+    for params in [json!({"after": 3}), json!({"after": 99}), json!({"after": 1, "background": true}), json!({"after": "1"}), json!({"after": -1})] {
+        let e = msg(&err(&mut s, "page.add", params.clone()));
+        assert!(!e.is_empty(), "{params}");
+        assert_eq!(snapshot(&s), before, "{params}: nothing was added");
+    }
+    // A page left out of `after` and a null one are the end, as before.
+    run(&mut s, "page.add", json!({"after": null}));
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+}
+
+/// V36, Duplicate This Page from Page-1: Page-5 with background Page-3 right after Page-1, "Duplicate Page".
+#[test]
+fn a_copy_of_page_1_is_page_5_with_its_background_right_after_it_in_a_step_called_duplicate_page() {
+    let mut s = with_two_backgrounds();
+    let steps = undo_steps(&s);
+    let made = run(&mut s, "page.duplicate", json!({"id": 1}));
+    assert_eq!((id_of(&made), &made["name"], &made["from"]), (5, &json!("Page-5"), &json!(1)));
+    assert_eq!(run(&mut s, "page.setup", json!({"page": 5}))["back_page"], 3);
+    assert_eq!(tabs(&s), ["Page-1", "Page-5", "Page-2", "Page-3", "Page-4"]);
+    assert_eq!((undo_steps(&s), label(&s).as_deref()), (steps + 1, Some("Duplicate Page")));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-3", "Page-4"], "one Undo gives back the four tabs");
+    check_session(&s).unwrap();
+}
+
+/// A copy of a background page is a background page, as built, and takes the name a new background page takes.
+#[test]
+fn a_copy_of_a_background_page_is_a_background_page_named_as_a_new_one_is() {
+    let mut s = with_two_backgrounds();
+    let made = run(&mut s, "page.duplicate", json!({"id": 3}));
+    assert_eq!((id_of(&made), &made["name"]), (5, &json!("VBackground-1")));
+    assert!(doc(&s).page(5).unwrap().background);
+    assert_eq!(tabs(&s), ["Page-1", "Page-2", "Page-3", "VBackground-1", "Page-4"], "right after its source among the backgrounds");
 }
 
 #[test]
@@ -496,13 +647,13 @@ fn assert_backgrounds_survive(extension: &str) {
     assert_eq!(&*back.name, "VBackground-1");
     assert_eq!(back.shapes.len(), 1, "{extension}: the background's own shape");
     let named: Vec<(String, Option<u32>)> = doc(&again).pages.iter().filter(|p| !p.background).map(|p| (p.name.to_string(), p.back_page)).collect();
-    assert_eq!(named, [("Page-1".to_owned(), Some(back.id)), ("Page-1-2".to_owned(), Some(back.id))], "{extension}: both pages name the background");
+    assert_eq!(named, [("Page-1".to_owned(), Some(back.id)), ("Page-3".to_owned(), Some(back.id))], "{extension}: both pages name the background");
     // The pages draw as they did.
     let shown = paint(&again, doc(&again).pages.iter().find(|p| !p.background).unwrap().id);
     assert_eq!((at(&shown, 3.0, 4.0), at(&shown, 5.0, 4.0)), (RED, BLUE), "{extension}");
     // The copy has the shapes of the page it was made from.
     let first = doc(&again).pages.iter().find(|p| &*p.name == "Page-1").unwrap();
-    let copy = doc(&again).pages.iter().find(|p| &*p.name == "Page-1-2").unwrap();
+    let copy = doc(&again).pages.iter().find(|p| &*p.name == "Page-3").unwrap();
     assert_eq!(copy.shapes.len(), first.shapes.len(), "{extension}");
 }
 
@@ -651,7 +802,7 @@ fn a_page_with_a_picture_and_an_object_of_a_vsdx_file_is_copied_and_both_pages_s
     let source = doc(&s).pages.get(0).unwrap().id;
     let made = run(&mut s, "page.duplicate", json!({"id": source}));
     let copy = id_of(&made);
-    assert_eq!(page_names(&s), ["P", "P-2"]);
+    assert_eq!(page_names(&s), ["P", "Page-2"]);
     run(&mut s, "file.save", json!({}));
     assert_both_pages_show_them(&path, &[source, copy], "saved into the file");
     // The copy is edited and the drawing saved again: its part is patched, and the rows stay.
@@ -714,12 +865,12 @@ fn a_page_copied_in_a_drawing_opened_from_an_odg_is_saved_into_the_file() {
     let mut s = open_drawing(&dir, &odg_of_two_pages());
     let first = doc(&s).pages.get(0).unwrap().id;
     let made = run(&mut s, "page.duplicate", json!({"id": first}));
-    assert_eq!(made["name"], "page1-2");
+    assert_eq!(made["name"], "Page-2", "the next default name: the pages of an `.odg` start at 0, so the copy has the id 2");
     let saved = run(&mut s, "file.save", json!({}));
     assert_eq!(saved["edited"], true, "{saved}");
     let back = read_back(&dir.read("a.odg")).0;
     let names: Vec<String> = back.pages.iter().map(|p| p.name.to_string()).collect();
-    assert_eq!(names, ["page1", "page1-2", "page2"], "the copy is right after its source, in the file as in the model");
+    assert_eq!(names, ["page1", "Page-2", "page2"], "the copy is right after its source, in the file as in the model");
     assert_eq!(back.pages.get(1).unwrap().shapes.len(), 2, "with the two shapes of the page it was made from");
     check_session(&s).unwrap();
 }
@@ -830,8 +981,8 @@ fn a_page_whose_shape_of_type_shape_keeps_a_picture_is_copied_and_both_pages_nam
     let written = run(&mut m, "file.save_as", json!({"path": out}));
     says_nothing_of_rows(&written, "the model writer");
     assert_kept_rows(&out, &[source, copy], "through a .diacraft file and the model writer");
-    let same = diacraft_vsdx::compare_content(&first, &std::fs::read(&out).unwrap(), &diacraft_vsdx::Limits::default()).unwrap();
-    assert!(same.same(), "the content of the file the model writer made is the file's: {:?}", same.shown);
+    // The content of the file the model writer made is the file's, but for the time of the Save As.
+    crate::native_common::same_but_for_the_save_time(&first, &std::fs::read(&out).unwrap());
     // Each file is edited in its session (the copy's box moved) and saved into again: the copy's part is patched, and its rows stay.
     for (session, file, what) in [(&mut s, &path, "the first file, edited"), (&mut m, &out, "the model writer's file, edited")] {
         run(session, "shape.move", json!({"page": copy, "ids": [6], "dx": 0.5, "dy": 0.0}));

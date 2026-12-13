@@ -22,7 +22,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             ["Insert", "Illustrations"],
             None,
             "path: text, the picture file: a PNG, JPEG, GIF, BMP, TIFF, EMF, WMF, SVG or SVGZ, told by its bytes and not by its name, of at most 64 MiB and 64 megapixels, an SVG (and what an SVGZ \
-             inflates to) at most 16 MiB (a GIF or a TIFF, and an SVG that DiaCraft does not draw, are kept and shown as a placeholder, and the answer's note says so); \
+             inflates to) at most 16 MiB (a GIF or a TIFF, and an SVG that DiaCraft does not draw, are kept and shown as a placeholder, and the answer's note says so, and a BMP whose every pixel is \
+             see-through is kept and shows nothing, and the note says it has no visible pixels); \
              x: number, optional, inches from the page's left edge to the picture's middle (default: the middle of the page, with y); \
              y: number, optional, inches from the page's bottom edge to the picture's middle; \
              width: number, optional, more than 0, the picture's width in inches (default: its own at 96 pixels to the inch, made to fit within 80 percent of the page, and in proportion when only \
@@ -82,7 +83,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             None,
             "id: whole number, the shape; link: text, optional, the name of one of its links (default: the link marked default, else the first that is not invisible); \
              page: whole number, optional, the id of the page (default: the first page with the shape). Says where the link goes and does not go there, the window shows the page or shape \
-             and opens the web address. Only web, FTP and mail addresses and the links of this drawing are followed, and a file or another program is refused in words",
+             and opens the web address. Only web, FTP and mail addresses and the links of this drawing are followed, and a file or another program is refused in words. The answer holds the \
+             row's extra_info, which the window reads for the zoom of a link of this drawing, and a shape's name that its page does not hold is answered as the page, with a note",
             has_document,
             follow_link
         ),
@@ -287,8 +289,8 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
     answer(s, page, id, ID)
 }
 
-/// Where a click on the shape goes → `{page, id, link, kind, new_window, ...}`: `kind` is `page` (with `target_page`), `shape` (with `target_page` and `target_shape`), `web` or `mail`
-/// (with `url`). Nothing is followed here.
+/// Where a click on the shape goes → `{page, id, link, kind, new_window, extra_info, ...}`: `kind` is `page` (with `target_page`), `shape` (with `target_page` and `target_shape`), `web` or
+/// `mail` (with `url`). A shape's name that its page does not hold is the page, with a `note` that says so. Nothing is followed here.
 fn follow_link(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "hyperlink.follow";
     let id = required_u32(p, "id", ID)?;
@@ -297,9 +299,12 @@ fn follow_link(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
     let listed = links::read_links(doc, page, id).map_err(|p| p.into_engine(ID))?;
     let link = links::pick(&listed, name).map_err(|p| p.into_engine(ID))?;
-    let target = links::resolve(doc, link).map_err(|p| p.into_engine(ID))?;
-    let mut out = json!({ "page": page, "id": id, "link": link.name, "new_window": link.new_window });
+    let (target, note) = links::follow(doc, link).map_err(|p| p.into_engine(ID))?;
+    let mut out = json!({ "page": page, "id": id, "link": link.name, "new_window": link.new_window, "extra_info": link.extra_info });
     if let Some(map) = out.as_object_mut() {
+        if let Some(note) = note {
+            map.insert("note".to_owned(), json!(note));
+        }
         match target {
             Target::Page { page: to } => {
                 map.insert("kind".to_owned(), json!("page"));
@@ -468,7 +473,8 @@ fn insert_text(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// A picture from a file → `{page, id, format, width, height, drawn, shared, bytes, note?}`: the size in inches, whether the renderer draws the format (a GIF and a TIFF are kept and
-/// drawn as a placeholder, and `note` says so) and whether the drawing held the same bytes already.
+/// drawn as a placeholder, and `note` says so; a BMP whose every pixel is see-through is drawn, shows nothing, and `note` says it has no visible pixels) and whether the drawing
+/// held the same bytes already.
 fn insert_picture(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "insert.picture";
     let path = required_text(p, "path", ID)?;
@@ -520,14 +526,20 @@ fn insert_picture(s: &mut Session, p: &Value) -> Result<Value> {
         Ok((made, drawn))
     })?;
     s.note_id(page, made.id);
-    let note = pictures::note_of(&taken, drawn);
+    let placeholder = pictures::note_of(&taken, drawn);
+    let drawn = placeholder.is_none();
+    // A BMP whose every pixel is see-through is drawn and shows nothing: the answer says so.
+    let note = placeholder.or_else(|| {
+        (taken.info.format == pictures::Format::Bmp && pictures::has_no_visible_pixels(&taken.bytes))
+            .then(|| pictures::NO_VISIBLE_PIXELS_NOTE.to_owned())
+    });
     let mut out = json!({
         "page": page,
         "id": made.id,
         "format": taken.info.format.word(),
         "width": made.width,
         "height": made.height,
-        "drawn": note.is_none(),
+        "drawn": drawn,
         "shared": made.shared,
         "bytes": size,
     });

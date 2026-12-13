@@ -20,6 +20,10 @@
 //! divider, and the proof times out. State the answer from the classes of the operands (NaN, infinity, zero) instead, as
 //! `assert_arithmetic_result` does. (2) Keep a choice between kinds of operand out of the harness (one `kani::any()` that picks a pair): make
 //! each kind its own call, as `for_each_pair` does.
+//!
+//! **A harness that drops a [`Value`] has a loop bound** (`#[kani::unwind(2)]`), though nothing it calls loops. The drop of a `Value` is a match over every kind of
+//! value, and one kind, a set of shapes, holds a list, whose drop is a loop over its items. No value here is a set, but the solver is given that loop before it knows
+//! it, and with no bound it unrolls it until its time is up. The bound is proved enough, as Kani checks: no set is ever dropped.
 
 use diacraft_formula::{BinaryOp, CURRENCIES, Currency};
 use diacraft_units::{Quantity, Unit};
@@ -45,6 +49,7 @@ fn is_bad_argument(v: &Value) -> bool {
 /// refused for NaN, for an infinity, and for exactly the numbers whose whole part is outside the range. "Toward zero" is stated
 /// without `trunc`, the code's own primitive: the result has `x`'s sign, is no further from zero than `x`, and is less than 1 from it.
 #[kani::proof]
+#[kani::unwind(2)]
 fn signed_long_cuts_toward_zero_and_refuses_exactly_the_numbers_out_of_range() {
     let x: f64 = kani::any();
     match signed_long(q(x)) {
@@ -74,6 +79,7 @@ fn signed_long_cuts_toward_zero_and_refuses_exactly_the_numbers_out_of_range() {
 
 /// `vSignedInt`: the same, limited to -32768 to 32767.
 #[kani::proof]
+#[kani::unwind(2)]
 fn signed_int_cuts_toward_zero_and_refuses_exactly_the_numbers_out_of_range() {
     let x: f64 = kani::any();
     match signed_int(q(x)) {
@@ -100,6 +106,7 @@ fn signed_int_cuts_toward_zero_and_refuses_exactly_the_numbers_out_of_range() {
 /// `vUnsignedInt`: refused exactly when `vSignedLong` refuses, and otherwise the whole number wraps modulo 65536 (a negative
 /// one as sixteen bits of its two's complement).
 #[kani::proof]
+#[kani::unwind(2)]
 fn unsigned_int_is_refused_with_signed_long_and_otherwise_wraps_modulo_65536() {
     let x: f64 = kani::any();
     let (unsigned, signed) = (unsigned_int(q(x)), signed_long(q(x)));
@@ -124,6 +131,7 @@ fn unsigned_int_is_refused_with_signed_long_and_otherwise_wraps_modulo_65536() {
 /// comes back with its own bits (a range check, which does not round). The numbers between `f32::MAX` and what rounds to it pass
 /// the cast `as f32` and are still refused: the check is not that cast.
 #[kani::proof]
+#[kani::unwind(2)]
 fn float_range_refuses_exactly_nan_and_what_is_beyond_single_precision() {
     let x: f64 = kani::any();
     let largest = f64::from(f32::MAX);
@@ -257,6 +265,7 @@ fn assert_arithmetic_result(v: &Value, nan: bool, a: Operand, b: Operand, dim_ou
 /// `finish`: NaN is `#NUM!`, a dimension outside -128 to 127 is `#DIM!`, and anything else is the number with its own bits and that
 /// dimension, in a plain number when the dimension is 0 and in `DL` for an acre or a hectare at a dimension other than 2.
 #[kani::proof]
+#[kani::unwind(2)]
 fn finish_refuses_nan_and_a_dimension_out_of_range_and_changes_nothing_else() {
     let (number, unit, dim): (f64, Unit, i32) = (kani::any(), any_unit(), kani::any());
     let v = finish(number, unit, dim);
@@ -292,6 +301,7 @@ fn finish_refuses_nan_and_a_dimension_out_of_range_and_changes_nothing_else() {
 /// `+` and `-`: no number or amount is NaN, however infinite the operands, and the dimension of a result is one of
 /// the operands' or 1, so it is never `#DIM!`.
 #[kani::proof]
+#[kani::unwind(2)]
 fn add_sub_never_gives_nan_and_never_runs_out_of_dimensions() {
     let mut seen = Seen::default();
     for_each_pair(|a, b| {
@@ -306,6 +316,7 @@ fn add_sub_never_gives_nan_and_never_runs_out_of_dimensions() {
 
 /// `*`: no NaN, and `#DIM!` only when the dimensions' sum leaves -128 to 127.
 #[kani::proof]
+#[kani::unwind(2)]
 fn mul_never_gives_nan_and_runs_out_of_dimensions_only_past_the_sum() {
     let mut seen = Seen::default();
     for_each_pair(|a, b| {
@@ -321,6 +332,7 @@ fn mul_never_gives_nan_and_runs_out_of_dimensions_only_past_the_sum() {
 /// `/`: a divisor that is exactly zero is `#DIV/0!` before anything else, in any unit and for a currency, and no other
 /// divisor is; no result is NaN; and `#DIM!` only when the dimensions' difference, or the divisor's dimension negated, leaves -128 to 127.
 #[kani::proof]
+#[kani::unwind(2)]
 fn div_refuses_exactly_a_zero_divisor_and_never_gives_nan() {
     let (mut seen, mut zero, mut negative_zero) = (Seen::default(), false, false);
     for_each_pair(|a, b| {
@@ -400,6 +412,7 @@ fn two_currencies_fit_when_they_are_equal_or_one_is_xxx_and_are_a_value_error_ot
 /// three rows, `#DIM!` for a negative base and a fractional exponent, and no NaN in a number. A number's dimension is the base's times the
 /// exponent when that is a whole number from -128 to 127 (and 1 for a percent), and `#DIM!` is what the other cases give.
 #[kani::proof]
+#[kani::unwind(2)]
 fn pow_zero_base_negative_base_and_dimension_follow_the_steps() {
     let (base, exponent) = (any_quantity(), any_quantity());
     let (b, e) = (base.stored, exponent.stored);

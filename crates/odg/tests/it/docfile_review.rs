@@ -75,38 +75,22 @@ fn old_file(version: &str) -> String {
     )
 }
 
-/// A save over a file of a newer version writes the version of what it writes: the masters are re-encoded in this build's vocabulary, and the root no longer says 9. The
-/// children this build does not know stay as the file had them.
+/// A save over a file of another version, higher or lower, writes the version of what it writes: the masters are re-encoded in this build's vocabulary, and the root no
+/// longer says the file's number. The children this build does not know stay as the file had them. A lower number is no case of its own.
 #[test]
-fn a_save_over_a_file_of_a_newer_version_says_the_version_it_wrote() {
-    let mut o = open_bytes(package_with(&old_file("9")));
-    o.doc.masters.push(Arc::new(master_of(7, 1)));
-    let saved = real(&o.doc, &o.bytes, &o.index).unwrap();
-    let text = part_text(&saved.bytes);
-    assert!(text.contains(r#"version="2""#) && !text.contains(r#"version="9""#), "{}", text.get(0..300).unwrap_or(&text));
-    assert!(text.contains("future"), "what this build does not know is kept");
-    let (back, report) = read(&saved.bytes, &Limits::default()).unwrap();
-    assert_eq!(back.masters.len(), 1);
-    assert_eq!(report.warned("diacraft_version"), 0, "it is a file of this build's version now");
-}
-
-/// A save over a file of an older version replaces it, and says so; a save that changes nothing about the file leaves it, and says nothing.
-#[test]
-fn a_save_that_replaces_a_file_of_an_older_version_says_so() {
-    let mut o = open_bytes(package_with(&old_file("1")));
-    let untouched = real(&o.doc, &o.bytes, &o.index).unwrap();
-    assert!(untouched.notes.iter().all(|n| n.class() != "document_file_replaced"), "{:?}", untouched.notes);
-    o.doc.masters.push(Arc::new(master_of(7, 1)));
-    let saved = real(&o.doc, &o.bytes, &o.index).unwrap();
-    let note = saved.notes.iter().find(|n| n.class() == "document_file_replaced").unwrap_or_else(|| panic!("no note: {:?}", saved.notes));
-    assert!(note.to_string().contains("older version"), "{note}");
-    let text = part_text(&saved.bytes);
-    assert!(text.contains(r#"version="2""#) && !text.contains("future"), "the old file is replaced, not written over");
-    // A file of this build's version is not replaced, and says nothing.
-    let mut o = open_bytes(package_with(&old_file("2")));
-    o.doc.masters.push(Arc::new(master_of(7, 1)));
-    let saved = real(&o.doc, &o.bytes, &o.index).unwrap();
-    assert!(saved.notes.iter().all(|n| n.class() != "document_file_replaced"), "{:?}", saved.notes);
+fn a_save_over_a_file_of_another_version_says_the_version_it_wrote() {
+    for version in ["9", "1"] {
+        let mut o = open_bytes(package_with(&old_file(version)));
+        o.doc.masters.push(Arc::new(master_of(7, 1)));
+        let saved = real(&o.doc, &o.bytes, &o.index).unwrap();
+        let text = part_text(&saved.bytes);
+        assert!(text.contains(r#"version="2""#) && !text.contains(&format!(r#"version="{version}""#)), "{}", text.get(0..300).unwrap_or(&text));
+        assert!(text.contains("future"), "version {version}: what this build does not know is kept");
+        assert!(saved.notes.is_empty(), "version {version}: {:?}", saved.notes);
+        let (back, report) = read(&saved.bytes, &Limits::default()).unwrap();
+        assert_eq!(back.masters.len(), 1, "version {version}");
+        assert_eq!(report.warned("diacraft_version"), 0, "it is a file of this build's version now");
+    }
 }
 
 // ------------------------------------------------------------------------------------------------------------------ the writer's loops

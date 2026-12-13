@@ -44,9 +44,8 @@ impl Vocabulary for Bare {
     }
 }
 
-/// One glued end of a segment the file holds as a polyline or a path: the `Connect` row of the end, which that element cannot say, as DiaCraft's data carries it. The row is
-/// always the form the engine makes for an end glued to a connection point (`from_cell` `BeginX` or `EndX`, `to_cell` `Connections.X<n>`), with the parts its two cells have. **No build writes it
-/// any more** (a segment glued at an end is a `draw:connector`, whose glue is the element's own); the reader takes it from a file an earlier build wrote.
+/// One end glued to a connector or a line (Q-CG1): the markup cannot say such glue, so the end is written free and its `Connect` row is carried in DiaCraft's data. The row is
+/// the form the engine makes for an end glued to a connection point (`from_cell` `BeginX` or `EndX`, `to_cell` `Connections.X<n>`), with the parts its two cells have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Glue {
     /// The end: the begin, or the end.
@@ -58,9 +57,8 @@ pub(crate) struct Glue {
     pub from_part: Option<u32>,
     /// The glued shape's cell the end is glued to (`Connections.X2`).
     pub to_cell: String,
-    /// Where the end was written, on the page in millionths of an inch (y up), for an end glued to a connector: the markup cannot say the glue, so the end is written free, and the
-    /// glue holds only while the markup still puts the end there. `None` for glue written without it.
-    pub at: Option<(i64, i64)>,
+    /// Where the end was written, on the page in millionths of an inch (y up): the markup cannot say the glue, so the glue holds only while the markup still puts the end there.
+    pub at: (i64, i64),
 }
 
 impl Glue {
@@ -81,9 +79,9 @@ impl Glue {
 
     fn token(&self) -> String {
         let part = |p: Option<u32>| p.map_or_else(|| "_".to_owned(), |p| p.to_string());
-        let place = self.at.map_or_else(String::new, |(x, y)| format!(":{x}:{y}"));
+        let (x, y) = self.at;
         format!(
-            "{}{}:{}:{}:{}{place}",
+            "{}{}:{}:{}:{}:{x}:{y}",
             if self.begin { 'b' } else { 'e' },
             self.to_sheet,
             part(self.to_part),
@@ -100,11 +98,7 @@ impl Glue {
         };
         let mut parts = rest.split(':');
         let (to_sheet, to_part, from_part, to_cell) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-        let at = match (parts.next(), parts.next()) {
-            (None, None) => None,
-            (Some(x), Some(y)) => Some((x.parse::<i64>().ok()?, y.parse::<i64>().ok()?)),
-            _ => return None,
-        };
+        let at = (parts.next()?.parse::<i64>().ok()?, parts.next()?.parse::<i64>().ok()?);
         if parts.next().is_some() {
             return None;
         }
@@ -149,6 +143,8 @@ pub(crate) struct Tier2 {
     pub connects: Vec<Glue>,
     /// What the reader rebuilt and the model does not have.
     pub gone: Vec<Gone>,
+    /// The record of an extrusion made from values the shape takes from its theme, master or style sheet (`extrusion::Record`, `shape-effects.md`), as the attribute has it.
+    pub inherited_extrusion: Option<String>,
     /// The fingerprints of the outputs of the items above (tier 3), by the local name of the attribute (`fp-text`, `fp-s-Geometry-0`), each as the file has
     /// it: a value that is no fingerprint is kept as it is, so that a save that changes nothing writes the same attribute.
     pub fps: std::collections::BTreeMap<String, String>,
@@ -178,6 +174,7 @@ impl Tier2 {
             && self.vsdx.is_none()
             && self.foreign.is_none()
             && self.markup.is_none()
+            && self.inherited_extrusion.is_none()
             && self.connects.is_empty()
             && self.gone.is_empty()
     }
@@ -302,6 +299,9 @@ pub(crate) fn encode(t: &Tier2) -> Result<Option<Vec<(String, String)>>, &'stati
     if !t.gone.is_empty() {
         put(names::GONE.to_owned(), t.gone.iter().map(Gone::token).collect::<Vec<_>>().join(" "))?;
     }
+    if let Some(record) = &t.inherited_extrusion {
+        put(names::INHERITED_EXTRUSION.to_owned(), record.clone())?;
+    }
     for (local, value) in &t.fps {
         put(local.clone(), value.clone())?;
     }
@@ -409,6 +409,15 @@ fn marker_of(el: &El) -> Option<TextPart> {
     }
 }
 
+/// The record of an inherited extrusion as the attribute has it; a longer value is no record of this build's.
+fn read_record(r: &mut Reader<'_>, value: &str) -> Result<Option<String>, OdgError> {
+    if value.len() > crate::extrusion::MOST_RECORD_BYTES {
+        return Ok(None);
+    }
+    r.take_bytes(value.len())?;
+    Ok(Some(value.to_owned()))
+}
+
 /// What a style's attributes of the extension say, read: the pairs are the local names and values of the owned attributes ([`names::owned`]). A value
 /// that does not read is a warning and is left out, never an error (a file that was edited by hand, or by a newer DiaCraft, is read as far as it
 /// can be). An error is only a cap passed.
@@ -434,6 +443,8 @@ pub(crate) fn decode(r: &mut Reader<'_>, pairs: &[(String, String)]) -> Result<T
                     t.member_positions = Some(value.clone());
                 }
             }
+            // Read as it is, and judged by the reader of the shape (`read::extrude`).
+            names::INHERITED_EXTRUSION => t.inherited_extrusion = read_record(r, value)?,
             names::CELLS => match read_sheet_fragment(r, value)? {
                 Some(sheet) => {
                     for (name, cell) in sheet.cells {
@@ -793,14 +804,21 @@ mod tests {
     }
 
     fn glue(begin: bool, to_sheet: u32) -> Glue {
-        Glue { begin, to_sheet, to_part: Some(101), from_part: Some(if begin { 9 } else { 12 }), to_cell: "Connections.X2".to_owned(), at: None }
+        Glue {
+            begin,
+            to_sheet,
+            to_part: Some(101),
+            from_part: Some(if begin { 9 } else { 12 }),
+            to_cell: "Connections.X2".to_owned(),
+            at: (1_000_000, 2_000_000),
+        }
     }
 
     /// The place an end glued to a connector was written at rides in its token, and reads back.
     #[test]
     fn the_place_of_an_end_glued_to_a_connector_rides_in_its_token() {
         let mut g = glue(false, 6);
-        g.at = Some((3_000_000, -6_020_000));
+        g.at = (3_000_000, -6_020_000);
         let t = Tier2 { connects: vec![g.clone()], ..Tier2::default() };
         let attrs = encode(&t).unwrap().unwrap();
         let (_, text) = attrs.iter().find(|(name, _)| name == names::CONNECTS).expect("the attribute");
@@ -811,13 +829,13 @@ mod tests {
         assert!(decode_free(&Limits::default(), 1_000, &pairs).unwrap().0.connects.is_empty());
     }
 
-    /// The glue of a segment is carried as a token for each end, which reads back as the same row of the page (no build writes it for a polyline now; the reader still takes it).
+    /// Carried glue is a token for each end, which reads back as the same row of the page.
     #[test]
-    fn the_glue_of_a_polyline_round_trips_as_one_token_for_each_end() {
+    fn carried_glue_round_trips_as_one_token_for_each_end() {
         let t = Tier2 { connects: vec![glue(true, 5), glue(false, 6)], ..Tier2::default() };
         let attrs = encode(&t).unwrap().unwrap();
         let (_, text) = attrs.iter().find(|(name, _)| name == names::CONNECTS).expect("the attribute");
-        assert_eq!(text, "b5:101:9:Connections_2EX2 e6:101:12:Connections_2EX2");
+        assert_eq!(text, "b5:101:9:Connections_2EX2:1000000:2000000 e6:101:12:Connections_2EX2:1000000:2000000");
         let (back, _) = decode_free(&Limits::default(), 1_000, &attrs).unwrap();
         assert_eq!(back.connects, t.connects);
         assert!(!back.holds_nothing_but_id(), "glue is a thing a style carries");
@@ -834,32 +852,42 @@ mod tests {
             decode_free(&Limits::default(), 1_000, &pairs).unwrap().0.connects
         };
         assert_eq!(
-            read("b5:101:9:Connections_2EX2"),
-            vec![Glue { begin: true, to_sheet: 5, to_part: Some(101), from_part: Some(9), to_cell: "Connections.X2".to_owned(), at: None }]
+            read("b5:101:9:Connections_2EX2:1000000:2000000"),
+            vec![Glue {
+                begin: true,
+                to_sheet: 5,
+                to_part: Some(101),
+                from_part: Some(9),
+                to_cell: "Connections.X2".to_owned(),
+                at: (1_000_000, 2_000_000)
+            }]
         );
-        assert_eq!(read("b5:_:_:A").first().map(|g| (g.to_part, g.from_part)), Some((None, None)), "no part is `_`");
+        assert_eq!(read("b5:_:_:A:0:0").first().map(|g| (g.to_part, g.from_part)), Some((None, None)), "no part is `_`");
         for bad in [
             "",
-            "x5:1:1:A",
-            "b:1:1:A",
-            "b05:1:1:A",
-            "b5:1:1:",
-            "b5:1:1:A:B",
-            "b5:1:A",
-            "b5:01:1:A",
-            "b5:1:1:_",
-            "b-1:1:1:A",
-            "b4294967296:1:1:A",
-            "b5 :1:1:A",
+            "x5:1:1:A:0:0",
+            "b:1:1:A:0:0",
+            "b05:1:1:A:0:0",
+            "b5:1:1::0:0",
+            "b5:1:1:A",
+            "b5:1:1:A:0",
+            "b5:1:1:A:0:y",
+            "b5:1:1:A:0:0:0",
+            "b5:1:A:0:0",
+            "b5:01:1:A:0:0",
+            "b5:1:1:_:0:0",
+            "b-1:1:1:A:0:0",
+            "b4294967296:1:1:A:0:0",
+            "b5 :1:1:A:0:0",
         ] {
             assert!(read(bad).is_empty(), "{bad:?} names no glue");
         }
-        let many = read("b1:1:1:A b2:1:1:A e3:1:1:A e4:1:1:A b5:1:1:A");
+        let many = read("b1:1:1:A:0:0 b2:1:1:A:0:0 e3:1:1:A:0:0 e4:1:1:A:0:0 b5:1:1:A:0:0");
         assert_eq!(
             many.iter().map(|g| (g.begin, g.to_sheet)).collect::<Vec<_>>(),
             [(true, 1)],
             "two tokens are read, and the second of the begin is left out"
         );
-        assert_eq!(read(&"b1:1:1:A ".repeat(100_000)).len(), 1);
+        assert_eq!(read(&"b1:1:1:A:0:0 ".repeat(100_000)).len(), 1);
     }
 }

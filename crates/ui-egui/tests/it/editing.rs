@@ -23,6 +23,14 @@ pub fn edit_window_with(size: [f32; 2], build: impl FnOnce(DiacraftApp) -> Diacr
     w
 }
 
+/// [`edit_window`] on `session` rather than a fresh fixture, at 100% zoom: for a test that gives the session a document or a pinned clock of its own.
+pub fn edit_window_on(session: Session, size: [f32; 2]) -> Window {
+    let mut w = fast_window(DiacraftApp::new(session, None).with_inline_pictures(bundled_drawer()), size);
+    w.rest();
+    run_command(&mut w, "view.zoom", json!({"percent": 100}));
+    w
+}
+
 /// Holds the keys `modifiers` names from the next frame on (egui learns of them by an event of their own).
 pub fn hold(w: &mut Window, modifiers: Modifiers) {
     w.input_mut().events.push(Event::ModifiersChanged(modifiers));
@@ -606,7 +614,7 @@ fn the_status_bar_gives_the_size_of_the_one_selected_shape() {
     let mut w = edit_window([1280.0, 900.0]);
     three_shapes(&mut w);
     assert!(w.state().selection_summary().is_some(), "the last drop is selected");
-    assert_eq!(w.state().selection_summary().unwrap(), "Width: 1.5 in.   Height: 1 in.   Angle: 0\u{b0}");
+    assert_eq!(w.state().selection_summary().unwrap(), "Width: 1.5 in   Height: 1 in   Angle: 0 deg");
     assert!(w.state().element("status.selection").is_some());
     key(&mut w, Key::A, Modifiers::COMMAND);
     assert!(w.state().selection_summary().is_none(), "several shapes: no size");
@@ -622,13 +630,13 @@ fn a_resize_changes_the_size_the_status_bar_gives() {
     let id = legacy_drop(&mut w, "square", 5.0, 5.0);
     w.state_mut().select(&[id]);
     w.rest();
-    assert_eq!(w.state().selection_summary().unwrap(), "Width: 1 in.   Height: 1 in.   Angle: 0\u{b0}");
+    assert_eq!(w.state().selection_summary().unwrap(), "Width: 1 in   Height: 1 in   Angle: 0 deg");
     // The south-east corner of the 1 inch square, taken to (4.8, 5.2), and pulled to the grid's lines of eighths at (4.75, 5.25), 4.8 pixels away (a new drawing):
     // a square of a quarter inch.
     drag_with(&mut w, (5.5, 4.5), (4.8, 5.2), Modifiers::NONE);
     let (_, _, width, height) = frame_of(&w, id);
     assert!(near(width, 0.25) && near(height, 0.25), "{width} x {height}");
-    assert_eq!(w.state().selection_summary().unwrap(), "Width: 0.25 in.   Height: 0.25 in.   Angle: 0\u{b0}");
+    assert_eq!(w.state().selection_summary().unwrap(), "Width: 0.25 in   Height: 0.25 in   Angle: 0 deg");
 }
 
 /// The status bar gives the width and height in the page's measurement unit: inches on a page in inches, and
@@ -641,19 +649,19 @@ fn the_status_bar_gives_the_size_in_the_pages_units() {
     let (x, y, _, _) = frame_of(&w, id);
     let page = page_id(&w);
     run_command(&mut w, "shape.resize", json!({"id": id, "x": x, "y": y, "width": 1.625, "height": 0.875, "page": page}));
-    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 1.625 in.   Height: 0.875 in.   Angle: 0\u{b0}"));
+    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 1.625 in   Height: 0.875 in   Angle: 0 deg"));
     // The page at 1:1 in millimetres, the unit of the page setup's metric sizes: the same shape reads in mm.
     run_command(&mut w, "page.scale", json!({"paper": 1.0, "paper_unit": "mm", "drawing": 1.0, "drawing_unit": "mm"}));
     let settings = diacraft_ui_egui::canvas::page_drawing::page_settings(w.state().session().document().unwrap(), page).unwrap();
     assert_eq!(settings.ruler_unit, diacraft_units::Unit::Millimetre);
-    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 41.275 mm   Height: 22.225 mm   Angle: 0\u{b0}"));
+    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 41.275 mm   Height: 22.225 mm   Angle: 0 deg"));
     // At 1:100 the shape takes a hundredth of the paper and the bar still gives the drawing's lengths, as Size & Position does.
     run_command(&mut w, "page.scale", json!({"paper": 1.0, "paper_unit": "mm", "drawing": 100.0, "drawing_unit": "mm"}));
-    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 41.275 mm   Height: 22.225 mm   Angle: 0\u{b0}"));
+    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 41.275 mm   Height: 22.225 mm   Angle: 0 deg"));
 }
 
-/// The status bar writes a length with up to three decimals and no trailing zeros, and inches with their period:
-/// 1 inch reads "1 in." and 1.5 inches "1.5 in.".
+/// The status bar writes a length with up to three decimals and no trailing zeros, and inches as `in`:
+/// 1 inch reads "1 in" and 1.5 inches "1.5 in".
 #[test]
 fn the_status_bar_drops_a_lengths_trailing_zeros() {
     let mut w = edit_window([1280.0, 900.0]);
@@ -662,5 +670,5 @@ fn the_status_bar_drops_a_lengths_trailing_zeros() {
     let (x, y, _, _) = frame_of(&w, id);
     let page = page_id(&w);
     run_command(&mut w, "shape.resize", json!({"id": id, "x": x, "y": y, "width": 1.0, "height": 1.5, "page": page}));
-    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 1 in.   Height: 1.5 in.   Angle: 0\u{b0}"));
+    assert_eq!(w.state().selection_summary().as_deref(), Some("Width: 1 in   Height: 1.5 in   Angle: 0 deg"));
 }

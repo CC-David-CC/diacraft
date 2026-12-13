@@ -14,7 +14,7 @@
 //!   masters hold them): every built-in 2-D master holds `ShapeSplit` 1 and every built-in connector master `ShapeSplittable` 1 (`stencil.rs`
 //!   `master_shape`; a figure drawn along a line, `Fixed1D`, holds neither), and a connector DiaCraft makes with no master holds its own `ShapeSplittable` 1 (`connectors.rs`
 //!   `connector_shape`), so a drawing DiaCraft saves splits wherever it is opened; an instance of a 1-D master holds none and reads its master's (`shapes.rs`). The rule for an unheld
-//!   cell stays for the shapes of drawings an earlier build or another program wrote.
+//!   cell stays for the shapes of drawings another program wrote.
 //! * Where it lands, ours: X's path on the page (every point its route draws, the vertices of a `PolylineTo` included, or the line from its begin to its end when the
 //!   route is no path of lines) passes within half the shorter side of C's box of the middle of that box, both of X's ends are outside C's box and off its sides (an end on a side would leave a part with no length), and C is not held by X (X is not glued to C, C's ends are not glued to X, and no
 //!   formula of C's sheet, of its sections and rows included, names X: a door that sits in a wall never splits it). C and X are shapes of the page, not members of a group; a one-dimensional C splits nothing. Of several
@@ -28,6 +28,7 @@
 use std::collections::HashSet;
 
 use diacraft_doc::{CellAddr, Document, FormulaSlot, Owner, ShapeRef, SheetRef};
+use diacraft_sort::SharedSort as _;
 
 use super::connectors::{End, Which, connector_info, glue_end_as, reconnect_unsettled};
 use super::obstacle::{flags_of, obj_kind};
@@ -56,7 +57,7 @@ fn reads_on(reader: &Reader<'_>, sheet: &SheetRef, name: &str, unheld: bool) -> 
 }
 
 /// Whether a 1-D shape is a connector: its `ObjType` holds the routable flag and not "neither", or it carries DiaCraft's route marker.
-fn is_connector(reader: &Reader<'_>, sheet: &SheetRef) -> bool {
+pub(super) fn is_connector(reader: &Reader<'_>, sheet: &SheetRef) -> bool {
     obj_kind(flags_of(reader.number(sheet, "ObjType"))).routable || reader.is_routed(sheet)
 }
 
@@ -252,7 +253,7 @@ fn landed_on(doc: &Document, page: u32, id: u32) -> Result<Option<u32>, Problem>
             lines.push(Line { by_ends: distance(middle, ends.0, ends.1), place, id: shape.id, sheet: other, ends });
         }
     }
-    lines.sort_by(|a, b| a.by_ends.total_cmp(&b.by_ends));
+    lines.shared_sort_by(|a, b| a.by_ends.total_cmp(&b.by_ends));
     let mut found: Vec<(f64, u32, u32)> = Vec::new();
     let mut rows_left = MAX_ROUTE_ROWS;
     for line in &lines {
@@ -271,7 +272,7 @@ fn landed_on(doc: &Document, page: u32, id: u32) -> Result<Option<u32>, Problem>
         }
     }
     // The nearest first, and of two as near the topmost (the later in the page's order).
-    found.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+    found.shared_sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
     for (_, _, other) in found {
         if super::layers::first_locked(doc, page, &[other])?.is_none() {
             return Ok(Some(other));

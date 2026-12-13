@@ -9,20 +9,26 @@
 #             named as its version: a launcher wants the version to start with a digit, so no file name has the tag's `v`.
 #   OUT_DIR   where the archive is written; created when it is not there.
 #   BIN_DIR   a folder holding the release binaries `diacraft` and `diacraft-cli` (with `.exe` on Windows): one folder, of one architecture. There is no
-#             universal macOS download (the owner, 2026-11-25): each architecture's programs are packaged on their own.
+#             universal macOS download (the owner, 2026-11-25): each architecture's programs are packaged on their own. The folder also holds
+#             `stencils/`, the stencil files of the build, which `cargo xtask stencils` writes beside the built programs: a program reads the stencils outside
+#             the basic set from these files, so every download carries them, and the script stops, with the command that writes them, when the folder is not there or
+#             holds files that are not the build's (the stencil index names each with its size and SHA-256: packaging/stencils.sh).
 #
 # Writes (the last line printed is the archive's path; macOS also writes a disk image, and prints its path before it):
 #   Linux    diacraft-NAME-linux-CPU.tar.gz      a folder holding both programs, the launcher entry, the icon, an install script, the licences (LICENSE-MIT,
-#                                                LICENSE-APACHE), NOTICE, ATTRIBUTION.md, THIRD-PARTY-LICENSES.txt, a README
-#   Windows  diacraft-NAME-windows-CPU-portable.zip   a folder holding both .exe files, the empty `portable` marker, the same licence files, a README (the folder
-#                                                is diacraft-NAME-windows-CPU)
-#   macOS    diacraft-NAME-macos-CPU.zip         a folder holding DiaCraft.app (with its icon, and the licence files in its Resources), diacraft-cli, the licence
-#                                                files, a README
+#                                                LICENSE-APACHE), NOTICE, ATTRIBUTION.md, THIRD-PARTY-LICENSES.txt, a README, and `stencils/`, the stencil files, where
+#                                                a program started from the folder reads them (install.sh puts them in share/diacraft/stencils of its prefix)
+#   Windows  diacraft-NAME-windows-CPU-portable.zip   a folder holding both .exe files, the empty `portable` marker, the same licence files, a README, and `stencils\` beside the
+#                                                programs (the folder is diacraft-NAME-windows-CPU)
+#   macOS    diacraft-NAME-macos-CPU.zip         a folder holding DiaCraft.app (with its icon, the licence files and the stencil files, `Contents/Resources/stencils`, in its Resources:
+#                                                inside the signed app, one copy for the app and for the command line beside it), diacraft-cli, the licence files, a README
 #            diacraft-NAME-macos-CPU.dmg         a disk image of that same folder, with a link to Applications beside the app
 #            CPU is read from the header of the program (never from the machine the script runs on, which may be a cross build's), and written as a file name has it
 #            (common.sh, `file_arch`): Linux x86_64 or aarch64, Windows x64 or arm64, macOS x86_64 or arm64.
 #   web      diacraft-NAME-web.zip               a folder (diacraft-NAME-web) holding the web app as the build made it, to put on a web server of the person's own at any path
-#                                                The page, the loader, the program in parts and its data, a README that says how to serve it, and the licence files
+#                                                The page, the loader, the program in parts and its data, `stencils/` (the stencil files the page fetches the first time a
+#                                                stencil outside the basic set is opened: exactly the files the stencil index names, or the script stops),
+#                                                a README that says how to serve it, and the licence files
 #                                                (LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md, THIRD-PARTY-LICENSES-WEB.txt). Not the files of the project's own site, which are
 #                                                no use on another server: `_headers` (the headers of its Cloudflare Pages project), `.well-known/` (the MCP Registry's proof of the domain
 #                                                diacraft.app), `robots.txt`, `sitemap.xml` and the share picture `social.jpg` (they name that site's address).
@@ -109,6 +115,8 @@ linux)
     cp "$root/packaging/linux/app.diacraft.desktop" "$dir/"
     cp "$root/assets/branding/diacraft-icon-256.png" "$dir/app.diacraft.png"
     stage_documents "$dir/documents"
+    # The stencil files beside the programs: a program run from the unpacked folder finds `stencils` there, and install.sh copies them to where an installed one looks.
+    add_stencils "${bin_dirs[0]}/stencils" "$dir/stencils"
     cp "$root/packaging/linux/install.sh" "$dir/install.sh"
     chmod 755 "$dir/install.sh"
     render_readme "$root/packaging/linux/README.txt" "$dir/README.txt"
@@ -137,6 +145,8 @@ windows)
     done
     render_readme "$root/packaging/windows/README.txt" "$dir/README.txt"
     add_licences "$dir"
+    # The stencil files beside the programs, where they look for them.
+    add_stencils "${bin_dirs[0]}/stencils" "$dir/stencils"
     need "$dir/diacraft.exe" "$dir/diacraft-cli.exe" "$dir/README.txt"
     need_licences "$dir"
     # The portable marker (owner ruling 2026-11-29): an empty file named `portable` beside the programs makes craft-settings keep the settings and the logs in
@@ -224,6 +234,9 @@ macos)
     # The licences go inside the app too, in its Resources, so that they stay with the program when the app is dragged to the Applications folder alone.
     # They are put there before the app is signed: the signature covers the resources.
     add_licences "$app/Contents/Resources"
+    # The stencil files go in the app's Resources too, one copy for the app and for the command line beside it (the fourth and fifth folders), and they are in the app
+    # before it is signed: the signature covers its resources.
+    add_stencils "${bin_dirs[0]}/stencils" "$app/Contents/Resources/stencils"
     sign "$dir/diacraft-cli"
     sign "$app/Contents/MacOS/DiaCraft"
     sign "$app"
@@ -267,6 +280,9 @@ web)
     [ -z "$link" ] || die "$link is a link: the web download holds files only"
     hidden=$(find "$app" -name '.*' ! -name . ! -path "$app/.well-known" ! -path "$app/.well-known/*" | sed -n 1p)
     [ -z "$hidden" ] || die "$hidden is a hidden file: the app's folder holds no such file"
+    # The stencil files the page fetches: without them the browser version opens no stencil outside the basic set, and a file of another build is refused by the page.
+    web_hint="cargo xtask site --web puts them in the app's folder"
+    stencil_hint=$web_hint check_stencils "$app/stencils" "the web app's folder"
     base="diacraft-$name-web"
     dir=$stage/$base
     mkdir -p "$dir"
@@ -283,6 +299,7 @@ web)
     done
     need "$dir/index.html" "$dir/start.js" "$dir/manifest.json" "$dir/diacraft.webmanifest" "$dir/README.txt" "$dir/LICENSE-MIT" "$dir/LICENSE-APACHE" "$dir/NOTICE" "$dir/ATTRIBUTION.md" \
         "$dir/THIRD-PARTY-LICENSES-WEB.txt"
+    stencil_hint=$web_hint check_stencils "$dir/stencils" "the web download"
     command -v zip >/dev/null 2>&1 || die "zip is not installed: the web download is a zip"
     archive=$out/$base.zip
     rm -f "$archive"

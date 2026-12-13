@@ -45,9 +45,9 @@ fn a_drawing_that_names_the_version_of_its_program_is_saved_again_as_no_edit() {
     }
 }
 
-/// **Every other property is compared**: one the file says otherwise is still refused, in the words that name a property, whether the version is named or not.
+/// **Every other property is compared**: one the file says otherwise is a change, which the save writes into the file, and the file reads back with it.
 #[test]
-fn a_property_that_is_not_the_files_is_still_refused_in_words() {
+fn a_property_that_is_not_the_files_is_written_into_it() {
     let doc = with_app_version(blank(2), "16.0000");
     let made = first(&doc);
     for field in 0..4 {
@@ -59,10 +59,11 @@ fn a_property_that_is_not_the_files_is_still_refused_in_words() {
             2 => props.created = Some(Arc::from("2031-01-02T03:04:05Z")),
             _ => props.category = Some(Arc::from("a category")),
         }
-        match again(&changed, &made) {
-            Err(WriteError::Unsupported(words)) => assert_eq!(words, "a change of the document's own fields (a property)", "field {field}"),
-            other => panic!("field {field}: expected the refusal of a property, got {:?}", other.map(|w| w.edited)),
-        }
+        let saved = again(&changed, &made).unwrap_or_else(|e| panic!("field {field} was refused: {e}"));
+        assert!(saved.edited, "field {field}");
+        let (back, _) = diacraft_odg::read(&saved.bytes, &diacraft_odg::Limits::default()).unwrap_or_else(|e| panic!("field {field}: {e}"));
+        let fields = |p: &diacraft_doc::DocProps| (p.subject.clone(), p.creator.clone(), p.created.clone(), p.category.clone());
+        assert_eq!(fields(&back.props), fields(&changed.props), "field {field}");
     }
 }
 

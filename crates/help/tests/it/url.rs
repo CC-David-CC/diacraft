@@ -1,6 +1,6 @@
 //! Which web addresses a help link may open, and the address of a feedback page.
 
-use diacraft_help::url::{allowed, allowed_by, encode_body, feedback_url, feedback_url_for};
+use diacraft_help::url::{allowed, allowed_by, encode_body, feedback_body_of, feedback_url, feedback_url_for};
 use diacraft_help::{MAX_FEEDBACK_BODY_BYTES, host};
 
 #[test]
@@ -241,5 +241,25 @@ fn a_repository_that_is_not_owner_and_name_makes_no_address() {
     assert!(feedback_url_for("my-org/my.repo_1", "x").is_some());
     for bad in ["", "owner", "owner/", "/name", "a b/c", "../x", "a/b/c", "a/../b", "a/b?x=1", "a/b#x", "é/x", "a@b/c", "a/b\n"] {
         assert_eq!(feedback_url_for(bad, "x"), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn the_body_of_a_feedback_address_is_read_back_only_from_the_shape_the_program_writes() {
+    let body = "DiaCraft 0.2.3 é€, Linux\n\n### What happened\n";
+    assert_eq!(feedback_body_of(&feedback_url(body)).as_deref(), Some(body));
+    const NEW: &str = "https://github.com/intergrado/diacraft/issues/new?body=";
+    assert_eq!(feedback_body_of(NEW).as_deref(), Some(""));
+    for rest in ["a b", "a&title=x", "a#x", "a+b", "%", "%0", "%zz", "%FF", "é"] {
+        assert_eq!(feedback_body_of(&format!("{NEW}{rest}")), None, "{rest}");
+    }
+    assert_eq!(feedback_body_of(&format!("{NEW}{}", "a".repeat(MAX_FEEDBACK_BODY_BYTES + 1))), None);
+    for url in [
+        "",
+        "https://github.com/intergrado/diacraft/issues/new",
+        "https://github.com/intergrado/other/issues/new?body=x",
+        "http://github.com/intergrado/diacraft/issues/new?body=x",
+    ] {
+        assert_eq!(feedback_body_of(url), None, "{url}");
     }
 }

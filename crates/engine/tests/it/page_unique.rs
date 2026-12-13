@@ -97,9 +97,11 @@ fn a_copy_of_a_page_is_named_by_a_name_no_page_has_whatever_its_case() {
     run(&mut s, "page.rename", json!({"id": 1, "name": "Overview"}));
     run(&mut s, "page.add", json!({"name": "overview-2"}));
     let made = run(&mut s, "page.duplicate", json!({"id": 1}));
-    assert_eq!(made["name"], "Overview-3", "{made}");
+    assert_eq!(made["name"], "Page-3", "{made}");
+    // A page called by the next number, in another case, is no free name either.
+    run(&mut s, "page.rename", json!({"id": 3, "name": "page-4"}));
     let again = run(&mut s, "page.duplicate", json!({"id": 1}));
-    assert_eq!(again["name"], "Overview-4", "{again}");
+    assert_eq!(again["name"], "Page-5", "id 4 would be Page-4, which is taken as page-4, so the next number: {again}");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::stencil::family_general::figure::Facts;
 use crate::stencil::{MasterSpec, Units};
 
 /// A date block's field: today's date (M18).
-/// The master holds an empty text, which a build without a clock can work out; the drop writes the date's formula (`titles::LIVE`).
+/// The master holds an empty text, which a build without a clock can work out; the drop writes the date's formula (`hooks::fields`).
 pub(super) const DATE: [FieldText; 1] = [FieldText { formula: "\"\"", shown: "", char_row: 0, line_after: false }];
 
 /// The figures, in drawing words (shares of the box, y up).

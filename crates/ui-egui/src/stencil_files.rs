@@ -200,6 +200,8 @@ impl DiacraftApp {
         if let Some((_, path, _)) = self.ui.stencils.files.iter().find(|(known, ..)| known == id) {
             self.release_file(path);
         }
+        // A stencil closed while it was on its way is not opened when its file comes.
+        self.forget_waiting_open(id);
         self.ui.stencils.files.retain(|(known, ..)| known != id);
         self.ui.stencils.order.retain(|known| known != id);
         if self.ui.stencils.current.as_deref() == Some(id) {

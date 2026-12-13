@@ -690,3 +690,45 @@ fn what_was_pasted_is_saved_and_read_again_in_each_format() {
         let _ = boxy;
     }
 }
+
+/// The definition's `UniqueID` as the master holds it, and the `USE` that names it with its letters in the other case.
+const DEFINITION_GUID: &str = "{ABCDEF01-2345-6789-ABCD-EF0123456789}";
+const DEFINITION_USE: &str = "USE({abcdef01-2345-6789-abcd-ef0123456789})";
+
+/// A drawing whose shape 1 is no master's instance and names master 7 by `USE` of its `UniqueID`; master 7 names master 8 by `USE` of its name, in other letter case. Nothing names master 9.
+fn named_by_use() -> Document {
+    let named =
+        |id: u32, row: &str, formula: &str| ShapeBuilder::new(id).row_formula("User", None, diacraft_doc::RowKey::name(row), "Value", formula, "254");
+    let mut d = DocBuilder::new()
+        .master(7, MasterBuilder::new().name("Data Graphic").shape(named(5, "visDGUseMaster", "USE(\"text CALLOUT\")")))
+        .master(8, MasterBuilder::new().name("Text callout").shape(ShapeBuilder::new(5).cell("Width", "1")))
+        .master(9, MasterBuilder::new().name("Named by nothing").shape(ShapeBuilder::new(5).cell("Width", "1")))
+        .page(
+            1,
+            PageBuilder::new()
+                .shape(named(1, "visDGDisplayFormat", DEFINITION_USE).cell("PinX", "3").cell("PinY", "3").cell("Width", "1").cell("Height", "1")),
+        )
+        .build();
+    let mut definition = (**d.masters.get(0).unwrap()).clone();
+    definition.unique_id = Some(Arc::from(DEFINITION_GUID));
+    d.masters.set(0, Arc::new(definition)).unwrap();
+    d
+}
+
+/// A master that only a `USE` names, by a `UniqueID` in braces or by a name and in any letter case, goes with the copy, and so do the masters it names the same way
+/// A master nothing names stays behind.
+#[test]
+fn a_master_only_a_use_names_goes_with_the_copy_in_any_letter_case() {
+    let mut source = session_on(named_by_use());
+    run(&mut source, "edit.copy", json!({"ids": [1]}));
+    let bytes = fragment_of(&source);
+    let mut dest = blank_session();
+    let made = ids_of(&paste_from(&mut dest, &bytes))[0];
+    let d = doc(&dest);
+    let names: BTreeSet<&str> = d.masters.iter().filter_map(|m| m.name_u.as_deref()).collect();
+    assert_eq!(names, BTreeSet::from(["Data Graphic", "Text callout"]));
+    assert!(d.masters.iter().any(|m| m.unique_id.as_deref() == Some(DEFINITION_GUID)), "the definition keeps its UniqueID");
+    let shape = d.shape(&d.find_shape(Owner::Page(1), made).unwrap()).unwrap();
+    let row = shape.sheet.section(&SectionKey::new("User", None)).unwrap().row(&diacraft_doc::RowKey::name("visDGDisplayFormat")).unwrap();
+    assert_eq!(row.cells.get("Value").and_then(|c| c.formula.text()), Some(DEFINITION_USE), "the formula that names it is as it was");
+}

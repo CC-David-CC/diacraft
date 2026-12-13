@@ -2,8 +2,9 @@
 //!
 //! **A colour set is not a theme.** A theme (`catalogue.rs`) gives a page its formats and fonts and its colours; a set gives it colours only. Each set is nevertheless held as a
 //! theme part ([`CatalogueTheme`]) of its own, because that is what a drawing can keep and every reader knows: its five components carry one number, 1101 to 1124, far from
-//! the themes' 1001 to 1005 and the 33 to 60 of the samples' parts. What a page's cells take of it is `apply.rs`'s: on a themed page the
-//! colour scheme alone, and on a page with no theme the whole part, whose formats are the plain ones of Fernwood and whose face is Liberation Sans.
+//! the themes' 1001 to 1005 and the 33 to 60 of the samples' parts. What a page takes of it is `apply.rs`'s: on a themed page the
+//! colour scheme alone, spliced into a copy of the page's theme part (`composite.rs`), and on a page with no theme the whole part, whose formats are the plain ones of
+//! Fernwood and whose face is Liberation Sans.
 //!
 //! **The roles**. A strip has ten colours and a theme part twelve slots: the six accents are `accent1` to `accent6`; `dk1` is the text on light, `lt1` the
 //! light background, `dk2` the dark background, `lt2` the text on dark, and the theme's background the light background. The boards give no link colour, so the two link slots
@@ -90,7 +91,8 @@ const RECIPES: [Strip; 24] = [
 /// A colour set of the catalogue: the theme part it is and what its landscape shows.
 #[derive(Debug)]
 pub struct ColorSet {
-    /// The part, with the id (lower case and underscores) and the name of the set. Its number is the colour scheme a page's `ColorSchemeIndex` selects.
+    /// The part, with the id (lower case and underscores) and the name of the set. Its number is the colour scheme a page's `ColorSchemeIndex` selects, and its colour scheme is what a
+    /// themed page's copy of its theme part takes.
     pub theme: CatalogueTheme,
     /// What the set's landscape shows, one sentence.
     pub motif: &'static str,

@@ -11,6 +11,7 @@ mod door;
 mod formula_glue;
 mod fragment;
 mod hostile;
+mod lazy;
 mod ledger_cost;
 mod memory;
 mod old_namespace;

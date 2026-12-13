@@ -17,6 +17,7 @@ diacraft-engine = { workspace = true, features = ["test-support"] }
 diacraft-native = { workspace = true }
 diacraft-vsdx = { workspace = true }
 serde_json = { workspace = true }
+png = { workspace = true }
 # The archives of `package.rs`: the same two crates `opc` reads them with (pure Rust, builds for wasm32).
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 crc32fast = "1.5.6"

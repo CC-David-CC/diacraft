@@ -646,10 +646,9 @@ fn format_shape_with_several_shapes_is_blank_where_they_differ_and_a_change_goes
     assert!(look(&mut w, ids[0])["fill"] != json!("none") && look(&mut w, ids[1])["fill"] != json!("none"), "one step for both");
 }
 
-/// What no command sets is drawn quiet: the Effects tab keeps five such rows after the Shadow group (gave the fill its gradient, its pattern and its transparency, and
-/// the Effects tab its shadow); with nothing selected every control is quiet.
+/// The Effects tab lists no effect it has no controls for: it holds all six sections. With nothing selected every control is quiet.
 #[test]
-fn format_shape_draws_quiet_what_no_command_sets_and_everything_with_no_selection() {
+fn format_shape_lists_no_effect_without_controls_and_is_quiet_with_no_selection() {
     let (mut w, _) = window_with_a_shape();
     open(&mut w, "format_shape");
     w.rest();
@@ -659,9 +658,8 @@ fn format_shape_draws_quiet_what_no_command_sets_and_everything_with_no_selectio
     click_on(&mut w, "pane.format.tab.effects");
     assert!(w.state().element("pane.format.effects.0").is_some(), "the Shadow group heads the tab");
     for n in 1..=5 {
-        assert!(!is_enabled(&w, &format!("pane.format.effects.{n}")), "effect {n} is listed, and quiet");
+        assert!(w.state().element(&format!("pane.format.effects.{n}")).is_some(), "effect {n} is listed");
     }
-    assert!(w.state().element("pane.format.effects.6").is_none(), "and there are five after the Shadow group");
     click_on(&mut w, "pane.format.tab.fill_line");
     w.state_mut().select(&[]);
     w.rest();

@@ -217,7 +217,7 @@ pub(crate) fn build(r: &mut Reader, set: &mut StyleSet, res: &mut Resolver) -> R
         out.tabs = set.get(at).and_then(|s| s.tabs.clone());
         let mut sheet = Sheet { links: Links { line: Some(parent), fill: Some(parent), text: Some(parent) }, ..Sheet::default() };
         apply(r, &mut sheet, out)?;
-        r.take_items(1)?;
+        r.take_items(super::cost::STYLE_SHEET)?;
         let mut style_sheet = Style { id, name: Some(name), name_u: Some(name_u), sheet: Arc::new(sheet), ..Style::default() };
         // What the style holds that no cell reads, charged where the style was read; the lists behind it are shared. And the values it gives that its cells only
         // approximate, which carry the stamps of the cells just made.

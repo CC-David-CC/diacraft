@@ -110,7 +110,7 @@ gets `2025-06-18`. Only these are answered:
 
 | Method | Reply |
 |---|---|
-| `initialize` | The revision, `{"tools": {"listChanged": false}}` as the only capability, `serverInfo` (`diacraft`) and short instructions that name the backend and, for a session of this process, the folders its files are kept to. |
+| `initialize` | The revision, `{"tools": {"listChanged": false}}` as the only capability, `serverInfo` (`diacraft`) and short instructions that name the backend, name `help.search` and `help.topic` as the way to learn what DiaCraft can do, and, for a session of this process, the folders its files are kept to. |
 | `ping` | `{}` |
 | `tools/list` | The tools, below, with their input schemas. |
 | `tools/call` | The tool's result. |
@@ -226,6 +226,8 @@ hold `file.new`, `edit.undo`, `edit.redo` or another batch. Every step is checke
 
 A command's parameters are described in prose, in the `params` of its listing; the registry does not give a schema.
 
+**Asking for help**. `command_run` of `help.search {query, limit?, topics?, lang?}` finds the commands and help topics for some words, `help.topic {id}` reads one topic as Markdown and `help.topics` lists them, with no drawing and no network: `{"id":"help.search","params":{"query":"page size"}}` as the arguments of `command_run` answers `{commands, topics}`. `command_list` lists the three with their parameters. They search the engine's commands; the window's own commands are in `command_list` with the app attached. See [Editing commands](editing-commands.md), "Help for programs".
+
 **Reading a ShapeSheet**. `command_run` of `sheet.read {id, page?, sections?, from?, count?, all?}` (or with `page`, `master`, `style` or `document: true` for another sheet) reads the sections of a sheet in the window's order, each cell with its formula, its value in its unit, the text a window shows and where it comes from; `sheet.cell {id, cell}` reads one cell whole with the sheets it is looked for on, `sheet.sections {id}` says what Insert Section and Delete Section offer, and **`sheet.evaluate {id, formula, cell?}` tries a formula on the sheet and writes nothing**, so an agent can read first and test a formula before a later task lets it write one. The answers are the command's own JSON, as for every command (`command_list {filter: "sheet."}` lists them with their parameters); a sheet that is not there, a bad mix of sheet parameters and a cell that is no reference are `isError` results in words. A read gives at most 2000 lines, cuts a text at 4096 characters (`truncated`) and an answer at 8 MiB (`more`). See [Editing commands](editing-commands.md), "The ShapeSheet (SHEETWIN)".
 
 **Setting ShapeSheet cells**. `command_run` of `sheet.set_cell {id, cell, formula, force?}` (or with `page`, `master`, `style` or `document: true` for another sheet) writes one cell as the window's formula bar will, and `sheet.set_cells {writes: [{cell, formula, force?}, ...]}` writes up to 4,096 in one undo step, all or nothing: `{"id":"sheet.set_cell","params":{"id":3,"cell":"Width","formula":"2.5 in"}}` as the arguments of `command_run` answers the cell as `sheet.cell` gives it after the write and, in `recalculated`, the cells that changed besides it (at most 256 are listed). An agent reads a cell first (`sheet.read`, `sheet.cell`) and tries a formula before it writes one (`sheet.evaluate`). A text that does not parse (with the kind of fault, its byte and words), a cell that is not there (the words say to add its row first), a guarded cell written without `force: true`, a shape on a locked layer and a call past the limits (65,536 bytes of formula, 4,096 writes, 4 MiB of text) are `isError` results in words and change nothing; a write that changes nothing is no undo step. See [Editing commands](editing-commands.md), "The ShapeSheet (SHEETWIN)".
@@ -287,7 +289,7 @@ A call to the app can fail in ways that matter to what is done next, and the err
 |---|---|
 | `nothing was sent` | The request did not leave: the app is not reachable, something else answers, or the request is over the app's 4 MiB line. Try again. |
 | `nothing was run` | The app refused the line (too many connections, for one) and ran nothing. Try again. |
-| `may have completed` | The request was, or may have been, sent and no usable answer came (a closed connection, the app not taking the request or answering within 90 seconds in all, a reply for another request, a reply over 16 MiB). Look at the document before trying again. |
+| `may have completed` | The request was, or may have been, sent and no usable answer came (a closed connection, the app not taking the request or answering within 90 seconds in all, a reply for another request, a reply over 16 MiB, not counting its line ending, `\n` or `\r\n`). Look at the document before trying again. |
 
 A request has one budget of 90 seconds (the app gives up on a request after 60), for sending it and waiting for the reply
 together. It is one budget on purpose: a program that takes the request a few kilobytes at a time, or answers a byte at a time,
@@ -303,7 +305,7 @@ prints when it starts, which names its backend. `RUST_LOG` sets the level (`off`
 
 ## Not yet
 
-`file.open` reads, and `file.save`, `file.save_as` and `file.export` (a picture of one page, the first page that is not a background when none is named, `.png`, `.svg` or `.pdf`, which never writes the open drawing's own file) and `file.print` (the PDF a printer would be given, a page for each sheet of paper; it reaches no printer) write, the paths the server may reach: **any path the user can, with no root given, and only the granted folders with one** ([Keeping files to the folders you grant](#keeping-files-to-the-folders-you-grant); gaps A2 and A5). What is refused, whatever the roots, is a link at the path of a save that does not lead to the drawing's own file, a name without a drawing extension, a folder, a device or a pipe (an export has its own extensions, `.png`, `.svg` and `.pdf`). The six tools will grow with the commands, which
+`file.open` reads, and `file.save`, `file.save_as` and `file.export` (a picture of one page, the first page that is not a background when none is named, `.png`, `.svg` or `.pdf`, or with a `.html` name every page as one self-contained web page, `pages`, `title` and `details` given; neither ever writes the open drawing's own file) and `file.print` (the PDF a printer would be given, a page for each sheet of paper; it reaches no printer) write, the paths the server may reach: **any path the user can, with no root given, and only the granted folders with one** ([Keeping files to the folders you grant](#keeping-files-to-the-folders-you-grant); gaps A2 and A5). What is refused, whatever the roots, is a link at the path of a save that does not lead to the drawing's own file, a name without a drawing extension, a folder, a device or a pipe (an export has its own extensions, `.png`, `.svg`, `.pdf`, `.html` and `.htm`). The six tools will grow with the commands, which
 `command_list` shows.
 
 **The check after a save**. A `file.save_as` through a model writer (a VSDX type or an `.odg` written from the model, a `.diacraft` file written from a drawing of another format or made from a template file of one) reads the file back and compares it with the drawing, and its result has a `checked` field, `{done, classes: [{class, words, count}], as_values, reason}`, next to `carried`: each class that differs with the number of its items, `as_values` for the same content in the forms the format holds, and a formula that does not come back as a formula counted in `formulas`. A save that splices into the drawing's own file (a `file.save`, or a `file.save_as` of that drawing to a VSDX type, or of an `.odg` drawing to an `.odg` or `.otg`) is checked the same way. `null` for the saves that are not checked (a `.diacraft` file written from a `.diacraft` drawing or a new one, and a draw.io file). The agent can say what differs to the person, and the drawing in the session is as it was (`docs/diacraft-format.md`, 7.7).
@@ -327,11 +329,21 @@ written and the drawing in the session is as it was, so the agent can take the c
 
 then `command_run` of `file.save_as {path: "/work/flow.diacraft"}` converts it.
 
+## Scene JSON imports
+
+**A scene JSON file**. The existing `file.open` command also reads supported scene and saved clipboard JSON by their contents. It opens a new drawing with `file.variant: "excalidraw"`, `file.form: "scene"` or `"clipboard"` and `file.new_from_import: true`. The shared `imported` report lists counted approximations. Save As writes a native drawing; the source has no save baseline. Automation read and write roots apply as they do to every other drawing.
+
+MCP uses `command_run` with `id: "file.open"`; it adds no tool or dialog. A `command_batch` cannot open a drawing, because opening replaces the session and cannot be part of an undo group. A refusal returns `isError` with the engine's words and keeps the previous drawing.
+
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-12 | minor | A reply of exactly 16 MiB is read whether its line ends in `\n` or `\r\n` (the reader takes two bytes beyond the limit, and refuses a line still over it once the ending is off), as the line limit counts it (contributed by Djelli96, public PR #87) |
+| 2026-12-09 | minor | `file.export` writes a `.html` or `.htm` name as one web page; the server and the roots reach it as they reach the pictures, and no browser is started |
+| 2026-12-08 | minor | The instructions name `help.search` and `help.topic`; `command_run` answers the help queries |
 | 2026-12-06 | minor | "The check after a save" covers a save that splices into an `.odg` drawing's own file |
+| 2026-12-06 | minor | Scene JSON opens through the existing command, with counted import notes and unchanged automation roots |
 | 2026-12-05 | minor | "The check after a save" covers a save that splices into a VSDX drawing's own file |
 | 2026-12-03 | minor | A web or mail address of a link opens only by a person's click, and `window.followLink` opens it only in an app started with `--automation-open-links` |
 | 2026-11-30 | minor | `doc_inspect` lists the pages in the order they are numbered, the foreground pages first and then the background pages, and each page has `background` (public issue #19) |

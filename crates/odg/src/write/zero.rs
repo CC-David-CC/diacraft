@@ -21,6 +21,7 @@
 use std::collections::HashMap;
 
 use crate::read::readback::MOST_SPACES;
+use diacraft_sort::SharedSort as _;
 
 /// The words of a refusal for the memory the elements of a retext would hold.
 pub(crate) const MEMORY_WORDS: &str = "memory for the zero-width elements of a retext";
@@ -397,7 +398,7 @@ fn pair_refreshed(
 /// one, and none inside the characters of a field before it (an element that maps inside a field's characters goes to the field's end). Returns the first offset
 /// that does not lie within the paragraph (`total`), if there is one.
 pub(crate) fn arrange(zeros: &mut [Zero], total: usize) -> Option<usize> {
-    zeros.sort_by_key(|z| (z.at, z.seq));
+    zeros.shared_sort_by_key(|z| (z.at, z.seq));
     let mut floor = 0usize;
     let mut past = None;
     for z in zeros.iter_mut() {

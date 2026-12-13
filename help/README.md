@@ -13,6 +13,8 @@ so a topic that passes the check is a topic the pane can draw.
 | `sections.tsv` | The sections of the help home, and the topics each lists. |
 | `tips.tsv` | A description and search keywords for each control and command. |
 | `map.tsv` | The topic of each place in the window (a control, a dialog, a pane), so that help can open the right topic from it. |
+| `not-yet-mapped.txt` | While the content tasks write the rows of `map.tsv`: the places of the window that have no row yet, one a line. The coverage test (`crates/ui-egui/tests/it/help_map.rs`) lets a listed place pass and refuses a listed place that is gone from the window. A content task takes out the lines it covers, and the last one removes the file. |
+| `not-yet-described.txt` | The controls and commands that have no row in `tips.tsv` yet, one key a line. A test of the window lets exactly these through while the content tasks write their rows; a key that gets a row must be taken off, and the last content task removes the file. |
 | `published.txt` | Every topic id that was ever published on the website. An id on this list may never disappear. |
 
 The three tables are tab-separated, one row a line. A line that starts with `#` and a blank line are skipped. In a column, `\n` is a new
@@ -33,8 +35,9 @@ A topic starts with a header: a line of three dashes, one `key: value` per line,
 | `site` | `yes` (the default) when the topic is a page of the website, `no` when it is only in the program. |
 | `description` | For the website: 140 to 160 characters. Required when `site` is `yes`. |
 | `seo_title` | For the website: at most 60 characters, when the page's title should differ from `title`. |
-| `picture` | For the website: the name of the page's social picture. |
-| `path` | For the website: where the page is (`help/<id>` when absent). |
+| `picture` | For the website: the name of the page's social picture. Not used yet: every page shares the site's one picture. |
+| `path` | For the website: where the page is (`help/<id>` when absent, and `help/index` for `home`). A page is under `help/` or `guides/`. |
+| `h1` | For the website: the page's heading where it differs from `title`, at most 80 characters, with at most `*emphasis*` in it. |
 
 An unknown key is an error for the check and is ignored by the program.
 
@@ -73,6 +76,14 @@ one left open is an error. An underscore is only an underscore.
 
 Any other address is refused. A link to a topic or an anchor that does not exist is refused by the check.
 
+## The pages of the website
+
+A topic that is published (it does not say `site: no`) is a page of the website. Write the topic, then run `cargo xtask help --write` and `cargo xtask site --write`, and commit
+the topic and the page together; `cargo xtask help check` fails on a page that is not what its topic makes. `docs/website.md`, "Help pages and guides", says what a page takes from
+the topic and what from the site. In short: the first paragraph is the page's lead, each `##` section is listed beside the page, a paragraph of emphasis alone under a picture is its
+caption, a note that starts with `**words**` is a labelled note and one that starts with `*words*` a quoted request. The `title` of a page, from `seo_title` or `title` with
+" · DiaCraft", is at most 60 characters. The help home (`home`) must be published before any other topic at `/help/` can be.
+
 ## Writing rules
 
 - Short plain sentences. Steps are a numbered list in the imperative: "Choose Page Setup."
@@ -85,6 +96,39 @@ Any other address is refused. A link to a topic or an anchor that does not exist
 - A topic needs no screenshot to be followed.
 - When a task adds or changes a command, a control, a dialog or a pane, it changes the topic, the tips row and the map row of that place in
   the same change. The tests that cover the window fail otherwise.
+
+### Points of style
+
+These hold the topics to one voice. The start topics (`topics/start/`) show each of them.
+
+- **The reader is "you".** The present tense, and DiaCraft by its name. A topic opens with one or two sentences that say what it is for,
+  with no heading before them.
+- **Length** is counted on the words a reader sees: link targets, anchors and markup are not words. The help home (`home`) is the one
+  topic under 150 words, since the sections follow it.
+- **Names.** A name of the window that a `ctl:` or `cmd:` link cannot carry (a menu row, an entry of the File view, a button of a dialog
+  or a pane, a box) is written in **bold**, exactly as the window writes it. A way through the window is written with commas:
+  "File, Options, Advanced".
+- **Keys.** A `ctl:` or `cmd:` link already shows its key, so write no key after it; add a `key:` link only for a second key. The text of a
+  `key:` link is the key as Windows writes it: `[Ctrl+S](key:Cmd+S)`.
+- **Anchors.** A heading that a link or a map row points to gets an anchor of its own of one to three words (`## The title bar {#title-bar}`),
+  so that rewording the heading keeps the links.
+- **Systems.** One difference is a sentence that begins "In the browser version," or "On a Mac,". Several are a list whose items begin
+  **Windows and Linux:**, **A Mac:** and **The browser version:**.
+- **What is not built** is "not available yet", the words of the control's tip. A note (`> `) is kept for what a reader must not miss.
+- **Links to topics** take the topic's title as their text: `[Use help](topic:use-help)`.
+- **No project words.** No task names, rule ids, finding numbers, file paths of the source or names of the code: a reader sees the window,
+  not the repository.
+
+### Rows of the tables
+
+- **`tips.tsv`:** the description of a command or a button begins with a verb ("Opens", "Saves"), and that of a gallery or a list may begin
+  with what it shows ("The colour variants of"). It says what happens and, where a reader would wonder, when the control is greyed. The
+  keywords are lowercase words people type, key names among them (`ctrl+s`). A control outside the ribbon (the title bar, the Quick Access
+  Toolbar, the File view's rail) has no control id, so its row is keyed by the command it runs.
+- **`map.tsv`:** the note names the place as a person sees it, in a short phrase that starts in lowercase ("the page tabs, All and Insert
+  Page"). A place covered by a section of a broader topic points to that section's anchor until a topic of its own exists.
+- **`sections.tsv`:** the rows stand in blocks, one block a section, in the order of the help home (the file's header lists the sections).
+  A new row goes inside the block of its section.
 
 ## Checks
 

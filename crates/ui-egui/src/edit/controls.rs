@@ -165,7 +165,7 @@ impl DiacraftApp {
     pub(super) fn paint_control_handles(&self, painter: &Painter, t: &Tokens, cx: &Cx) {
         let Some(handles) = self.ui.edit.controls.as_ref() else { return };
         for h in handles.shown() {
-            paint_diamond(painter, t, cx.screen_at(h.at));
+            paint_diamond(painter, t, cx.screen_at(h.at), true);
         }
     }
 
@@ -178,7 +178,7 @@ impl DiacraftApp {
         if [a, b].iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
             painter.extend(Shape::dashed_line(&[a, b], Stroke::new(1.75, t.edit_line), super::paint::DASH, super::paint::GAP));
         }
-        paint_diamond(painter, t, b);
+        paint_diamond(painter, t, b, true);
     }
 
     /// What `ui.inspect` tells of the control handles: the shape selected and its handles drawn (`index`, `row`, `at` in inches on the page, `drag` the axes it moves
@@ -197,12 +197,14 @@ impl DiacraftApp {
     }
 }
 
-/// A control handle: a diamond of the theme's `control_handle` yellow, with a ring of the handle's white round it.
-fn paint_diamond(painter: &Painter, t: &Tokens, at: Pos2) {
+/// A control handle: a diamond of the theme's `control_handle` yellow, with a ring of the handle's white round it; grey, as the marks are, when `editable` is false.
+pub(super) fn paint_diamond(painter: &Painter, t: &Tokens, at: Pos2, editable: bool) {
     if !(at.x.is_finite() && at.y.is_finite()) {
         return;
     }
     let corners = |half: f32| vec![at + vec2(0.0, -half), at + vec2(half, 0.0), at + vec2(0.0, half), at + vec2(-half, 0.0)];
+    let face = if editable { t.control_handle } else { t.handle_fill };
+    let ink = if editable { t.edit_line } else { t.select_box };
     painter.add(Shape::convex_polygon(corners(HANDLE_HALF + 1.5), t.handle_fill, Stroke::NONE));
-    painter.add(Shape::convex_polygon(corners(HANDLE_HALF), t.control_handle, Stroke::new(1.0, t.edit_line)));
+    painter.add(Shape::convex_polygon(corners(HANDLE_HALF), face, Stroke::new(1.0, ink)));
 }

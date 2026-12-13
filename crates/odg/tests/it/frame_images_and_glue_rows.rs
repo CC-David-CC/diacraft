@@ -1,7 +1,7 @@
 //! At the crate's own level (the engine's `picture_frame_images_and_extruded_glue` is the plain visit a person makes): what the reader gives, which the writer's rules rest on, and what the model writer
 //! makes of a flat drawing's frame of two images. The inputs are written by hand from the OASIS ODF standard (Part 3); every read-back goes through the real reader.
 //!
-//! * **A geometry the reader stops at before its glue points** (an extrusion, a fontwork, a view box with no width) gives the shape the four standard rows and none of the points it lists, which
+//! * **A geometry the reader stops at before its glue points** (a fontwork, a view box with no width; an extrusion no longer) gives the shape the four standard rows and none of the points it lists, which
 //!   is what the writer's count of the points a geometry lists that are rows (`listed_glue_points`) says.
 //! * **A frame's kept child says which side of the shown one it stood on** (`Placed::after`), so that a writer gives the images back in the order the file had them.
 //! * **A link that names no entry of the package a flat drawing is written as is written out of it**, and the pictures stay in the order they had.
@@ -44,11 +44,11 @@ fn custom_shape(geometry_attrs: &str, view_box: &str) -> String {
 /// **The reader makes the four standard rows and none of the listed ones** of a geometry it stops at before its glue points (the writer counts the points such a geometry lists as none), and
 /// the standard rows and the four listed ones of any other.
 #[test]
-fn the_reader_reads_no_listed_glue_point_of_an_extrusion_a_fontwork_or_a_box_with_no_width() {
+fn the_reader_reads_no_listed_glue_point_of_a_fontwork_or_a_box_with_no_width() {
     for (what, attrs, view_box, rows) in [
         ("a plain geometry", "", "0 0 21600 21600", 8),
         ("an extrusion switched off", r#" draw:extrusion="false""#, "0 0 21600 21600", 8),
-        ("an extrusion", r#" draw:extrusion="true""#, "0 0 21600 21600", 4),
+        ("an extrusion", r#" draw:extrusion="true""#, "0 0 21600 21600", 8),
         ("a fontwork", r#" draw:text-path="true""#, "0 0 21600 21600", 4),
         ("a view box with no width", "", "0 0 0 21600", 4),
         ("a view box with no height", "", "0 0 21600 0", 4),

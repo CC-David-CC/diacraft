@@ -89,13 +89,14 @@ fn user_text(shape: &Shape, row: &str) -> Option<String> {
 // ------------------------------------------------------------------------------------------------------------------------------- the list
 
 #[test]
-fn report_list_gives_the_nine_definitions_in_order_each_provisional_within_the_column_cap() {
+fn report_list_gives_the_ten_definitions_in_order_each_provisional_within_the_column_cap() {
     let mut s = Session::isolated();
     let listed = run(&mut s, "report.list", json!({}));
     let ids: Vec<&str> = listed["reports"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
     assert_eq!(
         ids,
         [
+            "inventory",
             "door-schedule",
             "window-schedule",
             "space-report",
@@ -111,6 +112,7 @@ fn report_list_gives_the_nine_definitions_in_order_each_provisional_within_the_c
     assert_eq!(
         names,
         [
+            "Inventory",
             "Door schedule",
             "Window schedule",
             "Space report",
@@ -126,7 +128,9 @@ fn report_list_gives_the_nine_definitions_in_order_each_provisional_within_the_c
         assert_eq!(r["provisional"], true, "{}: no source gives the columns, so every definition is provisional", r["id"]);
         let columns = r["columns"].as_array().unwrap();
         assert!(!columns.is_empty() && columns.len() <= report::MAX_REPORT_COLUMNS, "{}", r["id"]);
-        assert_eq!(columns[0]["key"], "text", "the shape's text comes first");
+        if r["id"] != "inventory" {
+            assert_eq!(columns[0]["key"], "text", "{}: the shape's text comes first", r["id"]);
+        }
         assert!(!r["description"].as_str().unwrap().is_empty());
     }
     assert_eq!(listed["caps"], json!({"shapes": 20000, "rows": 500, "columns": 16, "cell_chars": 160}));
@@ -169,7 +173,7 @@ fn pa_19_v1_the_equipment_list_of_one_vessel_is_one_row_whose_description_reads_
     assert_eq!(answer["matched"], 1);
     assert_eq!(answer["rows"].as_array().unwrap().len(), 1);
     assert_eq!(cell(&answer, 0, "description"), "V1");
-    assert_eq!(cell(&answer, 0, "tag"), "E-0");
+    assert_eq!(cell(&answer, 0, "text"), "E-0", "a shape with no text is listed by its tag");
     assert!(answer.get("id").is_none(), "a run without place places nothing");
 
     let before = snapshot(&s);
@@ -179,6 +183,7 @@ fn pa_19_v1_the_equipment_list_of_one_vessel_is_one_row_whose_description_reads_
     assert_eq!(after.undo_steps, before.undo_steps + 1, "one undo step");
     let group = shape(&s, page, table);
     assert_eq!(group.kind, ShapeType::Group);
+    // The Displayed Text column is always there.
     let columns = report::EQUIPMENT_LIST.columns.len();
     assert_eq!(group.children.len(), 1 + columns * 2, "the frame, the heading row and the one row");
     let words = texts(&group);
@@ -194,6 +199,16 @@ fn pa_19_v1_the_equipment_list_of_one_vessel_is_one_row_whose_description_reads_
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------- empty pages
+
+/// A run that matches nothing names the report once, in quotes: the report's own name already ends in "report" or "list", so the old sentence
+/// read "the Space report report".
+#[test]
+fn a_run_that_matches_nothing_names_the_report_in_quotes() {
+    let (_held, mut s) = fixture();
+    let answer = report_run(&mut s, "space-report", json!({}));
+    assert_eq!(answer["matched"], 0, "{answer}");
+    assert_eq!(answer["message"], "No shape on the page matches the report \"Space report\", so nothing was placed.", "{answer}");
+}
 
 /// And the empty case: on a blank page every report, run and placed
 /// or dropped, answers that nothing matched and a message, places nothing, records no undo step, and the document is as it was, byte for byte.
@@ -222,6 +237,16 @@ fn on_a_blank_page_every_report_answers_nothing_matched_and_changes_nothing() {
         assert_eq!(now.document, before.document, "{id}");
         assert_eq!((now.undo_steps, now.redo_steps), (before.undo_steps, before.redo_steps), "{id}: no undo step");
     }
+    // Inventory has no master: run and placed, it counts nothing on a blank page.
+    for answer in [report_run(&mut s, "inventory", json!({})), report_run(&mut s, "inventory", json!({"place": true}))] {
+        assert_eq!(answer["matched"], 0, "{answer}");
+        assert_eq!(answer["rows"], json!([]));
+        assert!(answer.get("id").is_none(), "nothing is placed: {answer}");
+        assert_eq!(answer["message"], "No shape on the page matches the report \"Inventory\", so nothing was placed.");
+    }
+    let now = snapshot(&s);
+    assert_eq!(now.document, before.document);
+    assert_eq!((now.undo_steps, now.redo_steps), (before.undo_steps, before.redo_steps), "inventory: no undo step");
     run(&mut s, "file.save_as", json!({"path": dir.path("after.diacraft")}));
     assert_eq!(dir.read("before.diacraft"), dir.read("after.diacraft"), "the document saves to the same bytes");
 }
@@ -452,7 +477,7 @@ fn past_the_row_cap_the_first_rows_are_kept_and_the_answer_says_so() {
     let placed = report_run(&mut s, "instrument-list", json!({"place": true}));
     let page = s.document().unwrap().pages.iter().next().unwrap().id;
     let group = shape(&s, page, u32::try_from(placed["id"].as_u64().unwrap()).unwrap());
-    assert_eq!(group.children.len(), 1 + 2 * (report::MAX_REPORT_ROWS + 1));
+    assert_eq!(group.children.len(), 1 + report::INSTRUMENT_LIST.columns.len() * (report::MAX_REPORT_ROWS + 1));
 }
 
 #[test]

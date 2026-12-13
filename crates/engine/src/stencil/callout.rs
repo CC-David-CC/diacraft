@@ -28,6 +28,7 @@ use std::sync::Arc;
 use diacraft_doc::{Cell, Links, Row, Section, Shape, ShapeType, Sheet, Text, TextPart, Value};
 
 use super::{Units, flagged_section, length, length_formula, number_text, plain, put, row, text_box};
+use crate::stencil::maths::SameMaths;
 
 /// The width of a callout of the default tile, in inches (25 mm).
 pub const CALLOUT_WIDTH: f64 = reference::MM_25;
@@ -424,7 +425,7 @@ fn cloud_rows() -> Vec<G> {
     let made = reference::of(Look::Cloud, Units::Metric).size;
     let aspect = made.0 / made.1;
     // The ellipse in the box's own proportions, walked by its parameter, with the length so far: the vertices are the places where that length is a whole number of bumps.
-    let point = |t: f64| (rx * aspect * t.cos(), ry * t.sin());
+    let point = |t: f64| (rx * aspect * t.same_cos(), ry * t.same_sin());
     let mut length = vec![0.0_f64];
     let mut last = point(0.0);
     for i in 1..=SAMPLES {
@@ -442,7 +443,7 @@ fn cloud_rows() -> Vec<G> {
     };
     let at = |share: f64, scale: f64| -> (String, String) {
         let t = param_at(share);
-        (wf(cx + rx * scale * t.cos()), hf(cy + ry * scale * t.sin()))
+        (wf(cx + rx * scale * t.same_cos()), hf(cy + ry * scale * t.same_sin()))
     };
     let first = at(0.0, 1.0);
     let mut rows = vec![mv(first.0, first.1)];

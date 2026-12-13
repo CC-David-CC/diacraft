@@ -27,6 +27,9 @@ pub(crate) fn page_case(page: &str, subject: &str) -> String {
 /// The classes of warning the model's mapping notes (M-WARN); each task that maps a construct adds its own here. The classes of the file and the
 /// cells are in `decode::warn` and `cells::warn`, the style's in `style::warn` and the labels' in `html::warn`.
 pub mod warn {
+    /// A shape of one of draw.io's libraries that the reader marks to be drawn as one of DiaCraft's masters: the engine's step after the read makes it the master's instance (S-R50), and
+    /// counts it back as a stand-in when it cannot (S-R56). The 20 most frequent keys with their counts (S-R54).
+    pub const LIBRARY_SHAPE_DRAWN: &str = "drawio_library_shape_drawn";
     /// A shape that is drawn as a rectangle because the model has no outline for its name, the 20 most frequent names with their counts (S-R13).
     pub const SHAPE_APPROXIMATED: &str = "drawio_shape_approximated";
     /// A swimlane whose body had a colour of its own, which is lost unless it is the header's.
@@ -98,6 +101,9 @@ pub struct Noted {
     pub count: u64,
     /// The first cases, at most `max_cases`, each escaped and cut ([`shown`]).
     pub cases: Vec<String>,
+    /// For a class that tells its count by a part of the names it counts, the parts with the most, most first, each escaped and cut, with its count: the stand-ins by the library
+    /// of their names (`mxgraph.cisco19`, S-R54). Empty for any other class.
+    pub parts: Vec<(String, u64)>,
 }
 
 /// Where the own label of a connector sits along its route, in inches, so that the engine puts it back there after it routes the connector (design §5.3).
@@ -120,6 +126,24 @@ pub struct ToRoute {
     pub id: u32,
     /// Where its own label sits, if it has one.
     pub label: Option<Anchor>,
+}
+
+/// A label cell of a connector whose own `rotation` is a turn: the engine tests it against the line of the connector the finished drawing shows, once, and lays
+/// along it a label that is within 3 degrees. The reader has given it the turn as the file says, which a label further off keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelTurn {
+    /// The page, by its position in the drawing (from 0, which is not the model's page `id`).
+    pub page: u32,
+    /// The connector's shape id on that page.
+    pub connector: u32,
+    /// The shape of a label that is a text shape of its own, or `None` for the connector's text.
+    pub label: Option<u32>,
+    /// The cell's `rotation` as read: degrees clockwise on the page, no whole number of turns.
+    pub rotation: f64,
+    /// Where the label sits along the route.
+    pub anchor: Anchor,
+    /// Whether a label shape is tied to the route by formula (one past the page's tied labels is placed as values).
+    pub tied: bool,
 }
 
 /// A connector with an end on another connector. The list is in the order the ends were placed: a connector ends only on connectors that are listed before it or on
@@ -259,6 +283,8 @@ pub struct Report {
     pub to_route: Vec<ToRoute>,
     /// The connectors that end on connectors, for the engine to route after those they end on.
     pub on_connectors: Vec<OnConnector>,
+    /// The turned labels of connectors, for the engine to lay along their lines.
+    pub label_turns: Vec<LabelTurn>,
     /// What the read cost.
     pub work: ReadWork,
     /// The bytes the model holds of what was read.
@@ -275,6 +301,7 @@ impl Report {
             warnings: BTreeMap::new(),
             to_route: Vec::new(),
             on_connectors: Vec::new(),
+            label_turns: Vec::new(),
             work: ReadWork::default(),
             model_bytes: 0,
             page_units: Vec::new(),

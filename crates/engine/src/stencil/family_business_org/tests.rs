@@ -142,8 +142,9 @@ fn the_families_gallery_shows_the_reference_change_style_ten_in_its_order() {
 }
 
 #[test]
-fn the_name_member_holds_the_four_band_locks_on_outline_and_round_and_rounds_picture_member_keeps_its_pin_when_hidden() {
-    // Owner ruling 2026-11-30, Q39-A (a): the name member holds LockMoveX, LockMoveY, LockRotate and LockTextEdit on every family.
+fn the_name_member_holds_the_three_band_locks_and_no_lock_text_edit_and_rounds_picture_member_keeps_its_pin_when_hidden() {
+    // The name member holds LockMoveX, LockMoveY and LockRotate on every family. Owner ruling Q48 (a), 2026-12-07: it holds no LockTextEdit, so the name opens for typing
+    // where the reference types it.
     // With the flag 1 Round's picture member keeps its PinX, PinY and LocPinY and takes LocPinX 0; Outline's moves to PinX 0 and half the card's height.
     let mut s = drawing("us");
     let id = drop(&mut s, "orgchart", "orgchart.position");
@@ -157,9 +158,10 @@ fn the_name_member_holds_the_four_band_locks_on_outline_and_round_and_rounds_pic
         (band.id, name.id, frame.id)
     };
     let (_, outline_name, outline_frame) = members(&s, id);
-    for lock in ["LockMoveX", "LockMoveY", "LockRotate", "LockTextEdit"] {
+    for lock in ["LockMoveX", "LockMoveY", "LockRotate"] {
         assert_eq!(held(&s, outline_name, &CellAddr::direct(lock)), Some(1.0), "the Outline name member: {lock}");
     }
+    assert_ne!(held(&s, outline_name, &CellAddr::direct("LockTextEdit")), Some(1.0), "the Outline name member holds no LockTextEdit");
     let place =
         |s: &Session, frame: u32| ["Width", "Height", "PinX", "PinY", "LocPinX", "LocPinY"].map(|n| held(s, frame, &CellAddr::direct(n)).unwrap());
     // The master holds the flag at 1 (the owner's ruling of 2026-12-08): 0 shows the frame's place, as Insert Picture writes it.
@@ -171,9 +173,10 @@ fn the_name_member_holds_the_four_band_locks_on_outline_and_round_and_rounds_pic
     assert_eq!(outline_hidden, [0.0, 0.0, 0.0, card * 0.5, 0.0, 0.0], "Outline's hidden place");
     run(&mut s, "orgchart.change_family", json!({"family": "round"}));
     let (_, round_name, round_frame) = members(&s, id);
-    for lock in ["LockMoveX", "LockMoveY", "LockRotate", "LockTextEdit"] {
+    for lock in ["LockMoveX", "LockMoveY", "LockRotate"] {
         assert_eq!(held(&s, round_name, &CellAddr::direct(lock)), Some(1.0), "the Round name member: {lock}");
     }
+    assert_ne!(held(&s, round_name, &CellAddr::direct("LockTextEdit")), Some(1.0), "the Round name member holds no LockTextEdit");
     run(&mut s, "sheet.set_cell", json!({"id": id, "cell": "User.DiaCraftOrgPictureHidden", "formula": "0"}));
     let shown = place(&s, round_frame);
     run(&mut s, "sheet.set_cell", json!({"id": id, "cell": "User.DiaCraftOrgPictureHidden", "formula": "1"}));

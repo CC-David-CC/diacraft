@@ -103,24 +103,6 @@ fn keywords(id: &str) -> &'static str {
     masters::WORDS.iter().find(|(known, _)| *known == id).map_or("", |(_, words)| words)
 }
 
-/// The drag law of a master of the family; `None` leaves the drag to the generic rule.
-pub(super) fn control_drag_writes(
-    spec: &MasterSpec,
-    doc: &diacraft_doc::Document,
-    page: u32,
-    id: u32,
-    row: &str,
-    delta: (f64, f64),
-) -> Option<serde_json::Value> {
-    let (facts, which) = facts_of(spec)?;
-    match which {
-        Which::Pictogram => pictogram::drag_writes(facts, doc, page, id, row, delta),
-        Which::Statistical => charts::drag_writes(facts, doc, page, id, row, delta),
-        Which::Todo => todo::drag_writes(facts, doc, page, id, row, delta),
-        Which::Steps => None,
-    }
-}
-
 /// Whether a master of this family drops with a filled body although it is one-dimensional: Pie Slice, a wedge (its M13 records `FillPattern` 1).
 pub(super) fn drops_filled(spec: &MasterSpec) -> bool {
     spec.id == charts::PIE_SLICE

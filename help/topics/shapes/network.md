@@ -14,7 +14,7 @@ The Network category of **More Shapes** holds stencils for network diagrams, rac
 
 Most stencils have a 3-D version, such as **Servers - 3D**, whose shapes stand on a small block. A device drops with one connection point at its middle. When you type, its name goes below the picture.
 
-A search for a shape's earlier name, such as Desktop or Rack Server, still finds it.
+A drawing keeps its own copy of each shape it holds, so it opens as it was after a stencil changes.
 
 ## Join devices to a backbone {#backbone}
 

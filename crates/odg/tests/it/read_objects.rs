@@ -66,7 +66,7 @@ fn connector_glued_to_glue_point_reads_the_glue() {
 }
 
 #[test]
-fn odg_shapes_extrusion_and_fontwork_are_objects_and_a_measure_is_a_1_d_object() {
+fn odg_shapes_fontwork_is_an_object_an_extrusion_is_not_and_a_measure_is_a_1_d_object() {
     let (doc, report) = Drawing::a4()
         .page(concat!(
             r#"<draw:custom-shape svg:x="1cm" svg:y="1cm" svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry draw:extrusion="true" draw:enhanced-path="M 0 0 L 1 1"/><text:p>x</text:p></draw:custom-shape>"#,
@@ -81,7 +81,11 @@ fn odg_shapes_extrusion_and_fontwork_are_objects_and_a_measure_is_a_1_d_object()
         (report.kept("extrusion"), report.kept("fontwork"), report.kept("measure"), report.kept("caption"), report.kept("control")),
         (1, 1, 1, 1, 1)
     );
-    for at in 0..5 {
+    // The extruded shape is an ordinary custom shape: its outline and its text.
+    let extruded = shape(&doc, 0, 0);
+    assert_eq!((extruded.kind.clone(), rows(extruded, 0)), (ShapeType::Shape, 2));
+    assert!(extruded.text.is_some() && extruded.foreign.is_none());
+    for at in 1..5 {
         let s = shape(&doc, 0, at);
         assert_eq!(s.kind, ShapeType::Foreign, "{at}");
         assert!(s.foreign.is_none(), "no picture: a placeholder, {at}");

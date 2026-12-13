@@ -456,7 +456,7 @@ pub(crate) fn parts_shell(doc: &Document, parts: &[Arc<Part>]) -> Option<Documen
 }
 
 /// Puts the faces of a document's shell on the faces of `real`'s table, **each on the face it stood on**: the face at the place the shell says, when it has the shell face's name, and else the first face
-/// of that name that no shell face took (a shell of an earlier build says no place). Two shell faces of one name are two faces: the faces an `.odg` declares are several of one family, the name a VSDX
+/// of that name that no shell face took (another program rewrote the table). Two shell faces of one name are two faces: the faces an `.odg` declares are several of one family, the name a VSDX
 /// table finds a face by, and each is put on a face of its own (GATE1622-CROSS-FONTNAME: all three went on the first, and the last declaration was the only one left). **A shell face that the table has
 /// no face left for** (another program rewrote the table, and left fewer faces of the name) **is a face of the table's own again, at its end**, with the data it carried, as the shell of an `.odg` does
 /// (`faces_put` of the `odg` crate's shell): a style the model holds whole names its declaration, and a table without it would leave the name with no face to be written. → how many are left out, which is
@@ -605,19 +605,6 @@ mod tests {
         let mut file = file_table(&model);
         assert_eq!(document_put(&mut file, &shell), 0);
         assert_eq!(declarations(&file), ["Mono", "-", "Mono2"]);
-    }
-
-    #[test]
-    fn a_shell_that_says_no_place_puts_its_faces_on_the_faces_of_the_name_in_order() {
-        // A shell an earlier build wrote has no `at` on a face.
-        let model = model();
-        let mut shell = document_shell(&model, &mut Sheets::default()).expect("the faces ride");
-        for face in Arc::make_mut(&mut shell.fonts).iter_mut() {
-            face.raw = RawAttrs::new();
-        }
-        let mut file = file_table(&model);
-        assert_eq!(document_put(&mut file, &shell), 0);
-        assert_eq!(declarations(&file), ["DV", "Mono", "Mono1", "Mono2"]);
     }
 
     #[test]

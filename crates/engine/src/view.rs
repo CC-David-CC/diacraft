@@ -30,6 +30,7 @@
 
 use std::sync::Arc;
 
+use diacraft_doc::data_sets::WindowState;
 use diacraft_doc::{Document, PAGE_BREAKS_CHILD, RawAttrs, RawElement, SnapWords, VsdxHeld, WindowFlags};
 
 /// What the four View settings show.
@@ -122,6 +123,10 @@ pub(crate) struct HeldSettings {
     quick: Option<RawAttrs>,
     /// The words of `DocumentSettings` that hold the options of Snap & Glue (`SnapSettings`, `GlueSettings`, `SnapExtensions` and `DynamicGridEnabled`).
     words: SnapWords,
+    /// The time of the last save the drawing records (`modified`): a save is no step of the history, so no undo takes its time back.
+    modified: Option<Arc<str>>,
+    /// The ids of the data sets, and the External Data window's state beside them (tab order, tab in front, sorts).
+    data_window: (Vec<u32>, WindowState),
 }
 
 impl HeldSettings {
@@ -134,7 +139,32 @@ impl HeldSettings {
             snap_part: doc.diacraft_child(crate::snap::settings::PART_CHILD).map(|child| child.attrs.clone()),
             quick: crate::stencil::quick::held_attrs(doc),
             words: doc.snap_words(),
+            modified: doc.props.modified.clone(),
+            data_window: (data_set_ids(doc), doc.data_sets.window().clone()),
         }
+    }
+}
+
+fn data_set_ids(doc: &Document) -> Vec<u32> {
+    doc.data_sets.iter().map(|set| set.id()).collect()
+}
+
+/// The External Data window's state to give `target`: the one the drawing holds now, when the step of the history brings back no data set and takes none away, and `target` holds another.
+/// A step that does (an import or a Remove, undone or redone) leaves the window as the step made it, so that the tab it opened or closed is as it was.
+fn data_window_for<'a>(target: &Document, held: &'a HeldSettings) -> Option<&'a WindowState> {
+    let (ids, window) = &held.data_window;
+    (data_set_ids(target) == *ids && target.data_sets.window() != window).then_some(window)
+}
+
+/// `doc` holding `at` as the time of its last save, and `doc` itself when it holds it already or there is none to give.
+pub(crate) fn with_modified(doc: Arc<Document>, at: Option<&Arc<str>>) -> Arc<Document> {
+    match at {
+        Some(at) if doc.props.modified.as_ref() != Some(at) => {
+            let mut copy = Document::clone(&doc);
+            Arc::make_mut(&mut copy.props).modified = Some(Arc::clone(at));
+            Arc::new(copy)
+        }
+        _ => doc,
     }
 }
 
@@ -156,6 +186,7 @@ fn put_child(doc: &mut Document, name: &str, attrs: Option<&RawAttrs>) {
 /// the saved drawing is that drawing and is clean when the settings are the saved ones. Another document, sharing all but them, when it does not: it is another allocation than the
 /// saved one, so the drawing is unsaved, its settings not being the ones the file holds.
 pub(crate) fn carry_settings(target: Arc<Document>, held: &HeldSettings) -> Arc<Document> {
+    let target = with_modified(target, held.modified.as_ref());
     let target = carry_windows_part(target, held.windows.clone());
     let child = |doc: &Document, name: &str| doc.diacraft_child(name).map(|child| child.attrs.clone());
     let same = child(&target, AUTOCONNECT_CHILD) == held.autoconnect
@@ -163,10 +194,14 @@ pub(crate) fn carry_settings(target: Arc<Document>, held: &HeldSettings) -> Arc<
         && child(&target, crate::snap::settings::PART_CHILD) == held.snap_part
         && child(&target, crate::stencil::quick::CHILD) == held.quick
         && target.snap_words() == held.words;
-    if same {
+    let data_window = data_window_for(&target, held);
+    if same && data_window.is_none() {
         return target;
     }
     let mut doc = Document::clone(&target);
+    if let Some(window) = data_window {
+        Arc::make_mut(&mut doc.data_sets).set_window(window.clone());
+    }
     put_child(&mut doc, AUTOCONNECT_CHILD, held.autoconnect.as_ref());
     put_child(&mut doc, PAGE_BREAKS_CHILD, held.page_breaks.as_ref());
     put_child(&mut doc, crate::snap::settings::PART_CHILD, held.snap_part.as_ref());

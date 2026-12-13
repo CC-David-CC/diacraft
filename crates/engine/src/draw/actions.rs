@@ -11,6 +11,7 @@
 
 use diacraft_doc::{Document, Resolver, RowKey, SectionKey, SheetRef};
 use diacraft_formula::{Expr, Number};
+use diacraft_sort::SharedSort as _;
 
 use super::worked::{RowView, Worked};
 use super::{Problem, require_shape};
@@ -264,7 +265,7 @@ pub fn menu(doc: &Document, page: u32, id: u32) -> Result<Vec<Item>, Problem> {
         .map(|(_, key, item)| (key, item))
         .collect();
     // Stable: equal keys keep the order of the rows.
-    shown.sort_by(|(a, x), (b, y)| x.at_bottom.cmp(&y.at_bottom).then_with(|| order(a, b)));
+    shown.shared_sort_by(|(a, x), (b, y)| x.at_bottom.cmp(&y.at_bottom).then_with(|| order(a, b)));
     Ok(shown.into_iter().map(|(_, item)| item).collect())
 }
 

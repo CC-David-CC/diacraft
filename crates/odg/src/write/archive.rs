@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use diacraft_container::zip::{ArchiveWriter, Method};
+use diacraft_sort::SharedSort as _;
 
 use super::media::Retype;
 use super::{WriteError, WriteWork};
@@ -42,7 +43,7 @@ fn check_names(changes: &Changes, limits: &Limits, work: &mut WriteWork) -> Resu
     let is_xml = |name: &str| name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("xml"));
     // In the order of the names, so that the part a refusal names is the same on every run.
     let mut replaced: Vec<(&String, &Vec<u8>)> = changes.replace.iter().filter(|(name, _)| is_xml(name)).collect();
-    replaced.sort_by(|a, b| a.0.cmp(b.0));
+    replaced.shared_sort_by(|a, b| a.0.cmp(b.0));
     for (name, bytes) in replaced {
         super::unique::check_part(name, bytes, limits, work)?;
     }
@@ -57,7 +58,7 @@ pub(crate) fn assemble(opened: &Opened<'_>, changes: &Changes, limits: &Limits, 
     check_names(changes, limits, work)?;
     let archive = &opened.archive;
     let mut order: Vec<usize> = (0..archive.entries().len()).collect();
-    order.sort_by_key(|&i| archive.entries().get(i).map_or(usize::MAX, |e| e.local_offset));
+    order.shared_sort_by_key(|&i| archive.entries().get(i).map_or(usize::MAX, |e| e.local_offset));
     let manifest_last = order.last() == Some(&opened.manifest_at);
     let mut writer = ArchiveWriter::new();
     if let Some(media) = &changes.mimetype {

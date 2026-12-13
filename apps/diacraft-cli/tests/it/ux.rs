@@ -16,12 +16,13 @@ use crate::{BIN, TempDir, s, text};
 const SHELLS: [&str; 5] = ["bash", "zsh", "fish", "powershell", "elvish"];
 
 /// Every command of the program, and the options each takes (the options every command takes are in [`EVERY_COMMAND`]).
-const COMMANDS: [&str; 10] = ["mcp", "run", "commands", "oracle", "export", "convert", "roundtrip", "compare", "completions", "man"];
+const COMMANDS: [&str; 11] = ["mcp", "run", "commands", "oracle", "export", "report", "convert", "roundtrip", "compare", "completions", "man"];
 const OPTIONS: &[(&str, &[&str])] = &[
     ("mcp", &["--headless", "--connect", "--bundled-fonts"]),
     ("run", &["--cmd", "--params", "--commands", "--bundled-fonts"]),
     ("oracle", &["--json", "--source", "--aggregate", "--cap"]),
     ("export", &["--out", "--page", "--dpi", "--text", "--transparent", "--bundled-fonts"]),
+    ("report", &["--list", "--report", "--out", "--all-pages", "--page", "--separator"]),
     ("convert", &["--out", "--drop-macros", "--drop-objects", "--page", "--dpi", "--text", "--transparent", "--bundled-fonts"]),
     ("roundtrip", &["--out", "--move", "--via", "--edit", "--bundled-fonts"]),
     ("compare", &["--content"]),
@@ -378,7 +379,7 @@ fn powershell_completes_the_commands_the_options_the_values_and_the_ids() {
     assert_eq!(powershell_completes(&path, "diacraft-cli completions --program ").unwrap(), ["diacraft", "diacraft-cli"]);
     assert_eq!(powershell_completes(&path, "diacraft-cli run --cmd file.n").unwrap(), ["file.new"]);
     let pages = powershell_completes(&path, "diacraft-cli man diacraft-cli-r").unwrap();
-    assert_eq!(pages, ["diacraft-cli-roundtrip", "diacraft-cli-run"]);
+    assert_eq!(pages, ["diacraft-cli-report", "diacraft-cli-roundtrip", "diacraft-cli-run"]);
 }
 
 /// Asks fish what it would complete after `line`, in `dir`, with the script loaded; `None` when fish is not here.
@@ -416,14 +417,14 @@ fn fish_completes_the_commands_the_values_and_the_files_by_their_types() {
 #[test]
 fn zsh_and_the_other_scripts_hold_the_file_types_too() {
     // zsh is read for what it must hold, as no test here can ask it to complete: where a drawing is read its action lists the types (`_files -g PATTERN`, in which the case of a
-    // letter is any), and where a picture is written the pictures.
+    // letter is any), and where a picture or a web page is written (`export`) the pictures and `.html` and `.htm`.
     let zsh = script("zsh");
     assert!(zsh.contains("'*::file -- the drawing to read:_files -g \"*.([dD][iI][aA][cC][rR][aA][fF][tT]|"), "{zsh}");
     assert!(zsh.contains("[vV][sS][dD][xX]") && zsh.contains("[oO][dD][gG]"), "{zsh}");
-    assert!(zsh.contains("'--out=[where to write (replaced if it is there; never the drawing itself)]:PATH:_files -g \"*.([pP][nN][gG]|[sS][vV][gG]|[pP][dD][fF])\"'"), "{zsh}");
+    assert!(zsh.contains("'--out=[where to write (replaced if it is there; never the drawing itself)]:PATH:_files -g \"*.([pP][nN][gG]|[sS][vV][gG]|[pP][dD][fF]|[hH][tT][mM][lL]|[hH][tT][mM])\"'"), "{zsh}");
     // Where any file will do (the steps of `run`) it is `_files` alone.
     assert!(zsh.contains(":SRC:_files' \\"), "{zsh}");
-    assert!(script("fish").contains("__fish_diacraft_cli_by_type png svg pdf"));
+    assert!(script("fish").contains("(__fish_diacraft_cli_by_type png svg pdf html htm)"));
 }
 
 // ------------------------------------------------------------------------------------------------------------------------ colour

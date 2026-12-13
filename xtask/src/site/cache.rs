@@ -6,8 +6,8 @@
 //! host (`https://...`) is refused, and so is a value that refers to a placeholder or the splat (`:name`, `:splat`), since nothing here substitutes them and nothing in the site's
 //! file uses them.
 //!
-//! **The rules** ([`check`]). A file is kept for good only if its name says what it holds: `<stem>-<16 hex digits>.<ext>` or `<stem>.<12 hex digits>.<ext>`, where the digits begin the
-//! SHA-256 of the file's own bytes. For every file the check asks what Pages would send at every address the file is served at:
+//! **The rules** ([`check`]). A file is kept for good only if its name says what it holds: `<stem>-<16 hex digits>.<ext>`, `<stem>.<12 hex digits>.<ext>` or, for a stencil file only,
+//! `<stem>.<16 hex digits>.diacraft-stencil` (`stencils/arrows.0123456789abcdef.diacraft-stencil`), where the digits begin the SHA-256 of the file's own bytes. For every file the check asks what Pages would send at every address the file is served at:
 //! - a file whose name is not such a hash (or whose hash is not its own) is not given `immutable` and no `max-age` or `s-maxage` above 0, or a release could stay in browsers for
 //!   a year (`index.html`, `start.js`, the manifests, the snippets of the glue: their folder is a hash of a crate's name and version, and not of the file);
 //! - a file whose name is its own hash is given `immutable` and a year, or a visitor asks about it again on every visit;
@@ -311,21 +311,25 @@ fn dashed(base: &str) -> Option<&str> {
     (!stem.is_empty() && is_lower_hex(digits)).then_some(digits)
 }
 
-/// `<stem>.<12 digits>`.
-fn dotted(base: &str) -> Option<&str> {
+/// The extension of a stencil file, whose name carries 16 digits between two dots (`<id>.<16 digits>.diacraft-stencil`, as the generator names it).
+const STENCIL_EXTENSION: &str = "diacraft-stencil";
+
+/// `<stem>.<12 digits>` (the site's pictures), or `<stem>.<16 digits>` for a stencil file (`extension` is [`STENCIL_EXTENSION`]) and no other.
+fn dotted<'a>(base: &'a str, extension: &str) -> Option<&'a str> {
     let (stem, digits) = base.rsplit_once('.')?;
-    (!stem.is_empty() && digits.len() == 12 && is_lower_hex(digits)).then_some(digits)
+    let wanted = if extension == STENCIL_EXTENSION { 16 } else { 12 };
+    (!stem.is_empty() && digits.len() == wanted && is_lower_hex(digits)).then_some(digits)
 }
 
 /// The hexadecimal digits a file name carries as its hash, if its shape is one of a hashed file's: `<stem>-<16 digits>.<ext>` (the parts of the module, the data beside them, the files
-/// Trunk made) or `<stem>.<12 digits>.<ext>` (the site's pictures). Only the name of the file counts, and not the folders: a folder named by a hash of something else is no hash of this file.
+/// Trunk made), `<stem>.<12 digits>.<ext>` (the site's pictures) or `<stem>.<16 digits>.diacraft-stencil` (the stencil files of the app). Only the name of the file counts, and not the folders: a folder named by a hash of something else is no hash of this file.
 pub(super) fn name_hash(name: &str) -> Option<&str> {
     let file = name.rsplit('/').next()?;
     let (base, extension) = file.rsplit_once('.')?;
     if extension.is_empty() {
         return None;
     }
-    dashed(base).or_else(|| dotted(base))
+    dashed(base).or_else(|| dotted(base, extension))
 }
 
 /// The request paths a file is served at: a page by its name with and without `.html`, a folder's `index.html` by the folder and by its name.

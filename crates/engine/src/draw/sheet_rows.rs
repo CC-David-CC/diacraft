@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_calc::spell_row;
+use diacraft_doc::cells_of;
 use diacraft_doc::{
     Cell, CellAddr, CellName, DISPLAY_ORDER, DisplaySection, Document, Keying, MAX_ROWS_PER_SECTION, Owner, Resolver, Row, RowKey, RowShape, Section,
     SectionKey, SectionKind, Sheet, SheetKind, SheetRef, Source, Value as Held, ValueKind, cell_info, display_section, ix_to_row_number, keying,
@@ -544,7 +545,7 @@ fn make_row(key: &RowKey, row_type: Option<&str>, cells: Vec<(String, Cell)>) ->
         RowKey::Ix(ix) => row.ix = Some(*ix),
         RowKey::Name(name) => row.name = Some(Arc::clone(name)),
     }
-    row.cells = cells.into_iter().map(|(name, cell)| (CellName::new(&name), cell)).collect();
+    row.cells = cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(&name), cell)));
     row
 }
 

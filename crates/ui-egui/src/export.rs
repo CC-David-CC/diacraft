@@ -1,8 +1,9 @@
-//! Exporting from the window: a page as a picture, or the drawing as a draw.io diagram, with Export in the File view and in the View tab's Export group.
+//! Exporting from the window: a page as a picture, the drawing as a draw.io diagram, or its pages as one web page, with Export in the File view and in the View tab's Export group.
 //!
-//! The person chooses a file with the app's native Save dialog (`ExportPicker`, filtered to the kinds the engine writes: PNG, SVG, PDF, a
+//! The person chooses a file with the app's native Save dialog (`ExportPicker`, filtered to the kinds the engine writes: PNG, SVG, PDF, a web page, a
 //! draw.io diagram and a diagram inside an SVG or a PNG), and the window runs the engine's `file.export {path, page}` for the page on view. A diagram holds every page, so no `page` is passed for it (`/
-//! `), and what it could not keep is shown in the save note's card, in the engine's words (`save_note.rs`). **The export is made off the UI thread**: it
+//! `), and what it could not keep is shown in the save note's card, in the engine's words (`save_note.rs`). **A web page** is asked about first, on the Save as Web Page card
+//! (`web_export.rs`): which pages, the title, the shape data, the text, and on the desktop whether to show it in the browser, which the window does after a good write. **The export is made off the UI thread**: it
 //! scans the machine's fonts and draws the whole page, which can take seconds on a crowded one. The thread works in a session of its own
 //! that holds a copy of the document (cheap: pages are shared), so the drawing in the window is never touched, locked or waited for; the
 //! command changes nothing in a drawing in any case ("an export is not an undo step, does not mark the drawing saved").
@@ -27,9 +28,9 @@ use crate::save_kinds::{is_drawio, stem_of};
 /// suggest (the drawing's, with `.png`), blocks until the person chooses or cancels, and answers the path or `None`.
 pub type ExportPicker = Arc<dyn Fn(String) -> Option<PathBuf> + Send + Sync>;
 
-/// The kinds of file the engine writes an export as, by extension: the pictures of a page, and a diagram of the drawing. The Save dialog's filters and the window's check of a chosen name are
-/// these (a diagram called `.dio` is taken too).
-pub const EXPORT_EXTENSIONS: [&str; 4] = ["png", "svg", "pdf", "drawio"];
+/// The kinds of file the engine writes an export as, by extension: the pictures of a page, a web page of the drawing (`.htm` is its other name) and a diagram of the drawing. The Save
+/// dialog's filters and the window's check of a chosen name are these (a diagram called `.dio` is taken too).
+pub const EXPORT_EXTENSIONS: [&str; 6] = ["png", "svg", "pdf", "html", "htm", "drawio"];
 
 /// The extension a name chosen without one gets: a picture of the page the people can open anywhere.
 pub const DEFAULT_EXTENSION: &str = "png";
@@ -39,22 +40,35 @@ struct ExportJob {
     name: String,
     path: PathBuf,
     rx: Receiver<Result<Value, EngineError>>,
+    /// Whether to show the file in the browser once it is written (a web page, with the card's tick on and the app able to).
+    open: bool,
 }
 
 /// What the window keeps of exporting.
 #[derive(Default)]
 pub(crate) struct Exporting {
     picker: Option<ExportPicker>,
+    /// The Save dialog of the Run Report step, filtered to CSV (`reports_run.rs`).
+    pub(crate) csv_picker: Option<ExportPicker>,
     /// The Save dialog, running on its thread.
     pick: Option<Receiver<Option<PathBuf>>>,
     /// The export, running on its thread: the file's name, and the answer to come.
     job: Option<ExportJob>,
+    /// What a web page adds: its card, what it keeps for the session and the opener of the browser (`web_export.rs`).
+    pub(crate) web: crate::web_export::WebExport,
 }
 
 impl DiacraftApp {
     /// Gives the window a native Save dialog for Export. Without one (and without a host for files, `file_host.rs`), Export stays disabled.
     pub fn with_export_picker(mut self, picker: ExportPicker) -> DiacraftApp {
         self.exporting.picker = Some(picker);
+        self
+    }
+
+    /// Gives the window a native Save dialog for the Run Report step's Browse: it is given the name to suggest (the report's, with `.csv`) and answers the file chosen.
+    /// Without one, and without a host for files, the step has no Browse and its box takes the whole path.
+    pub fn with_csv_picker(mut self, picker: ExportPicker) -> DiacraftApp {
+        self.exporting.csv_picker = Some(picker);
         self
     }
 
@@ -122,6 +136,7 @@ impl DiacraftApp {
 
     /// Takes the dialog's answer and the export's when they come. Runs before every frame.
     pub(crate) fn advance_export(&mut self, ctx: &Context) {
+        self.advance_web_page_opening(ctx);
         if let Some(rx) = &self.exporting.pick {
             match rx.try_recv() {
                 Ok(Some(path)) => {
@@ -132,7 +147,7 @@ impl DiacraftApp {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
             }
         }
-        let Some(ExportJob { name, path, rx }) = &self.exporting.job else { return };
+        let Some(ExportJob { name, path, rx, open }) = &self.exporting.job else { return };
         let outcome = match rx.try_recv() {
             Ok(outcome) => outcome,
             Err(TryRecvError::Empty) => {
@@ -143,7 +158,7 @@ impl DiacraftApp {
                 Err(EngineError::Internal { cmd: "file.export".to_owned(), msg: "the export stopped without an answer".to_owned() })
             }
         };
-        let (name, path) = (name.clone(), path.clone());
+        let (name, path, open) = (name.clone(), path.clone(), *open);
         self.exporting.job = None;
         match outcome {
             Ok(done) => {
@@ -156,6 +171,10 @@ impl DiacraftApp {
                 let head = format!("Exported {name}.");
                 let tail = said.strip_prefix(&head).unwrap_or_default().trim().to_owned();
                 self.hand_over(ctx, &path, &head, &tail);
+                // A web page is shown in the browser when the card said to and the app can (the desktop's, after the file is whole on the disk).
+                if open {
+                    self.open_written_page(ctx, &path);
+                }
             }
             Err(e) => {
                 self.opening.banner = Some(export_failure_text(&name, &e));
@@ -188,6 +207,11 @@ impl DiacraftApp {
             self.opening.banner = Some(own_file_text(&name));
             return;
         }
+        // A web page is asked about first: which pages, the title, the shape data, the text and whether to open it (`web_export.rs`).
+        if crate::web_export::is_web_page(Path::new(&text)) {
+            self.open_web_page_card(ctx, PathBuf::from(text));
+            return;
+        }
         if typed && crate::ask::is_there(&text) {
             self.saving.replacing = Some(crate::ask::Replacing::Export(PathBuf::from(text)));
             self.saving.replacing_scope = diacraft_engine::file_access::ScopeHandle::capture();
@@ -199,10 +223,17 @@ impl DiacraftApp {
 
     /// Writes the page on view to `text`, whose file type is settled and which is not the drawing's own file, on a thread.
     pub(crate) fn export_text_to(&mut self, ctx: &Context, text: &str) {
-        let name = shown(&Path::new(text).file_name().map_or_else(|| "the picture".to_owned(), |n| n.to_string_lossy().into_owned()), 64);
         // The picture is of the drawing with the label being typed in it (M1).
         self.commit_pending_text();
         let Some(params) = export_params(text, self.current_page()) else { return };
+        self.export_run(ctx, text, params, false);
+    }
+
+    /// Runs `file.export` with `params` to `text` on a thread, and shows the file in the browser afterwards when `open`.
+    pub(crate) fn export_run(&mut self, ctx: &Context, text: &str, params: Value, open: bool) {
+        let name = shown(&Path::new(text).file_name().map_or_else(|| "the picture".to_owned(), |n| n.to_string_lossy().into_owned()), 64);
+        // The page is of the drawing with the label being typed in it (M1).
+        self.commit_pending_text();
         let Some(document) = self.session().document().cloned() else { return };
         let (tx, rx) = channel();
         let wake = ctx.clone();
@@ -218,7 +249,7 @@ impl DiacraftApp {
             return;
         }
         self.set_work_notice(&format!("Exporting {name}..."));
-        self.exporting.job = Some(ExportJob { name, path: PathBuf::from(text), rx });
+        self.exporting.job = Some(ExportJob { name, path: PathBuf::from(text), rx, open });
         ctx.request_repaint();
     }
 }
@@ -259,7 +290,7 @@ pub(crate) fn own_file_text(name: &str) -> String {
 /// What the name the person chose ends in.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Chosen {
-    /// `.png`, `.svg`, `.pdf`, `.drawio` or `.dio`, in any case.
+    /// `.png`, `.svg`, `.pdf`, `.html`, `.htm`, `.drawio` or `.dio`, in any case.
     Kind,
     /// No extension: the window adds the default.
     None,
@@ -277,7 +308,7 @@ pub(crate) fn chosen_extension(path: &Path) -> Chosen {
 /// What a person is told when the name they chose ends in something an export is not written as.
 pub(crate) fn other_extension_text(name: &str, extension: &str) -> String {
     format!(
-        "{name} was not exported: Export writes a PNG, SVG or PDF picture of a page, or a .drawio copy of the drawing, and \".{extension}\" is none of them. Name the file with .png, .svg, .pdf or .drawio."
+        "{name} was not exported: Export writes a PNG, SVG or PDF picture of a page, a .html web page of the drawing, or a .drawio copy of the drawing, and \".{extension}\" is none of them. Name the file with .png, .svg, .pdf, .html or .drawio."
     )
 }
 
@@ -302,7 +333,10 @@ pub fn export_failure_text(name: &str, error: &EngineError) -> String {
         if text.ends_with('.') { text } else { format!("{text}.") }
     };
     match error {
-        EngineError::Failed { msg, .. } | EngineError::BadParams { msg, .. } => {
+        EngineError::Failed { msg, .. }
+        | EngineError::BadParams { msg, .. }
+        | EngineError::StencilUnavailable { msg, .. }
+        | EngineError::NotLoaded { msg, .. } => {
             format!("{name} was not exported. {} The drawing is as it was.", sentence(&shown(msg, 300)))
         }
         EngineError::Internal { .. } => {
@@ -327,6 +361,8 @@ mod tests {
         assert_eq!(chosen_extension(Path::new("plan.pdf")), Chosen::Kind);
         assert_eq!(chosen_extension(Path::new("plan.drawio")), Chosen::Kind);
         assert_eq!(chosen_extension(Path::new("plan.DIO")), Chosen::Kind);
+        assert_eq!(chosen_extension(Path::new("plan.html")), Chosen::Kind);
+        assert_eq!(chosen_extension(Path::new("plan.HTM")), Chosen::Kind);
         assert_eq!(chosen_extension(Path::new("plan")), Chosen::None);
         assert_eq!(chosen_extension(Path::new("plan.vsdx")), Chosen::Other("vsdx".to_owned()));
         assert_eq!(chosen_extension(Path::new("plan.jpg")), Chosen::Other("jpg".to_owned()));
@@ -365,7 +401,7 @@ mod tests {
         let bug = export_failure_text("a.pdf", &EngineError::Internal { cmd: "file.export".into(), msg: "index out of bounds: secret".into() });
         assert!(bug.contains("internal problem") && !bug.contains("secret"), "{bug}");
         let other = other_extension_text("plan.jpg", "jpg");
-        assert!(other.contains(".png, .svg, .pdf or .drawio") && other.contains("plan.jpg"), "{other}");
+        assert!(other.contains(".png, .svg, .pdf, .html or .drawio") && other.contains("plan.jpg"), "{other}");
     }
 
     /// A diagram holds every page and is given none; a picture is of the page on view, and with no page there is nothing to export.

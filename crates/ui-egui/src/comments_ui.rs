@@ -13,15 +13,23 @@
 //! * **The marker** is a small speech bubble in the accent colour with the author's initial, at the top right corner of the shape (a page's comment: inside the page's top right corner); the one that is open has a ring.
 //!   A thread is one marker. It is drawn only while Show Markup is on.
 //! * **The age** is the date and time of the comment as it was written, in UTC (`2031-03-07 20:05`), and not "21 minutes ago": the window keeps no wall clock of its own.
-//! * **The filter** has two values, All and This page (the specification names a Filter by list and its value "All" and no other).
-//! * **Previous and Next** are in the menu of the Comments button and go to the comment's page and select its shape, as `comment.next` and `comment.previous` say.
+//! * **Filter by** is a drop-down list that shows the entry chosen: All, chosen at first; Page, the threads of the page on view; Recent, every thread, and choosing it
+//!   brings the page of the newest comment into view; Collapsed; Expanded; then one entry for each author of the comments, in the order they first wrote, which lists the comments and replies that author
+//!   wrote. No thread counts as collapsed, so Collapsed lists none and Expanded every one.
+//! * **The list's order** is page by page, a page's own comments before the comments on its shapes, and otherwise the order they were made; replies are under their comment.
+//! * **Expand Comment** is a button of the card that is chosen. Until it is pressed the card's comment is in a box to type in; then it is shown as text, in full, which takes less
+//!   height, and the button is Collapse Comment, which takes it back to the box.
+//! * **Previous and Next** are two buttons of the pane and go to the comment's page and select its shape, as `comment.next` and `comment.previous` say.
 //! * **The Comments button** at the right of the title bar opens and closes the pane.
+
+use std::collections::{HashMap, HashSet};
 
 use egui::{Align2, CornerRadius, Key, Modifiers, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
 use crate::edit::Cx;
+use crate::help::ScreenTips as _;
 use crate::panes::Pane;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, label_colour, paint_button_bg};
@@ -32,6 +40,8 @@ const TEXT_MAX: usize = diacraft_engine::doc::MAX_COMMENT_TEXT_BYTES;
 const LIST_MAX: usize = 1000;
 /// The size of a marker's bubble, in points.
 const MARKER: f32 = 20.0;
+/// The most characters of an author's name a row of the Filter by list shows: a file may hold any.
+const NAME_SHOWN: usize = 40;
 
 /// One comment as `comment.list` gave it.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,8 +70,47 @@ pub(crate) struct Listing {
     generation: u64,
     revision: u64,
     rows: Vec<Row>,
+    /// Who wrote them, in the order each first wrote.
+    authors: Vec<Author>,
     markers: bool,
     more: bool,
+}
+
+/// Who wrote a comment: authors are told apart by name and initials.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Author {
+    name: String,
+    initials: String,
+}
+
+impl Author {
+    fn wrote(&self, row: &Row) -> bool {
+        self.name == row.author && self.initials == row.initials
+    }
+
+    /// The words of the author's entry in Filter by: the name on one line, cut when it is long.
+    fn words(&self) -> String {
+        let mut words: String = self.name.chars().take(NAME_SHOWN).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        if words.trim().is_empty() {
+            return "(no name)".to_owned();
+        }
+        if self.name.chars().nth(NAME_SHOWN).is_some() {
+            words.push_str("...");
+        }
+        words
+    }
+}
+
+/// The authors of the comments, in the order each first wrote.
+fn authors_of(rows: &[Row]) -> Vec<Author> {
+    let mut oldest: Vec<&Row> = rows.iter().collect();
+    oldest.sort_by(|a, b| a.date.cmp(&b.date).then(a.id.cmp(&b.id)));
+    let mut seen = HashSet::new();
+    oldest
+        .into_iter()
+        .filter(|&r| seen.insert((&r.author, &r.initials)))
+        .map(|r| Author { name: r.author.clone(), initials: r.initials.clone() })
+        .collect()
 }
 
 /// A comment being written.
@@ -72,6 +121,86 @@ struct Compose {
     text: String,
     /// The box takes the keyboard on its first frame.
     fresh: bool,
+}
+
+/// What the pane's Filter by list lists. The window's own: no command, no undo step, not saved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Filter {
+    /// Every thread of the drawing.
+    #[default]
+    All,
+    /// The threads of the page on view.
+    Page,
+    /// Every thread; choosing it brings the page of the newest comment into view.
+    Recent,
+    /// The threads that are collapsed. None counts as collapsed: Collapse Comment only takes the chosen card back to its box.
+    Collapsed,
+    /// The threads that are not collapsed, which is every one.
+    Expanded,
+    /// The comments and replies one author wrote.
+    By(Author),
+}
+
+impl Filter {
+    /// The entries every drawing's list has, top to bottom; one for each author follows them.
+    const FIXED: [Filter; 5] = [Filter::All, Filter::Page, Filter::Recent, Filter::Collapsed, Filter::Expanded];
+
+    /// The words of its row, which the box shows when it is chosen.
+    fn words(&self) -> String {
+        match self {
+            Filter::All => "All".to_owned(),
+            Filter::Page => "Page".to_owned(),
+            Filter::Recent => "Recent".to_owned(),
+            Filter::Collapsed => "Collapsed".to_owned(),
+            Filter::Expanded => "Expanded".to_owned(),
+            Filter::By(author) => author.words(),
+        }
+    }
+
+    /// The end of the element's name of one of the [`Filter::FIXED`] entries, `comments.filter.<key>`. An author's is `author.<n>`.
+    fn key(&self) -> &'static str {
+        match self {
+            Filter::All => "all",
+            Filter::Page => "page",
+            Filter::Recent => "recent",
+            Filter::Collapsed => "collapsed",
+            Filter::Expanded => "expanded",
+            Filter::By(_) => "author",
+        }
+    }
+
+    /// Whether the thread of `root` is listed while the page `on_view` shows. `rows` are every comment and reply.
+    fn lists(&self, root: &Row, rows: &[Row], on_view: Option<u32>) -> bool {
+        match self {
+            Filter::All | Filter::Recent | Filter::Expanded => true,
+            Filter::Page => Some(root.page) == on_view,
+            Filter::Collapsed => false,
+            Filter::By(author) => author.wrote(root) || rows.iter().any(|r| r.parent == Some(root.id) && author.wrote(r)),
+        }
+    }
+
+    /// Whether a comment or reply of a listed thread shows: an author's entry shows only what that author wrote.
+    fn shows(&self, row: &Row) -> bool {
+        match self {
+            Filter::By(author) => author.wrote(row),
+            Filter::All | Filter::Page | Filter::Recent | Filter::Collapsed | Filter::Expanded => true,
+        }
+    }
+
+    /// What the pane says when the drawing has comments and the entry lists none of them.
+    fn none_listed(&self) -> &'static str {
+        match self {
+            Filter::Collapsed => "No comments are collapsed.",
+            Filter::All | Filter::Page | Filter::Recent | Filter::Expanded | Filter::By(_) => "No comments on this page.",
+        }
+    }
+}
+
+/// Puts the comments in the order the pane lists them: page by page in the drawing's order (`pages`), a page's own comments before the comments on its shapes, and otherwise as they were
+/// made. A comment whose shape is gone shows as its page's.
+fn in_pane_order(rows: &mut [Row], pages: impl Iterator<Item = u32>) {
+    let place: HashMap<u32, usize> = pages.enumerate().map(|(at, id)| (id, at)).collect();
+    rows.sort_by_key(|r| (place.get(&r.page).copied().unwrap_or(usize::MAX), r.shape.is_some() && !r.gone, r.id));
 }
 
 /// What the window keeps of comments: not in the drawing, and not saved.
@@ -85,8 +214,10 @@ pub struct CommentsUi {
     reply: Option<(u32, String)>,
     /// A text being changed: the comment and the new text.
     edit: Option<(u32, String)>,
-    /// The filter: the comments of the page on view only.
-    this_page: bool,
+    /// The entry of the Filter by list chosen.
+    filter: Filter,
+    /// The comment of the chosen card that is shown as text, in full, and not in a box (Expand Comment).
+    expanded: Option<u32>,
     /// The author's name and initials being changed.
     author: Option<(String, String)>,
     /// The card to bring into view on the next frame.
@@ -192,23 +323,24 @@ pub(crate) fn places<'a>(rows: &'a [Row], page: u32, area: Rect, screen_at: impl
 }
 
 impl DiacraftApp {
-    /// The comments as the drawing has them now: made again when the drawing is another revision of another generation, and **by one `comment.list`** (at most a thousand). A drawing with none
-    /// costs no command.
+    /// The comments as the drawing has them now: made again when the drawing is another revision of another generation, or when Show Markup was turned (a setting of the drawing, which
+    /// moves no revision), and **by one `comment.list`** (at most a thousand). A drawing with none costs no command.
     pub(crate) fn comments_listing(&mut self) -> &Listing {
-        let (generation, revision) = (self.ui.generation, self.session.revision());
-        let fresh = self.ui.comments.listing.as_ref().is_some_and(|l| l.generation == generation && l.revision == revision);
+        let (generation, revision, markers) = (self.ui.generation, self.session.revision(), self.comment_markers_on());
+        let fresh = self.ui.comments.listing.as_ref().is_some_and(|l| l.generation == generation && l.revision == revision && l.markers == markers);
         if !fresh {
-            let mut listing = Listing { generation, revision, markers: true, ..Listing::default() };
-            if let Some(doc) = self.session.document() {
-                listing.markers = doc.comments.show_tags.unwrap_or(true);
-                if !doc.comments.is_empty() {
-                    let params = json!({ "details": true, "limit": LIST_MAX });
-                    if let Ok(answer) = self.session.execute("comment.list", &params) {
-                        if let Some(Value::Array(items)) = answer.get("comments") {
-                            listing.rows = items.iter().filter_map(row_of).collect();
-                        }
-                        listing.more = answer.get("more").and_then(Value::as_bool).unwrap_or(false);
+            let mut listing = Listing { generation, revision, markers, ..Listing::default() };
+            if self.comment_count() > 0 {
+                let params = json!({ "details": true, "limit": LIST_MAX });
+                if let Ok(answer) = self.session.execute("comment.list", &params) {
+                    if let Some(Value::Array(items)) = answer.get("comments") {
+                        listing.rows = items.iter().filter_map(row_of).collect();
                     }
+                    listing.more = answer.get("more").and_then(Value::as_bool).unwrap_or(false);
+                }
+                listing.authors = authors_of(&listing.rows);
+                if let Some(doc) = self.session.document() {
+                    in_pane_order(&mut listing.rows, doc.pages.iter().map(|p| p.id));
                 }
             }
             self.ui.comments.listing = Some(listing);
@@ -354,24 +486,7 @@ impl DiacraftApp {
             }
         });
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Filter by").font(theme::font(size::LABEL)).color(t.text_dim));
-            for (label, this) in [("All", false), ("This page", true)] {
-                let on = self.ui.comments.this_page == this;
-                let (r, resp) = ui.allocate_exact_size(vec2(widgets::text_width(ui, label, &theme::font(size::LABEL)) + 16.0, 22.0), Sense::click());
-                widgets::name_toggle(&resp, true, on, label);
-                if on {
-                    ui.painter().rect_filled(r, CornerRadius::same(4), t.accent_soft);
-                } else {
-                    paint_button_bg(ui, r, &resp, true, false, t, 4);
-                }
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, theme::font(size::LABEL), label_colour(t, true));
-                self.note(format!("comments.filter.{}", if this { "page" } else { "all" }), r, true);
-                if resp.clicked() {
-                    self.ui.comments.this_page = this;
-                }
-            }
-        });
+        self.filter_list(ui, t, &listing.authors);
         ui.add_space(4.0);
         let mut markers = listing.markers;
         let box_resp = ui.checkbox(&mut markers, RichText::new("Show Markup").font(theme::font(size::LABEL)).color(t.text));
@@ -382,18 +497,18 @@ impl DiacraftApp {
         ui.add_space(6.0);
         self.compose_box(ui, t);
         // The cards.
-        let roots: Vec<&Row> =
-            listing.rows.iter().filter(|r| r.parent.is_none() && (!self.ui.comments.this_page || Some(r.page) == on_view)).collect();
+        let filter = self.ui.comments.filter.clone();
+        let roots: Vec<&Row> = listing.rows.iter().filter(|r| r.parent.is_none() && filter.lists(r, &listing.rows, on_view)).collect();
         if roots.is_empty() && self.ui.comments.composing.is_none() {
             let words = if listing.rows.is_empty() {
                 "No comments yet. New Comment adds one to the shape selected, or to the page."
             } else {
-                "No comments on this page."
+                filter.none_listed()
             };
             ui.add(egui::Label::new(RichText::new(words).font(theme::font(size::LABEL)).color(t.text_dim)).wrap());
         }
         for root in roots {
-            self.card(ui, t, root, &listing.rows);
+            self.card(ui, t, root, &listing.rows, &filter);
         }
         if listing.more {
             ui.add(
@@ -405,6 +520,62 @@ impl DiacraftApp {
         }
         ui.add_space(8.0);
         self.author_line(ui, t);
+    }
+
+    /// The Filter by list: a box that shows the entry chosen, and the entries under it: the five every drawing has, then one for each of the `authors`.
+    fn filter_list(&mut self, ui: &mut Ui, t: &Tokens, authors: &[Author]) {
+        // An author whose comments are all gone has no entry, so the choice goes back to All.
+        if matches!(&self.ui.comments.filter, Filter::By(author) if !authors.contains(author)) {
+            self.ui.comments.filter = Filter::All;
+        }
+        let chosen = self.ui.comments.filter.clone();
+        let fixed = Filter::FIXED.into_iter().map(|entry| (entry.key().to_owned(), entry));
+        let by_author = authors.iter().zip(1_usize..).map(|(author, n)| (format!("author.{n}"), Filter::By(author.clone())));
+        let mut rows: Vec<(String, Rect)> = Vec::new();
+        let mut picked = None;
+        let words = |entry: &Filter| RichText::new(entry.words()).font(theme::font(size::LABEL));
+        let combo = ui
+            .horizontal(|ui| {
+                ui.label(RichText::new("Filter by").font(theme::font(size::LABEL)).color(t.text_dim));
+                egui::ComboBox::from_id_salt("comments_filter").selected_text(words(&chosen)).show_ui(ui, |ui| {
+                    for (key, entry) in fixed.chain(by_author) {
+                        let row = ui.selectable_label(entry == chosen, words(&entry));
+                        rows.push((key, row.rect));
+                        if row.clicked() {
+                            picked = Some(entry);
+                        }
+                    }
+                })
+            })
+            .inner
+            .response;
+        combo.widget_info(|| egui::WidgetInfo {
+            current_text_value: Some(chosen.words()),
+            ..egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Filter by")
+        });
+        self.note("comments.filter", combo.rect, true);
+        for (key, rect) in rows {
+            self.note(format!("comments.filter.{key}"), rect, true);
+        }
+        if let Some(entry) = picked {
+            let recent = entry == Filter::Recent;
+            self.ui.comments.filter = entry;
+            if recent {
+                self.show_newest_comments_page();
+            }
+        }
+    }
+
+    /// Brings the page of the newest comment or reply into view, which choosing Recent does.
+    fn show_newest_comments_page(&mut self) {
+        let rows = &self.comments_listing().rows;
+        let Some(page) = rows.iter().max_by(|a, b| a.date.cmp(&b.date).then(a.id.cmp(&b.id))).map(|r| r.page) else { return };
+        if self.current_page() != Some(page)
+            && self.session.document().is_some_and(|d| d.page(page).is_some())
+            && let Err(e) = self.execute("page.select", &json!({ "id": page }))
+        {
+            self.set_notice(&e.to_string());
+        }
     }
 
     /// Whether a box of the Comments pane holds the keyboard now: in this pass or the one before, so that an Escape that took the focus from it as the pass began is the box's
@@ -483,8 +654,8 @@ impl DiacraftApp {
         }
     }
 
-    /// One thread: the card of a comment and its replies.
-    fn card(&mut self, ui: &mut Ui, t: &Tokens, root: &Row, all: &[Row]) {
+    /// One thread: the card of a comment and its replies, those the Filter by entry shows.
+    fn card(&mut self, ui: &mut Ui, t: &Tokens, root: &Row, all: &[Row], filter: &Filter) {
         let open = self.ui.comments.open == Some(root.id);
         let frame = egui::Frame::new()
             .fill(if open { t.accent_soft } else { t.tile_fill })
@@ -508,14 +679,7 @@ impl DiacraftApp {
             if head_resp.clicked() {
                 opened = true;
             }
-            self.entry(ui, t, root, false);
-            for reply in all.iter().filter(|r| r.parent == Some(root.id)) {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(14.0);
-                    ui.vertical(|ui| self.entry(ui, t, reply, true));
-                });
-            }
+            self.thread_entries(ui, t, root, all, filter);
             // The reply box, or its button.
             if self.ui.comments.reply.as_ref().is_some_and(|(to, _)| *to == root.id) {
                 self.reply_box(ui, t, root.id);
@@ -540,7 +704,22 @@ impl DiacraftApp {
         ui.add_space(6.0);
     }
 
-    /// The author line of a comment or reply, its text (or the box it is changed in), and Edit and the delete X.
+    /// The comment of a thread and the replies to it, those the Filter by entry shows.
+    fn thread_entries(&mut self, ui: &mut Ui, t: &Tokens, root: &Row, all: &[Row], filter: &Filter) {
+        if filter.shows(root) {
+            self.entry(ui, t, root, false);
+        }
+        for reply in all.iter().filter(|r| r.parent == Some(root.id) && filter.shows(r)) {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.vertical(|ui| self.entry(ui, t, reply, true));
+            });
+        }
+    }
+
+    /// The author line of a comment or reply and its delete X, then its text. The comment of the chosen card is in a box to type in until Expand Comment, which
+    /// is under it.
     fn entry(&mut self, ui: &mut Ui, t: &Tokens, row: &Row, is_reply: bool) {
         ui.horizontal(|ui| {
             let (chip, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
@@ -571,17 +750,61 @@ impl DiacraftApp {
                 }
             });
         });
+        let chosen = !is_reply && self.ui.comments.open == Some(row.id);
+        let expanded = self.ui.comments.expanded == Some(row.id);
         if self.ui.comments.edit.as_ref().is_some_and(|(id, _)| *id == row.id) {
             self.edit_box(ui, t, row.id);
+        } else if chosen && !expanded {
+            self.text_box(ui, row);
+        } else {
+            // The chosen card's comment is changed in its box, so as text it has no Edit button, and the card is then less tall than with the box.
+            self.comment_text(ui, t, row, !chosen);
+        }
+        if chosen {
+            self.expand_button(ui, t, row.id, expanded);
+        }
+    }
+
+    /// A comment as text, in full, and its Edit button when `editable`.
+    fn comment_text(&mut self, ui: &mut Ui, t: &Tokens, row: &Row, editable: bool) {
+        ui.add(egui::Label::new(RichText::new(&row.text).font(theme::font(size::LABEL)).color(label_colour(t, !row.done))).wrap());
+        if !editable {
             return;
         }
-        ui.add(egui::Label::new(RichText::new(&row.text).font(theme::font(size::LABEL)).color(label_colour(t, !row.done))).wrap());
         let b = text_button(ui, t, "Edit", true, "comments.edit");
         self.note(format!("comments.edit.{}", row.id), b.rect, true);
         if b.clicked() {
             self.ui.comments.edit = Some((row.id, row.text.clone()));
             self.ui.comments.reply = None;
             self.ui.comments.focus_next = true;
+        }
+    }
+
+    /// A comment in a box to type in. Its first change opens the edit, with Save and Cancel (the box of [`Self::edit_box`], which has the same id and so keeps the
+    /// keyboard and the caret).
+    fn text_box(&mut self, ui: &mut Ui, row: &Row) {
+        let mut text = row.text.clone();
+        let escape = ui.input(|i| i.key_pressed(Key::Escape));
+        let id = ui.scope_id().with(("comments_edit", row.id));
+        let edit = ui.add(
+            TextEdit::multiline(&mut text).id(id).desired_rows(3).desired_width(f32::INFINITY).char_limit(TEXT_MAX).font(theme::font(size::LABEL)),
+        );
+        let _ = self.box_keys(ui, &edit, escape);
+        self.note(format!("comments.textbox.{}", row.id), edit.rect, true);
+        edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, "Comment text"));
+        if edit.changed() {
+            self.ui.comments.edit = Some((row.id, text));
+            self.ui.comments.reply = None;
+        }
+    }
+
+    /// Expand Comment, which shows the chosen card's comment as text; then Collapse Comment, which takes it back to its box.
+    fn expand_button(&mut self, ui: &mut Ui, t: &Tokens, id: u32, expanded: bool) {
+        let label = if expanded { "Collapse Comment" } else { "Expand Comment" };
+        let b = text_button(ui, t, label, true, "comments.expand");
+        self.note(format!("comments.expand.{id}"), b.rect, true);
+        if b.clicked() {
+            self.ui.comments.expanded = (!expanded).then_some(id);
         }
     }
 
@@ -723,7 +946,7 @@ impl DiacraftApp {
             ui.painter().text(badge.center(), Align2::CENTER_CENTER, words, theme::font(8.0), t.accent_text);
         }
         self.note("titlebar.comments", r, enabled);
-        if resp.on_hover_text(widgets::tip("Comments", enabled)).clicked() {
+        if resp.screen_tip(widgets::tip("Comments", enabled)).clicked() {
             let _ = self.execute("window.pane", &json!({ "pane": "comments" }));
         }
         r.left() - 6.0

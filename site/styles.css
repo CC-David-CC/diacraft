@@ -710,7 +710,7 @@ footer .ruler { border-top: 0; }
 /* The text */
 .prose { min-width: 0; font-size: 1.125rem; line-height: 1.68; counter-reset: sec; }
 .prose > section { counter-increment: sec; }
-.prose > section + section { margin-top: clamp(2.5rem, 4.5vw, 3.75rem); padding-top: clamp(2.5rem, 4.5vw, 3.75rem); border-top: 1px solid var(--line); }
+.prose > section + section, .prose > .intro + section { margin-top: clamp(2.5rem, 4.5vw, 3.75rem); padding-top: clamp(2.5rem, 4.5vw, 3.75rem); border-top: 1px solid var(--line); }
 .prose h2 { margin-bottom: 1.1rem; font-size: var(--text-xl); letter-spacing: -.015em; line-height: 1.15; }
 .prose > section > h2::before { content: counter(sec, decimal-leading-zero); display: block; margin-bottom: .7rem; color: var(--teal); font: 500 var(--text-xs)/1 var(--font-mono); letter-spacing: .09em; }
 .prose h3 { margin: 1.75rem 0 .5rem; }

@@ -186,7 +186,7 @@ fn more_shapes_lists_the_stencils_and_a_choice_shows_its_masters() {
     // and Web and Media Icons, Software and Wireframe), and a row is found by its title.
     let mut titles: std::collections::BTreeSet<&str> = diacraft_engine::stencil::stencils().iter().filter(|s| s.offered()).map(|s| s.name).collect();
     // The bundled stencils are listed as built in too.
-    titles.extend(diacraft_engine::stencil::bundled::BUNDLED.iter().map(|row| row.title));
+    titles.extend(diacraft_engine::stencil::bundled_rows::rows().iter().map(|row| row.title));
     assert_eq!(names.len(), titles.len(), "a row for every shipped built-in stencil: {names:?}");
     assert!(names.contains(&"shapes.more.Basic Shapes".to_owned()) && names.contains(&"shapes.more.Basic Flowchart".to_owned()));
     click(&mut w, more.rect.center());
@@ -1411,7 +1411,7 @@ fn a_masters_menu_holds_the_items_in_order() {
     let names: Vec<(String, bool)> = menu(&w, "shapes.tileMenu.");
     let expected = [
         ("cut", false),
-        ("copy", false),
+        ("copy", true),
         ("paste", false),
         ("pasteShortcut", false),
         ("addToMyShapes", false),
@@ -1420,13 +1420,96 @@ fn a_masters_menu_holds_the_items_in_order() {
         ("deleteMaster", false),
         ("renameMaster", false),
         ("editMaster", false),
-        ("help", false),
+        // The master's Help opens DiaCraft's topic on stencils and masters.
+        ("help", true),
     ];
     assert_eq!(names, expected.map(|(n, e)| (n.to_owned(), e)));
     click_on(&mut w, "shapes.tileMenu.add");
     assert_eq!(quick_of(&mut w, "file-1"), ["Box"]);
     right_click(&mut w, "shapes.tile.Box");
     assert_eq!(menu(&w, "shapes.tileMenu.")[5], ("remove".to_owned(), true), "above the divider the sixth item removes");
+}
+
+/// Copy of a master's menu puts on the clipboard what a drop of it would make. The drawing is not changed, and a
+/// paste places the shape.
+#[test]
+fn copy_in_a_masters_menu_puts_its_shape_on_the_clipboard() {
+    let mut w = pane_window(1.0);
+    let revision = w.state().session().revision();
+    right_click(&mut w, "shapes.tile.Rectangle");
+    click_on(&mut w, "shapes.tileMenu.copy");
+    assert!(!drawn(&w, "shapes.tileMenu.copy"), "the menu closes");
+    assert_eq!(page_shape_count(&w), 0, "a copy places nothing");
+    assert_eq!(w.state().session().revision(), revision, "and changes nothing");
+    run_command(&mut w, "clipboard.paste", json!({}));
+    assert_eq!(shape_masters(&w), ["Rectangle"]);
+}
+
+/// Copy on a selected master copies every selected master, and on another master that one alone. The selection stays (provisional).
+#[test]
+fn a_masters_copy_takes_the_selection_when_the_tile_is_in_it_and_else_the_tile_alone() {
+    let mut w = pane_window(1.0);
+    let at = tile(&w, "Rectangle");
+    click(&mut w, at);
+    w.rest();
+    let at = tile(&w, "Ellipse");
+    click_holding(&mut w, at, ctrl());
+    right_click(&mut w, "shapes.tile.Ellipse");
+    click_on(&mut w, "shapes.tileMenu.copy");
+    run_command(&mut w, "clipboard.paste", json!({}));
+    assert_eq!(shape_masters(&w), ["Rectangle", "Ellipse"]);
+    right_click(&mut w, "shapes.tile.Square");
+    click_on(&mut w, "shapes.tileMenu.copy");
+    run_command(&mut w, "clipboard.paste", json!({}));
+    assert_eq!(shape_masters(&w), ["Rectangle", "Ellipse", "Square"]);
+    assert_eq!(selection(&w), json!(["rectangle", "ellipse"]), "the selection stays");
+}
+
+/// A master of a stencil file is copied, and the paste brings it into the drawing.
+#[test]
+fn a_copy_of_a_stencil_files_master_is_pasted_with_its_master() {
+    let dir = TempDir::new("pane-master-copy");
+    let mut w = crate::stencil_files::window(crate::stencil_files::write_stencil(&dir, "Mine.vssx"));
+    crate::stencil_files::open_from_the_flyout(&mut w);
+    right_click(&mut w, "shapes.tile.Box");
+    click_on(&mut w, "shapes.tileMenu.copy");
+    assert_eq!(page_shape_count(&w), 0);
+    run_command(&mut w, "clipboard.paste", json!({}));
+    assert_eq!(shape_masters(&w), ["Box"]);
+}
+
+/// Ctrl+C with a tile focused copies the selected masters, not the shapes selected in the drawing, and gives them to the
+/// system clipboard, from which another window pastes them.
+#[test]
+fn ctrl_c_in_the_gallery_copies_the_selected_masters() {
+    use crate::clipboard_shapes::{Shared, send, settle, window};
+    let desk = Shared::default();
+    let mut w = window(diacraft_testkit::fixtures::landscape_session(), 1, &desk, false);
+    run_command(&mut w, "shape.drop", json!({"master": "square", "page": 1, "x": 2.0, "y": 2.0}));
+    run_command(&mut w, "edit.selectAll", json!({}));
+    let at = tile(&w, "Rectangle");
+    click(&mut w, at);
+    w.rest();
+    send(&mut w, Event::Copy);
+    settle(&mut w);
+    assert_eq!(page_shape_count(&w), 1, "the drawing is as it was");
+    assert!(desk.lock().unwrap().held.contains_key("application/x-diacraft-shapes"), "the system clipboard holds the shapes");
+    let mut other = window(diacraft_testkit::fixtures::landscape_session(), 2, &desk, false);
+    send(&mut other, Event::Paste(String::new()));
+    settle(&mut other);
+    assert_eq!(shape_masters(&other), ["Rectangle"], "the master's shape, not the square selected in the first window");
+}
+
+/// The window command behind Copy: refused in words with no master selected, and a master named needs no selection.
+#[test]
+fn shapes_copy_needs_a_selected_master_or_a_named_one() {
+    let mut w = pane_window(1.0);
+    let said = w.state_mut().execute("shapes.copy", &json!({})).unwrap_err().to_string();
+    assert!(said.contains("no master is selected"), "{said}");
+    assert!(w.state().session().clipboard().is_none());
+    w.state_mut().execute("shapes.copy", &json!({"master": "rectangle"})).unwrap();
+    assert!(w.state().session().clipboard().is_some_and(|c| !c.is_empty()));
+    assert_eq!(page_shape_count(&w), 0);
 }
 
 /// A stencil title's right-click menu, in order, with no View item.
@@ -2020,6 +2103,49 @@ pub(crate) fn save_png(path: &std::path::Path, (width, height, frame): (usize, u
     encoder.write_header().unwrap().write_image_data(&data).unwrap();
 }
 
+/// Pictures of the tiles of the Pipes and Valves stencils, and of others whose masters stand on a white fill or draw white on a colour, written to the folder `TILE_SHOTS` names, for a
+/// person to look at: for two of the valve stencils one valve is on the page beside the tiles. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the tiles to TILE_SHOTS, for a person to look at"]
+fn a_look_at_the_tiles_of_pipes_and_valves() {
+    let dir = std::path::PathBuf::from(std::env::var_os("TILE_SHOTS").expect("TILE_SHOTS names the folder to write to"));
+    let shown = [
+        ("valves-1", Some("valves-1.gate-valve")),
+        ("valves-2", None),
+        ("pipes-1", None),
+        ("pipes-2", None),
+        ("pe-valves-fittings", Some("pe-valves-fittings.gate-valve")),
+        ("pe-instruments", None),
+        ("plumbing", None),
+        ("flowchart-misc", None),
+        ("kubernetes", None),
+        ("wireframe-common-icons", None),
+    ];
+    for (stencil, valve) in shown {
+        let textures = Textures::default();
+        let mut session = Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        let app = DiacraftApp::new(session, None).with_inline_pictures(bundled_drawer());
+        let mut w = egui_kittest::Harness::builder()
+            .with_size([900.0, 900.0])
+            .with_pixels_per_point(1.5)
+            .with_step_dt(1.0 / 60.0)
+            .renderer(textures.clone())
+            .build_eframe(|_| {
+                app.with_clock(diacraft_ui_egui::clock::Clock::manual()).with_snap_reader(diacraft_ui_egui::snap_reader::SnapReader::inline())
+            });
+        w.rest();
+        run_command(&mut w, "stencil.open", json!({"id": stencil}));
+        assert!(w.state_mut().show_stencil(stencil), "{stencil}");
+        if let Some(valve) = valve {
+            run_command(&mut w, "shape.drop", json!({"stencil": stencil, "master": valve, "page": 1, "x": 4.25, "y": 5.5}));
+            run_command(&mut w, "view.zoom", json!({"percent": 400}));
+        }
+        w.rest();
+        save_png(&dir.join(format!("{stencil}.png")), paint(&w, &textures));
+    }
+}
+
 /// Pictures of the pane as DiaCraft draws it, written to the folder `STENCIL_PANE_DUMP` names, for a person to look at: at 100% and 125% in each theme,
 /// docked with a selection and a title's menu, minimised, floating, with a stencil file's empty group and a dragged master. Not a test of anything.
 #[test]
@@ -2057,7 +2183,10 @@ fn a_look_at_the_pane() {
             key(&mut w, Key::Escape, Modifiers::NONE);
             right_click(&mut w, "shapes.tile.Triangle");
             shot(&w, "master-menu");
-            key(&mut w, Key::Escape, Modifiers::NONE);
+            click_on(&mut w, "shapes.tileMenu.copy");
+            run_command(&mut w, "clipboard.paste", json!({}));
+            shot(&w, "copy-pasted");
+            run_command(&mut w, "edit.undo", json!({}));
             click_on(&mut w, "shapes.more");
             click_on(&mut w, "shapes.category.General");
             shot(&w, "more-shapes");

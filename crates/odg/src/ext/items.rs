@@ -4,7 +4,7 @@
 //! package's relationships and the properties no ODF field has) and is saved as an `.odg` **carries that data inside the file**, so that it comes back when the file is read again. Three places:
 //!
 //! * **a shape's own automatic style** (tier 2: `payload.rs`, the `vsdx` and `foreign` items): the shapes that have one;
-//! * **DiaCraft's document file**, as `vsdx` elements that are children of its root, each an **item**: one of `document`, `parts`, `page`, `style` and `group` (the group of a page has no style of its own).
+//! * **DiaCraft's document file**, as `vsdx` elements that are children of its root, each an **item**: one of `document`, `parts`, `validation`, `shape-data-sets`, `data-recordsets`, `page`, `style` and `group` (the group of a page has no style of its own).
 //!   An item has the fragment of the model that holds its data, as one element of the whole-model codec (a shell, `shell.rs`), its **key** and, where the file says something the item sits beside,
 //!   its **stamp** (`fp`);
 //! * **the `DiaCraft/` entries**: each distinct byte string the parts hold is one entry, `DiaCraft/blob<n>.<ext>`, with a manifest row, and the manifest lists the folder `DiaCraft/` with a media type
@@ -14,6 +14,8 @@
 //! |---|---|---|---|
 //! | `document` | none | the title and the descriptive properties | the document's shell |
 //! | `parts` | none | none (it sits beside nothing the file says) | a document holding the parts and the custom properties of the other formats, and the list of their bytes |
+//! | `validation` | none | none (it sits beside nothing the file says) | a document holding the rule sets and the issues of a VSDX file |
+//! | `shape-data-sets` | none | none (it sits beside nothing the file says) | a document holding the drawing's shape data sets |
 //! | `page` | `name`, `nth` | none | the page's shell |
 //! | `style` | `name`, else `id` | none | the style's shell |
 //! | `group` | `page`, `page-nth`, `name`, `nth` | the names of the group's members | the group's shell |
@@ -334,6 +336,35 @@ pub(crate) fn build(doc: &Document, drop_macros: bool) -> Result<Built, WriteErr
         }
         b.elements.push(item("parts", Vec::new(), None, encoded.document));
     }
+    // The validation: an item of its own, with no stamp, as the parts are.
+    if !doc.validation.is_empty() || doc.validation.part.is_some() {
+        let mut shell = Document::empty();
+        shell.validation = Arc::clone(&doc.validation);
+        let encoded = encode(&shell, &mut NoSink).map_err(refused)?;
+        b.elements.push(item("validation", Vec::new(), None, encoded.document));
+        b.classes.push("diagram validation");
+    }
+    // The shape data sets (OpenDocument has no place for them): an item of its own, with no stamp. They are data of the drawing, and the
+    // note names them so.
+    if !doc.shape_data_sets.is_empty() {
+        let mut shell = Document::empty();
+        shell.shape_data_sets = Arc::clone(&doc.shape_data_sets);
+        let encoded = encode(&shell, &mut NoSink).map_err(refused)?;
+        b.elements.push(item("shape-data-sets", Vec::new(), None, encoded.document));
+        if !b.classes.contains(&"document data") {
+            b.classes.push("document data");
+        }
+    }
+    // The data sets (FEAT.LINKDATA.VSDX), which an `.odg` has no place for: an item of their own, with no stamp, as the validation is.
+    if !doc.data_sets.is_unused() {
+        let mut shell = Document::empty();
+        shell.data_sets = Arc::clone(&doc.data_sets);
+        let encoded = encode(&shell, &mut NoSink).map_err(refused)?;
+        b.elements.push(item("data-recordsets", Vec::new(), None, encoded.document));
+        if !b.classes.contains(&"document data") {
+            b.classes.push("document data");
+        }
+    }
     // The pages, by name and number among the pages of the name.
     let mut seen: HashMap<&str, u32> = HashMap::new();
     for page in doc.pages.iter() {
@@ -389,6 +420,9 @@ pub(crate) fn same(doc: &Document, base: &Document, drop_macros: bool) -> bool {
     shell::document_shell(doc) == shell::document_shell(base)
         && parts(doc) == parts(base)
         && custom(doc) == custom(base)
+        && doc.validation == base.validation
+        && doc.shape_data_sets == base.shape_data_sets
+        && doc.data_sets == base.data_sets
         && pages(doc) == pages(base)
         && styles(doc) == styles(base)
 }
@@ -454,17 +488,19 @@ pub(crate) fn read_early(r: &mut Reader<'_>, doc: &mut Document, root: &El) -> R
 pub(crate) fn read_late(r: &mut Reader<'_>, doc: &mut Document, root: &El, package: Option<&Package>) -> Result<(), OdgError> {
     let sc = body::Sc::empty().enter(root);
     let items = elements_of(root, &sc);
-    for kind in ["document", "parts"] {
+    for kind in ["document", "parts", "validation", "shape-data-sets", "data-recordsets"] {
         let list = of(&items, kind);
         match list.as_slice() {
             [] => {}
             [one] => {
                 r.saw_element();
                 r.take_items(1 + one.attrs.len())?;
-                if kind == "document" {
-                    document_item(r, doc, one)?;
-                } else {
-                    parts_item(r, doc, one, package, true)?;
+                match kind {
+                    "document" => document_item(r, doc, one)?,
+                    "validation" => validation_item(r, doc, one)?,
+                    "shape-data-sets" => shape_data_sets_item(r, doc, one)?,
+                    "data-recordsets" => data_sets_item(r, doc, one)?,
+                    _ => parts_item(r, doc, one, package, true)?,
                 }
             }
             many => {
@@ -519,6 +555,43 @@ fn decode_document(r: &mut Reader<'_>, fragment: &El, blobs: &dyn BlobSource, wh
         r.report.carry.left_out = r.report.carry.left_out.saturating_add(1);
     }
     Ok(made)
+}
+
+/// The shape data sets item: the sets of the drawing, which an `.odg` has no place for. It sits beside nothing the file says, so it has no stamp. Its sets are held to the
+/// model's caps as they are decoded.
+fn shape_data_sets_item(r: &mut Reader<'_>, doc: &mut Document, item: &El) -> Result<(), OdgError> {
+    let Some(fragment) = fragment_of(item) else {
+        damaged(r, "the shape data sets");
+        return Ok(());
+    };
+    let Some(shell) = decode_document(r, fragment, &Blobs(HashMap::new()), "the shape data sets")? else { return Ok(()) };
+    doc.shape_data_sets = Arc::clone(&shell.shape_data_sets);
+    r.report.carry.kept = r.report.carry.kept.saturating_add(1);
+    Ok(())
+}
+
+/// The validation item: the rule sets and issues of a VSDX file, which an `.odg` has no place for. It sits beside nothing the file says, so it has no stamp.
+fn validation_item(r: &mut Reader<'_>, doc: &mut Document, item: &El) -> Result<(), OdgError> {
+    let Some(fragment) = fragment_of(item) else {
+        damaged(r, "the validation");
+        return Ok(());
+    };
+    let Some(shell) = decode_document(r, fragment, &Blobs(HashMap::new()), "the validation")? else { return Ok(()) };
+    doc.validation = Arc::clone(&shell.validation);
+    r.report.carry.kept = r.report.carry.kept.saturating_add(1);
+    Ok(())
+}
+
+/// The data sets item (FEAT.LINKDATA.VSDX): the data sets with their rows and links. It sits beside nothing the file says, so it has no stamp.
+fn data_sets_item(r: &mut Reader<'_>, doc: &mut Document, item: &El) -> Result<(), OdgError> {
+    let Some(fragment) = fragment_of(item) else {
+        damaged(r, "the data sets");
+        return Ok(());
+    };
+    let Some(shell) = decode_document(r, fragment, &Blobs(HashMap::new()), "the data sets")? else { return Ok(()) };
+    doc.data_sets = Arc::clone(&shell.data_sets);
+    r.report.carry.kept = r.report.carry.kept.saturating_add(1);
+    Ok(())
 }
 
 fn parts_item(r: &mut Reader<'_>, doc: &mut Document, item: &El, package: Option<&Package>, keep: bool) -> Result<(), OdgError> {

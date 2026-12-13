@@ -11,6 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-color = { workspace = true }
 diacraft-doc = { workspace = true }
 diacraft-render = { workspace = true }

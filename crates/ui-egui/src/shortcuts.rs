@@ -5,6 +5,7 @@
 //! command can run now, and a key the window used is consumed so that nothing else sees it.
 
 use diacraft_engine::command_specs;
+use diacraft_sort::SharedSort as _;
 use egui::os::OperatingSystem;
 use egui::text_selection::LabelSelectionState;
 use egui::{Event, InputState, Key, KeyboardShortcut, Modifiers};
@@ -40,6 +41,10 @@ pub fn parse(spec: &str) -> Option<KeyboardShortcut> {
 /// controls and keys"): Alt+F6 zooms in, Alt+Shift+F6 zooms out and Ctrl+Shift+W fits the page to the
 /// window; the window's own Ctrl+= and Ctrl+- stay beside them. On a Mac, Fit to Window has a key of its own ([`MAC_KEYS`]).
 const ALSO: &[(&str, &str)] = &[("edit.redo", "Cmd+Y"), ("view.zoomIn", "Alt+F6"), ("view.zoomOut", "Alt+Shift+F6"), ("view.fitPage", "Cmd+Shift+W")];
+
+/// Second keys everywhere but on a Mac. **Ctrl+G groups**, as Ctrl+Shift+G, the registry's own key, does ("Group, Ctrl+G or
+/// Ctrl+Shift+G", documented). On a Mac Command+G is the system's "find the next one", so Group keeps Option+Command+G there ([`MAC_KEYS`]).
+pub const OFF_MAC_ALSO: &[(&str, &str)] = &[("shape.group", "Cmd+G")];
 
 /// Second keys on a Mac only. **Ours**: no spec gives the reference app's keys on a Mac.
 /// - **Backspace deletes the selection**, beside Delete: the key a Mac keyboard marks delete sends Backspace, and Delete is Fn+Delete there (Forward
@@ -77,6 +82,8 @@ pub const MAC_ALSO: &[(&str, &str)] = &[("shape.delete", "Backspace"), ("view.zo
 /// - Align Text Bottom, **Option+Command+B** (Shift+Command+V pastes as; Option and Control with V are taken too).
 /// - The Format Painter, **Option+Command+C** (Shift+Command+P is Page Setup): the Mac's own key to copy the style of the selection.
 /// - Group, **Option+Command+G** (Shift+Command+G finds the previous match): the key a sibling craft app gives its Group.
+/// - Search, **Option+Command+F** (owner's answer to the help design's Q6): the Mac's own key that jumps to a search field, which is what it does; Option
+///   with a letter types a character on most Mac layouts, so Alt+Q, the key elsewhere, is not bound there.
 /// - Paste Special, **Shift+Command+V** (a proposal, DiaCraft's own; Control+Command+V, Office for Mac's Paste Special key, is reserved
 ///   on the Mac, and Option+Command+V applies a style to the selection): the Mac's own key to "paste as", which is what Paste Special does, so
 ///   lets it have the key; free since Align Text Bottom took Option+Command+B. It never fires on Command+V, nor Command+V's Paste on it: a press must be
@@ -98,6 +105,7 @@ pub const MAC_KEYS: &[(&str, &str, &str)] = &[
     ("format.painter", "Cmd+Shift+P", "Cmd+Alt+C"),
     ("shape.group", "Cmd+Shift+G", "Cmd+Alt+G"),
     ("window.pasteSpecial", "Cmd+Alt+V", "Cmd+Shift+V"),
+    ("window.search", "Alt+Q", "Cmd+Alt+F"),
 ];
 
 /// Keys of the browser version only: the command and its key, written as the registry writes it. **Ctrl+W (Cmd+W on a Mac) closes the window**, as it does in a browser's tab and in an
@@ -193,6 +201,25 @@ pub fn is_taken(os: OperatingSystem, taken: &[KeyboardShortcut], press: &Keyboar
     taken.iter().any(|t| press_matches(os, t, press.logical_key, press.modifiers))
 }
 
+/// Whether a press is the browser version's key for KeyTips: the key at the position of Period with Alt alone, or with Control alone on a Mac (a Shift may be held,
+/// as some layouts need it for the sign). **The position decides, not the character**: a US and a German keyboard type `.` there, a French one `:`, and a browser may call the key `Unidentified`. `position` is the key's
+/// place on the keyboard (a browser's `code`); the name `key` stands in only where there is none (a key sent by a program). With Ctrl and Alt together the press is AltGr's, off a Mac.
+pub fn is_keytips_chord(os: OperatingSystem, position: Option<Key>, key: Option<Key>, modifiers: Modifiers) -> bool {
+    let held = if os == OperatingSystem::Mac {
+        modifiers.ctrl && !modifiers.alt && !modifiers.mac_cmd
+    } else {
+        modifiers.alt && !modifiers.ctrl && !modifiers.mac_cmd
+    };
+    held && position.or(key) == Some(Key::Period)
+}
+
+/// Whether a browser's `keydown` or `keyup` is Alt or F10 alone: Alt itself (and not AltGr, which is `AltGraph`), or F10, with no Ctrl, Meta or Shift. The page takes these from a browser that was measured
+/// to be safe ([`crate::ALT_KEYS_SAFE`]).
+pub fn is_alt_or_f10_alone(key: &str, code: &str, ctrl: bool, meta: bool, shift: bool) -> bool {
+    let named = key == "F10" || (key == "Alt" && matches!(code, "AltLeft" | "AltRight"));
+    named && !(ctrl || meta || shift)
+}
+
 /// The key presses the page of the browser version takes from the browser: for the system a browser's user agent names, the keys of [`keys_to_take`], and which `keydown` events are
 /// one of them. The page asks it of each `keydown` in the capture phase and calls `preventDefault()` on the ones it takes, so that the browser does not also act on a key it passed to the page
 /// (a window of its own, or full screen with the keyboard locked); the window runs the command from the same event as for any other key.
@@ -216,8 +243,14 @@ impl KeyTaker {
         self.taken.len()
     }
 
-    /// Whether the page takes this `keydown`: the event's `key` and `code`, then its `ctrlKey`, `metaKey`, `shiftKey` and `altKey`.
+    /// Whether the page takes this `keydown`: the event's `key` and `code`, then its `ctrlKey`, `metaKey`, `shiftKey` and `altKey`. The keys of the commands, and the key that shows KeyTips
+    /// ([`is_keytips_chord`]).
     pub fn takes(&self, key: &str, code: &str, ctrl: bool, meta: bool, shift: bool, alt: bool) -> bool {
+        let mac = self.os == OperatingSystem::Mac;
+        let modifiers = Modifiers { alt, ctrl, shift, mac_cmd: meta, command: if mac { meta } else { ctrl } };
+        if is_keytips_chord(self.os, Key::from_name(code), Key::from_name(key), modifiers) {
+            return true;
+        }
         press_of(self.os, key, code, ctrl, meta, shift, alt).is_some_and(|press| is_taken(self.os, &self.taken, &press))
     }
 }
@@ -236,7 +269,7 @@ fn window_id_of(id: &str) -> &str {
     ENGINE_KEYS_FOR_THE_WINDOW.iter().find(|(engine, ..)| *engine == id).map_or(id, |(_, window, _)| *window)
 }
 
-/// Whether the page takes `shortcut` from the browser, if a command of the window has it: **every chord of the command key** (Ctrl, or Command on a Mac) **and every function key**, **except the
+/// Whether the page takes `shortcut` from the browser, if a command of the window has it: **every chord of the command key** (Ctrl, or Command on a Mac), **every function key** and **Alt+Q** (the search box), **except the
 /// clipboard's own** (Ctrl+C, Ctrl+X and Ctrl+V with nothing else held: they are the browser's copy, cut and paste events, which the web runner turns into egui's, and a `preventDefault()` on their
 /// keys would stop them). **Why more than the keys a browser keeps in a tab ([`BROWSER_KEPT`]):** a key a tab passes to the page is acted on by the browser too, unless the page prevents it, and
 /// eframe's web runner prevents only Ctrl+O, Ctrl+P and Ctrl+S, the arrows, Tab, Backspace and Space. Measured with real key presses in Chrome 158 and Firefox 160 (`docs/website.md`, "Measured, "):
@@ -245,13 +278,15 @@ fn window_id_of(id: &str) -> &str {
 /// Out) zoomed the browser's page as well as the drawing.
 fn page_takes(shortcut: &KeyboardShortcut) -> bool {
     let m = shortcut.modifiers;
+    // The title bar's search key off a Mac: a browser may act on Alt and a letter itself. On a Mac the key is a chord of Command.
+    let search = m.alt && shortcut.logical_key == Key::Q;
     let chord = m.command || m.ctrl || m.mac_cmd;
     let function = matches!(
         shortcut.logical_key,
         Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12
     );
     let clipboard = matches!(shortcut.logical_key, Key::C | Key::X | Key::V) && chord && !m.shift && !m.alt;
-    (chord || function) && !clipboard
+    (chord || function || search) && !clipboard
 }
 
 /// The keys the page of the browser version must take, so that a press the browser would act on does nothing in the browser and runs the window's command: every key press that a command of the
@@ -388,25 +423,64 @@ fn shortcuts(os: OperatingSystem) -> Vec<Binding> {
     shortcuts_for(os, false)
 }
 
-/// [`shortcuts`], and where `web` the keys of the browser version too ([`WEB_ALSO`]).
-fn shortcuts_for(os: OperatingSystem, web: bool) -> Vec<Binding> {
+/// A key of the window: the command it runs, the parameters it runs it with, and the key as the registry writes it (the Mac's own on a Mac).
+pub struct Listed {
+    pub command: &'static str,
+    pub params: &'static str,
+    pub key: &'static str,
+    in_text_box: bool,
+}
+
+/// Every key of the window on `os` (`web` adds the keys of the browser version, [`WEB_ALSO`]): the engine's and the window's commands, the second keys, and the
+/// keys of [`WINDOW_KEYS`]. What presses the keys ([`shortcuts_for`]) and what writes them (the help's Keyboard shortcuts and links) read this one list.
+pub fn key_list(os: OperatingSystem, web: bool) -> Vec<Listed> {
     let engine = command_specs().iter().filter_map(|c| c.shortcut.map(|s| (c.id, s)));
     let window = UI_COMMANDS.iter().filter_map(|c| c.shortcut.map(|s| (c.id, s)));
     let also = ALSO.iter().map(|(id, s)| (*id, *s));
+    let off_mac_also = OFF_MAC_ALSO.iter().filter(|_| os != OperatingSystem::Mac).map(|(id, s)| (*id, *s));
     let mac_also = MAC_ALSO.iter().filter(|_| os == OperatingSystem::Mac).map(|(id, s)| (*id, *s));
     let web_also = WEB_ALSO.iter().filter(|_| web).map(|(id, s)| (*id, *s));
-    let mut all: Vec<Binding> = engine
+    let mut all: Vec<Listed> = engine
         .chain(window)
         .chain(also)
+        .chain(off_mac_also)
         .chain(mac_also)
         .chain(web_also)
-        .filter_map(|(id, s)| parse(key_on(os, id, s)).map(|shortcut| Binding { id: window_id(id), params: "", shortcut, in_text_box: false }))
+        .map(|(id, s)| Listed { command: window_id(id), params: "", key: key_on(os, id, s), in_text_box: false })
         .collect();
-    all.extend(WINDOW_KEYS.iter().filter_map(|k| {
-        parse(key_on(os, k.command, k.shortcut)).map(|shortcut| Binding { id: k.command, params: k.params, shortcut, in_text_box: k.in_text_box })
+    all.extend(WINDOW_KEYS.iter().map(|k| Listed {
+        command: k.command,
+        params: k.params,
+        key: key_on(os, k.command, k.shortcut),
+        in_text_box: k.in_text_box,
     }));
+    all
+}
+
+/// The key of the command `command` run with `args` (the text of a JSON object, or nothing) on `os`, as the registry writes it. A control with no parameters
+/// whose command has one key, bound with parameters (the Snap & Glue launcher and Alt+F9), has that key.
+pub fn key_for(os: OperatingSystem, web: bool, command: &str, args: &str) -> Option<&'static str> {
+    let read = |text: &str| serde_json::from_str::<Value>(text).ok().filter(|_| !text.is_empty());
+    let wanted = read(args);
+    let id = window_id_of(command);
+    let mine: Vec<Listed> = key_list(os, web).into_iter().filter(|k| k.command == id).collect();
+    if let Some(found) = mine.iter().find(|k| read(k.params) == wanted) {
+        return Some(found.key);
+    }
+    match mine.as_slice() {
+        [only] if args.is_empty() => Some(only.key),
+        _ => None,
+    }
+}
+
+/// [`shortcuts`], and where `web` the keys of the browser version too ([`WEB_ALSO`]).
+fn shortcuts_for(os: OperatingSystem, web: bool) -> Vec<Binding> {
+    let mut all: Vec<Binding> = key_list(os, web)
+        .into_iter()
+        .filter_map(|k| parse(k.key).map(|shortcut| Binding { id: k.command, params: k.params, shortcut, in_text_box: k.in_text_box }))
+        .collect();
     let count = |m: &Modifiers| [m.alt, m.ctrl, m.shift, m.command, m.mac_cmd].into_iter().filter(|b| *b).count();
-    all.sort_by_key(|b| std::cmp::Reverse(count(&b.shortcut.modifiers)));
+    all.shared_sort_by_key(|b| std::cmp::Reverse(count(&b.shortcut.modifiers)));
     all
 }
 
@@ -480,7 +554,13 @@ impl DiacraftApp {
             && !self.ui.edit.editing_text()
             && !self.sheet_keys_held()
             && !self.shape_filter_keys_held()
+            && !self.pane_has_the_keys()
             && !ctx.text_edit_focused()
+    }
+
+    /// Whether a pane that is for reading has the keyboard: the Help pane, or the grid of the External Data window. Delete and the clipboard keys then leave the drawing alone.
+    fn pane_has_the_keys(&self) -> bool {
+        self.help_keys_held() || self.external_data_keys_held()
     }
 
     /// Runs the command of each shortcut pressed in this frame.
@@ -501,7 +581,8 @@ impl DiacraftApp {
         // A text field other than the shape's own box has the keyboard (the Font list's, the Size list's, the box for a colour), **with the shape's box
         // open or not**: its keys are its own.
         let other_box = self.shape_filter_keys_held() || (ctx.text_edit_focused() && ctx.memory(|m| m.focused()) != self.text_box_field());
-        if !backstage && !other_box && !editing && !ctx.text_edit_focused() {
+        // With the Help pane's text selected, Copy is egui's own: the drawing's clipboard stays out while the pane, or the External Data window's grid, has the keyboard.
+        if !backstage && !other_box && !editing && !ctx.text_edit_focused() && !self.pane_has_the_keys() {
             self.run_clipboard_events(ctx);
         }
         for binding in shortcuts_for(ctx.os(), self.in_browser()) {
@@ -510,9 +591,17 @@ impl DiacraftApp {
             // The Open page's key (Ctrl+O) is one of them: it works in the File view and in a text box.
             let files = id.starts_with("file.") || id == "app.closeWindow" || id == "window.openView";
             let sheet_allows = !sheet || crate::sheet::shortcut_allowed(id);
-            // F5 in a shape's text ends the edit, keeping what was typed, then starts Presentation Mode: the command sends the text first (`ends_text_edit`).
-            let presents = id == "window.presentation";
-            let allowed = files || (!backstage && !other_box && sheet_allows && (!editing || binding.in_text_box || presents));
+            // F5 in a shape's text ends the edit, keeping what was typed, then starts Presentation Mode, and Ctrl+D ends it and duplicates the shape
+            // The command sends the text first (`ends_text_edit`).
+            let ends_the_edit = ["window.presentation", "clipboard.duplicate"].contains(&id);
+            // F1 is taken before every other key (`help/context.rs`, `run_context_help_key`), and is listed with Help for the help's list of keys.
+            // The search key opens the title bar's box from anywhere the title bar shows, a text edit and another box too.
+            let searches = id == "window.search";
+            // Delete and Backspace are the drawing's: not while the Help pane or the External Data window's grid has the keyboard (the keys are theirs).
+            if id == "shape.delete" && self.pane_has_the_keys() {
+                continue;
+            }
+            let allowed = files || searches || (!backstage && !other_box && sheet_allows && (!editing || binding.in_text_box || ends_the_edit));
             // The keys that double and halve connection points take their press when they stand aside as well (`edit/conn_edges.rs`): egui lets an extra Alt or Shift match a shortcut, so a press
             // left over would go to Ctrl+Shift+K (Small Caps) or Ctrl+K (Link) instead. They also stand aside while a menu is open. A press that typed a character (AltGr+K is ł on some layouts) never gets here: `let_typed_text_win` takes it out of the frame first.
             let ours = id == "window.connectionPointsDo";
@@ -585,6 +674,11 @@ impl DiacraftApp {
             // Ctrl+P shows the Print view (the engine's `file.print` writes the PDF and has no view to show).
             "file.print" => self.open_print_view(),
             "shape.delete" => self.delete_selection(),
+            // The key's own letter is not typed into the box: the characters of this frame are the key's (copied in idea from WordCraft's `swallow_shortcut_text`).
+            "window.search" => {
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Text(_))));
+                self.search_open();
+            }
             _ => {
                 // The parameters of a window key are written in the table above; a table entry that is not JSON is a bug the test finds.
                 let params: Value = if params.is_empty() { json!({}) } else { serde_json::from_str(params).unwrap_or_else(|_| json!({})) };
@@ -613,13 +707,24 @@ mod tests {
 
     #[test]
     fn a_second_shortcut_belongs_to_a_registered_command() {
-        for (id, spec) in ALSO {
+        for (id, spec) in ALSO.iter().chain(OFF_MAC_ALSO) {
             assert!(diacraft_engine::find_command(id).is_some() || crate::commands::find_ui_command(id).is_some(), "{id}");
             assert!(parse(spec).is_some(), "{spec}");
         }
     }
 
     const SYSTEMS: [OperatingSystem; 3] = [OperatingSystem::Mac, OperatingSystem::Windows, OperatingSystem::Nix];
+
+    /// Ctrl+G groups off a Mac; on a Mac Command+G stays the system's "find the next one".
+    #[test]
+    fn ctrl_g_groups_everywhere_but_on_a_mac() {
+        let ctrl_g = KeyboardShortcut::new(Modifiers::COMMAND, Key::G);
+        for os in SYSTEMS {
+            let bound: Vec<&str> = shortcuts(os).iter().filter(|b| b.shortcut == ctrl_g).map(|b| b.id).collect();
+            let want: &[&str] = if os == OperatingSystem::Mac { &[] } else { &["arrange.group"] };
+            assert_eq!(bound, want, "{os:?}");
+        }
+    }
 
     #[test]
     fn every_registered_shortcut_can_be_pressed_and_none_is_taken_twice() {
@@ -628,7 +733,7 @@ mod tests {
             let with: usize = command_specs().iter().filter(|c| c.shortcut.is_some()).count()
                 + UI_COMMANDS.iter().filter(|c| c.shortcut.is_some()).count()
                 + ALSO.len()
-                + if os == OperatingSystem::Mac { MAC_ALSO.len() } else { 0 }
+                + if os == OperatingSystem::Mac { MAC_ALSO.len() } else { OFF_MAC_ALSO.len() }
                 + WINDOW_KEYS.len();
             assert_eq!(all.len(), with, "{os:?}: a registered shortcut does not parse");
             for (i, b) in all.iter().enumerate() {
@@ -772,7 +877,7 @@ mod tests {
         ("Ctrl+Cmd+D", "the definition of a word", None),
         ("Cmd+E", "find the selection", None),
         ("Cmd+F", "find", Some(("window.find", ""))),
-        ("Cmd+Alt+F", "the search field", None),
+        ("Cmd+Alt+F", "the search field", Some(("window.search", ""))),
         ("Ctrl+Cmd+F", "full screen", None),
         ("Cmd+G", "find the next one", None),
         ("Cmd+Shift+G", "find the one before", None),
@@ -1184,3 +1289,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+mod kani_k23;

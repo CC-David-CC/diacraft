@@ -6,7 +6,7 @@
 //! plain text, only when the copy is text), which the browser writes when the event ends, and in the same user action writes one item through the asynchronous
 //! Clipboard API with every type the browser says it supports (`ClipboardItem.supports`, or the three sure types where a browser cannot say): the shapes as
 //! `web application/x-diacraft-shapes`, SVG, PNG and HTML. **A copy that holds shapes offers no plain text** (owner ruling): its labels
-//! travel in the HTML and in DiaCraft's own format, and plain text is offered only when the copy is text, as from a text box being edited. That item takes
+//! travel in the HTML and in DiaCraft's own format, and plain text is offered only when the copy is text, as from a text box being edited (selected characters of a shape's text go with the HTML of their runs). That item takes
 //! the event's place when the browser lets it. A Copy from the ribbon or a menu has no event: the item alone is written, within the click's user activation.
 //! Neither can be called back: a newer copy goes on top.
 //!

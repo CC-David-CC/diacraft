@@ -4,6 +4,7 @@
 //! given, and one of the words `shape.drop` finds a master by: a change of it is a change of those too. Names are plain words for the figures; vendor, product, brand and coined names
 //! stay as they are.
 
+#[cfg(feature = "stencil-tables")]
 use super::family::FAMILIES;
 
 /// `(stencil id, display name)` of every stencil of the first batches, shipped or not, in catalogue order.
@@ -61,7 +62,7 @@ pub const FOLDER_NAMES: [(&str, &str); 25] = [
 ];
 
 /// `(master id, display name)` of every built-in master of the first batches, the hidden line ends included, in catalogue order.
-pub const MASTER_NAMES: [(&str, &str); 246] = [
+pub const MASTER_NAMES: [(&str, &str); 232] = [
     ("rectangle", "Rectangle"),
     ("square", "Square"),
     ("ellipse", "Ellipse"),
@@ -201,22 +202,8 @@ pub const MASTER_NAMES: [(&str, &str); 246] = [
     ("network.ring-network", "Ring network"),
     ("network.comm-link", "Comm-link"),
     ("network.link", "Network Link"),
-    ("computers.server", "Server"),
-    ("computers.desktop", "Desktop"),
     ("computers.laptop", "Laptop"),
-    ("computers.database-server", "Database Server"),
-    ("computers.web-server", "Web Server"),
-    ("computers.file-server", "File Server"),
-    ("computers.mail-server", "Mail Server"),
-    ("computers.application-server", "Application Server"),
-    ("computers.print-server", "Print Server"),
-    ("computers.rack-server", "Rack Server"),
-    ("computers.tablet", "Tablet"),
-    ("computers.mobile-phone", "Mobile Phone"),
-    ("computers.telephone", "Telephone"),
-    ("computers.printer", "Printer"),
     ("computers.storage", "Storage"),
-    ("computers.user", "User"),
     ("crows-foot.entity", "Entity"),
     ("crows-foot.entity-with-keys", "Entity with Keys"),
     ("crows-foot.note", "Note"),
@@ -312,11 +299,13 @@ pub const MASTER_NAMES: [(&str, &str); 246] = [
 ];
 
 /// `(stencil id, display name)` of every registered built-in stencil: [`STENCIL_NAMES`] and then each family's table.
+#[cfg(feature = "stencil-tables")]
 pub fn stencil_names() -> impl Iterator<Item = (&'static str, &'static str)> {
     STENCIL_NAMES.iter().chain(FAMILIES.iter().flat_map(|f| f.stencil_names)).copied()
 }
 
 /// `(master id, display name)` of every built-in master: [`MASTER_NAMES`] and then each family's table.
+#[cfg(feature = "stencil-tables")]
 pub fn master_names() -> impl Iterator<Item = (&'static str, &'static str)> {
     MASTER_NAMES.iter().chain(FAMILIES.iter().flat_map(|f| f.master_names)).copied()
 }

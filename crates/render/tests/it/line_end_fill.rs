@@ -267,9 +267,9 @@ fn a_transparency_that_is_no_number_or_out_of_range_is_read_as_the_cell_reads_it
 }
 
 #[test]
-fn the_fill_adds_no_shadow_since_a_line_end_casts_none() {
-    // The shadow of a shape is its fill and its outline moved (the shaft here); a line end has never cast one, solid or hollow, and the fill inside a hollow one adds none: the
-    // pictures of a connector with a shadow, with a fill and with none, differ only inside the mark's own box.
+fn the_fill_inside_a_hollow_end_casts_a_shadow_too_and_nothing_beyond_it() {
+    // A line end casts a shadow (the owner's ruling of 2026-12-08), and the fill inside a hollow one casts its own: the pictures of a connector with a shadow, with a fill and with
+    // none, differ only inside the mark's own box and inside the same box moved by the shadow's offset, and they differ in the shadow's part of it that the mark does not cover.
     let shadowed = |fill: &str| {
         let line = connector(1, 2.0, 0.02, 21, 6)
             .cell("FillPattern", fill)
@@ -284,20 +284,25 @@ fn the_fill_adds_no_shadow_since_a_line_end_casts_none() {
     let width = with.r.width as usize;
     let mut outside = 0;
     let mut inside = 0;
+    let mut shadow = 0;
     for (k, (a, b)) in with.r.rgba_premul.chunks(4).zip(without.r.rgba_premul.chunks(4)).enumerate() {
         if a == b {
             continue;
         }
         // The pixel's place in paper inches: the mark's box is the square 0.2025 inch each way of (3.5, 2), with the outline's half width.
         let (x, y) = ((k % width) as f64 / 100.0 + 0.005, with.page_h - (k / width) as f64 / 100.0 - 0.005);
-        if (x - 3.5).abs() <= 0.2125 && (y - 2.0).abs() <= 0.2125 {
+        let in_box = |cx: f64, cy: f64| (x - cx).abs() <= 0.2125 && (y - cy).abs() <= 0.2125;
+        if in_box(3.5, 2.0) {
             inside += 1;
+        } else if in_box(3.6, 1.9) {
+            shadow += 1;
         } else {
             outside += 1;
         }
     }
     assert!(inside > 100, "the fill is there: {inside} pixels differ inside the mark");
-    assert_eq!(outside, 0, "and nothing outside the mark's box differs: the fill casts no shadow");
+    assert!(shadow > 100, "and casts its shadow where the mark does not cover it: {shadow} pixels differ");
+    assert_eq!(outside, 0, "and nothing beyond the mark's box and its shadow's differs");
 }
 
 #[test]

@@ -1,11 +1,10 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
-# CodeRabbit reviews the pull requests of this repository. Its review is advice and nothing more: it never blocks a merge. A person
+# This file sets up CodeRabbit for this repository. Its review is advice and nothing more: it never blocks a merge. A person
 # checks every finding, and a real one is fixed in the source tree and published again, not on the public branch (AGENTS.md,
 # "CI workflows").
 #
-# A public repository with fewer than 10 stars gets no automatic review, so a maintainer starts one by commenting
-# `@coderabbitai review` on the pull request. `auto_review` below takes over when the repository passes that count.
+# No review runs on pull requests (auto_review is off, owner 2026-12-13); maintainers review changes with the CodeRabbit CLI.
 
 language: en-US
 tone_instructions: Plain and short. Name the file and the line, say what breaks and why. No praise and no filler.
@@ -33,7 +32,6 @@ reviews:
     issue_assessment:
       mode: "off"
 
-  # Pull requests to `main` (the default branch is always reviewed), as soon as they are not drafts.
   # Owner, 2026-12-13: no automatic reviews on pull requests; maintainers review with the CodeRabbit CLI.
   auto_review:
     enabled: false
@@ -53,8 +51,7 @@ reviews:
     - "!LICENSE-*"
     - "!docs/licenses/**"
     - "!xtask/src/licenses/texts/**"
-    # Test data: a saved file, the seeds proptest keeps for a failure, and a table of pinned numbers.
-    - "!crates/testkit/fixtures/**"
+    # Test data: the seeds proptest keeps for a failure, and a table of pinned numbers.
     - "!**/proptest-regressions/**"
     - "!crates/odg/src/write/marker_art/pinned.txt"
 

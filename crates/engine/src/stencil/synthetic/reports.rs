@@ -43,7 +43,7 @@ pub const VALVE: &str = "syn-rep.valve";
 /// The instrument.
 pub const INSTRUMENT: &str = "syn-rep.instrument";
 
-/// The report masters, each with the id of the report it declares, in the order of `report::REPORTS`.
+/// The report masters, each with the id of the report it declares, in the order of `report::REPORTS` (Inventory, which no master runs, left out).
 pub const REPORT_MASTERS: [(&str, &str); 9] = [
     ("syn-rep.door-schedule", "door-schedule"),
     ("syn-rep.window-schedule", "window-schedule"),

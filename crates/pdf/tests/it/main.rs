@@ -6,7 +6,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![forbid(unsafe_code)]
 
+mod arrow_shadows;
 mod custom_patterns;
+mod effects;
 mod hostile;
 mod independent;
 mod line_end_fill;

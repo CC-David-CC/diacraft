@@ -31,6 +31,7 @@ use diacraft_doc::{
 };
 use diacraft_fonts::FontDb;
 use diacraft_render::{TextMeasurer, with_text_measurer};
+use diacraft_sort::SharedSort as _;
 
 use super::super::settle::settle;
 use super::super::{End, Problem, add_connector_above, drop_shape, layers, shape_mut, units_per_inch, write_cells};
@@ -38,11 +39,11 @@ use super::org::{self, Position};
 use super::org_group::{self, Form, Member, Part, Parts, Role, TextHomes};
 use super::org_picture;
 use crate::draw::decor::Ink;
+use crate::stencil::orgchart::DROPPED_SIZE;
 use crate::stencil::orgchart::families::{
     At, Backing, Bands, CardFill, Family, Line, NOMINAL, Silhouette, Slot, SlotKind, Stop, TALL, TEXT_LEAST, TEXT_MOST, TEXT_STEPS, Tick, Words,
     family,
 };
-use crate::stencil::orgchart::{NAME_SIZE, TITLE_SIZE};
 use crate::stencil::{self, number_text};
 
 /// The user row that names a shape's family.
@@ -859,8 +860,8 @@ fn dropped_lines(text: Option<&Text>, role: impl Fn(u32) -> Option<Role>) -> Has
 
 /// **The sizes a position's runs drop with**: its master's own. A row the master holds drops with that row's `Size`; a row it does not (a run
 /// split off after a family) with the size of the master's row for the same line, the name's or the title's (the master's text read as a position's is), else the master's
-/// row 0. **The 0.2.5 sizes, [`NAME_SIZE`] and [`TITLE_SIZE`], are taken only for a shape with no master `Character` size at all** (a position read from a file that keeps
-/// no masters, as the 0.2.5 single form's `.odg`): the masters drop both lines at 8 pt.
+/// row 0. **A shape with no master `Character` size at all** (a position read from a file that keeps no masters, such as an `.odg`) takes [`DROPPED_SIZE`] for both lines, the
+/// size the masters drop them at.
 #[derive(Clone, Debug, Default)]
 struct Drops {
     rows: HashMap<u32, f64>,
@@ -894,10 +895,7 @@ impl Drops {
             Role::Name => self.name,
             Role::Title => self.title,
         };
-        self.rows.get(&row).copied().or(of_line).or_else(|| self.rows.get(&0).copied()).unwrap_or(match line {
-            Role::Name => NAME_SIZE,
-            Role::Title => TITLE_SIZE,
-        })
+        self.rows.get(&row).copied().or(of_line).or_else(|| self.rows.get(&0).copied()).unwrap_or(DROPPED_SIZE)
     }
 }
 
@@ -1187,7 +1185,7 @@ fn same_section(a: &Section, b: &Section) -> bool {
 /// Whether the shape's own sections called `name` are exactly `want` (in any order).
 fn holds_sections(shape: &Shape, name: &str, want: &[Section]) -> bool {
     let mut held: Vec<&Section> = shape.sheet.sections.iter().filter(|s| s.name.as_str() == name).map(|s| &**s).collect();
-    held.sort_by_key(|s| s.ix);
+    held.shared_sort_by_key(|s| s.ix);
     held.len() == want.len() && held.iter().zip(want).all(|(a, b)| same_section(a, b))
 }
 
@@ -2328,10 +2326,10 @@ mod tests {
         // With no fields, the lines say it: the first line is the name's.
         let read = dropped_lines(Some(&text), |_| None);
         assert_eq!((read.get(&0), read.get(&1)), (Some(&Role::Name), Some(&Role::Title)), "{read:?}");
-        // The sizes are the master's: its row, else its line's row, else its row 0; the 0.2.5 sizes only with no master size at all.
-        let drops = Drops { rows: HashMap::from([(0, 8.0 / 72.0)]), name: None, title: Some(8.0 / 72.0) };
-        assert_eq!((drops.size(0, Role::Name), drops.size(3, Role::Title), drops.size(4, Role::Name)), (8.0 / 72.0, 8.0 / 72.0, 8.0 / 72.0));
-        assert_eq!((Drops::default().size(0, Role::Name), Drops::default().size(1, Role::Title)), (NAME_SIZE, TITLE_SIZE));
+        // The sizes are the master's: its row, else its line's row, else its row 0; with no master size at all, the 8 pt both lines of a position drop with.
+        let drops = Drops { rows: HashMap::from([(0, 9.0 / 72.0)]), name: None, title: Some(9.0 / 72.0) };
+        assert_eq!((drops.size(0, Role::Name), drops.size(3, Role::Title), drops.size(4, Role::Name)), (9.0 / 72.0, 9.0 / 72.0, 9.0 / 72.0));
+        assert_eq!((Drops::default().size(0, Role::Name), Drops::default().size(1, Role::Title)), (8.0 / 72.0, 8.0 / 72.0));
     }
 
     #[test]

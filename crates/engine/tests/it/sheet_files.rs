@@ -892,10 +892,13 @@ fn trip_native_as(ext: &str, edit: &Edit) -> Result<(), String> {
     let vsdx = dir.write(&format!("world.{source_ext}"), &source);
     let mut maker = open(&vsdx, source_ext)?;
     let native = dir.path(&format!("world.{ext}"));
+    // Both saves record their time in the drawing's properties: one pinned clock, so that the entries compared below differ by the edit alone.
+    maker.pin_clock(Some(crate::native_common::PINNED));
     maker.execute("file.save_as", &json!({ "path": native })).map_err(|e| format!("the drawing does not save as .{ext}: {e}"))?;
     let original = dir.read(&format!("world.{ext}"));
 
     let mut s = open(&native, ext)?;
+    s.pin_clock(Some(crate::native_common::PINNED));
     let before = s.document().unwrap().clone();
     edited(&mut s, edit)?;
     let after = s.document().unwrap().clone();

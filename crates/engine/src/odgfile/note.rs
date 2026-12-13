@@ -251,6 +251,10 @@ pub(crate) fn find_within(doc: &Document, most: u64) -> Found {
                 continue;
             };
             *next = next.saturating_add(1);
+            // (A deleted-member marker is no shape of the drawing.)
+            if shape.del {
+                continue;
+            }
             let Some((cross, data)) = of_shape(&mut count, shape) else { break 'pages };
             count.found.cross_shape_formulas += u64::from(cross);
             count.found.shape_data += u64::from(data);

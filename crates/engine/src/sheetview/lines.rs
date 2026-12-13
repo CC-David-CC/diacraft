@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use diacraft_doc::{CellAddr, ix_to_row_number, section_spelling};
 use diacraft_doc::{Resolver, RowKey, SectionKey, SheetRef};
+use diacraft_sort::SharedSort as _;
 use serde_json::{Value, json};
 
 use super::cell::{self, CellView, Ctx};
@@ -177,7 +178,7 @@ pub fn read_lines(res: &Resolver<'_>, sheet: &SheetRef, outline: &Outline, from:
                 if let (Some(key), Some(row)) = (&section.key, section.rows.get(i)) {
                     let columns = places.entry(si).or_insert_with(|| column_places(section));
                     let mut names = res.row_cell_names(sheet, key, row).unwrap_or_default();
-                    names.sort_by_key(|n| (columns.get(n.as_str()).copied().unwrap_or(usize::MAX), n.clone()));
+                    names.shared_sort_by_key(|n| (columns.get(n.as_str()).copied().unwrap_or(usize::MAX), n.clone()));
                     for name in &names {
                         let addr = CellAddr { section: Some(key.clone()), row: Some(row.clone()), cell: name.clone() };
                         let col = columns.get(name.as_str()).copied();

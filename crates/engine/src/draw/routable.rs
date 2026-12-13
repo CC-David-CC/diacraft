@@ -9,17 +9,17 @@
 //!
 //! **What a connector of DiaCraft's holds.** `ObjType` 2 and `GlueType` 2, plain values of its own: a connector is made with them (`connectors.rs`), so `connector.add`, the Connector tool,
 //! AutoConnect, a dropped connector master and the connectors a layout makes have them, and every writer writes what the model holds (an `.odg` carries them in DiaCraft's data, as it
-//! carries every cell it cannot say). **A connector of DiaCraft's that lacks them** (one an earlier build made, one an `.odg` reader read: both carry the route marker `User.DiaCraftRoute`)
-//! **is given them when DiaCraft routes it again** (`connectors.rs` `write_planned`, `hand.rs` `edit_leg`, in the edit's undo step) **unless an `.odg` file holds it** (the cells say nothing
-//! to LibreOffice, so the `.odg`'s connector is left as the file has it), **and in a save across to a VSDX type** (`across/onto.rs`), in the copy the writer is given, the `.odg`'s connectors
-//! among them, **and by a Save As of a drawing from a VSDX file** (`across/onto.rs` `for_splice`), in the drawing itself, which is spliced into the file it was read from. **Left as they are:** a shape with no route marker (a file's own connector, routable already by its master, and a file's plain line, which the application does not route), a
+//! carries every cell it cannot say). **A connector of DiaCraft's that lacks them** (one an `.odg` reader read, which carries the route marker `User.DiaCraftRoute`) **is given them in a
+//! save across to a VSDX type** (`across/onto.rs`), in the copy the writer is given, **and by a Save As of a drawing from a VSDX file** (`across/onto.rs` `for_splice`), in the drawing
+//! itself, which is spliced into the file it was read from; **routing it again writes neither cell** (the cells say nothing to LibreOffice, and nothing is owed to what an older DiaCraft
+//! made). **Left as they are:** a shape with no route marker (a file's own connector, routable already by its master, and a file's plain line, which the application does not route), a
 //! fixed one-dimensional figure (no marker: `shapes.rs`), and a connector whose `ObjType` says something already (flag 1, 2 or 4: a person's choice of placement is kept) or holds a formula
 //! of its own. `GlueType` is written only where it reads 0 and holds no formula of its own.
 //!
 //! **What DiaCraft does with them:** nothing. Its own routing takes a connector by its route marker and its glue, and reads neither cell, so a file read back routes as the
 //! drawing did. The cells a connector holds are no reason to route it.
 
-use diacraft_doc::{Cell, CellAddr, CellEdit, CellWrite, FormulaSlot, OdfShape, Shape, SheetRef, Value, WriteOrigin};
+use diacraft_doc::{Cell, CellAddr, FormulaSlot, Shape, SheetRef, Value};
 
 use super::obstacle::{ROUTABLE, flags_of, obj_kind};
 use super::read::Reader;
@@ -72,31 +72,6 @@ pub(crate) fn lack_of(reader: &Reader<'_>, sheet: &SheetRef) -> Option<Lack> {
     };
     let has_formula = |name: &str| shape.sheet.cell(name).is_some_and(|c| !matches!(c.formula, FormulaSlot::Absent));
     lack(reader.number(sheet, OBJ_TYPE), has_formula(OBJ_TYPE), reader.number(sheet, GLUE_TYPE), has_formula(GLUE_TYPE))
-}
-
-/// What a connector at `sheet` that DiaCraft routes again lacks ([`lack_of`]), **save for one an `.odg` file holds** (it holds the `.odg`'s data of its element): the cells say nothing to
-/// LibreOffice and nothing in an `.odg` says them, so a connector of an `.odg` file is left as the file has it, and a save across to a VSDX type gives them (`across/onto.rs`).
-pub(crate) fn lack_when_routed(reader: &Reader<'_>, sheet: &SheetRef) -> Option<Lack> {
-    let held_by_odg = match sheet {
-        SheetRef::Shape(at) => reader.doc().shape(at).is_some_and(|shape| shape.ext.get().is_some_and(|data| data.odf != OdfShape::default())),
-        _ => false,
-    };
-    if held_by_odg { None } else { lack_of(reader, sheet) }
-}
-
-/// The writes that give the shape at `sheet` what it lacks, as a drawing's own writes (a cell a `GUARD` protects is kept).
-pub(crate) fn writes(sheet: &SheetRef, lack: Lack) -> Vec<(SheetRef, CellWrite)> {
-    let write = |name: &str, n: u8| {
-        (
-            sheet.clone(),
-            CellWrite { addr: CellAddr::direct(name), edit: CellEdit::Value(Value::from_text(&n.to_string())), origin: WriteOrigin::Drawing },
-        )
-    };
-    let mut out = vec![write(OBJ_TYPE, lack.obj_type)];
-    if lack.glue_type {
-        out.push(write(GLUE_TYPE, DYNAMIC_GLUE));
-    }
-    out
 }
 
 /// `shape` given what it lacks, as a writer is given it; `None` when its sheet takes no more cells (it is then written as it is).
@@ -154,11 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn the_writes_and_the_dress_give_what_is_lacked_and_nothing_else() {
-        let sheet = SheetRef::Page(1);
-        let names = |lack: Lack| writes(&sheet, lack).into_iter().map(|(_, w)| w.addr).collect::<Vec<_>>();
-        assert_eq!(names(Lack { obj_type: 10, glue_type: true }), [CellAddr::direct("ObjType"), CellAddr::direct("GlueType")]);
-        assert_eq!(names(Lack { obj_type: 2, glue_type: false }), [CellAddr::direct("ObjType")]);
+    fn the_dress_gives_what_is_lacked_and_nothing_else() {
         let shape = Shape::new(4);
         let dressed = dressed(&shape, Lack { obj_type: 10, glue_type: false }).unwrap();
         assert_eq!(dressed.sheet.cell("ObjType").and_then(|c| c.value.as_ref()).and_then(Value::number), Some(10.0));

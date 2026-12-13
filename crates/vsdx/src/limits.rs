@@ -151,8 +151,8 @@ pub const MAX_MEDIA_BYTES: u64 = 512 * 1024 * 1024;
 /// Theme parts read. A drawing holds none to a few (104 files hold two or more). Labelled choice.
 pub const MAX_THEMES: usize = 256;
 
-/// Bytes of theme parts kept in the model, summed. **The sample-file run's largest total is 198,535 bytes**, so 4 MiB is 21 times that (M2
-///It was 32 MiB, room only a hostile file would use). Labelled choice.
+/// Bytes of theme parts kept in the model, summed. **The sample-file run's largest total is 198,535 bytes**, so 4 MiB is 21 times that
+/// (it was 32 MiB, room only a hostile file would use). Labelled choice.
 pub const MAX_THEME_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Bytes of a property part (`docProps/core.xml`, `app.xml`) or of the solutions index that are read. A larger part is left unread

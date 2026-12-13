@@ -23,7 +23,6 @@ pub(super) mod containers;
 pub(super) mod controls;
 pub(super) mod dates;
 pub(super) mod desktop;
-pub(crate) mod lists;
 pub(super) mod media;
 pub(super) mod navigation;
 pub(super) mod text;

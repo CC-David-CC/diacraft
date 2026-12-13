@@ -160,7 +160,7 @@ fn export_draws_a_fodg_as_it_draws_its_package_twin() {
 #[test]
 fn export_refuses_a_hostile_fodg_in_words() {
     let dir = TempDir::new("fodg-export-hostile");
-    let secret = "SECRET-WORDS";
+    let secret = "Secret-Words-4711";
     let good = String::from_utf8(flat_drawing("p")).unwrap();
     let cases: Vec<(&str, Vec<u8>)> = vec![
         ("a DOCTYPE", good.replacen("?>\n", &format!("?>\n<!DOCTYPE office:document [<!ENTITY a \"{secret}\">]>\n"), 1).into_bytes()),
@@ -356,7 +356,7 @@ fn roundtrip_says_what_a_flat_drawing_holds_by_counts_and_classes() {
 #[test]
 fn roundtrip_and_compare_say_the_class_of_a_hostile_fodg_and_nothing_of_it() {
     let dir = TempDir::new("fodg-roundtrip-hostile");
-    let secret = "SECRET-WORDS";
+    let secret = "Secret-Words-4711";
     let good = String::from_utf8(flat_drawing("p")).unwrap();
     let doctype = good.replacen("?>\n", &format!("?>\n<!DOCTYPE office:document [<!ENTITY a \"{secret}\">]>\n"), 1);
     let cut = good.get(..good.find("<draw:page").unwrap_or(40) + 30).unwrap().to_owned();
@@ -443,4 +443,18 @@ fn mcp_lists_file_save_as_as_enabled_for_a_flat_drawing_and_for_a_package() {
         assert!(usable.contains(&"file.save_as".to_owned()), "{what}: {usable:?}");
         assert!(save_as.get("disabled_reason").is_none(), "{what}: {save_as}");
     }
+}
+
+/// The trip through `.diacraft` of a flat drawing: the one difference is the time of the last Save As, told as expected, and the content is the same.
+#[test]
+fn roundtrip_via_diacraft_of_a_flat_drawing_expects_the_save_time_alone() {
+    let dir = TempDir::new("fodg-via");
+    let input = dir.write("a.fodg", &flat_drawing("p"));
+    let out = dir.path("out.odg");
+    let run = cli(&["roundtrip", s(&input), "--out", s(&out), "--via", "diacraft"], None);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let report = json_lines(&run.stdout).into_iter().next().unwrap();
+    let content = &report["content"];
+    assert_eq!((content["same"].clone(), content["count"].clone()), (json!(true), json!(0)), "{report}");
+    assert_eq!(content["expected"].as_array().map(Vec::len), Some(1), "{report}");
 }

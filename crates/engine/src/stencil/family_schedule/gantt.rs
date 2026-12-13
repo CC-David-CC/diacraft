@@ -64,25 +64,14 @@ pub(super) fn draw(facts: &'static Facts, _: &'static Extra, fig: &mut Figure) {
         }
         "task-bar" => task_bar(fig),
         "milestone" => milestone(fig),
-        // A link from the finish of one task to the start of the next, with an arrowhead at the end (M18).
-        "link-lines" => {
-            pen.path(Path::from(f("0"), f("0")).line(w(1.0), f("0")).open());
-            let (back, side) = (format!("Width-{}", mm_like(1.5)), mm_like(0.8));
-            pen.path(Path::from(f(back.clone()), f(side.clone())).line(w(1.0), f("0")).line(f(back), f(format!("-{side}"))).open());
-            // The arrowhead is the figure's own: no line end (whose box no source measures) is written.
-            fig.own_arrows = true;
-        }
+        // A link from the finish of one task to the start of the next (M18), which `own_frames.rs` draws. Its arrowhead is the figure's own: no line end (whose box no source
+        // measures) is written.
+        "link-lines" => fig.own_arrows = true,
         // A title, a text block: words on no painted figure.
         "title" | "text-block-8pt" | "text-block-10pt" | "text-block-12pt" => pen.path(bare()),
         "legend" => legend(fig),
-        // A leader from the begin to the words at the end.
-        "horizontal-callout" | "right-angle-horizontal" => {
-            if kind == "right-angle-horizontal" {
-                pen.path(Path::from(f("0"), f("0")).line(w(0.5), f("0")).line(w(0.5), f(mm_like(4.0))).line(w(1.0), f(mm_like(4.0))).open());
-            } else {
-                pen.path(Path::from(f("0"), f("0")).line(w(1.0), f("0")).open());
-            }
-        }
+        // The leaders of the callouts have a size rule of their own: `own_frames.rs` draws them.
+        "horizontal-callout" | "right-angle-horizontal" => {}
         // A grey band over the days nobody works.
         // (The reference's band is hatched, pattern 24, which DiaCraft does not draw: its band is a solid tint.)
         "non-working-time" => {

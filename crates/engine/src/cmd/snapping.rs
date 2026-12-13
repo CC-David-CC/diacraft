@@ -1,4 +1,5 @@
-//! Snap & Glue and guides: `snap.settings`, `snap.set`, `snap.at`, and `guide.add`, `guide.move`, `guide.delete`, `guide.list`.
+//! Snap & Glue and guides: `snap.settings`, `snap.set`, `snap.at`, and `guide.add`, `guide.move`, `guide.delete`, `guide.list`. A guide is a line
+//! (an `orientation` and a place `at`) or a point (`x` and `y`).
 //!
 //! The settings are the document's (`diacraft_engine::snap::settings`: the words of `DocumentSettings`), and `snap.set` changes them and **is no undo step** (the
 //! Which extends the owner's of 2026-11-22, "Unsaved, not undo"): the drawing is unsaved, so a save keeps them, and Ctrl+Z goes on undoing the drawing's
@@ -12,8 +13,9 @@ use super::snap_params::{self, Ask, resized_by, snapped_json};
 use super::{CommandSpec, has_document, required_text, required_u32};
 use crate::Session;
 use crate::error::{Result, bad, failed};
-use crate::snap::guides::{add_guide, delete_guide, list_guides, move_guide};
+use crate::snap::guides::{add_guide, add_guide_point, delete_guide, delete_guides, move_guide, move_guide_point, move_guides, read_guides};
 use crate::snap::{Axis, DEFAULT_ZOOM, Edges, Nudge, OPTIONS, OwnFrame, Rect, STRENGTH_MAX, STRENGTHS, SnapSettings, Subject, Use};
+use crate::undo_label;
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -80,7 +82,10 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Add Guide",
             ["View", "Visual Aids"],
             None,
-            "page: whole number, the id of the page; orientation: text, vertical or horizontal; at: number, inches from the page's left edge for a vertical guide, from its bottom edge for a horizontal one",
+            "page: whole number, the id of the page; orientation: text, optional, vertical or horizontal, with at, for a line guide; \
+             at: number, optional, with orientation, inches from the page's left edge for a vertical guide, from its bottom edge for a horizontal one; \
+             x: number, optional, with y and neither orientation nor at, for a guide point, inches from the page's left edge; \
+             y: number, optional, with x, inches from the page's bottom edge",
             has_document,
             guide_add
         ),
@@ -89,7 +94,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Move Guide",
             ["View", "Visual Aids"],
             None,
-            "id: whole number, the guide; at: number, its new place in inches; page: whole number, optional, the id of the page (default: the first page with the guide)",
+            "id: whole number, the guide; at: number, optional, a line guide's new place in inches; \
+             x: number, optional, with y, a guide point's new place, inches from the page's left edge; y: number, optional, with x, inches from the bottom edge; \
+             ids: array of whole numbers, optional, several guides of one page moved together by dx and dy in one undo step named Move Objects, with none of id, at, x and y, a guide point by both, a line guide across its own direction only; \
+             dx: number, optional, with ids, inches to the right (a vertical line guide moves by it); dy: number, optional, with ids, inches up (a level line guide moves by it); \
+             page: whole number, optional, the id of the page (default: the first page with the guide)",
             has_document,
             guide_move
         ),
@@ -98,7 +107,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Delete Guide",
             ["View", "Visual Aids"],
             None,
-            "id: whole number, the guide; page: whole number, optional, the id of the page (default: the first page with the guide)",
+            "id: whole number, optional, the guide, with no ids; \
+             ids: array of whole numbers, optional, several guides of one page, points and lines, deleted together in one undo step named Delete (all or none), with no id; \
+             page: whole number, optional, the id of the page (default: the first page with the guide or guides)",
             has_document,
             guide_delete
         ),
@@ -444,14 +455,36 @@ fn guide_json(page: u32, g: &crate::snap::guides::GuideInfo) -> Value {
     json!({ "page": page, "id": g.id, "orientation": if g.axis == Axis::X { "vertical" } else { "horizontal" }, "at": g.at })
 }
 
-/// Adds a guide → `{page, id, orientation, at}`.
+/// The place of a guide point `p` gives: both `x` and `y`, or neither (`None`).
+fn point_of(p: &Value, cmd: &str) -> Result<Option<(f64, f64)>> {
+    match (optional_number(p, "x", cmd)?, optional_number(p, "y", cmd)?) {
+        (None, None) => Ok(None),
+        (Some(x), Some(y)) => Ok(Some((x, y))),
+        _ => Err(bad(cmd, "a guide point needs both `x` and `y`")),
+    }
+}
+
+fn given(p: &Value, key: &str) -> bool {
+    p.get(key).is_some_and(|v| !v.is_null())
+}
+
+/// Adds a guide: a line → `{page, id, orientation, at}`, or a point → `{page, id, x, y}`.
 fn guide_add(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "guide.add";
     let page = required_u32(p, "page", ID)?;
+    if let Some((x, y)) = point_of(p, ID)? {
+        if given(p, "orientation") || given(p, "at") {
+            return Err(bad(ID, "give `x` and `y` for a guide point, or `orientation` and `at` for a line guide, not both"));
+        }
+        let above = s.id_floor(page);
+        let point = s.edit(undo_label::ADD_GUIDE, |doc| add_guide_point(doc, page, x, y, above).map_err(|e| e.into_engine(ID)))?;
+        s.note_id(page, point.id);
+        return Ok(json!({ "page": page, "id": point.id, "x": point.x, "y": point.y }));
+    }
     let axis = axis_of(p, ID)?;
     let at = required_number(p, "at", ID)?;
     let above = s.id_floor(page);
-    let info = s.edit("Add guide", |doc| add_guide(doc, page, axis, at, above).map_err(|e| e.into_engine(ID)))?;
+    let info = s.edit(undo_label::ADD_GUIDE, |doc| add_guide(doc, page, axis, at, above).map_err(|e| e.into_engine(ID)))?;
     s.note_id(page, info.id);
     Ok(guide_json(page, &info))
 }
@@ -462,29 +495,72 @@ fn guide_page(s: &Session, p: &Value, id: u32, cmd: &str) -> Result<u32> {
     page_for(doc, named, &[id], cmd)
 }
 
-/// Moves a guide → `{page, id, at, moved}`.
+/// Moves a guide: a line → `{page, id, at, moved}`, or a point → `{page, id, x, y, moved}` (the shapes held to a point go with it, in the same step); or the guides of `ids` by one offset → `{page, ids, dx, dy, moved}`.
 fn guide_move(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "guide.move";
+    if given(p, "ids") {
+        if ["id", "at", "x", "y"].iter().any(|key| given(p, key)) {
+            return Err(bad(ID, "give `ids` with `dx` and `dy`, and none of `id`, `at`, `x` and `y`"));
+        }
+        let mut ids = required_ids(p, "ids", ID)?;
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(*id));
+        let (dx, dy) = (optional_number(p, "dx", ID)?, optional_number(p, "dy", ID)?);
+        if dx.is_none() && dy.is_none() {
+            return Err(bad(ID, "give `dx`, `dy` or both with `ids`"));
+        }
+        let (dx, dy) = (dx.unwrap_or(0.0), dy.unwrap_or(0.0));
+        let named = optional_whole(p, "page", ID)?;
+        let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
+        let page = page_for(doc, named, &ids, ID)?;
+        return s.edit_if(undo_label::MOVE_OBJECTS, |doc| {
+            let moved = move_guides(doc, page, &ids, dx, dy).map_err(|e| e.into_engine(ID))?;
+            Ok((json!({ "page": page, "ids": ids, "dx": dx, "dy": dy, "moved": moved }), moved))
+        });
+    }
     let id = required_u32(p, "id", ID)?;
+    if let Some((x, y)) = point_of(p, ID)? {
+        if given(p, "at") {
+            return Err(bad(ID, "give `x` and `y` for a guide point, or `at` for a line guide, not both"));
+        }
+        let page = guide_page(s, p, id, ID)?;
+        return s.edit_if(undo_label::MOVE_OBJECTS, |doc| {
+            let moved = move_guide_point(doc, page, id, x, y).map_err(|e| e.into_engine(ID))?;
+            Ok((json!({ "page": page, "id": id, "x": x, "y": y, "moved": moved }), moved))
+        });
+    }
     let at = required_number(p, "at", ID)?;
     let page = guide_page(s, p, id, ID)?;
-    s.edit_if("Move guide", |doc| {
+    s.edit_if(undo_label::SET_PIN, |doc| {
         let moved = move_guide(doc, page, id, at).map_err(|e| e.into_engine(ID))?;
         Ok((json!({ "page": page, "id": id, "at": at, "moved": moved }), moved))
     })
 }
 
-/// Deletes a guide → `{page, id}`.
+/// Deletes a guide → `{page, id}`, or the guides of `ids` together → `{page, ids}`: one step named Delete, a line or a point. The shapes held to a guide stay where they are, released.
 fn guide_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "guide.delete";
+    if given(p, "ids") {
+        if given(p, "id") {
+            return Err(bad(ID, "give `id` for one guide or `ids` for several, not both"));
+        }
+        let mut ids = required_ids(p, "ids", ID)?;
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(*id));
+        let named = optional_whole(p, "page", ID)?;
+        let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
+        let page = page_for(doc, named, &ids, ID)?;
+        s.edit(undo_label::DELETE, |doc| delete_guides(doc, page, &ids).map_err(|e| e.into_engine(ID)))?;
+        return Ok(json!({ "page": page, "ids": ids }));
+    }
     let id = required_u32(p, "id", ID)?;
     let page = guide_page(s, p, id, ID)?;
-    s.edit("Delete guide", |doc| delete_guide(doc, page, id).map_err(|e| e.into_engine(ID)))?;
+    s.edit(undo_label::DELETE, |doc| delete_guide(doc, page, id).map_err(|e| e.into_engine(ID)))?;
     Ok(json!({ "page": page, "id": id }))
 }
 
-/// → `{page, guides: [{id, orientation, at}], left_out}`: the page's guides that lie along an axis, and how many do not (a guide at another angle is
-/// kept in the file and is a snap target only for a turned shape one of whose sides is parallel to it).
+/// → `{page, guides: [{id, orientation, at}], points: [{id, x, y}], left_out}`: the page's guides that lie along an axis, its guide points, and how many
+/// guides are neither (a guide at another angle is kept in the file and is a snap target only for a turned shape one of whose sides is parallel to it).
 fn guide_list(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "guide.list";
     let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
@@ -492,8 +568,12 @@ fn guide_list(s: &mut Session, p: &Value) -> Result<Value> {
         Some(page) => page,
         None => doc.first_foreground_page().map(|pg| pg.id).ok_or_else(|| bad(ID, "the document has no pages"))?,
     };
-    let (guides, left_out) = list_guides(doc, page).ok_or_else(|| bad(ID, format!("there is no page {page}")))?;
-    let listed: Vec<Value> =
-        guides.iter().map(|g| json!({ "id": g.id, "orientation": if g.axis == Axis::X { "vertical" } else { "horizontal" }, "at": g.at })).collect();
-    Ok(json!({ "page": page, "guides": listed, "left_out": left_out }))
+    let guides = read_guides(doc, page).ok_or_else(|| bad(ID, format!("there is no page {page}")))?;
+    let listed: Vec<Value> = guides
+        .lines
+        .iter()
+        .map(|g| json!({ "id": g.id, "orientation": if g.axis == Axis::X { "vertical" } else { "horizontal" }, "at": g.at }))
+        .collect();
+    let points: Vec<Value> = guides.points.iter().map(|g| json!({ "id": g.id, "x": g.x, "y": g.y })).collect();
+    Ok(json!({ "page": page, "guides": listed, "points": points, "left_out": guides.left_out }))
 }

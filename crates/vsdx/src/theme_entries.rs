@@ -12,13 +12,15 @@ use std::cell::Cell;
 
 use diacraft_color::{ColorTransform, Rgba, SchemeSlot};
 use diacraft_doc::{
-    ColourVariant, EffectEntry, FillEntry, FillProps, FillToRect, FontProps, GradientEntry, GradientKind, LineEntry, LineEx, MAX_THEME_ENTRIES,
-    MAX_THEME_MODIFIERS, MAX_THEME_STOPS, ShadowEntry, StyleLists, StyleVariant, ThemeBase, ThemeColour, ThemeEntries, ThemeStop, VarStyle,
+    BevelEntry, CameraEntry, ColourVariant, EffectEntry, FillEntry, FillProps, FillToRect, FontProps, GlowEntry, GradientEntry, GradientKind,
+    LightRigEntry, LineEntry, LineEx, MAX_THEME_ENTRIES, MAX_THEME_MODIFIERS, MAX_THEME_STOPS, ReflectionEntry, Rotation3d, Scene3dEntry,
+    ShadowEntry, Shape3dEntry, SketchEntry, StyleLists, StyleVariant, ThemeBase, ThemeColour, ThemeEntries, ThemeStop, VarStyle,
 };
 use diacraft_opc::xml::El;
 
 use crate::ns::Scope;
 use crate::theme::{NS_VT, NS_VT_PLACEHOLDER, colour, hex6};
+use crate::theme_names::{BEVEL_PRESETS, CAMERA_PRESETS, LIGHT_DIRECTIONS, LIGHT_RIGS, MATERIALS};
 
 /// How many `a:ext` children of one holder are looked through: a real holder has up to eight, and a hostile one a million.
 const MAX_EXT_CHILDREN: usize = 4096;
@@ -29,6 +31,7 @@ const MAX_EXT_CHILDREN: usize = 4096;
 pub(crate) struct Tally {
     unread: Cell<usize>,
     capped: Cell<usize>,
+    unknown: Cell<usize>,
 }
 
 impl Tally {
@@ -40,6 +43,15 @@ impl Tally {
     /// Lists, stop lists or modifier lists that were cut at their cap.
     pub(crate) fn capped(&self) -> usize {
         self.capped.get()
+    }
+
+    /// Names the schema does not list, kept as the text they are.
+    pub(crate) fn unknown_names(&self) -> usize {
+        self.unknown.get()
+    }
+
+    fn unknown_name_if(&self, is_unknown: bool) {
+        self.unknown.set(self.unknown.get().saturating_add(usize::from(is_unknown)));
     }
 
     fn unread_if(&self, is_none: bool) {
@@ -136,6 +148,14 @@ fn opt_u32(el: &El, name: &str) -> Option<Option<u32>> {
     match el.attr(name) {
         None => Some(None),
         Some(t) => plain(t).and_then(|n| u32::try_from(n).ok()).map(Some),
+    }
+}
+
+/// As [`opt_i64`] for a value the schema holds to zero or more: a sign is not read.
+fn opt_plain(el: &El, name: &str) -> Option<Option<i64>> {
+    match el.attr(name) {
+        None => Some(None),
+        Some(t) => plain(t).map(Some),
     }
 }
 
@@ -303,31 +323,130 @@ fn line_entry(el: &El, tally: &Tally) -> Option<LineEntry> {
     })
 }
 
-/// An `a:effectStyle`: its outer shadow, if it has one, with its scales and skews (reads `kx` and `sy`).
+/// An `a:effectStyle`: its outer shadow, with its scales and skews (reads `kx` and `sy`), whether it has an inner one, and the glow, soft
+/// edge, reflection, 3-D scene and 3-D shape. A shadow that cannot be read leaves the whole entry unread, as it always has. Any other of them
+/// that cannot be read is left out and counted, and the rest of the entry stays: what the theme functions read of the entry does not hang on it.
 fn effect_entry(el: &El, tally: &Tally) -> Option<EffectEntry> {
-    let Some(list) = el.child("effectLst") else { return Some(EffectEntry::default()) };
-    let outer_shadow = match list.child("outerShdw") {
-        Some(s) => {
-            let scale = |name: &str| opt_i64(s, name).map(|v| v.map_or(1.0, |n| n as f64 / 100_000.0));
-            Some(ShadowEntry {
-                blur_emu: opt_i64(s, "blurRad")?.unwrap_or(0),
-                dist_emu: opt_i64(s, "dist")?.unwrap_or(0),
-                dir: opt_i64(s, "dir")?.unwrap_or(0),
-                scale_x: scale("sx")?,
-                scale_y: scale("sy")?,
-                skew_x: opt_i64(s, "kx")?.unwrap_or(0),
-                skew_y: opt_i64(s, "ky")?.unwrap_or(0),
-                colour: colour_in(s, tally)?,
-            })
+    let mut entry = EffectEntry::default();
+    if let Some(list) = el.child("effectLst") {
+        if let Some(s) = list.child("outerShdw") {
+            entry.outer_shadow = Some(shadow_entry(s, tally)?);
         }
-        None => None,
-    };
-    Some(EffectEntry { outer_shadow, has_inner_shadow: list.child("innerShdw").is_some() })
+        entry.has_inner_shadow = list.child("innerShdw").is_some();
+        entry.glow = optional(list.child("glow"), tally, |g| glow_entry(g, tally)).map(Box::new);
+        entry.soft_edge_emu = optional(list.child("softEdge"), tally, |s| plain(s.attr("rad")?));
+        entry.reflection = optional(list.child("reflection"), tally, reflection_entry).map(Box::new);
+    }
+    entry.scene3d = optional(el.child("scene3d"), tally, |s| scene3d_entry(s, tally)).map(Box::new);
+    entry.sp3d = optional(el.child("sp3d"), tally, |s| shape_3d_entry(s, tally)).map(Box::new);
+    Some(entry)
+}
+
+/// An element that may be there: read with `read` when it is. One that cannot be read is left out and counted.
+fn optional<'a, T>(el: Option<&'a El>, tally: &Tally, read: impl FnOnce(&'a El) -> Option<T>) -> Option<T> {
+    let read = read(el?);
+    tally.unread_if(read.is_none());
+    read
+}
+
+fn shadow_entry(s: &El, tally: &Tally) -> Option<ShadowEntry> {
+    let scale = |name: &str| opt_i64(s, name).map(|v| v.map_or(1.0, |n| n as f64 / 100_000.0));
+    Some(ShadowEntry {
+        blur_emu: opt_i64(s, "blurRad")?.unwrap_or(0),
+        dist_emu: opt_i64(s, "dist")?.unwrap_or(0),
+        dir: opt_i64(s, "dir")?.unwrap_or(0),
+        scale_x: scale("sx")?,
+        scale_y: scale("sy")?,
+        skew_x: opt_i64(s, "kx")?.unwrap_or(0),
+        skew_y: opt_i64(s, "ky")?.unwrap_or(0),
+        colour: colour_in(s, tally)?,
+    })
+}
+
+fn glow_entry(el: &El, tally: &Tally) -> Option<GlowEntry> {
+    Some(GlowEntry { radius_emu: opt_plain(el, "rad")?.unwrap_or(0), colour: colour_in(el, tally)? })
+}
+
+fn reflection_entry(el: &El) -> Option<ReflectionEntry> {
+    let default = ReflectionEntry::default();
+    let positive = |name: &str, or: i64| opt_plain(el, name).map(|v| v.unwrap_or(or));
+    let any = |name: &str, or: i64| opt_i64(el, name).map(|v| v.unwrap_or(or));
+    Some(ReflectionEntry {
+        blur_emu: positive("blurRad", default.blur_emu)?,
+        start_alpha: positive("stA", default.start_alpha)?,
+        start_pos: positive("stPos", default.start_pos)?,
+        end_alpha: positive("endA", default.end_alpha)?,
+        end_pos: positive("endPos", default.end_pos)?,
+        dist_emu: positive("dist", default.dist_emu)?,
+        dir: positive("dir", default.dir)?,
+        fade_dir: positive("fadeDir", default.fade_dir)?,
+        scale_x: any("sx", default.scale_x)?,
+        scale_y: any("sy", default.scale_y)?,
+        skew_x: any("kx", default.skew_x)?,
+        skew_y: any("ky", default.skew_y)?,
+        align: el.attr("algn").map_or(default.align, str::to_owned),
+        rotate_with_shape: match el.attr("rotWithShape") {
+            None => default.rotate_with_shape,
+            Some(t) => boolean(t)?,
+        },
+    })
+}
+
+/// A name of one of the schema's lists, as text. One the list does not hold is kept as it is and counted: it is never turned into a number.
+fn name_of(text: &str, known: &[&str], tally: &Tally) -> String {
+    tally.unknown_name_if(!known.contains(&text));
+    text.to_owned()
+}
+
+/// The `a:rot` of a camera or light rig: absent (`Some(None)`), or there with all three angles (`None` otherwise).
+fn rotation(holder: &El) -> Option<Option<Rotation3d>> {
+    let Some(rot) = holder.child("rot") else { return Some(None) };
+    let angle = |name: &str| plain(rot.attr(name)?);
+    Some(Some(Rotation3d { lat: angle("lat")?, lon: angle("lon")?, rev: angle("rev")? }))
+}
+
+fn scene3d_entry(el: &El, tally: &Tally) -> Option<Scene3dEntry> {
+    let camera = el.child("camera")?;
+    let light = el.child("lightRig")?;
+    let (preset, rig, direction) = (camera.attr("prst")?, light.attr("rig")?, light.attr("dir")?);
+    let (camera_turn, light_turn) = (rotation(camera)?, rotation(light)?);
+    Some(Scene3dEntry {
+        camera: CameraEntry { preset: name_of(preset, CAMERA_PRESETS, tally), rotation: camera_turn },
+        light_rig: LightRigEntry {
+            rig: name_of(rig, LIGHT_RIGS, tally),
+            direction: name_of(direction, LIGHT_DIRECTIONS, tally),
+            rotation: light_turn,
+        },
+    })
+}
+
+fn bevel_entry(el: &El, tally: &Tally) -> Option<BevelEntry> {
+    let side = |name: &str| opt_plain(el, name).map(|v| v.unwrap_or(76_200));
+    Some(BevelEntry {
+        width_emu: side("w")?,
+        height_emu: side("h")?,
+        preset: el.attr("prst").map_or_else(|| "circle".to_owned(), |p| name_of(p, BEVEL_PRESETS, tally)),
+    })
+}
+
+fn shape_3d_entry(el: &El, tally: &Tally) -> Option<Shape3dEntry> {
+    let (contour_width_emu, extrusion_height_emu, z_emu) = (opt_plain(el, "contourW")?, opt_plain(el, "extrusionH")?, opt_i64(el, "z")?);
+    Some(Shape3dEntry {
+        material: el.attr("prstMaterial").map(|m| name_of(m, MATERIALS, tally)),
+        contour_width_emu,
+        extrusion_height_emu,
+        z_emu,
+        bevel_top: optional(el.child("bevelT"), tally, |b| bevel_entry(b, tally)),
+        bevel_bottom: optional(el.child("bevelB"), tally, |b| bevel_entry(b, tally)),
+        extrusion_colour: optional(el.child("extrusionClr"), tally, |c| colour_in(c, tally)),
+        contour_colour: optional(el.child("contourClr"), tally, |c| colour_in(c, tally)),
+    })
 }
 
 // ---- the VSDX extensions -----------------------------------------------------------------------------------------------------
 
-/// The `vt:lineEx`s of `vt:lineStyles`' child `which` (`vt:fmtSchemeLineStyles` or `vt:fmtConnectorSchemeLineStyles`).
+/// The `vt:lineStyle`s of `vt:lineStyles`' child `which` (`vt:fmtSchemeLineStyles` or `vt:fmtConnectorSchemeLineStyles`): each one's `vt:lineEx` and its
+/// `vt:sketch` where it has one.
 fn line_ex_list(styles: &El, which: &str, tally: &Tally) -> Vec<Option<LineEx>> {
     let Some(list) = styles.child(which) else { return Vec::new() };
     capped(list.children_named("lineStyle"), tally, |style| {
@@ -339,8 +458,24 @@ fn line_ex_list(styles: &El, which: &str, tally: &Tally) -> Vec<Option<LineEx>> 
             end: opt_u32(ex, "end")?,
             end_size: opt_u32(ex, "endSize")?,
             pattern: opt_u32(ex, "pattern")?,
+            sketch: style.child("sketch").map(|sketch| sketch_entry(sketch, tally)),
         })
     })
+}
+
+/// A `vt:sketch`. That it is there turns the sketch on, so an attribute that cannot be read is left out and counted, and takes neither the
+/// sketch nor the line style with it.
+fn sketch_entry(el: &El, tally: &Tally) -> SketchEntry {
+    fn kept<T>(read: Option<Option<T>>, tally: &Tally) -> Option<T> {
+        tally.unread_if(read.is_none());
+        read.flatten()
+    }
+    SketchEntry {
+        points: kept(opt_u32(el, "numPts"), tally),
+        line_amp: kept(opt_plain(el, "lnAmp"), tally),
+        fill_amp: kept(opt_plain(el, "fillAmp"), tally),
+        line_weight_emu: kept(opt_plain(el, "lnWeight"), tally),
+    }
 }
 
 /// The `vt:fontProps` of `vt:fontStylesGroup`'s child `which`.

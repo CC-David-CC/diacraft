@@ -64,9 +64,10 @@
 
 use crate::cell::{Cell, CellExtra, FormulaSlot};
 use crate::odf::TextGroup;
+use crate::order::Cells;
 use crate::package::{Ext, Kept};
 use crate::raw::{Passthrough, RawAttrs, RawNode};
-use crate::sheet::{Cells, Row, Section, Sheet};
+use crate::sheet::{Row, Section, Sheet};
 
 const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -116,19 +117,6 @@ impl Digest {
         }
         for b in bytes {
             self.byte(*b);
-        }
-        self
-    }
-
-    /// A field given in pieces: `len`, the sum of the pieces' lengths, as the field's length, then the bytes of the pieces one after another. It feeds what [`Digest::bytes`]
-    /// feeds for the pieces joined, and joins nothing: a part's stamp is taken over what its bytes would be with a spelling put as another, without the copy. A `len` that is
-    /// not the sum is the caller's mistake, and the stamp is then of no field.
-    pub fn bytes_in_pieces<'a>(&mut self, len: u64, pieces: impl IntoIterator<Item = &'a [u8]>) -> &mut Digest {
-        for b in len.to_le_bytes() {
-            self.byte(b);
-        }
-        for piece in pieces {
-            self.raw(piece);
         }
         self
     }

@@ -85,6 +85,98 @@ fn parts(bytes: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
 // ---- the list ---------------------------------------------------------------------------------------------------------------------------
 
 #[test]
+fn template_list_matches_every_prefix_across_name_category_and_keywords() {
+    let mut s = Session::isolated();
+    let all = run(&mut s, "template.list", json!({}));
+    let blank = run(&mut s, "template.list", json!({"query":"  "}));
+    assert_eq!(all, blank);
+    for query in ["GaN SchE", "GaN proj", "GaN dep"] {
+        let matched = run(&mut s, "template.list", json!({"query":query}));
+        assert_eq!(ids_of(&matched, "templates"), ["gantt_chart"]);
+        assert_eq!(matched["categories"], json!(["Schedule"]));
+    }
+    let org = run(&mut s, "template.list", json!({"query":"org hierarchy"}));
+    assert_eq!(ids_of(&org, "templates"), ["organization_chart"]);
+    let none = run(&mut s, "template.list", json!({"query":"gantt unicorn"}));
+    assert_eq!(none, json!({"templates":[],"categories":[],"featured":[]}));
+    let error = s.execute("template.list", &json!({"query":"x".repeat(129)})).unwrap_err();
+    assert!(error.to_string().contains("at most 128 characters"));
+}
+
+/// Beside name, category, ID and description the search reads the catalogue's own keywords: the words people use for a template that its name does not hold.
+#[test]
+fn template_list_finds_a_template_by_the_keywords_of_the_catalogue() {
+    let mut s = Session::isolated();
+    for (query, id) in [("project", "gantt_chart"), ("lan topo", "basic_network"), ("hierarchy report", "organization_chart")] {
+        let found = run(&mut s, "template.list", json!({"query": query}));
+        assert!(ids_of(&found, "templates").contains(&id.to_owned()), "{query} finds {id}");
+    }
+    let none = run(&mut s, "template.list", json!({"query": "project topology"}));
+    assert!(ids_of(&none, "templates").is_empty(), "every word must match: the two keywords belong to two templates");
+}
+
+/// The search folds its words as the help's search does: case, accents and the width of a letter do not count, on either side.
+#[test]
+fn template_list_finds_a_template_whatever_the_accents_and_the_width_of_its_letters() {
+    let mut s = Session::isolated();
+    for query in ["Gántt", "GANTT CHÀRT", "\u{ff27}\u{ff41}\u{ff4e}\u{ff54}\u{ff54}", "gantt\u{0301}"] {
+        let found = run(&mut s, "template.list", json!({"query": query}));
+        assert_eq!(ids_of(&found, "templates"), ["gantt_chart"], "{query:?}");
+    }
+}
+
+/// A query of no words (blank, punctuation, or `null`) keeps every template, as no query does.
+#[test]
+fn template_list_with_a_query_of_no_words_lists_every_template() {
+    let mut s = Session::isolated();
+    let all = run(&mut s, "template.list", json!({}));
+    for query in [json!(""), json!(" -- , ! "), json!(null)] {
+        assert_eq!(run(&mut s, "template.list", json!({"query": query})), all, "{query}");
+    }
+}
+
+/// A query is refused in words when it is not text or holds more than 128 characters, counted as characters and not bytes; 128 are searched.
+#[test]
+fn template_list_refuses_a_query_that_is_not_text_or_is_past_128_characters() {
+    let mut s = Session::isolated();
+    for query in [json!(5), json!(["gantt"]), json!({"text": "gantt"}), json!(true)] {
+        let said = s.execute("template.list", &json!({"query": query})).unwrap_err().to_string();
+        assert!(said.contains("`query` must be text"), "{query}: {said}");
+    }
+    for longest in ["x".repeat(128), "\u{e9}".repeat(128), "\u{1f600}".repeat(128)] {
+        assert!(s.execute("template.list", &json!({"query": longest})).is_ok(), "128 characters are searched");
+    }
+    for past in ["x".repeat(129), "\u{e9}".repeat(129), format!("gantt {}", " ".repeat(123))] {
+        let said = s.execute("template.list", &json!({"query": past})).unwrap_err().to_string();
+        assert!(said.contains("at most 128 characters"), "{said}");
+    }
+}
+
+/// What a query finds keeps the catalogue's order, its categories their first appearance and its Featured ids the Featured order: the full answer with the others left out.
+#[test]
+fn template_list_keeps_the_order_of_the_catalogue_and_of_featured_for_what_a_query_finds() {
+    let mut s = Session::isolated();
+    let all = run(&mut s, "template.list", json!({}));
+    for query in ["flowchart", "diagram", "uml", "net"] {
+        let found = run(&mut s, "template.list", json!({"query": query}));
+        let ids = ids_of(&found, "templates");
+        assert!(!ids.is_empty(), "{query} finds something");
+        let kept = |list: &Json| {
+            list.as_array().unwrap().iter().filter(|v| ids.iter().any(|id| v.as_str() == Some(id.as_str()))).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(ids, ids_of(&all, "templates").into_iter().filter(|id| ids.contains(id)).collect::<Vec<_>>(), "{query}: the catalogue's order");
+        assert_eq!(found["featured"].as_array().unwrap(), &kept(&all["featured"]), "{query}: the Featured order");
+        let mut categories: Vec<Json> = Vec::new();
+        for t in found["templates"].as_array().unwrap() {
+            if !categories.contains(&t["category"]) {
+                categories.push(t["category"].clone());
+            }
+        }
+        assert_eq!(found["categories"].as_array().unwrap(), &categories, "{query}: the categories in their first appearance");
+    }
+}
+
+#[test]
 fn template_list_tells_the_templates_with_their_page_theme_and_stencils_and_needs_no_document() {
     let mut s = Session::isolated();
     let r = run(&mut s, "template.list", json!({}));
@@ -513,7 +605,8 @@ fn a_template_opened_and_saved_as_another_with_its_stencils_as_they_opened_is_wr
         run(&mut s, "file.save_as", json!({"path": out}));
         let (before, after) = (parts(&bytes), parts(&std::fs::read(&out).unwrap()));
         let changed: Vec<&str> = after.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, _)| k.as_str()).collect();
-        assert!(changed.iter().all(|part| *part == "/docProps/app.xml"), "{what}: {changed:?}");
+        // The core properties take the time of the Save As.
+        assert!(changed.iter().all(|part| ["/docProps/app.xml", "/docProps/core.xml"].contains(part)), "{what}: {changed:?}");
         assert_eq!(before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>(), "{what}");
     }
 }
@@ -548,6 +641,8 @@ fn a_template_saved_with_save_as_keeps_the_built_in_stencils_open_at_that_moment
     let steps = s.history().unwrap().undo_len();
     let vstx = dir.path("mine.vstx");
     run(&mut s, "file.save_as", json!({"path": vstx}));
+    // The drawing takes the time of the save and nothing else.
+    let before = crate::native_common::with_time_of(before, doc(&s));
     assert_eq!(doc(&s), &before, "the list is written into the copy that is saved and not into the drawing");
     assert_eq!(template::stencil_names(doc(&s)).map(|n| n.ids), Some(vec!["c4", "basic"]), "the drawing keeps the list it came with");
     assert_eq!(s.history().unwrap().undo_len(), steps, "no undo step");

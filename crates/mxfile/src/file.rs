@@ -20,9 +20,15 @@ use crate::limits::{MAX_PAGE_SCALE, MIN_PAGE_PX, MIN_PAGE_SCALE};
 use crate::report::{NAME_CHARS, Reading, Unit};
 use crate::sniff::{self, Kind};
 
-/// What the file says beside its pages: the properties its `vars` hold. No other attribute of the `mxfile` element changes the drawing, and none is kept.
+/// The longest `modified` a file's `mxfile` element may hold, in bytes: a time takes some thirty.
+const MAX_MODIFIED_BYTES: usize = 64;
+
+/// What the file says beside its pages: the properties its `vars` hold and the time its `modified` attribute names. No other attribute of the `mxfile` element changes the drawing,
+/// and none is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Mxfile {
+    /// `modified`, kept as the text the file holds: the drawing's modified time. `None` for a file that has none, and for one that holds no text or more than 64 bytes.
+    pub modified: Option<String>,
     /// The file's `vars` (a JSON object: name and text), in the order written, at most `Limits::max_vars`. Placeholders look a name up here last; makes them the
     /// document's custom properties. A name written twice has its last value, at its first place; a value that is a number or a flag is its text as written.
     pub vars: Vec<(String, String)>,
@@ -175,10 +181,17 @@ pub const UNITS_ATTRIBUTE: &str = "diacraftUnits";
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------------------ the file
 
-/// The file's own properties from the `mxfile` element's start tag: its `vars`, read as the reader of JSON meets them: **at most `max_vars` names are kept as they come**, and
-/// the members past them are checked and skipped, never held.
+/// The file's own properties from the `mxfile` element's start tag: its `modified` and its `vars`, read as the reader of JSON meets them: **at most `max_vars` names are kept as they
+/// come**, and the members past them are checked and skipped, never held.
 fn mxfile_of(head: Option<&El>, reading: &mut Reading<'_>) -> Result<Mxfile, DrawioError> {
-    let Some(text) = head.and_then(|h| h.attr("vars")) else { return Ok(Mxfile::default()) };
+    let modified = match head.and_then(|h| h.attr("modified")) {
+        Some(text) if text.len() > MAX_MODIFIED_BYTES => {
+            reading.note(warn::ATTRIBUTE_UNREADABLE, "mxfile: modified");
+            None
+        }
+        text => text.map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned),
+    };
+    let Some(text) = head.and_then(|h| h.attr("vars")) else { return Ok(Mxfile { modified, vars: Vec::new() }) };
     reading.charge(Unit::JsonBytes, text.len() as u64)?;
     let limits = reading.limits;
     match json::parse(text, limits.max_json_depth, json::Want::Vars { max: limits.max_vars }) {
@@ -186,11 +199,11 @@ fn mxfile_of(head: Option<&El>, reading: &mut Reading<'_>) -> Result<Mxfile, Dra
             if dropped {
                 reading.note(warn::TOO_MANY_PROPERTIES, "mxfile: vars");
             }
-            Ok(Mxfile { vars })
+            Ok(Mxfile { modified, vars })
         }
         _ => {
             reading.note(warn::ATTRIBUTE_UNREADABLE, "mxfile: vars");
-            Ok(Mxfile::default())
+            Ok(Mxfile { modified, vars: Vec::new() })
         }
     }
 }

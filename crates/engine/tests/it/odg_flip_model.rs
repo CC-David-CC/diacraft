@@ -451,8 +451,6 @@ fn a_text_given_to_a_shape_of_an_odg_is_in_the_odg_a_save_as_writes() {
                 apply(&mut s, id, &Edit::Text(text.to_owned()));
                 let want = text_at(&s, 0, 0);
                 match save_and_reopen(&mut s, &dir, "out.odg") {
-                    // The reader reads no text from a 3-D extrusion, so a text given to one is refused in words.
-                    Saved::Refused(words) if how == "extruded" && words.contains("a text on a shape whose geometry is a 3-D extrusion") => {}
                     Saved::Refused(words) => misses.push(format!("{route} {kind} {how} {text:?}: refused: {words}")),
                     Saved::File(again, _) => {
                         let got = text_at(&again, 0, 0);

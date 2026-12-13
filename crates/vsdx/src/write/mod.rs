@@ -65,6 +65,7 @@
 
 mod build;
 mod comments;
+mod data_sets;
 mod diacraft;
 mod held;
 mod model;
@@ -76,10 +77,12 @@ mod patch;
 mod props;
 mod root;
 mod settings;
+mod shape_data_sets;
 mod skeleton;
 pub use skeleton::new_windows_part;
 mod themes;
 mod types;
+mod validation;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -161,6 +164,9 @@ pub struct WriteOptions {
     /// file the model writer wrote with the bookkeeping it read (`content_unchanged`, the unedited visit) names the program it was read from, and the Save after it
     /// named DiaCraft, other bytes with no edit. The caller gives `false` for a file it read from the disk, which is saved as before; an edit is stamped as before. The model writer does not read it.
     pub resave_unedited: bool,
+    /// **A Save As**: the file is given the save's time as `modified` even when nothing was edited (the owner's ruling of 2026-12-08), and every other part is as an
+    /// unedited visit writes it. A Save into the drawing's own file with no edit writes nothing new, so the caller gives `false` there.
+    pub save_as: bool,
 }
 
 /// The result of a save.
@@ -350,8 +356,8 @@ fn write_new(doc: &Document, options: &WriteOptions, threads: usize) -> R<Writte
     // with, so every cell is looked at; the engine asks for the same drawing before it writes one from the model, and the check after the save finds the file as it was written.
     let plain = crate::plain_languages::plain_languages(doc, None);
     let doc = plain.as_ref().unwrap_or(doc);
-    // **The text of a `User` or `Field` row says `STR`** (`string_units.rs`): the `Value` of every such row that holds a text is given the unit, whatever made it (a `.diacraft` file of an
-    // earlier build holds the text of a container's `User` rows with none), **in a drawing whose units are DiaCraft's to state**: one that came from no VSDX package or from one that names DiaCraft. The
+    // **The text of a `User` or `Field` row says `STR`** (`string_units.rs`): the `Value` of every such row that holds a text is given the unit, whatever made it (the text of an `.odg`
+    // drawing's rows says none), **in a drawing whose units are DiaCraft's to state**: one that came from no VSDX package or from one that names DiaCraft. The
     // cells of the package of another program are written as they were read. The engine asks for the same drawing before it writes one from the model.
     let strung = crate::string_units::string_units(doc);
     let doc = strung.as_ref().map_or(doc, |fitted| &fitted.doc);
@@ -420,9 +426,9 @@ fn run(doc: &Document, bytes: &[u8], baseline: Option<&Document>, options: &Writ
     // **A language cell is written as the files hold one** (`plain_languages.rs`): a cell the file holds as it is stands, and one the edit wrote is the tag alone.
     let plain = crate::plain_languages::plain_languages(doc, Some(base));
     let doc = plain.as_ref().map_or(doc, |p| p);
-    // **The text of a `User` or `Field` row of a file DiaCraft wrote says `STR`** (`string_units.rs`): the cells an earlier build wrote with no unit (the cached text of a field row, which a save keeps
-    // as the file had it) are given it, and a file another program wrote is kept as that program wrote it. A drawing never saved was given the unit by `write_new`.
-    let strung = (!new_file && props::names_diacraft(&pkg)).then(|| crate::string_units::string_units_in_file(doc)).flatten();
+    // **The text of a `User` or `Field` row that DiaCraft made says `STR`** (`string_units.rs`): a cell the file holds with no unit stays so, whoever wrote the file (owner,
+    // 2026-12-07), so another program's cells are the same after every save. A drawing never saved was given the unit by `write_new`.
+    let strung = (!new_file).then(|| crate::string_units::string_units_in_file(doc, base)).flatten();
     let doc = strung.as_ref().map_or(doc, |fitted| &fitted.doc);
     // The themes of a drawing that was never saved are added to the skeleton like any other (`themes.rs`).
     let mut plan = Plan::new(pkg, base, doc, options, new_file)?;
@@ -435,13 +441,14 @@ fn run(doc: &Document, bytes: &[u8], baseline: Option<&Document>, options: &Writ
     plan.document_part()?;
     plan.themes()?;
     plan.comments()?;
+    plan.validation()?;
     plan.masters()?;
     plan.parts_for_pages()?;
     plan.pages()?;
+    plan.data_sets()?;
     plan.diacraft()?;
+    plan.shape_data_sets()?;
     plan.properties()?;
-    // After every step that may have edited the file, so that it knows whether the save writes the file again (`diacraft.rs`).
-    plan.drop_old_declaration()?;
     let mut written = plan.finish(&limits)?;
     // The forms above are what a save into a file wrote; a file made from a skeleton is a drawing written from the model alone, which asked for them itself.
     written.as_written = (!new_file && (kept.is_some() || plain.is_some() || strung.is_some())).then(|| doc.clone());
@@ -515,6 +522,8 @@ struct Plan<'a> {
     root_rels: Vec<RelRow>,
     document_part: String,
     document_rels: Vec<RelRow>,
+    /// The solutions index this save made, when the file had none: a second solution of the save goes into it.
+    solutions_made: Option<String>,
     pages_index: Option<String>,
     masters_index: Option<String>,
     base_page_parts: Vec<Option<String>>,
@@ -592,6 +601,7 @@ impl<'a> Plan<'a> {
             root_rels: Vec::new(),
             document_part: String::new(),
             document_rels: Vec::new(),
+            solutions_made: None,
             pages_index: None,
             masters_index: None,
             base_page_parts: Vec::new(),
@@ -1389,7 +1399,14 @@ impl<'a> Plan<'a> {
                         });
                     }
                     let back = background.then_some((old.back_page, p.back_page));
-                    touched.push((part, masters_used(&old.shapes).into_iter().collect(), masters_used(&p.shapes).into_iter().collect(), back));
+                    let now = masters_used(&p.shapes);
+                    let mut before = masters_used(&old.shapes);
+                    // A master the page still names by `USE` keeps its row when the last instance of it goes.
+                    if before.iter().any(|id| !now.contains(id)) {
+                        let named = crate::use_calls::named_by_page(doc, p);
+                        before.retain(|id| now.contains(id) || !named.contains(id));
+                    }
+                    touched.push((part, before.into_iter().collect(), now.into_iter().collect(), back));
                 }
                 None if old.rel_id.is_none() => index_changed = true,
                 None => {
@@ -1505,8 +1522,8 @@ impl<'a> Plan<'a> {
     }
 
     /// The relationships of a page part that the model implies and the XML does not name:
-    /// one to each master the page's shapes use, added for a master used now and not before and taken out for one used before and not now; and the
-    /// one to the background page.
+    /// one to each master the page's shapes use, added for a master used now and not before and taken out for one used before and not now (the caller
+    /// leaves out of `before` a master the page still names by `USE`); and the one to the background page.
     fn sync_page_rels(&mut self, part: &str, before: &[u32], now: &[u32], back: Background) -> R<()> {
         let master_ty = rel_type(VIS, "master");
         let page_ty = rel_type(VIS, "page");
@@ -1562,8 +1579,7 @@ impl<'a> Plan<'a> {
     fn sync_windows(&mut self) -> R<()> {
         let dropping = !(self.removed_pages.is_empty() && self.removed_masters.is_empty());
         if dropping {
-            self.warnings
-                .push("a page or master was removed; comments, published-page lists and data recordsets that name it are not edited".to_owned());
+            self.warnings.push("a page or master was removed; comments and published-page lists that name it are not edited".to_owned());
         }
         // The flags the model holds a value for. They are written where the model's differ from the file's as it was read, or where a cut may have taken the window that held them.
         let wanted = self.doc.window_flags().filter(|w| !w.is_empty());
@@ -1697,7 +1713,10 @@ impl<'a> Plan<'a> {
         let (base, doc) = (self.base, self.doc);
         // A change to a field of the properties is an edit like any other: the save stamps it.
         let fields_changed = !self.new_file && props_fields_differ(&base.props, &doc.props);
-        if fields_changed {
+        // **So is a change to the custom properties, and it is known before the save decides what an edit does** (the thumbnail, the signature, the time of modification, the application's name):
+        // the list to write is worked out here, and the writing of it is below.
+        let custom = if self.new_file { None } else { props::custom_to_write(&base.props, doc)? };
+        if fields_changed || custom.is_some() {
             self.edited = true;
         }
         let root_part = |plan: &Plan<'_>, ty: String| {
@@ -1720,6 +1739,16 @@ impl<'a> Plan<'a> {
             self.warnings.push("the file was digitally signed, and the signature no longer holds".to_owned());
         }
         let time = self.opts.now.and_then(props::format_time);
+        let app_rel = rel_type(OD, "extended-properties");
+        if !self.new_file
+            && (base.props.manager != doc.props.manager || base.props.company != doc.props.company)
+            && self.property_part(&app_rel, CT_APP).is_none()
+        {
+            let pages = doc.pages.iter().map(|page| page.name.to_string()).collect();
+            let masters = doc.masters.iter().filter_map(|master| master.name.as_deref().map(str::to_owned)).collect();
+            let tree = props::new_app(&doc.props, pages, masters);
+            self.add_property_part("app", &app_rel, CT_APP, tree)?;
+        }
         if let Some(part) = self.property_part(&rel_type(OD, "extended-properties"), CT_APP)
             && let Some(mut tree) = self.property_tree(&part, "Properties")?
         {
@@ -1738,14 +1767,15 @@ impl<'a> Plan<'a> {
             }
             self.warnings.append(&mut warnings);
         }
-        if let Some(part) = self.property_part(&rel_type(PK, "core-properties"), CT_CORE) {
+        let core_rel = rel_type(PK, "core-properties");
+        if let Some(part) = self.property_part(&core_rel, CT_CORE) {
             let title = (!self.new_file && base.title != doc.title).then_some(&*doc.title);
             // **A stencil with no title has no `dc:title`**: a save that takes a stencil's title away takes the element out. One that changes no title leaves it as it is (a Save As changes only the document's type).
             let untitled = title.is_some_and(str::is_empty) && self.stencil_written;
             let title = title.filter(|_| !untitled);
             // A copy made from a template is a new document: its times are its own (`WriteOptions::new_copy`).
             let fresh = self.opts.new_copy && !self.new_file;
-            let modified = if (self.edited || fresh) && !self.new_file { time.as_deref() } else { None };
+            let modified = if (self.edited || fresh || self.opts.save_as) && !self.new_file { time.as_deref() } else { None };
             // The creation date the drawing was given when it was made new is the copy's; the one the file holds is the template's, so the save's time stands for it.
             let own = doc.props.created.as_deref().filter(|own| base.props.created.as_deref() != Some(*own));
             let created = if fresh { own.or(time.as_deref()) } else { None };
@@ -1762,16 +1792,20 @@ impl<'a> Plan<'a> {
                     self.set_part(&part, out, None);
                 }
             }
+        } else if !self.new_file && (fields_changed || base.title != doc.title) {
+            let tree = props::new_core(Some(&doc.title), &doc.props, doc.props.created.as_deref(), time.as_deref());
+            self.add_property_part("core", &core_rel, CT_CORE, tree)?;
         }
-        // The custom properties are written when the model lists some that are not the file's. A model with none is **not** a change: the model of a drawing that was never saved holds none, where
-        // the file the first save made holds the build number and the unit system a new drawing has, and neither is an edit (so a list taken down to nothing is not written: no command does it).
         // **The part holds the VSDX custom properties, and only they are compared** (the vector): the user-defined fields of an `.odg` ride in DiaCraft's part, which compares
-        // them. A drawing made from an `.otg` that has some held them alone, so its list was not empty and not the file's, and an unedited Save wrote the part again from the VSDX ones, none: the
-        // build number and the unit system the first save wrote were taken out.
-        if !self.new_file && vsdx_custom(&doc.props).next().is_some() && !vsdx_custom(&base.props).eq(vsdx_custom(&doc.props)) {
-            self.write_custom_list()?;
+        // them. A model written as a new drawing does not list the build number and the unit system its first save gave the file, and they are no edit; a list a person took down to
+        // nothing, in a model that came from a package, is written empty (`props::custom_to_write`).
+        let listed = custom.is_some();
+        if let Some(list) = custom {
+            self.write_custom_list(&list)?;
         }
-        if self.opts.recalc_document {
+        // **A list this save wrote asks for the recalculation itself** (`props::model_custom`), and the part it made is not one `property_part` finds in this save (`add_property_part`): a lookup
+        // here would find no part, and make a second one beside it.
+        if self.opts.recalc_document && !listed {
             match self.property_part(&rel_type(OD, "custom-properties"), CT_CUSTOM) {
                 Some(part) => {
                     if let Some(mut tree) = self.property_tree(&part, "Properties")?
@@ -1781,41 +1815,51 @@ impl<'a> Plan<'a> {
                         self.set_part(&part, out, None);
                     }
                 }
-                None => {
-                    let part = "/docProps/custom.xml".to_owned();
-                    let tree = props::new_custom(true);
-                    self.set_part(&part, tree.bytes(&part)?, Some(CT_CUSTOM));
-                    let rels = self.rels_mut("/")?;
-                    let id = rels.next_id();
-                    rels.add(&id, &rel_type(OD, "custom-properties"), "docProps/custom.xml");
-                }
+                None => self.add_property_part("custom", &rel_type(OD, "custom-properties"), CT_CUSTOM, props::new_custom(true))?,
             }
         }
         Ok(())
     }
 
-    /// The custom properties of the model, written as the part's list: the part is made again from them, or made when the file has none (a part the model holds as bytes is not a list, and its
+    /// The custom properties `list` names, written as the part's list: the part is made again from them, or made when the file has none (a part the model holds as bytes is not a list, and its
     /// list is empty on both sides, so it is not here).
-    fn write_custom_list(&mut self) -> R<()> {
-        let list: Vec<&diacraft_doc::CustomProp> = self.doc.props.custom.iter().filter(|c| c.format == Format::Vsdx).collect();
+    fn write_custom_list(&mut self, list: &[diacraft_doc::CustomProp]) -> R<()> {
+        let list: Vec<&diacraft_doc::CustomProp> = list.iter().collect();
         let tree = {
             let _room = build::PartRoom::enter(0, 0);
             props::model_custom(&list, false, self.opts.recalc_document)?
         };
         match self.property_part(&rel_type(OD, "custom-properties"), CT_CUSTOM) {
             Some(part) => {
+                if self.base.parts.iter().any(|held| held.format == Format::Vsdx && held.name.eq_ignore_ascii_case(&part)) {
+                    return Err(WriteError::Mismatch("opaque custom properties cannot be replaced"));
+                }
                 let out = tree.bytes(&part)?;
                 self.set_part(&part, out, None);
             }
             None => {
-                let part = "/docProps/custom.xml".to_owned();
-                self.set_part(&part, tree.bytes(&part)?, Some(CT_CUSTOM));
-                let rels = self.rels_mut("/")?;
-                let id = rels.next_id();
-                rels.add(&id, &rel_type(OD, "custom-properties"), "docProps/custom.xml");
+                self.add_property_part("custom", &rel_type(OD, "custom-properties"), CT_CUSTOM, tree)?;
             }
         }
-        self.edited = true;
+        Ok(())
+    }
+
+    /// A property part of the kind `rel` names, made from `tree` under `/docProps/{stem}.xml`, or under a free name when the package holds a part of that name, with the package's
+    /// relationship to it. **[`Plan::property_part`] does not find the part in this save** (it reads the relationships and content types the file had): a caller that needs it again has
+    /// the tree it made.
+    fn add_property_part(&mut self, stem: &'static str, rel: &str, content_type: &'static str, tree: Tree) -> R<()> {
+        let preferred = format!("/docProps/{stem}.xml");
+        let key = fold(&preferred);
+        let part = if self.present.contains_key(&key) || self.reserved.contains(&key) {
+            self.next_name(&mut NameWalk::new("/docProps/", stem, ".xml")).ok_or(WriteError::Limit("no name was left for a properties part"))?
+        } else {
+            preferred
+        };
+        let bytes = tree.bytes(&part)?;
+        self.set_part(&part, bytes, Some(content_type));
+        let rels = self.rels_mut("/")?;
+        let id = rels.next_id();
+        rels.add(&id, rel, part.trim_start_matches('/'));
         Ok(())
     }
 
@@ -1998,11 +2042,6 @@ impl<'a> Plan<'a> {
 }
 
 // ------------------------------------------------------------------------------------------------------------------------ helpers
-
-/// The custom properties of the model that `docProps/custom.xml` holds: the VSDX ones (the other formats' ride in DiaCraft's part).
-fn vsdx_custom(p: &diacraft_doc::DocProps) -> impl Iterator<Item = &diacraft_doc::CustomProp> {
-    p.custom.iter().filter(|c| c.format == Format::Vsdx)
-}
 
 /// Whether the fields of the properties that the file's property parts say differ: all but the two times (a save stamps them) and the custom properties (their own list).
 fn props_fields_differ(a: &diacraft_doc::DocProps, b: &diacraft_doc::DocProps) -> bool {

@@ -706,6 +706,41 @@ mod tests {
         assert_eq!((b.cuts, b.work), (1, 10));
     }
 
+    /// A see-through fill with an edge 1.3e6 twips long that crosses the round cap of a dash under it: the path library's inputs of a cut the
+    /// fuzzer reached (`emf_write`, 2026-11-30). The sweep's debug check of the order of that edge and the cap's arc put the edge 1.2e-6 off
+    /// itself, from a root its root finder gave 9e-13 short, and panicked; the library caught it and refused the boolean, so in a debug build
+    /// the fill was its stopgap. The sweep now polishes that root, and the fill is cut in two: the part over the dash, and the rest.
+    #[test]
+    fn a_fill_with_a_long_edge_across_a_round_cap_is_cut() {
+        const FILL: &str = concat!(
+            "M 462.5664078142714,943.5264078142714 L 955.0464078142714,451.0464078142712 L 1295983.0464078144,-1294576.9535921856 ",
+            "C 1295992.4096182333,-1294586.3168026048 1296007.5903817667,-1294586.3168026048 1296016.9535921856,-1294576.9535921856 ",
+            "C 1296026.3168026048,-1294567.5903817667 1296026.3168026048,-1294552.4096182333 1296016.9535921856,-1294543.0464078144 ",
+            "L 496.4735921857287,977.4335921857287 L 479.52000000000004,936.504 L 1418.3999999999996,936.504 C 1431.6415791619427,936.504 ",
+            "1442.3759999999997,947.2384208380569 1442.3759999999997,960.48 C 1442.3759999999997,973.7215791619432 1431.6415791619427,984.456 ",
+            "1418.3999999999996,984.456 L 479.52000000000004,984.456 C 466.27842083805695,984.456 455.54400000000004,973.7215791619432 ",
+            "455.54400000000004,960.48 C 455.54400000000004,947.2384208380569 466.27842083805695,936.504 479.52000000000004,936.504 ",
+            "L 1418.3999999999996,936.504 L 1418.3999999999996,984.456 L 479.52000000000004,984.456 C 469.8226132184405,984.456 ",
+            "461.08009358704845,978.6144351407138 457.3690643285094,969.6552179743854 C 453.65803506997037,960.6960008080571 ",
+            "455.70931986124185,950.3834957673009 462.5664078142714,943.5264078142714 L 1295983.0464078144,-1294576.9535921856 ",
+            "L 1296016.9535921856,-1294543.0464078144 L 988.9535921857288,484.95359218572855 L 496.4735921857287,977.4335921857287 ",
+            "L 462.5664078142714,943.5264078142714 Z",
+        );
+        const DASH: &str = concat!(
+            "M 2670.6351791592638,-1047.3531014757104 L 2578.994140317487,-955.7120626339339 L 2395.712062633934,-1138.994140317487 ",
+            "L 2487.3531014757104,-1230.6351791592638 C 2537.9650496866752,-1281.2471273702283 2620.023230948299,-1281.2471273702283 ",
+            "2670.6351791592638,-1230.6351791592638 C 2721.247127370228,-1180.023230948299 2721.247127370228,-1097.9650496866752 ",
+            "2670.6351791592638,-1047.3531014757104 L 2670.6351791592638,-1047.3531014757104 Z",
+        );
+        let mut s = Scene::default();
+        s.fill(BezPath::from_svg(DASH).unwrap(), false, Under::Solid(Rgba { r: 1, g: 2, b: 3, a: 255 }));
+        let pieces = s.cut(&BezPath::from_svg(FILL).unwrap(), false).expect("the fill is cut, not its stopgap");
+        assert_eq!(pieces.len(), 2);
+        assert!(matches!(pieces[0].under, Some(Under::Solid(c)) if c.r == 1), "the part over the dash");
+        assert!(pieces[1].under.is_none(), "and the rest");
+        assert!(pieces.iter().all(|p| p.path.as_ref().is_some_and(|p| area_of(p) > MIN_AREA)));
+    }
+
     /// The run of the text vectors: its band is x 240 to 1013 and y 120 to 600 twips.
     fn a_run(s: &mut Scene) {
         s.text(Written::sample(240, 0, &[([360, 360], &[144, 115, 101, 173])]), Rect::new(0.0, 0.0, 1200.0, 700.0));

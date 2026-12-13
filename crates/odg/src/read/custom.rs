@@ -779,7 +779,7 @@ pub(crate) struct Custom {
     pub mirror_y: bool,
     /// The geometry draws as the frame's box: the caller gives it the rectangle.
     pub as_box: bool,
-    /// What the shape is, when it is an object DiaCraft cannot draw: `extrusion` or `fontwork`.
+    /// What the shape is, when it is an object DiaCraft cannot draw: `fontwork`.
     pub object: Option<&'static str>,
 }
 
@@ -802,19 +802,19 @@ impl Default for Custom {
 }
 
 /// The mirrors a custom shape's `draw:enhanced-geometry` (its attributes `attrs`) gives the model as `FlipX` and `FlipY`, an object the reader does not
-/// draw (an extrusion or a fontwork) among them (the bullet on flips, item 1). What [`read`] and the shape's caller do, for the first pass of a page to ask first.
+/// draw (a fontwork) among them (the bullet on flips, item 1). What [`read`] and the shape's caller do, for the first pass of a page to ask first.
 pub(crate) fn mirrors(attrs: &Attrs<'_>) -> (bool, bool) {
     let flag = |local: &str| attrs.peek(Ns::Draw, local).and_then(units::boolean).unwrap_or(false);
     (flag("mirror-horizontal"), flag("mirror-vertical"))
 }
 
-/// Whether the geometry whose attributes `draw:extrusion`, `draw:text-path` and `svg:viewBox` have these values makes [`read`] stop **before it reads a glue point**: an object the reader does not
-/// draw (an extrusion or a fontwork) returns at once, and so does a view box with no width or height (the shape is drawn as its frame). A custom shape that lists glue points and
+/// Whether the geometry whose attributes `draw:text-path` and `svg:viewBox` have these values makes [`read`] stop **before it reads a glue point**: an object the reader does not
+/// draw (a fontwork) returns at once, and so does a view box with no width or height (the shape is drawn as its frame). An extrusion is read whole. A custom shape that lists glue points and
 /// is one of these has the four standard rows and none of the listed ones, so what its geometry lists says nothing of the rows it has: the writer asks this to count the points of the
 /// geometry element a file held that are rows of the model. Each value is as the file spells it, `None` for no such attribute.
-pub(crate) fn reads_no_glue_points(extrusion: Option<&str>, text_path: Option<&str>, view_box: Option<&str>) -> bool {
+pub(crate) fn reads_no_glue_points(text_path: Option<&str>, view_box: Option<&str>) -> bool {
     let on = |value: Option<&str>| value.and_then(units::boolean).unwrap_or(false);
-    on(extrusion) || on(text_path) || matches!(view_box.map(super::geometry::view_box), Some(Some(Err(_))))
+    on(text_path) || matches!(view_box.map(super::geometry::view_box), Some(Some(Err(_))))
 }
 
 /// How the geometry's type reads: a preset (`ooxml-*`), or another name.
@@ -909,13 +909,13 @@ pub(crate) fn read<'t>(
     let mut out = Custom::default();
     let flag = |attrs: &mut Attrs<'_>, local: &str| attrs.peek(Ns::Draw, local).and_then(units::boolean).unwrap_or(false);
     (out.mirror_x, out.mirror_y) = (flag(&mut attrs, "mirror-horizontal"), flag(&mut attrs, "mirror-vertical"));
-    if object_first {
-        for (local, kind) in [("extrusion", "extrusion"), ("text-path", "fontwork")] {
-            if flag(&mut attrs, local) {
-                out.object = Some(kind);
-                return Ok(out);
-            }
-        }
+    if object_first && flag(&mut attrs, "text-path") {
+        out.object = Some("fontwork");
+        return Ok(out);
+    }
+    // An extrusion is read as the ordinary custom shape it is on: its attributes stay with the geometry as held, and are counted as what the model has no slot for.
+    if flag(&mut attrs, "extrusion") {
+        r.keep("extrusion");
     }
     let ty = attrs.peek(Ns::Draw, "type").unwrap_or("non-primitive");
     let vb = match attrs.peek(Ns::Svg, "viewBox").map(super::geometry::view_box) {
@@ -1384,20 +1384,20 @@ fn user_section(r: &mut Reader, ctx: &mut Ctx<'_>, equations: Vec<Arc<Row>>, dri
 mod tests {
     use super::*;
 
-    /// A geometry the reader stops at before its glue points (an extrusion or a fontwork, `true` exactly; a view box with no width or height) is told by the values of three attributes
+    /// A geometry the reader stops at before its glue points (a fontwork, `true` exactly; a view box with no width or height) is told by the values of two attributes
     /// (the writer counts the points a geometry lists that are rows of the model by it).
     #[test]
     fn a_geometry_the_reader_stops_at_before_its_glue_points_is_told_by_three_attributes() {
-        assert!(reads_no_glue_points(Some("true"), None, None));
-        assert!(reads_no_glue_points(None, Some("true"), None));
-        assert!(reads_no_glue_points(None, None, Some("0 0 0 21600")));
-        assert!(reads_no_glue_points(None, None, Some("0,0,21600,0")));
-        assert!(reads_no_glue_points(Some("false"), Some("false"), Some("0 0 -5 21600")));
-        assert!(!reads_no_glue_points(None, None, None));
-        assert!(!reads_no_glue_points(Some("false"), Some("false"), Some("0 0 21600 21600")));
-        assert!(!reads_no_glue_points(Some("1"), Some("TRUE"), Some("0 0 21600 21600")), "`true` and `false` are the only booleans the reader reads");
-        assert!(!reads_no_glue_points(None, None, Some("0 0 21600")), "a view box of three numbers is unreadable and read as the default");
-        assert!(!reads_no_glue_points(None, None, Some("")));
+        assert!(reads_no_glue_points(Some("true"), None));
+        assert!(reads_no_glue_points(None, Some("0 0 0 21600")));
+        assert!(reads_no_glue_points(None, Some("0,0,21600,0")));
+        assert!(reads_no_glue_points(Some("false"), Some("0 0 -5 21600")));
+        assert!(!reads_no_glue_points(None, None));
+        assert!(!reads_no_glue_points(Some("false"), Some("0 0 21600 21600")));
+        assert!(!reads_no_glue_points(Some("TRUE"), Some("0 0 21600 21600")), "`true` and `false` are the only booleans the reader reads");
+        assert!(!reads_no_glue_points(Some("1"), Some("0 0 21600 21600")), "`true` and `false` are the only booleans the reader reads");
+        assert!(!reads_no_glue_points(None, Some("0 0 21600")), "a view box of three numbers is unreadable and read as the default");
+        assert!(!reads_no_glue_points(None, Some("")));
     }
 
     #[test]

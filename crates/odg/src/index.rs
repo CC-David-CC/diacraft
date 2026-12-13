@@ -421,6 +421,13 @@ impl PageShapes {
         }
     }
 
+    /// Notes an element numbered `ordinal` that an earlier build wrote for a deleted-member marker (item 7): a marker is no shape of the drawing, so it takes no ordinal by `ID`
+    /// and is no part of the high-water mark. The element is kept as it is.
+    pub(crate) fn note_marker(&mut self, ordinal: u32) {
+        self.elements = self.elements.max(ordinal);
+        self.kept.push(ordinal);
+    }
+
     /// Notes an element numbered `ordinal` that is the own figure of the group numbered `group`: no shape of the model, and no element kept unmodelled either.
     pub(crate) fn note_face(&mut self, ordinal: u32, group: u32) {
         self.elements = self.elements.max(ordinal);

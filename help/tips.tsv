@@ -1,17 +1,31 @@
 # Tips: key <TAB> description <TAB> keywords. The key is the id of a ribbon control (CamelCase) or of a command (dotted). The description is one
 # or two short sentences, at most 400 characters. The keywords are words separated by spaces, at most 32: the words people would type.
 # In a column, \n is a new line, \t a tab and \\ a backslash. A row that breaks a rule is refused by `cargo xtask help check`.
-file.open	Opens a drawing file. A drawing dropped on the window opens too, after asking about unsaved changes (Cancel keeps yours). A picture file dropped on an open drawing is placed on it. A .drawio or .dio diagram, alone or in a picture, opens as a new drawing and a card says what was left out. A plain .svg or .svgz file, or a template, starts a new drawing made from it.	open file drop drawing import diagram drawio dio svg png picture template
+file.open	Opens a drawing file. A drawing dropped on the window opens too, after asking about unsaved changes (Cancel keeps yours). A picture file dropped on an open drawing is placed on it. A .drawio or .dio diagram, alone or in a picture, or a .excalidraw or .json scene opens as a new drawing and a card lists what was approximated or left out. A plain .svg or .svgz file or a template makes a new drawing.	open file drop drawing import diagram drawio dio svg png picture template scene json groups connected paths labels freehand pictures frames backgrounds
 theme.color_set	Gives a page one of the theme colour sets: colours only, so the theme keeps its formats and fonts. A page with no theme takes the set's plain formats too.	theme colour color set palette scheme accents design variants colors
-ThemeColorsGallery	The colour variants of the page's theme or colour set, and the 24 colour sets, each with its name, landscape and swatches. A row under the pointer previews it.	colors colours colour set palette theme variant scheme accents
+theme.colors_new	Makes a set of theme colours of your own in the drawing, from nine colours, and gives it to a themed page.	theme colour color custom own new set palette accents design
+theme.colors_edit	Changes the colours or the name of a set of theme colours of your own. Every page that uses the set follows.	theme colour color custom own edit rename set palette accents design
+theme.colors_duplicate	Copies a set of theme colours of your own under the next free name. No page changes.	theme colour color custom own copy duplicate set palette design
+theme.colors_delete	Takes a set of theme colours of your own out of the drawing. DiaCraft refuses while anything uses the set.	theme colour color custom own delete remove set palette design
+ThemeColorsGallery	The colour variants of the page's theme or colour set, your own sets under Custom, and the 24 built-in sets. A row under the pointer previews it.	colors colours colour set palette theme variant scheme accents custom
+ThemeColorsCreateNew	Makes a set of theme colours of your own from nine colours, with a preview, and gives it to the page. It is greyed on a page with no theme.	new create theme colors colours custom set accents dark light background dialog
+window.themeColors	Opens New Theme Colors, or Edit Theme Colors for the set you name. Apply and OK make or change the set, and Cancel changes nothing.	new create edit theme colors colours custom set dialog window
+theme.effects	Gives a themed page the effects of another theme: how it paints shapes. The page keeps its theme, colours, connectors and fonts.	theme effects scheme shadow fill line shapes design variants
+theme.connectors	Gives a themed page the connectors of another theme: how it paints connectors. The page keeps its theme, colours, effects and fonts.	theme connectors connector scheme line arrow design variants
+theme.embellishment	Sets the embellishment level of a themed page: automatic, low, medium or high. Only shapes whose formulas read the level change.	theme embellishment level automatic low medium high variant design detail
+theme.apply_to_new_shapes	Says or sets whether a new shape on a themed page takes the theme. It is your setting, not the drawing's, with no undo step.	theme apply new shapes setting drop draw own look design
+ThemeEffectsGallery	The effect schemes, each as a small drawing in the page's colours. Point at one to see it on the page; click it to give the page its effects.	theme effects scheme shadow fill line shapes design variants tiles
+ThemeConnectorsGallery	The connector schemes, each as a small drawing in the page's colours. Point at one to see it on the page; click it to give the page its connectors.	theme connectors connector scheme line arrow design variants tiles
+EmbellishmentGallery	The embellishment level of the page: Automatic, Low, Medium or High. Only shapes whose formulas read the level change.	theme embellishment level automatic low medium high variant design detail
+ThemeApplyToNewShapes	A check box: whether a new shape on a themed page takes the theme. It is your setting, not the drawing's.	theme apply new shapes setting drop draw own look design themes
 edit.copy	Copies the shapes you name, or the whole page when you name none, to the clipboard. The drawing is not changed.	copy clipboard shapes page duplicate
 edit.copy_drawio	Copies the shapes you name, or the whole page when you name none, as diagram text that another diagram editor pastes as shapes. The drawing is not changed.	copy diagram text xml drawio editor export clipboard
 edit.cut	Copies the shapes you name to the clipboard and deletes them, in one undo step. A shape locked against deletion is copied and stays on the page, also when it is in a container that goes. A container locked against deletion stays, and its free shapes go.	cut clipboard shapes remove move lock locked container
 edit.paste	Pastes the clipboard on a page, with the masters, styles and pictures shapes from another drawing use.	paste clipboard shapes insert
 edit.paste_external	Puts on a page the picture, text or files a window read from another program, as one step.	paste clipboard picture text files other program
-Copy	Copies the selected shapes, or the page when none is selected. Other programs and browser tabs get a picture and the labels (in the desktop app, in its HTML); a copy of shapes carries no plain text.	copy clipboard shapes labels picture page browser text
+Copy	Copies the selected shapes, or the page when none is selected. Other programs and browser tabs get a picture and the labels (in the desktop app, in its HTML); a copy of shapes carries no plain text. While you edit a shape's text, copies the words you selected.	copy clipboard shapes labels picture page browser text words
 CanvasCopyDrawio	Copies the selected shapes, or the page when none is selected, as diagram text that draw.io pastes as shapes you can edit.	copy diagram text xml drawio editor export clipboard
-Cut	Copies the selected shapes and removes them from the page, in one undo step.	cut clipboard shapes remove move
+Cut	Copies the selected shapes and removes them from the page, in one undo step. While you edit a shape's text, cuts the words you selected.	cut clipboard shapes remove move text words
 PasteMenu	Pastes from the clipboard: DiaCraft shapes, or a picture, text or files from another program.	paste clipboard shapes picture text files drawing window
 PasteSpecialDialog	Opens Paste Special: it lists the forms the clipboard holds that DiaCraft reads, such as SVG, PNG or plain text, and pastes the one you choose.	paste special as format form clipboard picture text bitmap png svg unformatted html choose
 PasteAsHyperlink	Makes a text shape with a link to what you copied: a web, mail or file address, or the saved drawing you copied shapes from.	paste hyperlink link address url web mail file drawing source clipboard
@@ -25,20 +39,25 @@ view.zoomOut	Zooms out to the next zoom of the list that is at least a fifth sma
 ZoomDialog	Opens the Zoom dialog on the zoom the drawing has now: choose a listed zoom, Page width or Whole page, or type a whole percentage from 1 to the page's top.	zoom dialog percentage magnification whole page page width
 ZoomFitToWindow	Shows the whole page in the drawing area, centred. The page stays fitted as the window is resized, until you zoom or move it.	fit fit to window whole page zoom
 ZoomPageWidth	Makes the page as wide as the drawing area, from its top.	page width fit width zoom
-ShowGrid	Shows or hides the drawing grid on the page. The grid's lines follow the zoom and the page's units, and shapes snap to the lines you see.	grid gridlines lines show hide snap spacing subdivisions
+ShowGrid	Shows or hides the drawing grid on the page without changing snapping. The lines follow the zoom and the page's units.	grid gridlines lines show hide snap spacing subdivisions
+CanvasGridMenu	Opens shortcuts to grid visibility, grid snapping and grid settings. Right-click a blank part of the drawing area to find it.	grid context menu drawing area show hide snap settings
+CanvasShowGrid	Shows or hides the drawing grid without changing snapping.	grid gridlines show hide visibility
+CanvasSnapToGrid	Turns grid snapping on or off. The main Snap switch must also be on for shapes to snap.	grid snap align place
+CanvasGridSettings	Opens the Ruler & Grid dialog for the page on view.	grid settings ruler spacing origin
 RulerAndGridDialog	Opens the Ruler & Grid dialog on the page on view: the rulers' subdivisions and zero, and the grid's spacing, minimum spacing and origin, each horizontal and vertical.	ruler grid dialog subdivisions ruler zero spacing minimum spacing origin fixed fine normal coarse
 page.ruler_grid	Sets a page's grid kind, minimum spacing and origin and its rulers' subdivisions and zero, each per axis, in one undo step. Lengths are in inches on paper.	ruler grid spacing origin subdivisions zero fixed fine normal coarse page
-BackgroundsGallery	Puts one of 24 backgrounds behind the page, or removes it. The choice is one undo step.	background design page gallery paper decoration
+BackgroundsGallery	Puts one of 25 backgrounds behind the page, or removes it. The choice is one undo step.	background design page gallery paper decoration
 BordersAndTitlesGallery	Puts one of 24 borders with a title area on the page, or removes it. The choice is one undo step.	border title frame page design header banner
 page.design_background	Puts a background design on a page, or removes it with none.	background design page decoration
 BackgroundColor	Gives the ground of the page's background design a colour. It is greyed while the page shows no background design. Each choice is one undo step.	background colour color ground fill paper page design
 page.design_background_color	Gives the ground of a page's background design a colour, a theme colour, or default for the design's own colour.	background colour color ground fill design
 format.backgroundColor	Gives the ground of the background design of the page on view a colour, as Background Color does.	background colour color ground fill design
+format.paper	Puts the Sketch Paper design behind the page on view, or takes it off the page.	sketch paper add remove texture background hand-drawn design
 page.design_border	Puts a border with a title area on a page, or removes it with none.	border title frame page design
 page.design_title	Sets the words of the title of the page's border.	title words border heading page
 window.insertPage	Adds a page at the end of the drawing, like the page on view, and shows it. It is one undo step.	new page add insert page tab shift f11
 page.set_routing	Sets the page's routing style and direction, its line jumps and the spacing between shapes and connectors.	routing style direction line jumps spacing page layout
-file.new	Starts a blank drawing or one from a template. In File, New, choose a template and its units. Finish creates the page. Stop during supported scans keeps partial results.	new drawing template blank create gallery flowchart network organization chart
+file.new	Starts a blank drawing, one from a template, or a sample diagram. In File, New, choose a template and its units, or a sample. Finish creates the page. Stop during supported scans keeps partial results.	new drawing template blank create gallery flowchart network organization chart sample example demo
 shape.actions	Lists the items of a shape's own menu, with which of them can be chosen and why the others cannot.	shape menu actions right-click items decision properties
 shape.run_action	Chooses an item of a shape's own menu: a change of order, a flip, the Shape Data window or an effect of its stencil. No macro or add-on runs.	shape menu action run choose properties flip order
 DecorativeBeginMenu	Puts one of DiaCraft's own line ends on the start of the selected lines.	arrow marker line end start begin decorative
@@ -49,22 +68,31 @@ shape.restore_default_size	Puts a shape back to the default width and height its
 ShapesWindow	Shows or hides the Shapes window, which holds the stencils and their shapes.	shapes window stencils masters show hide pane
 window.stencil	Shows the shapes of one stencil in the Shapes window.	stencil show shapes switch
 shapes.openStencil	Opens a stencil file and shows its shapes.	open stencil file shapes masters
-stencil.open	Choose an unchecked built-in stencil in More Shapes, under its category or folder, to open it and show its shapes; a stencil file opens too.	more shapes category folder open reopen stencil group built in
+stencil.open	Choose an unchecked built-in stencil in More Shapes, under its category or folder, to open it and show its shapes; the menu stays open, and a dot marks a folder that holds an open stencil. A stencil file opens too.	more shapes category folder open reopen stencil group built in dot mark
+shapes.retryStencil	Asks once more for the file of a stencil that could not be loaded in the browser version. It is shown under the stencil's title with the reason.	retry try again stencil load fail network offline browser
 shapes.closeStencil	Closes the stencil. Choose More Shapes to reopen a built-in stencil, including when the list is empty.	close stencil remove list
-stencil.close	Choose a checked built-in stencil in More Shapes to close it. Shapes already on the drawing stay there.	more shapes close uncheck stencil group
+stencil.close	Choose a checked built-in stencil in More Shapes to close it; the menu stays open. Shapes already on the drawing stay there.	more shapes close uncheck stencil group
 shapes.moveStencil	Moves a stencil up or down in the title list of the Shapes window.	reorder move stencil up down order
 shapes.insertSelected	Inserts up to 256 selected shapes in the middle of the view in one undo step.	insert place selected shapes masters keyboard
-shapes.search	Searches every stencil for shapes whose names or search words hold the words.	search find shapes stencils
+shapes.copy	Copies shapes from the stencil: paste then puts them on the page. The drawing is not changed by the copy.	copy master stencil shapes clipboard paste
+stencil.copy	Puts on the clipboard what a drop of each master you name would make, for a paste. The drawing is not changed.	copy master stencil clipboard paste
+shapes.search	Searches every stencil for the words, in shape names and search words. The results show under their stencils' names in place of the stencil titles, and Stop search brings the titles back.	search find shapes stencils start stop magnifier results
+shapes.moreResults	Shows more of one stencil's search results: up to 20 shapes, and on a second choice the rest.	more results search shapes stencil heading show
 stencil.add_quick	Adds a shape to its stencil's Quick Shapes, above the line.	quick shapes add favourite
 stencil.remove_quick	Moves a shape back below the line, out of the Quick Shapes.	quick shapes remove
 stencil.reset	Gives a stencil its first Quick Shapes again.	reset stencil quick shapes
 window.shapesFloat	Floats the Shapes window over the drawing, or docks it at the left.	float dock shapes window pane
 window.shapesTips	Shows or hides the name under the pointer on shapes in the Shapes window.	screentips tooltips names shapes window
+window.screentipStyle	Sets what the tips of the ribbon, the Quick Access Toolbar, menus and the File view show: the descriptions, the names only, or no tip.	screentips tooltips tips style descriptions names options general
+window.otherTips	Shows or hides the tips of the status bar, the panes, the page tabs, the dialogs and the drawing.	screentips tooltips other hover tips options advanced display
+window.tipKeys	Shows or hides the key in the title of a ScreenTip.	screentips tooltips shortcut keys keyboard tips options advanced display
+window.collapseSearch	Chooses whether the title bar shows its search box or a magnifier in its place. Kept with your settings.	search box collapse magnifier title bar options general
 OrgChartCardStyles	Puts one of twelve card styles, or the default look, on every position of the org chart. The choice is one undo step.	org chart organization style card photo position change
 orgchart.change_style	Puts a style on the positions and lines of an org chart, or takes it off with default.	org chart organization style card family position change
 orgchart.styles	Lists the twelve org chart styles, with their inks and whether each has a place for a picture.	org chart organization style list photo
-window.statusBar	Shows or hides a part of the status bar, as the Customize Status Bar menu does with a right click on the bar: the page number, the size of the shape selected, the language, the zoom controls and the view buttons. One of your settings, nothing of the drawing.	status bar customize show hide page number width height angle language zoom slider zoom to fit view shortcuts
+window.statusBar	Shows or hides a part of the status bar, as the Customize Status Bar menu does with a right click on the bar: the page number, the size or length of the shape selected, the language, the zoom controls and the view buttons, Switch Windows and Pan & Zoom Window among them. One of your settings, nothing of the drawing.	status bar customize show hide page number width height length angle language permissions upload status zoom slider zoom to fit view shortcuts switch windows pan zoom window
 window.reorderPages	Opens Reorder Pages, which moves the page among the tabs and renames default page names to their new places with Update page names.	reorder pages order move page names
+window.copyPagePicture	Copies a whole page to the clipboard as a picture on white paper, with its backgrounds, whatever is selected. Only the picture goes there, not the shapes. On a page tab's menu, for any page.	copy page picture image clipboard paste png svg emf pdf tab menu snapshot
 window.spacingOptions	Sets the space Auto Space and Re-Layout Page leave between shapes, horizontally and vertically. With Use same spacing for both ticked, one value sets both.	spacing space gap between shapes autospace relayout
 CalloutGallery	Adds a callout that points at the selected shape: 14 basic tiles that take the theme, and 18 decorative designs with their own colours.	callout annotation note label leader speech bubble tag bracket flag
 callout.insert	Adds a callout of a style to the shapes you name, or one at a place that points at nothing.	callout add annotation note leader
@@ -74,26 +102,111 @@ callout.detach	Lets a callout go from its shape and can put the end of its point
 callout.list	Says which callouts point at a shape and which shape a callout points at.	callout list target pointer
 callout.fields	Picks the Shape Data rows a data callout shows, whether their labels show and what stands between a label and its value.	callout data shape data fields labels separator configure
 window.calloutFields	Opens the Configure Callout dialog of a data callout.	callout configure data shape data dialog
-DataGraphicCalloutsGallery	Puts one of 16 data graphic styles under the shapes selected. Five follow a Shape Data field, and the others show sample values.	data graphic bar gauge thermometer ring dial tag indicator field shape data
+DataGraphicCalloutsGallery	Gives the field chosen in Data Graphic Fields a style: text, a data bar, an icon set or a colour. It also applies the data graphics of your own and DiaCraft's designs.	data graphic style gallery bar gauge icon set callout colour field shape data
 data_graphic.apply	Puts a data graphic style under shapes, in place of any they had. A linked style follows the field you name, between a minimum and a maximum.	data graphic apply field minimum maximum bar gauge tag
 data_graphic.remove	Takes the data graphics off the shapes you name. The shapes and their data stay.	data graphic remove none off
 data_graphic.designs	Lists the 16 data graphic styles, what each follows and the board it was drawn from.	data graphic styles list
-data_graphic.list	Lists the data graphics of a page with the shape, field, range and share of each.	data graphic list shown field
+data_graphic.list	Lists the data graphics of a page with the shape, field, range and share of each, and the data graphics of your own that the drawing keeps.	data graphic list shown field definition item
+data_graphic.define	Makes a data graphic of your own with a name and a list of items, or replaces the one of that name. It draws nothing on a shape yet.	data graphic new define item text bar icon color by value
+data_graphic.edit	Changes a data graphic of your own: its items, its default position, its border and whether it hides the shape text.	data graphic edit default position border hide text
+data_graphic.item	Adds an item to a data graphic of your own, or replaces one: a text, a data bar, an icon set or a color by value.	data graphic item add edit rules colors field style
+data_graphic.item_delete	Takes an item out of a data graphic of your own.	data graphic item delete remove
+data_graphic.item_move	Moves an item up or down in the order a data graphic of your own draws its items.	data graphic item move order up down
+data_graphic.rename	Gives a data graphic of your own another name. The shapes that have it keep it.	data graphic rename name
+data_graphic.duplicate	Makes a copy of a data graphic of your own, with no shape, under a name of its own.	data graphic duplicate copy
+data_graphic.delete	Takes a data graphic of your own off every shape that has it and out of the drawing. The shapes and their data stay.	data graphic delete remove
+DataOptionsPane	Opens the Data Graphic Fields pane, where you choose which columns of your data and which Shape Data fields show as data graphics.	data graphic fields pane shape data data set show hide column
+data_graphic.legend	Puts a legend on the page for the data graphics it shows: a box for each field, with an entry for each colour, each icon rule in use, each text item and each data bar. The legend stands to the right of the page's drawing and does not change with it.	data graphic legend insert key swatch field horizontal vertical
+LegendInsertGallery	Puts a legend on the page for the data graphics it shows. Horizontal lays its fields side by side and Vertical one under the next.	data graphic legend insert key swatch field
+LegendInsertHorizontal	Puts the legend's fields side by side.	legend horizontal side by side
+LegendInsertVertical	Puts the legend's fields one under the next.	legend vertical one under the next
+DataGraphicPosition	Moves the item of the field chosen in Data Graphic Fields to another place around the shapes selected.	data graphic position move left right above below
+DataGraphicsConfigure	Opens the settings of the item that the field chosen in Data Graphic Fields has on the shape selected.	data graphic configure edit item settings
+DataGraphicPositionAboveLeft	Puts the field's item above the shape, level with its left edge.	data graphic position above shape left preset
+DataGraphicPositionBelowLeft	Puts the field's item below the shape, level with its left edge.	data graphic position below shape left preset
+DataGraphicPositionTopFarRight	Puts the field's item to the right of the shape, level with its top edge.	data graphic position top far right preset
+DataGraphicPositionBottomFarRight	Puts the field's item to the right of the shape, level with its bottom edge.	data graphic position bottom far right preset
+DataGraphicPositionTopLeft	Puts the field's item inside the shape, in its top left corner.	data graphic position top left corner preset
+DataGraphicPositionTopRight	Puts the field's item inside the shape, in its top right corner.	data graphic position top right corner preset
+DataGraphicPositionFarLeft	Puts the field's item outside the shape, to its left.	data graphic position far left
+DataGraphicPositionLeftEdge	Puts the middle of the field's item on the left edge of the shape.	data graphic position left edge
+DataGraphicPositionLeft	Puts the field's item inside the shape, against its left edge.	data graphic position left inside
+DataGraphicPositionCenter	Centers the field's item across the shape.	data graphic position center horizontal
+DataGraphicPositionRight	Puts the field's item inside the shape, against its right edge.	data graphic position right inside
+DataGraphicPositionRightEdge	Puts the middle of the field's item on the right edge of the shape.	data graphic position right edge
+DataGraphicPositionFarRight	Puts the field's item outside the shape, to its right.	data graphic position far right
+DataGraphicPositionAbove	Puts the field's item above the shape.	data graphic position above shape
+DataGraphicPositionTopEdge	Puts the middle of the field's item on the top edge of the shape.	data graphic position top edge
+DataGraphicPositionTop	Puts the field's item inside the shape, against its top edge.	data graphic position top inside
+DataGraphicPositionMiddle	Centers the field's item up and down the shape.	data graphic position middle vertical
+DataGraphicPositionBottom	Puts the field's item inside the shape, against its bottom edge.	data graphic position bottom inside
+DataGraphicPositionBottomEdge	Puts the middle of the field's item on the bottom edge of the shape.	data graphic position bottom edge
+DataGraphicPositionBelow	Puts the field's item below the shape.	data graphic position below shape
+data_graphic.fields	Lists the Shape Data fields of a page, as the Data Graphic Fields pane shows them, and which of the shapes show each one.	data graphic fields list shape data
+data_graphic.field	Shows a field as an item of the shapes' data graphic, or hides it. The shapes and their data stay.	data graphic field show hide tick
+data_graphic.position	Moves the items of one field to another place around their shapes.	data graphic position move field
+window.dataField	Chooses a field in Data Graphic Fields. Position and Configure work on the chosen field.	data graphic field choose highlight
+window.dataGraphicPosition	Moves the items of the chosen field to a place around the shapes selected.	data graphic position chosen field
+window.dataGraphicConfigure	Opens the settings of the chosen field's item.	data graphic configure edit item
+window.dataGraphicSelect	Selects the shapes on the page that have a data graphic of your own.	data graphic select shapes use
+window.renameDataGraphic	Opens the Rename Data Graphic dialog for a data graphic of your own. OK renames it in one step, and the shapes keep it.	data graphic rename name dialog gallery tile
+window.deleteDataGraphic	Asks whether to delete a data graphic that shapes use, as Delete in the gallery's tile menu does; one no shape uses is deleted at once.	data graphic delete remove ask question gallery tile
+window.newDataGraphic	Opens New Data Graphic, where you make a data graphic of your own from a list of items. With shapes selected, OK gives it to them.	new data graphic create items default position border hide text
+window.editDataGraphic	Opens Edit Data Graphic on the data graphic of the shape selected: its items, default position and display options, for every shape that has it or for the shapes selected only.	edit data graphic items default position border hide text apply changes only selected shapes
+data_graphic.after_link	Turns on or off whether a shape you link to a row of data gets a data graphic when it has none. The drawing keeps the setting.	data graphic apply after linking data shapes link row setting
+DataGraphicsGallery	Opens the data graphics gallery with Create New Data Graphic..., Edit Data Graphic... and Apply after Linking Data to Shapes under it.	advanced data graphics gallery new edit apply after linking
+DataGraphicCreateNew	Opens New Data Graphic, where you make a data graphic of your own from a list of items.	new create data graphic dialog items
+DataGraphicEdit	Opens Edit Data Graphic on the data graphic of the shape selected. It is greyed until a selected shape has one.	edit data graphic dialog items default position
+DataGraphicApplyAfterLinkingData	A check mark: while it is on, a shape you link to a row of data gets a data graphic when it has none.	apply after linking data shapes data graphic check mark
+window.dataGraphicItem	Opens Edit Item on an item of a data graphic of your own, or on a new one. OK keeps what you chose, and Cancel changes nothing.	edit item new data graphic dialog text bar icon set color by value rules position
+data.import	Makes a data set from a text file or a workbook on your computer. One step of Undo.	import data csv text file workbook xlsx table external data
+data.preview	Reads a file and shows what importing it would make, without changing the drawing.	preview import data file columns types sheets ranges
+QuickDataLinkDataToShapes	Imports a workbook or a text file in one step, into a data set that the drawing keeps.	quick import data excel workbook csv text file link external
+DataLinkDataToShapes	Opens the Data Selector, which imports a workbook or a text file with the sheet or range, the columns, the rows and the key you choose.	custom import data selector wizard excel workbook csv text file range delimiter key
+window.quickImport	Opens Quick Import, which takes a file and imports it, or closes it.	quick import data open dialog
+window.dataSelector	Opens the Data Selector of Custom Import, or closes it.	custom import data selector open dialog
+data.sets	Lists the data sets of the drawing with their columns, row counts and settings.	data sets list external data tables
+data.rows	Reads the rows of a data set, with the shapes linked to each. Greyed until the drawing holds a data set.	data set rows read values linked shapes
+data.set	Renames or removes a data set, or sets what linking does to a shape that has a row of it. Greyed until the drawing holds a data set.	data set rename remove delete replace links source properties
+data.columns	Changes a column of a data set: its name, whether it shows, its place, width or type. Greyed until the drawing holds a data set.	column settings rename hide show width type order data
+data.view	Keeps the order, front tab and sort of the data sets. Not a step of Undo. Greyed until the drawing holds a data set.	external data view tabs sort order
+data.link	Links a row of a data set to shapes, which take its values as Shape Data fields. One step of Undo. Greyed until the drawing holds a data set.	link row shape data attach connect external table value
+data.unlink	Takes the links to data away from shapes or rows. The shapes keep their values. One step of Undo. Greyed until the drawing holds a data set.	unlink remove link data shape row detach
+data.autolink	Links every shape whose text, name or field equals a column of a data set. One step of Undo. Greyed until the drawing holds a data set.	link data automatic match shape text name field column rows
+data.create_shapes	Draws one shape for each row you choose and links it to the row. One step of Undo. Greyed until the drawing holds a data set.	create shapes from data rows drop table linked rectangle
+data.refresh	Reads the file of a data set again and updates the linked shapes. One step of Undo. Greyed until the drawing holds a data set.	refresh update data reload file source linked shapes autolink
+data.configure_refresh	Sets how often a data set refreshes, whether it overwrites typed values, its key and its file. One step of Undo. Greyed until the drawing holds a data set.	configure refresh interval overwrite key unique identifier change data source
+data.refresh_status	Lists the data sets with their files and which are due for a refresh. Greyed until the drawing holds a data set.	refresh status due automatic interval trust file
+data.conflicts	Lists the shapes a refresh left in conflict, with the rows each could take. Greyed until the drawing holds a data set.	refresh conflicts deleted row duplicate key
+data.resolve	Settles a conflict: delete or keep the shape, pick its row, or ignore all. One step of Undo. Greyed until the drawing holds a data set.	resolve conflict delete keep shape select matching row ignore all
+RefreshMenu	Refreshes every data set from its file. The arrow opens the menu with Refresh All, Refresh Data... and Autolink After Refresh. Greyed until the drawing holds a data set.	refresh all data sets file update linked shapes menu
+DataRefreshAllDialog	Refreshes every data set from its file, asking first about a file you have not said yes to. Greyed until the drawing holds a data set.	refresh all data sets file update trust
+DataRefreshDialog	Opens the Refresh Data box, which lists the data sets with when each was last refreshed, and refreshes the ones you select. Greyed until the drawing holds a data set.	refresh data box list data sets progress configure show on open
+DataAutolinkAfterRefresh	Ticks or clears Autolink After Refresh. While it is ticked, a refresh also links the rows it adds, by the rules of the last Link Data.	autolink after refresh link new rows shapes rules
+window.refreshAll	Refreshes every data set in the list of Refresh Data, asking first about a file you have not said yes to. One step of Undo. Greyed until the drawing holds a data set.	refresh all data sets trust file read update
+window.refreshData	Opens the Refresh Data box, or closes it. Greyed until the drawing holds a data set.	refresh data box list progress last refreshed stop configure
+window.configureRefresh	Opens Configure Refresh for a data set: how often it refreshes, its key, whether it overwrites typed values and, with Change Data Source, its file. Greyed until the drawing holds a data set.	configure refresh interval key overwrite change data source
+window.autolinkAfterRefresh	Ticks or clears Autolink After Refresh, which makes a refresh link the rows it adds to shapes.	autolink after refresh link new rows
+window.selectMatchingRow	Opens the box that lists the rows a shape could belong to when its row has the key of another, and links it to the one you pick. Greyed until the drawing holds a data set.	select matching row conflict repeated key link
+DataAutomaticallyLink	Opens the Automatic Link wizard, which links shapes to the rows of a data set whose column equals their text, name or Shape Data field. Greyed until the drawing holds a data set.	link data automatic link wizard match rows shapes column shape field text
+window.linkRow	Links a row of a data set to the shapes selected, asking first where a shape already holds another row of that data set. Greyed until the drawing holds a data set.	link to selected shapes row replace existing link ask
+window.unlinkFromRow	Takes the links to data away from the shapes selected, which keep their fields and values. One step of Undo. Greyed while no shape selected is linked to a row.	unlink from row remove link data shape detach
 ContainerGallery	Puts a frame with a heading round the shapes selected, or an empty one on the page: 14 styles and 15 designs.	container frame heading title design group box lane
 ContainerStyles	Changes the style or design of the selected container, keeping its title, size, members and settings.	container style design change look frame theme
 list.info	Tells what a list is: its kind, direction, spacing, margin, header and the shapes it holds in order.	list class members query items information
-list.insert	Puts shapes into a UML class list at a place, and lays the list out.	list insert class member separator add item
+list.insert	Puts shapes into a UML class list or a Crow's Foot entity at a place, and lays the list out.	list insert class member separator add item entity attribute
 list.reorder	Moves items of a list to another place, keeping the order they have.	list reorder order class member move item
 container.add	Adds a container with a style or a design, round the shapes named or empty.	container add frame design heading members
 container.style	Changes the style or design of containers, keeping the title, the size and the members.	container style design change
 container.styles	Lists the container styles and designs, the margins, the resizing words and the heading sides.	container styles designs list query
 ContainerMargins	Sets the room kept round the shapes in the containers selected. On a cross-functional flowchart's frame, the length goes to the frame and to every lane at once.	margins margin room padding space container frame lane swimlane cross-functional flowchart
 container.margin	Sets the room kept round the members of containers, in inches. A cross-functional frame gives the length to every lane of its flowchart, and a length a container has already changes nothing.	container margin margins room padding frame lane swimlane
-BlankPageInsertMenu	Adds a page like the one on view. The arrow holds Blank Page, Background Page and Duplicate This Page.	new page add insert blank background duplicate
-InsertPage	Adds a page like the one on view and shows it, with a copy of its flowchart: the lanes, their titles and sizes, the orientation, the style and the margin, and none of its shapes.	new page add insert cross-functional flowchart swimlane lanes
+BlankPageInsertMenu	Adds a blank page after the others, set up like the page on view, and shows it. The arrow holds Blank Page, which does the same, Background Page and Duplicate This Page.	new page add insert blank background duplicate
+InsertPage	Adds a page set up like the one on view, at the size of its printer paper, and shows it, with a copy of its flowchart: the lanes, their titles and sizes, the orientation, the style and the margin, one phase, and none of its shapes.	new page add insert cross-functional flowchart swimlane lanes
 SwimlaneStyles	Changes the look of the cross-functional flowchart: twelve styles with the title bar across the top or down the left, and the lanes white or filled.	style swimlane cross-functional flowchart title bar fill lanes look gallery
 swimlane.style	Puts one of the Style gallery's looks on a cross-functional flowchart, in one undo step. The style it has already changes nothing.	swimlane style cross-functional flowchart look title bar fill
-TextBoxInsertMenu	Turns on the Text tool, which draws a text box where you click or drag. The arrow holds Draw Horizontal Text Box and Vertical Text Box.	text box draw horizontal vertical insert tool
+TextBoxInsertMenu	Turns on the Text tool, which draws a text box where you click or drag, or the vertical tool once you have chosen Vertical Text Box from the arrow. The button then reads that name.	text box draw horizontal vertical insert tool split last used
+TextBoxInsertVertical	Turns on the vertical text tool: click or drag on the page, then type. The words of the box run down it.	vertical text box insert down column asian
 NewBlankStencilUS	The Developer tab's Stencil group's button for a new stencil in US units. It does nothing yet.	new stencil blank US units inches developer
 NewBlankStencilMetric	The Developer tab's Stencil group's button for a new stencil in metric units. It does nothing yet.	new stencil blank metric millimetres developer
 ObjectFormatDialog	Opens the Format Shape pane for the shapes selected, on its Fill & Line tab. It is greyed while nothing is selected; F3 opens the same pane.	format shape object pane fill line styles launcher
@@ -102,9 +215,10 @@ shape.move_control	Drags a control handle of a shape to a place or by a distance
 shape.move	Moves shapes by a distance, in one undo step. A shape locked against moving stays on its locked axis, and the status bar says why. One two-dimensional shape moved onto a connector splits it in two and goes between them.	move drag nudge arrow keys shift position lock locked shapes split connector insert between
 shape.place	Puts the pin of each shape at the X or Y you type in Size & Position. A shape locked against moving on that axis stays, and the status bar says why.	position x y place pin size and position lock locked
 shape.align	Lines shapes up with the first one selected: left, centre, right, top, middle or bottom. A shape locked against moving on that axis stays where it is.	align line up left center centre right top middle bottom lock locked
-ShapeReports	Opens the Reports dialog: choose one of nine reports and Run it to place a table of the page's shapes of that kind and their data.	report reports shape report schedule door window space asset move equipment pipeline valve instrument list table inventory
-report.run	Runs a report on a page: its rows of text and Shape Data, and with place a table on the page as one undo step.	report run schedule list table shape data
-report.list	Lists the nine reports, their descriptions and their columns.	report list reports columns
+ShapeReports	Opens the Reports dialog: choose one of ten reports and Run it, as a table on the page or as a CSV file, to list the page's shapes of that kind and their data, or to count the page's shapes by master.	report reports shape report schedule door window space asset move equipment pipeline valve instrument list table inventory count bill of materials csv export spreadsheet
+report.run	Runs a report on a page: its rows of text and Shape Data, or for the Inventory one row for each master with its count, and with place a table on the page as one undo step.	report run schedule list table shape data
+report.list	Lists the ten reports, their descriptions and their columns.	report list reports columns
+report.export	Runs a report on a page or on every page and writes its rows as a CSV file (UTF-8, comma, semicolon or tab), whole or not at all. It changes nothing in the drawing.	report export csv file spreadsheet separator semicolon tab pages comma
 OrgChartDataImport	Builds an editable chart from employee and supervisor columns in a table.	organization chart import employee file supervisor
 orgchart.import	Imports a table of employee records as positions with reporting connectors.	organization chart import hierarchy employees workbook
 calendar.configure	Builds a calendar again for the month, year, days or date given, with the first weekday, weekend shading, title and language asked, or sets an appointment's or an event's dates.	calendar month week year day appointment event dates configure schedule
@@ -130,32 +244,48 @@ shape.format	Sets the fill, line, corners and transparency of shapes. A shape lo
 text.format	Sets the font, size, styles, colour, case, position, language, transparency, scale, spacing, alignment, indents, spacing, tab stops, bullets and margins of the text of shapes, in one undo step. A list of tab stops leaves a text one set of stops, and a group gives its list to every shape in it. The dialog changes stops place by place. A shape locked against formatting keeps its text format.	format text font size bold italic indent spacing tabs bullets margins colour alignment lock locked
 shape.gradient	Gives shapes a gradient fill or line. A shape locked against formatting keeps its look.	gradient fill line colours lock locked
 shape.shadow	Gives shapes a shadow, or takes it away. A shape locked against formatting keeps its look.	shadow effect lock locked
+shape.sketch	Draws shapes as if by hand, or plain again. A shape locked against formatting keeps its look.	sketch hand drawn handdrawn effect lock locked
+shape.reflection	Sets the reflection of shapes, or takes it away. A shape locked against formatting keeps its look.	reflection mirror effect lock locked
+shape.glow	Sets the glow of shapes, or takes it away. A shape locked against formatting keeps its look.	glow effect lock locked
+shape.soft_edges	Sets the soft edges of shapes, or takes them away. A shape locked against formatting keeps its look.	soft edges feather effect lock locked
+shape.bevel	Sets the bevel, depth, contour, material and lighting of shapes. DiaCraft draws the bevel edges, the depth of a shape turned in 3-D and the contour, and lights them with the lighting, angle and material you choose. A shape locked against formatting keeps its look.	bevel 3-d format depth material lighting effect lock locked
+shape.rotation_3d	Sets the 3-D rotation of shapes, or takes it away. DiaCraft draws a parallel, oblique or perspective view. A shape locked against formatting keeps its look.	3-d rotation perspective turn effect lock locked
 shape.quick_style	Puts a Quick Style of the page's theme on shapes. A shape locked against formatting keeps its look.	quick style theme style look lock locked
+shape.allow_themes	Clears or ticks Allow Themes for shapes: a cleared shape keeps the theme it shows and a later theme leaves it as it is. A shape locked against formatting keeps its look.	allow themes theme lock locked keep look pin protect
+shape.remove_theme	Takes the theme off shapes, so they get the plain look of no theme until a theme or variant is chosen for the page again. A line weight of their own goes too.	remove theme take off no theme plain look unthemed clear theme
 shapedata.define	Defines the Shape Data fields of a shape: their labels, types, formats and values. A shape locked against changes to its fields keeps them, and you can still type its values.	define shape data fields properties lock locked
-shape.group	Makes a group of shapes, so that they move and size together. Parts of a group locked against changes to its parts cannot be grouped by themselves.	group combine shapes together lock locked
+shape.group	Makes a group of shapes, so that they move and size together. One shape inside a group, named alone, moves out into a new group of its own. Parts of a group locked against changes to its parts cannot be grouped by themselves.	group combine shapes together lock locked
 shape.ungroup	Takes groups apart, one level, into the shapes they hold. A group locked against changes to its parts stays a group, and the status bar says why.	ungroup take apart break group lock locked
 insert.picture	Puts a picture on a page: a PNG, JPEG, GIF, BMP, TIFF, EMF, WMF, SVG or SVGZ file, told by its bytes, as one step. An SVG is drawn as a pasted SVG is drawn.	picture image photo insert svg svgz png jpeg gif bmp tiff emf wmf logo
-PictureInsertFromFile	Puts a picture from a file on the page, SVG and SVGZ included. You can also drop a picture file on the drawing. An SVG is drawn as a pasted SVG is drawn.	picture image photo insert svg svgz png jpeg logo file
-shape.convert_to_group	Turns each SVG picture you name into a group of shapes you can edit, where the picture was, in one step of Undo. Other pictures stay pictures, and an SVG with content that has no editable form stays a picture.	convert group svg picture shapes edit ungroup vector
-arrange.convert_to_group	Turns the SVG pictures selected into groups of shapes you can edit, in one step of Undo, and selects the groups.	convert group svg picture shapes edit ungroup vector
-ObjectsConvertToGroup	Turns the SVG pictures selected into groups of shapes you can edit. It is greyed when no SVG picture is selected.	convert group svg picture shapes edit ungroup vector
+PictureInsertFromFile	Puts a picture from a file on the page, SVG and SVGZ included. You can also drop a picture file on the drawing. An SVG is drawn as a pasted SVG is drawn.	add picture image photo insert svg svgz png jpeg logo file
+shape.convert_to_group	Turns each SVG picture you name into a group of shapes you can edit, or each plain shape into a group, in one step of Undo. A shape from a stencil needs break_master, which breaks its link to the master. Other pictures stay pictures.	convert group svg picture shapes edit ungroup vector
+arrange.convert_to_group	Turns the SVG pictures selected into groups of shapes you can edit, or the shapes selected into groups, and selects them. It asks before it breaks a shape's link to its master.	convert group svg picture shapes edit ungroup vector
+ObjectsConvertToGroup	Turns the SVG pictures selected into groups of shapes you can edit, or the other shapes selected into groups. It asks first for a shape from a stencil. It is greyed for a group selected alone.	convert group svg picture shapes edit ungroup vector
 window.dropFiles	Does what a drop of the files you name does: a picture file is placed on the page in view, and a drawing opens.	drop drag file picture open program
 connector.reconnect	Moves one end of a connector or a line to a place, onto a shape, or onto another connector or line, where it is glued to a connection point added at the nearest place of that line. A locked end stays where it is, and so do both ends of a line locked in width.	reconnect end begin glue move end lock locked glue to connector glue to line
 shape.set_end	Puts one end of a line at the place you type in Size & Position. A locked end stays where it is.	begin end x y line end size and position lock locked
 shape.set_length	Gives a line the length you type in Size & Position, keeping its direction. A line whose moving end is locked, or locked in width, keeps its length.	length line size and position lock locked
 window.hyperlinks	Opens the Hyperlinks dialog for the shapes selected, from Insert, Links, Link or Ctrl+K: one shape's links with Address, Sub-address and Description, or for several shapes one new link that OK adds to each, in one step of Undo.	hyperlink link address web page several shapes dialog
 window.newComment	Opens the Comments pane with a box for a comment on the shape selected, or on the page when none is selected, from Review, Comments, New Comment or the right-click menu's Add Comment (on the shape's menu or the page's short menu).	comment note review right-click menu page
-window.ribbon	Folds the ribbon to the tab row and unfolds it, from the ribbon's Collapse the Ribbon row or a double click on a tab.	ribbon collapse fold expand tab row
-window.options	Opens the Options dialog on Customize Ribbon or Advanced, from File, Options or the ribbon's Customize the Ribbon... row.	options customize ribbon developer advanced settings
+window.ribbon	Folds the ribbon to the tab row and unfolds it, from the ribbon's Collapse the Ribbon row, a double click on a tab or Ctrl+F1.	ribbon collapse fold expand tab row ctrl+f1 f1
+window.options	Opens the Options dialog on General, Save, Customize Ribbon or Advanced, from File, Options or the ribbon's Customize the Ribbon... row.	options customize ribbon developer advanced settings
+window.recoveryInterval	Sets how many minutes pass between the desktop program's recovery copies of a drawing with unsaved changes, from 1 to 120, in File, Options, Save. Clearing the check box writes none.	autorecover recovery save options interval minutes crash
+window.recover	Opens the list of recovery copies no open window owns, so that you can open one as an unsaved drawing or discard it, from the File view's Recover entry.	recover crash drawing copies unsaved
 window.editText	Opens the text of the shape or connector you right-clicked, or of the one shape selected, so that you can type, as F2 and a double-click do. A connector's box opens on the line. It is greyed when the text is locked, or when several shapes are selected and none is named.	edit text type label words caption rename F2 locked connector line
 ConnectorShowLineJumps	Turns the line jumps of the page on or off. It is ticked while the page draws jumps where connectors cross, as Page Setup's Add line jumps to says.	line jumps jump crossing connectors hop arc bridge page setup routing
+ScreenTip	Edits the selected shape's ScreenTip. The text shows when the pointer rests on the shape, if Show other ScreenTips is on, and does not print.	screen tip tooltip hover shape comment
+window.screenTip	Opens the ScreenTip editor for one shape, or closes it without changing the shape.	screen tip tooltip shape dialog
+shape.screen_tip	Reads the text the pointer shows on a shape, including a tip inherited from its master.	screen tip tooltip read shape comment
+shape.set_screen_tip	Sets a shape's ScreenTip in one undo step. An empty text removes the tip.	screen tip tooltip set clear shape comment
 HyperlinkInsert	Opens the Hyperlinks dialog for the shapes selected: one shape's links to change, or a new link to add to several shapes at once.	hyperlink link address url web mail page several shapes
+SheetHyperlinkAdd	Adds a row to the Hyperlinks section of the ShapeSheet shown, ready for its address and description.	hyperlink link row shapesheet section add address
 hyperlink.add	Adds the same links to several shapes in one step of Undo. Each shape keeps the links it has, and a shape on a locked layer is skipped and listed.	hyperlink link add several shapes many locked
 hyperlink.set	Sets the whole list of one shape's hyperlinks: a link it names is changed, a link it leaves out is taken away.	hyperlink link set list shape
 window.followLink	Follows the link of a shape: a page of this drawing is shown. A web, FTP or mail address is answered and not opened, since only a person's click opens one, unless DiaCraft was started with --automation-open-links.	hyperlink link follow open address web mail click program
 ViewFullScreenView	Shows the drawing's pages one at a time, full screen and with nothing but the page, starting on the page on view, a background page too. Esc or F5 brings back the window as it was.	presentation mode present slide show full screen fullscreen F5 pages audience
 window.presentation	Starts or ends Presentation Mode: the pages one at a time in full screen, moved with Page Down, Page Up, the arrow keys, a click or the right-click menu, whose Go To shows any page from its list or from the Page dialog. Nothing in the drawing changes.	presentation mode present slide show full screen F5 next page previous page go to page dialog background
 window.textDialog	Opens the Text dialog on one of its six tabs, Font, Character, Paragraph, Text Block, Tabs or Bullets, for the shapes or the characters selected. OK changes the text in one undo step.	text dialog font character paragraph tabs bullets format
+text.copy	Gives the characters you name of a shape's label as plain text, as Rich Text Format and as HTML, with their fonts, colours and styles. It changes nothing and puts nothing on the clipboard.	copy text label rich format rtf html clipboard characters selection
 text.settings	Tells what the text of shapes holds for the Text dialog: position, language, transparency, scale, spacing, indents, line spacing, bullets, tab stops and margins. A group shows its own tab stops. It changes nothing.	text settings read indents spacing tabs bullets margins
 FontDialog	Opens the Text dialog on its Font tab: the face, size, styles, case, position, colour, language and transparency of the text.	font dialog text size case superscript subscript language transparency
 ParagraphDialog	Opens the Text dialog on its Paragraph tab: the alignment, the indents and the spacing of the paragraphs.	paragraph dialog alignment indent spacing line spacing
@@ -163,8 +293,11 @@ window.openView	Opens the File view on its Open page, with the list of recent dr
 window.recent	Lists, opens or removes the recent drawings, for a program. What a program opens is not put on the list.	recent drawings list open remove history program
 window.recentNumber	Sets how many recent drawings the File view shows, from 0 to 50. The list keeps them all, and favourites show whatever the number.	recent drawings number documents list length options advanced show
 window.newScreenOnLaunch	Chooses whether DiaCraft starts on the File view's Home page or on a new blank drawing. It takes effect at the next start.	start startup launch home new screen blank drawing options advanced
+document.sketch	Draws the whole drawing as if by hand, or plain again, in one undo step. It writes the drawing's styles: a shape with a sketch setting of its own keeps it, and a page background stays plain.	sketch hand drawn rough pencil whiteboard look design whole drawing
 document.next_format	Sets what the next shapes drawn with the tools take: the font, size, styles and colour of their text, its paragraphs, and their fill and line. One undo step named after the control. A shape on the page is not changed.	next shape default formatting new shape bold size fill line nothing selected
 document.next_formatting	Says what the next shape drawn on a page would look like: its fill, line, font, size and the rest, as for a shape. Nothing changes.	next shape default formatting query look
+document.properties	Reads the drawing's title, author, other summary fields and custom properties. File > Info shows and edits them.	file drawing document properties author title metadata custom
+document.set_properties	Edits document properties in one undo step; fields not given are left as they were. File > Info and its Custom Properties dialog send it.	file drawing document properties edit metadata title author custom
 format.shape	Sets the fill and line of the selected shapes. With nothing selected, sets the fill and line the next shapes drawn take.	fill line colour color weight dashes arrows format shape next shape
 format.text	Sets the font, size, styles, colour and paragraphs of the selected shapes' text. With nothing selected, sets them for the next shapes drawn.	font size bold italic colour color align bullets indent text next shape
 format.toggle	Turns Bold, Italic, Underline, Strikethrough, Bullets, Vertical Text or a caps style on or off for the selection, or with nothing selected for the next shapes drawn.	bold italic underline strikethrough bullets toggle next shape
@@ -177,7 +310,7 @@ Bold	Makes the text bold or not bold: the selected shapes, or with nothing selec
 Italic	Makes the text italic or not: the selected shapes, or with nothing selected the next shapes drawn.	italic slanted text next shape
 Underline	Underlines the text or takes the line away: the selected shapes, or with nothing selected the next shapes drawn.	underline text next shape
 Strikethrough	Draws a line through the text or takes it away: the selected shapes, or with nothing selected the next shapes drawn.	strikethrough strike crossed text next shape
-ChangeCaseDialogClassic	Shows the text in normal case, all caps, initial caps or small caps, for the selection or the next shapes drawn. The letters typed are kept.	case caps capitals uppercase small caps
+ChangeCaseDialogClassic	Shows the letters as typed (Normal), all in capitals (All Caps), with a capital on each word (Capitalize Each Word) or in small capitals (Small Caps), for the selection or the next shapes drawn. The letters typed are kept.	case caps capitals uppercase small caps capitalize each word
 FontColorGallery	The colour of the text: the selected shapes, or with nothing selected the next shapes drawn.	font colour color text colour
 Bullets	Puts a bullet before each paragraph or takes it away, for the selection or the next shapes drawn.	bullets list paragraph marks
 AlignLeft	Lines the text up on the left: the selected shapes, or with nothing selected the next shapes drawn.	align left paragraph alignment
@@ -195,12 +328,16 @@ TextTool	Click a blank part of the page or drag a box, then type at the blinking
 TextBlockTool	Moves, resizes or turns a shape's text block. Select a connector and drag the label directly from its visible text.	text block connector label drag turn
 text.block_move	Moves the text block across the page. A connector label you drag keeps its fraction along the route and its distance to the side.	move text block connector label position
 text.block_rotate	Turns the text block about its pin. A rotation handle turn on a connector keeps its direction when a connected shape moves.	rotate text block connector label angle
-text.box	Adds a text box centred at a place on the page, with a size and its text.	text box add insert label
+text.box	Adds a text box centred at a place on the page, with a size and its text, across or vertical.	text box add insert label vertical
 shape.set_text	Sets the text of a shape, or replaces a range of its characters, keeping the rest of its formatting.	text label type edit characters
+page.duplicate	Copies the page and its drawing for separate editing. A page-sized colour background follows its own copy when resized.	duplicate copy page background colour resize
 file.print	Writes what a printer would be given as a PDF, a page for each sheet of paper. Choose what to print with scope: every page, the current page, the part in view, the shapes selected or a range of pages.	print pdf pages range current view selection custom sheets paper
 file.print_preview	Says what a print would put on paper: the pages, the paper, the scale and the sheets, for every page, the current page, the part in view, the shapes selected or a range of pages.	print preview pages range current view selection custom sheets paper
+file.print_header_footer	Reads the drawing's six print texts, their margins, shared font and colour.	print header footer margins font color colour
+file.set_print_header_footer	Changes the print header and footer settings you supply, in one undo step. Edit Header & Footer in the Print view does the same.	print edit header footer fields page number date time margin font color colour
 print.set	Sets the Print view's choices: the printer, copies, collation, two-sided printing, colour, and what to print, with the first and last page of Custom Print.	print settings printer copies collated uncollated pages range current view selection custom
 print.start	Prints with the Print view's choices, to the printer chosen or to a PDF file.	print start printer pdf send
+window.headerFooter	Opens Edit Header & Footer for the drawing: the six print texts, their fields, margins, font and color. Nothing changes until OK.	print header footer dialog fields page number date time margin font color colour
 DrawingToolsMenu	A split button. Its main part turns on the drawing tool you chose last, Rectangle in a new window, and shows its name and icon. Its arrow opens the six drawing tools.	draw drawing tools rectangle ellipse line freeform arc pencil last tool split shape
 DeveloperDrawingTools	The Developer tab's Drawing Tools: a split button that keeps the same last tool as the Home tab's. Its main part turns that tool on, and its arrow opens the six tools.	draw drawing tools developer rectangle ellipse line freeform arc pencil last tool
 RectangleTool	Draws a rectangle between the press and the release. Hold Shift for a square. The tool stays on until the Pointer Tool or Esc.	rectangle square box draw tool
@@ -208,11 +345,12 @@ EllipseTool	Draws an ellipse in the box between the press and the release. Hold 
 LineTool	Draws a straight line from the press to the release. Hold Shift for a step of 45 degrees. A press on the end of the selected open path goes on from it.	line segment straight draw tool path
 FreeformTool	Turns the stroke you drag into one smooth curve. A press on the end of the selected open path goes on from it.	freeform curve smooth freehand draw tool path
 ArcTool	Draws a quarter of a circle from the press to the release. A press on the end of the selected open path goes on from it.	arc curve quarter circle draw tool path
-PencilTool	Turns the stroke you drag into lines and arcs. A press on the end of the selected open path goes on from it.	pencil stroke lines arcs freehand draw tool path
-BackgroundPageInsert	Opens Page Setup on Page Properties for a new background page, named Background-1 or the next free number. OK adds the page with what you set, as one step, and Cancel adds nothing.	background page new insert add backdrop watermark layer behind
+PencilTool	Turns the stroke you drag into lines and arcs. A press on the end of the selected open path goes on from it. With a shape selected, shows its points: drag one to move it, Ctrl+click the outline to add one, Delete to remove one.	pencil stroke lines arcs freehand draw tool path edit points vertex vertices
+BackgroundPageInsert	Opens Page Setup on Page Properties for a new background page, named Background-1 or the next free number, which stays when you switch Type. OK adds the page with what you set, as one step, and Cancel adds nothing.	background page new insert add backdrop watermark layer behind
 page.units	Sets the units a page measures in: its rulers, Size & Position and labels show lengths in them. Takes one of the twenty of Page Properties' list, by name or code. The drawing scale is not changed.	units measurement inches feet millimeters metric points picas days weeks hours ruler scale
 window.pageSetup	Opens the Page Setup dialog on a tab, for the page on view, or with new for a page not made yet. Nothing changes until OK.	page setup dialog size scale paper properties background new page
-page.size	Gives a page a named size by its id, in the way the page is held, or a custom width and height in inches on paper. A named size that is a paper sets the printer paper too.	page size letter a4 legal tabloid ansi architectural custom width height paper page setup
+page.size	Gives a page a named size by its id, in the way the page is held, or a custom width and height in inches on paper. A named size that is a paper sets the printer paper too; Ctrl-drag an edge or corner with the Pointer Tool to set a custom size on the canvas.	page size letter a4 legal tabloid ansi architectural custom width height paper page setup pointer ctrl drag resize edge corner
+shape.transfer_page	Moves selected shapes to another page at the same place on paper, or copies them if asked, with a container's members and the callouts and data graphics tied to them. The clipboard is unchanged.	move drag shapes page tab copy destination transfer
 page.auto_size	Turns Auto Size on or off for a page: with it on, the page grows by whole sheets of its printer paper when a shape is put past its edge.	auto size expand grow page sheets paper page setup
 page.orientation	Turns a page and its printer paper upright or on their side.	orientation portrait landscape turn page paper page setup
 PageFitToDrawing	Makes the page just big enough for its shapes, with its print margins round them, and turns Auto Size off.	fit to drawing fit page shrink trim contents margins size
@@ -222,5 +360,497 @@ page.scale	Gives a page a drawing scale: a listed scale by its id, or a length o
 shape.drop	Drops a shape of a stencil on the page with its middle at a point. Dropped on a connector, a two-dimensional shape splits it in two and goes between them.	drop place add shape stencil master split connector insert between
 garden.repeat	Places a block of plants of one variety, one spacing apart, in one undo step. The plant needs a spacing.	repeat plants block rows columns garden raised bed spacing
 panel.inspect	Reads what each space of each enclosure holds, the circuit symbols and any part with no space. It changes nothing.	electrical panel breaker spaces circuit symbols inspect enclosure
-file.save_as	Saves the drawing under a name and type you choose, a .drawio diagram of every page among them, on its own or inside an SVG or PNG picture.	save as type format drawio diagram svg png picture
-file.export	Writes a copy as a PNG, SVG or PDF picture, or a .drawio diagram of every page, alone or inside a picture; the drawing is not changed.	export picture copy drawio diagram png svg pdf
+file.save_as	Saves the drawing under a name and a type you choose: DiaCraft's own, OpenDocument, .drawio or VSDX, its own type first. The new file is the drawing's own from then on, and the file it had stays as it was.	save as type format convert copy name diacraft vsdx odg otg drawio template stencil ctrl+shift+s
+file.export	Writes the page on view as a PNG, SVG or PDF file, the whole drawing as a .drawio diagram, alone or inside a picture, or every page as one web page when the name ends in .html. The drawing and its own file are not changed.	export picture image copy png svg pdf vector drawio diagram share page web html htm browser publish
+window.keyTips	Shows or hides the first level of the ribbon's KeyTips: the key boxes of Alt or F10 on Windows and Linux, of Alt+Period in the browser version, and of Option on a Mac once turned on.	keytips key tips access keys alt f10 period option keyboard ribbon letters
+window.macKeyTips	Chooses what shows the ribbon's KeyTips on a Mac: nothing (the start), a tap of Option, or a tap of Option with Shift.	keytips key tips mac option shift keyboard ribbon letters options advanced
+ShapeEffectsMenu	Shadow, reflection, glow, soft edges, bevel and 3-D rotation of the selected shapes: shadow presets, a choice that removes each effect, and the settings of each one.	effects shadow glow reflection soft edges bevel 3-d rotation remove
+format.reflection	Sets the reflection of the selected shapes, or takes it away.	reflection effect mirror remove no reflection
+format.glow	Sets the glow of the selected shapes, or takes it away.	glow effect halo remove no glow
+format.softEdges	Sets the soft edges of the selected shapes, or takes them away.	soft edges effect feather remove
+format.bevel	Sets the bevel and 3-D format of the selected shapes, or takes the bevel away. DiaCraft draws the bevel, its contour and the depth of a shape turned in 3-D, with the lighting and material you choose.	bevel 3-d format depth contour effect remove no bevel
+format.rotation3d	Sets the 3-D rotation of the selected shapes, or takes it away. DiaCraft draws a parallel, oblique or perspective view.	3-d rotation tilt perspective effect remove no rotation
+shape.add_to_group	Puts shapes into a group beside them, where they are, in one step of Undo. A group locked against changes to its parts takes none.	group add member put into arrange
+arrange.add_to_group	Puts the shapes selected with a group into that group, where they are, and selects the group. With several groups selected, the first group selected takes the others, even when a loose shape was selected before it.	group add member put into arrange
+ObjectsAddToGroup	Puts the shapes selected with a group into that group. With several groups selected, the first group selected takes the rest. It is greyed unless a group is selected with other shapes beside it.	group add member put into arrange
+shape.remove_from_group	Takes shapes out of their groups, where they are, in one step of Undo. A group that loses its last shape is deleted in the same step, and a locked group gives up none.	group remove member take out arrange
+arrange.remove_from_group	Takes the shapes selected inside a group out of it, where they are. A group that loses its last shape goes too.	group remove member take out arrange
+ObjectsRemoveFromGroup	Takes the shape selected inside a group out of it. Click the group, then the shape. It is greyed when no part of a group is selected.	group remove member take out arrange
+help.search	Searches the commands and the help topics for the words given, for a script or an agent. Needs no drawing.	help search find commands topics agent script mcp command line
+help.topic	Reads one help topic: its title, its summary, its text and where its links go.	help topic read article text agent script mcp command line
+help.topics	Lists every help topic with the section of the help home it is in.	help topics list contents sections agent script mcp command line
+file.save	Saves the drawing to its own file, in the type it already has. A drawing with no file yet asks for a name and a type first, and a file that changed on the disk since you opened it asks before it is replaced. In the browser it counts as saved once the browser has written the file or started the download.	save store write keep file disk drawing ctrl+s quick access toolbar browser download
+edit.undo	Takes back your last change to the drawing, one step at a time. The button names the step it would take back, such as Undo Drop On Page.	undo take back revert reverse mistake step history ctrl+z quick access toolbar
+edit.redo	Makes again the change that Undo took back. The button names the step, such as Redo Drop On Page.	redo again repeat restore step history ctrl+y ctrl+shift+z quick access toolbar
+CommentsPaneSplitButton	Opens and closes the Comments pane, where the comments of the drawing and their replies are read, added, edited and answered. The Comments button at the right of the title bar does the same and shows how many comments there are.	comments comment pane notes review replies discussion title bar markup
+window.pane	Opens or closes a pane at the right of the drawing area: Size & Position, Format Shape, Pan & Zoom, Drawing Explorer, Shape Data, Comments, Accessibility, Issues, Help or External Data. A pane opens in a space of its own at the bottom of the stack.	pane panes task panes open close show hide side panel dock window
+window.backstage	Opens the File view on Home, New, Open, Info or Print, or leaves it for the drawing. File opens it on Home.	file view file menu backstage home new open info print rail back escape
+window.customProperties	Opens Custom Properties for the drawing: add, change or remove its own properties of text, numbers, dates and yes/no. OK applies them as one undo step. File > Info opens it too.	custom properties document properties metadata file info dialog add remove
+app.about	Shows About DiaCraft over the window: the version, the build, the year and the licence. A click or Esc closes it.	about version build release licence license copyright year information diacraft
+app.licenses	Shows the libraries DiaCraft is built from and the licences they are under, in a card that scrolls. About opens it.	licences licenses third party libraries open source notices credits about
+file.status	Says whether the drawing has unsaved changes and a file of its own, and the file's format, type and kind: drawing, stencil or template.	status file saved unsaved dirty format type kind
+template.list	Lists the built-in templates of File, New, with their categories, units, pages and stencils. An optional query keeps those whose name, category, ID, description or keywords have a word that starts each query word.	templates list new built-in categories units search query catalogue gallery local
+window.templateDetail	Shows the detail of a template on the New page: its picture, category, description, page size and variants, with Create to make the drawing and Close to go back.	template detail new create preview units variant horizontal vertical shared process
+app.ownWindow	Opens the browser version in a window of its own, where DiaCraft gets the keys a browser tab keeps. It is greyed where the browser offers no such window, and its tip says how to do it there.	browser window own install app standalone web keys
+app.closeWindow	Closes the browser version's window, after asking about unsaved changes. A tab the browser did not open for DiaCraft may stay open: close it with the browser's own button.	close window browser tab quit exit ctrl+w web
+# The Help pane.
+Help	Opens the Help pane at its home, beside the drawing. F1 does the same. The topics are part of the program and need no network connection.	help support topics guide manual documentation
+ContactUs	Opens the Help pane on Get help: how to look for an answer and how to report a problem. DiaCraft has no support desk.	contact support help ask question problem
+OfficeFeedbackHelpTab	Opens a new issue of DiaCraft's public repository in your browser, with the version, your system and the language written in. DiaCraft sends nothing.	feedback report problem bug issue request idea suggest
+ShowTraining	Opens the Help pane on Learn DiaCraft: the topics to read first, a first drawing and the guides on the website.	training learn tutorial guide start beginner
+WhatsNewRecentUpdates	Opens the Help pane on the release notes of the version you run and of the two before it.	new release notes changes changelog update version
+AboutDiaCraft	Shows About DiaCraft over the window: the version, the build, the year and the licence. A click or Esc closes it.	about version build release licence license information diacraft
+app.feedback	Opens a new issue of DiaCraft's public repository in your browser, with the version, your system and the language written in. DiaCraft sends nothing. A program's call answers the address and opens nothing.	feedback report problem bug issue request idea suggest file view
+window.help	Opens the Help pane at the right of the drawing area, at its home, a topic or a search of the topics.	help pane topic search documentation
+window.contextHelp	Opens the Help pane on the topic of what you are on, the dialog, the control, the pane or the area, as F1 does.	help context f1 dialog control this
+window.masterHelp	Opens the Help pane on stencils and shapes, as Help on a tile of the Shapes window does.	help master stencil shape tile
+window.search	Puts the keyboard in the title bar's Search box and lists the commands and help that match your words.	search find command box tell run help alt q
+# The places: the window commands no control reaches, and the commands only a dialog, a pane, the ShapeSheet window or the page tabs runs.
+edit.select	Selects the shapes of the page on view that you name, replacing the selection. An empty list clears it.	select selection shapes clear choose
+edit.selectByType	Selects every shape of the page on view of the types, roles and layers named, as the Select by Type dialog's OK does. With Guides alone it selects every guide of the page.	select by type selection groups pictures guides connectors containers layer
+edit.selectRegion	Selects the shapes inside a region of the page, as Area Select and Lasso Select do: a rectangle or a polygon.	select region area lasso rectangle polygon selection
+operations.offset	Draws, for each path of the shapes selected, two new shapes that follow it at the distance given, one on each side, as the Offset dialog's OK does.	offset outline parallel path distance shape operations
+operations.fitCurve	Smooths the paths of the shapes selected into curves within the tolerance given, as the Fit Curve dialog's OK does.	fit curve smooth curves path tolerance shape operations
+page.select	Shows a page in the drawing area, as a click on its page tab does.	go to page show page tab switch
+view.pan	Moves the view of the page right or down by the points given.	pan scroll move view page
+window.askShapeData	Opens the Shape Data card that asks for the values of a shape's fields marked Ask on drop.	ask shape data drop prompt fields values card
+window.addShapeDataSet	Opens the Add Shape Data Set dialog, as Add... in the Shape Data Sets window does.	shape data set add new create dialog sets window
+window.deleteShapeDataSet	Asks whether to delete a shape data set and the fields it gave to shapes, as Delete in the Shape Data Sets window does.	shape data set delete remove ask question sets window
+window.connectionMinGap	Sets the least distance between the connection points that doubling makes: Options, Advanced. One of your settings.	minimum distance doubled connection points options advanced setting
+window.developer	Shows or hides the Developer tab for this window, as its box in Options, Customize Ribbon does.	developer tab show hide options customize ribbon
+window.developerMode	Turns Run in developer mode on or off, as its box in Options, Advanced does. It is off at first and kept with your settings.	run in developer mode options advanced general setting developer
+window.enableAutoConnect	Turns AutoConnect on or off for DiaCraft as a whole: on at first, and not saved. Off, no drawing shows the AutoConnect arrows and the View tab's AutoConnect box is greyed.	autoconnect enable arrows connect options setting
+window.explorerBranch	Folds or unfolds a branch of Drawing Explorer: the pages, the background pages, the styles, the masters or the patterns.	drawing explorer branch fold unfold tree expand collapse
+window.freeformSmoothing	Sets how much the Freeform tool smooths a stroke before its curve is fitted, from 0 to 10, 5 at first. The window's own setting, not saved.	freeform smoothing smooth stroke draw tool
+window.paneDock	Puts a pane in a space of the panes: sharing another pane's space, with tabs along the bottom, or in a space of its own.	pane dock share space tabs task panes
+window.paneMove	Moves the space of a pane one place up or down the stack of panes.	pane move space up down stack task panes
+window.paneTab	Brings a pane to the top of the space it shares with others, as a click on its tab does.	pane tab show switch shared space task panes
+window.selectPartially	Turns Select shapes partially within area on or off for this window: Area Select and Lasso Select then also take the shapes they touch.	select partially area lasso touch options advanced
+window.shapeFilter	Shows only the shapes of the stencil on view whose names hold the words typed.	filter stencil shapes search names
+window.sheetClose	Closes a tab of the ShapeSheet window; the sheet area closes with its last tab.	shapesheet close tab sheet
+window.sheetCollapse	Folds a section of the ShapeSheet on view to its header, or opens it again.	shapesheet section fold open collapse expand
+window.sheetDock	Places the ShapeSheet window below the drawing, beside it or filling the middle of the window.	shapesheet dock below beside fill place
+window.sheetEdit	Types a formula into the selected cell of the ShapeSheet, and keeps it or drops it.	shapesheet edit cell formula type
+window.sheetSelect	Selects a cell of the ShapeSheet on view by its name, such as Width.	shapesheet select cell name
+window.sheetTab	Brings a tab of the ShapeSheet window to the top.	shapesheet tab show switch sheet
+window.showComment	Shows a comment: its page, its shape selected and its card open in the Comments pane.	comment show go to comments pane
+window.showFinding	Shows an accessibility finding: its page and its shape, as a click on it in the Accessibility Assistant does.	accessibility finding show go to check
+window.tab	Opens a tab of the ribbon by its name.	ribbon tab open switch
+window.theme	Gives the window its light or its dark look.	theme dark light look mode appearance colours
+comment.add	Adds a comment to a shape, or to the page with no shape named, by the author Commenting as says. One step of Undo.	comment add new note review
+comment.reply	Adds a reply to a comment's thread. One step of Undo.	comment reply answer thread review
+comment.edit	Changes the text of a comment or a reply. One step of Undo.	comment edit change text review
+comment.delete	Deletes a comment with its replies, or a reply alone. One step of Undo.	comment delete remove reply review
+page.rename	Renames a page, as the Rename row of a page tab's menu does. A name has at most 31 characters and is not another page's.	page rename name tab
+page.delete	Deletes a page and its shapes, as the Delete row of a page tab's menu does. A drawing keeps one page that is not a background.	page delete remove tab
+page.move	Moves a page to another place among the tabs, and can rename the pages that have a default name for their new places.	page move reorder order tab
+page.type	Makes a page a foreground page or a background page, as Page Setup's Page Properties tab does.	page type background foreground
+page.background	Gives a page a background page, or none, as Page Setup's Page Properties tab does.	page background behind
+shapedata.set	Sets the values of a shape's data fields, as the Shape Data window does, typed or picked from its calendar. One step of Undo.	shape data value enter field set date picker calendar
+shapedata.sets	Lists the drawing's shape data sets and the fields of each.	shape data set sets list fields
+shapedata.set_add	Makes a shape data set: a new one, one from the fields of a shape, or a copy of another set. One step of Undo.	shape data set add new create from shape copy
+shapedata.set_rename	Renames a shape data set. The shapes that have it remember the new name.	shape data set rename name
+shapedata.set_define	Sets the whole list of fields of a shape data set. The shapes that have the set do not change until you apply it again.	shape data set define edit change fields
+shapedata.set_delete	Deletes a shape data set and takes the fields it gave away from the shapes that have it. Their other fields stay. A protected shape that has the set stops it.	shape data set delete remove fields protected locked
+shapedata.set_apply	Gives the fields of one or more shape data sets to shapes. A field a shape has keeps its value. A protected shape stops it.	shape data set apply add fields shapes remove existing protected locked
+sheet.set_cell	Writes a formula into one cell of a ShapeSheet, as Enter in the ShapeSheet window does. One step of Undo.	shapesheet cell formula set write
+sheet.set_cells	Writes formulas into several cells of a ShapeSheet at once, as one step of Undo.	shapesheet cells formulas set write
+sheet.add_row	Adds a row to a section of a ShapeSheet. One step of Undo.	shapesheet row insert add
+sheet.delete_row	Deletes a row of a ShapeSheet section. One step of Undo.	shapesheet row delete remove
+sheet.add_section	Adds a section to a ShapeSheet, such as Shape Data or Geometry. One step of Undo.	shapesheet section insert add
+sheet.delete_section	Deletes a section of a ShapeSheet. One step of Undo.	shapesheet section delete remove
+# The Home, Insert and Draw tabs: their controls, menu rows and commands.
+FormatPainter	Copies the fill, line, effects and text format of the shape selected first to the next shape you click. A double click keeps it on until Esc. With several shapes selected, the first gives its look to the others at once.	format painter copy formatting paint brush look style match same ctrl+shift+p
+Paste	Pastes what the clipboard holds on the page on view: DiaCraft shapes, or a picture, text or files from another program.	paste clipboard insert ctrl+v
+TextNormalCase	Shows the letters of the text selected as they were typed.	normal case lowercase change case letters
+TextAllCaps	Shows the letters of the text selected as capitals. The text you typed does not change.	all caps capitals uppercase change case ctrl+shift+a
+TextInitialCaps	Shows the first letter of each word of the text selected as a capital.	initial caps title case capitalize change case
+TextSmallCaps	Shows the lowercase letters of the text selected as small capitals.	small caps capitals change case ctrl+shift+k
+TextRotate90Degrees	Turns the text of the shapes selected a quarter turn to the left. The shapes do not turn.	rotate text turn text 90 quarter sideways vertical
+TextDirectionLeftToRight	Makes the paragraphs selected read from left to right.	left to right ltr direction reading
+TextDirectionRightToLeft	Makes the paragraphs selected read from right to left, as Arabic and Hebrew do. A right-to-left paragraph is mirrored: its indent and its bullet are on the right.	right to left rtl arabic hebrew direction reading mirror
+TextDirectionVertical	Runs the text of the shapes selected down the shape in columns, or back across. Only the text turns.	vertical text down columns direction east asian
+BulletNone	Takes the bullets away from the paragraphs selected.	bullets none remove list
+BulletRound	Gives the paragraphs selected a round bullet.	bullet round dot list
+BulletCircle	Gives the paragraphs selected a circle as their bullet.	bullet circle ring hollow list
+BulletSquare	Gives the paragraphs selected a square bullet.	bullet square list
+BulletHollowSquare	Gives the paragraphs selected a hollow square as their bullet.	bullet hollow square box list
+BulletDiamond	Gives the paragraphs selected a diamond as their bullet.	bullet diamond list
+BulletArrow	Gives the paragraphs selected an arrow as their bullet.	bullet arrow list
+BulletCheck	Gives the paragraphs selected a check mark as their bullet.	bullet check mark tick checklist list
+PointerTool	Selects, moves and resizes shapes. Choose it, or press Esc, to put another tool down.	pointer select arrow tool move resize ctrl+1 esc
+ConnectorTool	Draws connectors: drag from one shape to another, and the connector stays glued to both. The arrow beside it sets the style of the connectors selected and reverses their ends.	connector tool connect join line glue arrow flowchart ctrl+3
+ConnectorToolRightAngle	Routes the connectors selected in straight lines that turn at right angles.	right angle connector style elbow orthogonal route
+ConnectorToolStraight	Makes each connector selected one straight line between its ends.	straight connector line style direct
+ConnectorToolCurved	Makes the connectors selected smooth curves.	curved connector curve style smooth
+ConnectorToolReverseEnds	Swaps the begin and the end of the connectors and lines selected, with what each end is glued to. Greyed while no connector or line is selected.	reverse ends swap flip direction arrow connector line ctrl+alt+r
+ConnectionPointTool	Doubles or halves the connection points of the shapes selected. The tool that adds single points is not available yet.	connection point points glue double halve more fewer
+ConnectionPointsDouble	Adds a connection point in the middle of each stretch between points, on every edge of the shapes selected. Points stay at least 3 mm apart on paper, old points never move and connectors stay glued. Greyed when it would add none.	double connection points more glue edges ctrl+alt+k
+ConnectionPointsHalve	Takes away the connection points the last doubling added to the shapes selected. Connectors stay glued. Greyed when there are none to take away.	halve connection points fewer remove glue ctrl+alt+shift+k
+ShapeStylesGallery	A whole look from the page's theme for the shapes selected: fill, line and shadow in a theme colour. The style the first shape has is marked. It needs a page with a theme.	quick styles style theme look shape styles variant
+FillGradientMenu	Gradients from the shapes' colour to a lighter one: four linear ones, a radial and a rectangular one, and More Gradients for the pane.	gradient fill blend fade linear radial rectangular
+FillPatternMenu	Solid and 23 patterns of lines, grids and dots. The marks take the fill colour and the ground keeps its own.	pattern hatch fill stripes lines dots grid
+FillTransparencyMenu	How clear the fill of the shapes selected is: 0, 25, 50, 75 or 100 percent, or any percentage in the pane.	transparency transparent fill opacity see through clear
+FillDialog	Opens the Format Shape pane at the fill of the shapes selected.	fill options format shape pane more
+FillGradientDown	Gives the shapes selected a gradient fill from their colour at the top to a lighter one at the bottom.	gradient linear top bottom down fill
+FillGradientUp	Gives the shapes selected a gradient fill from their colour at the bottom to a lighter one at the top.	gradient linear bottom top up fill
+FillGradientRight	Gives the shapes selected a gradient fill from their colour at the left to a lighter one at the right.	gradient linear left right across fill
+FillGradientLeft	Gives the shapes selected a gradient fill from their colour at the right to a lighter one at the left.	gradient linear right left across fill
+FillGradientRadial	Gives the shapes selected a round gradient fill out from their middle.	gradient radial round center centre circle fill
+FillGradientRectangular	Gives the shapes selected a rectangular gradient fill out from their middle.	gradient rectangular square center centre fill
+FillGradientMore	Opens the Format Shape pane at the fill, to choose a gradient's colours, stops and angle.	gradient more options stops angle colours pane
+FillTransparencyMore	Opens the Format Shape pane at the fill, to type any transparency or drag its slider.	transparency options percentage slider pane fill
+LineWeightGallery	How thick the line of the shapes selected is, from 1/4 point to 6 points. Each row is drawn at its weight.	weight thickness width line points thick thin
+LineTransparencyMenu	How clear the line of the shapes selected is: 0, 25, 50, 75 or 100 percent.	transparency line opacity see through
+LinePatternGallery	The solid line and 22 patterns of dashes and dots, each drawn as it looks.	dashes dashed dotted line pattern style
+LineArrowsGallery	The ends of lines and connectors: Begin Arrow, End Arrow, DiaCraft's decorative ends, and More Arrows for their sizes.	arrows arrowheads line ends begin end tips
+LineDialog	Opens the Format Shape pane at the line of the shapes selected.	line options format shape pane more
+LineTransparencyMore	Opens the Format Shape pane at the line, to type any transparency or drag its slider.	transparency options line percentage pane
+BeginArrowMenu	The 46 ends for the begin of the lines selected, the end where each was started, drawn as they look.	begin arrow start arrowhead line end
+EndArrowMenu	The 46 ends for the end of the lines selected, drawn as they look.	end arrow arrowhead line end finish
+ArrowsMore	Opens the Format Shape pane at the line, with every end and its size.	more arrows arrow size ends pane
+ObjectEffectShadowGallery	No Shadow and nine shadows offset in each direction or centred, and Shadow Options for the pane.	shadow drop shadow offset effect
+ReflectionGallery	No Reflection takes a reflection away. Reflection Options opens the pane.	reflection mirror effect
+ObjectEffectGlowGallery	No Glow takes a glow away. Glow Options opens the pane.	glow halo effect
+ObjectEffectSoftEdgesGallery	No Soft Edges takes soft edges away. Soft Edges Options opens the pane.	soft edges feather fade effect
+BevelShapeGallery	No Bevel takes a bevel away. 3-D Options opens the pane.	bevel 3-d raised effect
+_3DRotationGallery	No Rotation takes a 3-D rotation away. 3-D Rotation Options opens the pane.	3-d rotation perspective tilt effect
+ShadowOptionsDialog	Opens the Format Shape pane at the Shadow section of its Effects tab.	shadow options pane effects colour blur distance
+ReflectionsMoreOptions	Opens the Format Shape pane at the Reflection section of its Effects tab.	reflection options pane effects
+GlowsMoreOptions	Opens the Format Shape pane at the Glow section of its Effects tab.	glow options pane effects
+SoftEdgesMoreOptions	Opens the Format Shape pane at the Soft Edges section of its Effects tab.	soft edges options pane effects
+_3DBevelOptionsDialog	Opens the Format Shape pane at the 3-D Format section of its Effects tab.	bevel 3-d format options pane depth contour
+_3DRotationOptionsDialog	Opens the Format Shape pane at the 3-D Rotation section of its Effects tab.	3-d rotation options pane perspective
+AlignGallery	Lines up the shapes selected with the one selected first: left, center, right, top, middle or bottom. Greyed until two shapes are selected.	align line up left center right top middle bottom arrange
+AlignShapesLeft	Moves the shapes selected so that their left sides line up with the left side of the shape selected first.	align left line up arrange
+AlignShapesCenter	Moves the shapes selected so that their middles line up across with the middle of the shape selected first.	align center centre middle horizontal line up arrange
+AlignShapesRight	Moves the shapes selected so that their right sides line up with the right side of the shape selected first.	align right line up arrange
+AlignShapesTop	Moves the shapes selected so that their tops line up with the top of the shape selected first.	align top line up arrange
+AlignShapesMiddle	Moves the shapes selected so that their middles line up, up and down, with the middle of the shape selected first.	align middle vertical line up arrange
+AlignShapesBottom	Moves the shapes selected so that their bottoms line up with the bottom of the shape selected first.	align bottom line up arrange
+PositionMenu	Spaces shapes evenly, sets the space between them, keeps shapes off the page breaks, and rotates or flips them.	position auto space spacing page breaks rotate flip arrange
+AutoSpace	Spaces the shapes selected, or with nothing selected the shapes of the page that connectors join, so that the gaps between them are the page's space. Loose shapes stay where they are.	auto space spacing even distribute gaps arrange
+SpacingOptionsDialog	Opens Spacing Options: the space across and up and down that Auto Space and Re-Layout Page leave between shapes.	spacing options space gap distance auto space
+ShapesMoveOffPageBreaks	Moves the shapes selected, or every shape of the page with nothing selected, off the edges of the printed sheets. A shape bigger than a sheet stays.	page breaks move off sheets print edge
+AvoidPageBreaks	A setting of the page: while it is ticked, Auto Space leaves no shape across a page break.	avoid page breaks print sheets setting
+RotateDiagram	Turns or mirrors the places of the shapes that connectors join, so that a diagram runs another way. No shape itself turns.	rotate diagram flip direction turn layout flow
+DiagramRotateRight	Turns the diagram a quarter turn clockwise: the joined shapes move, and each keeps its own angle. With shapes selected, they turn about the shape before them.	rotate diagram right clockwise turn flow
+DiagramRotateLeft	Turns the diagram a quarter turn counterclockwise: the joined shapes move, and each keeps its own angle. With shapes selected, they turn about the shape before them.	rotate diagram left counterclockwise anticlockwise turn flow
+DiagramFlipVertical	Mirrors the diagram top to bottom: the joined shapes move, and no shape is turned upside down.	flip diagram vertical mirror upside down flow
+DiagramFlipHorizontal	Mirrors the diagram left to right: the joined shapes move, and no shape is mirrored.	flip diagram horizontal mirror left right flow
+ShapesRotateGallery	Turns the shapes selected a quarter turn, flips them, or reverses the ends of the connectors selected.	rotate flip turn mirror reverse ends
+ShapesRotateRight	Turns the shapes selected a quarter turn clockwise: one shape about its pin, several as one.	rotate right clockwise 90 turn ctrl+r
+ShapesRotateLeft	Turns the shapes selected a quarter turn counterclockwise: one shape about its pin, several as one.	rotate left counterclockwise anticlockwise 90 turn ctrl+l
+ShapesFlipVertical	Turns the shapes selected upside down, several as one. Their text stays readable.	flip vertical upside down mirror ctrl+j
+ShapesFlipHorizontal	Mirrors the shapes selected left to right, several as one. Their text stays readable.	flip horizontal mirror left right ctrl+h
+ShapesReverseEnds	Swaps the begin and the end of the connectors and lines selected, with what each end is glued to. Greyed for any other shape.	reverse ends swap direction arrow connector line ctrl+alt+r
+ObjectBringToFrontMenu	Brings the shapes selected in front of all the others, or one place forward.	bring to front forward order on top z-order arrange ctrl+shift+f
+ObjectSendToBackMenu	Sends the shapes selected behind all the others, or one place backward.	send to back backward order behind z-order arrange ctrl+shift+b
+ObjectBringToFront	Puts the shapes selected in front of all the others.	bring to front on top order z-order ctrl+shift+f
+ObjectBringForward	Moves the shapes selected one place nearer the front.	bring forward order up z-order
+ObjectSendToBack	Puts the shapes selected behind all the others.	send to back behind order z-order ctrl+shift+b
+ObjectSendBackward	Moves the shapes selected one place nearer the back.	send backward order down z-order
+ObjectsGroupMenu	Groups the shapes selected into one shape, takes groups apart, adds a shape to a group or takes one out, or converts an SVG picture or a shape into a group.	group ungroup convert to group arrange ctrl+shift+g ctrl+shift+u
+ObjectsGroup	Makes the shapes selected one group, the size of the box round them, in the place of the one in front. One shape can be made a group too, even one inside a group.	group combine join together ctrl+g ctrl+shift+g
+ObjectsUngroup	Takes the groups selected apart, one level. Their shapes stay where they were.	ungroup break apart split group ctrl+shift+u
+ReplaceShape	Replaces the shapes selected with a master of an open stencil, keeping their text, data, format, place and connectors. Greyed while nothing is selected.	change shape replace swap master convert
+FindMenu	Finds text in the drawing, or finds it and replaces it.	find replace search text ctrl+f
+FindDialog	Opens Find, to look for text in the shapes of the selection, the page or the whole drawing.	find search text look for ctrl+f
+ReplaceDialog	Opens Replace, to find text in shapes and replace it, one match at a time or all at once.	replace find text substitute change
+LayersMenu	Puts the shapes selected on layers, or sets what each layer of the page does.	layers layer assign properties hide lock print
+LayerDialog	Opens Assign to Layer for the shapes selected: tick the layers they are on. On a page with no layer it asks for the name of the first one. Greyed while nothing is selected.	assign to layer layers put on
+LayerPropertiesDialog	Opens Layer Properties: the page's layers, and whether each is visible, prints, is active or locked, snaps, glues and has a colour.	layer properties visible lock print active colour color new remove rename
+SelectMenu	Selects every shape, the shapes inside a box or a loop, or the shapes of a type or a layer.	select all area lasso by type selection
+SelectAll	Selects every shape of the page on view, but those on locked or hidden layers.	select all everything ctrl+a
+SelectByTypeDialog	Opens Select by Type: select the shapes of the page by their type, their role (connector or container) or their layer.	select by type kind layer connectors containers groups pictures
+AreaSelect	Makes the next drag draw a box, even from a shape: the shapes wholly inside it are selected.	area select box marquee rectangle rubber band
+LassoSelect	Makes the next drag draw a loop of any shape: the shapes wholly inside it are selected.	lasso select loop freeform selection
+FlyoutAnchorInsertPictures	Puts a picture from a file on the page. Stock Images and Online Pictures are not available yet.	pictures picture image photo insert file png jpeg svg
+BlankPageInsert	Adds a blank page after the others, set up like the page on view, and shows it.	blank page new page add insert
+DuplicateThisPage	Copies the page on view with its shapes, connectors, layers and setup, puts the copy right after it under the next page name, such as Page-5, and shows it.	duplicate page copy page clone
+TextBoxInsertHorizontal	Picks the Text tool: click the page, or drag a box, and type.	text box horizontal draw text add
+FieldInsert	Opens Field, to put a field in the text of the shape selected: a date, a page number, the file name, shape data and more, worked out again as the drawing changes. Greyed unless one shape is selected or its text is open.	field insert date time page number file name data
+SymbolInsertGallery	Fifteen symbols to put in the text, such as the copyright sign and the degree sign, and More Symbols for the rest. Greyed unless one shape is selected or its text is open.	symbol insert character copyright degree euro special
+SymbolsDialog	Opens Symbol: six sets of characters to put in the text of the shape selected or the text you are typing.	more symbols symbol character insert special
+SymbolCopyright	Puts ©, the copyright sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol copyright c insert character
+SymbolRegistered	Puts ®, the registered sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol registered trademark r insert character
+SymbolTrademark	Puts ™, the trademark sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol trademark tm insert character
+SymbolDegree	Puts °, the degree sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol degree degrees temperature angle insert character
+SymbolPlusMinus	Puts ±, the plus-minus sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol plus minus tolerance insert character
+SymbolMultiply	Puts ×, the multiplication sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol multiply multiplication times insert character
+SymbolDivide	Puts ÷, the division sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol divide division insert character
+SymbolEuro	Puts €, the euro sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol euro currency money insert character
+SymbolPound	Puts £, the pound sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol pound sterling currency money insert character
+SymbolYen	Puts ¥, the yen sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol yen currency money insert character
+SymbolSection	Puts §, the section sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol section paragraph law insert character
+SymbolBullet	Puts •, a bullet, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol bullet dot insert character
+SymbolEllipsis	Puts …, an ellipsis, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol ellipsis dots insert character
+SymbolOmega	Puts Ω, the capital omega, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol omega ohm greek insert character
+SymbolAlmostEqual	Puts ≈, the almost-equal sign, in the text: where the cursor is in the text you are typing, or at the end of the text of the one shape selected.	symbol almost equal approximately math insert character
+InkShapeClose	Closes the open path of each shape selected with a straight line from its last point to its first, so that it takes a fill. Greyed while nothing is selected.	close shape path fill closed draw
+DrawShapeOperations	Unites, combines, fragments, intersects, subtracts, joins, trims and offsets the shapes selected, and smooths their paths with Fit Curve.	operations union combine fragment intersect subtract join trim offset fit curve
+ShapesObjectUnion	Makes one shape of the outline round all the shapes selected, with the first one's text and format, and deletes them.	union unite merge weld outline operations
+ShapesObjectCombine	Makes one shape of the outlines of all the shapes selected, with a hole where they overlap.	combine holes cut out operations
+ShapesObjectFragment	Cuts the shapes selected into a new shape for each area their outlines make. Lines cut the areas they cross.	fragment split pieces divide cut operations
+ShapesObjectIntersect	Keeps only the area every shape selected covers, as one new shape.	intersect overlap common area operations
+ShapesObjectSubtract	Cuts the other shapes selected out of the first one, which stays with its text and data. The others are deleted.	subtract cut out remove hole minus operations
+ShapesObjectJoin	Makes one shape of the lines selected whose ends meet.	join connect lines paths chain operations
+ShapesObjectTrim	Cuts the lines and outlines selected where they cross, touch or meet themselves, into a shape for each piece.	trim cut split lines pieces operations
+ShapesObjectOffset	Opens Offset: draws new lines a distance outside and inside the outlines of the shapes selected, or on each side of a line.	offset outline parallel inset outset distance operations
+FitCurveDialog	Opens Fit Curve: redraws the paths of the shapes selected with fewer, smoother pieces, within a tolerance.	fit curve smooth simplify pencil path tolerance operations
+tool.pointer	Picks the Pointer Tool, which selects, moves and resizes shapes, and puts any other tool down.	pointer tool select arrow ctrl+1
+tool.connector	Picks the Connector tool: a drag from one shape to another draws a connector glued to both.	connector tool connect join ctrl+3
+tool.text	Picks the Text tool: a click or a drag on the page opens a text box to type in, and a click on a shape types in it.	text tool text box type ctrl+2
+tool.vertical_text	Picks the vertical text tool: a click or a drag on the page opens a tall text box whose words run down it once you finish.	vertical text box tool down columns east asian insert
+tool.text_block	Picks the Text Block tool, which moves, sizes and turns the text of a shape apart from the shape.	text block tool move rotate label ctrl+shift+4
+tool.rectangle	Picks the Rectangle tool. Shift draws a square.	rectangle tool draw square ctrl+8
+tool.ellipse	Picks the Ellipse tool. Shift draws a circle.	ellipse tool draw circle oval ctrl+9
+tool.line	Picks the Line tool. Shift keeps the line at a step of 45 degrees.	line tool draw segment straight ctrl+6
+tool.freeform	Picks the Freeform tool, which turns a stroke into one smooth curve.	freeform tool draw curve smooth ctrl+5
+tool.arc	Picks the Arc tool.	arc tool draw curve ctrl+7
+tool.pencil	Picks the Pencil tool, which turns a stroke into lines and arcs.	pencil tool draw hand freehand ctrl+4
+tool.area_select	Makes the next drag draw a box, even from a shape, and selects the shapes wholly inside it.	area select box marquee
+tool.lasso_select	Makes the next drag draw a loop, and selects the shapes wholly inside it.	lasso select loop
+window.selectByType	Opens Select by Type: the types, the roles and the layers of the page, to select every shape that has what you tick.	select by type dialog kind layer
+edit.selectAll	Selects every shape of the page on view, but those on locked or hidden layers.	select all everything ctrl+a
+window.connectionPointsDo	Doubles or halves the connection points of the edge under the pointer, or of every edge of the shapes selected, and keeps connectors glued. Refused when it would change nothing.	double halve connection points ctrl+alt+k
+arrange.reverseEnds	Swaps the begin and the end of the connectors and lines selected, with what each end is glued to.	reverse ends swap direction connector ctrl+alt+r
+format.painter	Turns Format Painter on with the look of the shape selected first, paints a shape, or puts it down.	format painter copy formatting look ctrl+shift+p
+format.rotateText	Turns the text of the shapes selected by an angle, a quarter turn to the left from the ribbon.	rotate text turn text block
+format.quickStyle	Gives the shapes selected a Quick Style of the page's theme: one of the four Variant Styles, or a row and a column of the Theme Styles.	quick style theme style look
+format.allowThemes	The Allow Themes check item of the Quick Styles menu, for the shapes selected: clearing it keeps each shape as it is when a theme is chosen later, ticking it makes the shapes follow the page's theme again.	allow themes theme lock keep look pin protect
+format.removeTheme	Remove Theme, at the foot of the Quick Styles menu: takes the theme off the shapes selected until a theme or variant is chosen for the page again.	remove theme take off no theme plain look unthemed clear theme
+format.gradient	Sets the gradient of the fill or the line of the shapes selected: its kind, start, angle and stops, or turns it off.	gradient fill line stops angle
+format.shadow	Sets the shadow of the shapes selected: a preset, its colour, transparency, size, blur, angle and distance, or no shadow.	shadow effect drop shadow
+format.options	Opens the Format Shape pane for the shapes selected, on Fill & Line, Effects or Alt Text, at a section of Effects if named.	format shape pane options f3
+window.colorsDialog	Opens the Colors dialog for a colour of the shapes selected, the text, a gradient stop, a shadow or the page's background, and sends it on OK.	more colors colours dialog custom rgb hex hsl
+window.altText	Opens the alt text of the shape selected in the Format Shape pane, or of the page in Page Setup, ready for typing.	alt text accessibility description title screen reader
+arrange.align	Lines the shapes selected up with the one selected first: left, center, right, top, middle or bottom.	align line up arrange
+arrange.rotate	Turns the shapes selected by an angle, a quarter turn from the ribbon.	rotate turn angle arrange
+arrange.flip	Flips the shapes selected across or upside down, several as one.	flip mirror horizontal vertical arrange
+arrange.order	Brings the shapes selected to the front or one place forward, or sends them to the back or one place backward.	order front back forward backward z-order
+arrange.group	Groups the shapes selected into one shape.	group combine ctrl+g ctrl+shift+g
+arrange.ungroup	Takes the groups selected apart, one level.	ungroup break apart ctrl+shift+u
+arrange.changeShape	Replaces the shapes selected with the master you name, keeping their text, data, format, place and connectors.	change shape replace swap master
+window.autoSpace	Spaces the shapes selected, or the joined shapes of the page, so that the gaps between them are the page's space.	auto space spacing distribute
+arrange.moveOffPageBreaks	Moves the shapes selected, or every shape of the page, off the edges of the printed sheets.	move off page breaks sheets print
+arrange.avoidPageBreaks	Ticks or clears the page's Avoid Page Breaks: while it is ticked, Auto Space leaves no shape across a page break.	avoid page breaks setting
+arrange.rotate_diagram	Turns or mirrors the places of the joined shapes: those selected, or every joined set of the page.	rotate diagram flip turn mirror arrange
+clipboard.copy	Copies the shapes selected, or the page when nothing is selected, to the system clipboard. While you edit a shape's text, copies the words you selected.	copy clipboard ctrl+c text words
+clipboard.cut	Copies the shapes selected to the system clipboard and deletes them, in one step of Undo. While you edit a shape's text, cuts the words you selected.	cut clipboard ctrl+x text words
+clipboard.paste	Pastes what the system clipboard holds on the page on view: DiaCraft shapes, or a picture, text or files from another program.	paste clipboard ctrl+v
+clipboard.duplicate	Copies the shapes selected beside themselves, a quarter inch to the right and down, without using the clipboard.	duplicate copy clone ctrl+d
+window.find	Opens Find or Replace, a window that floats over the drawing and keeps what was typed.	find replace search dialog ctrl+f
+window.assignLayer	Opens Assign to Layer for the shapes selected.	assign to layer layers dialog
+window.layerProperties	Opens Layer Properties for the page on view.	layer properties layers dialog
+window.insertPicture	Asks for a picture file and puts it on the page on view, selected. With a path it asks nothing.	insert picture image file
+window.containerAdd	Puts a container round the shapes selected, or an empty one in the middle of the view, and selects it.	add container frame group box
+window.callout	Adds a callout tied to each shape selected, or one tied to nothing in the middle of the view, and selects them.	add callout note comment balloon
+window.field	Opens Field for the text being typed or the one shape selected, and puts the field in on OK.	field insert date page number dialog
+window.symbols	Opens Symbol for the text being typed or the one shape selected.	symbols symbol dialog character insert
+window.symbol	Puts characters in the text being typed, where the cursor is, or at the end of the text of the one shape selected, with no dialog.	symbol insert character text
+draw.closeShape	Closes the open path of each shape selected so that it takes a fill, in one step of Undo.	close shape path fill
+operations.fitCurveDialog	Opens Fit Curve for the shapes selected.	fit curve dialog smooth
+shape.alt_text	Reads, sets or clears the alt text of a shape: the title and description a screen reader says for it.	alt text accessibility title description screen reader
+shape.order	Moves shapes to the front or the back of the drawing order, or one place forward or backward.	order front back z-order
+shape.change	Replaces shapes with another master, keeping their text, data, format, place and connectors. Each changed shape gets a new ID.	change shape replace master swap
+shape.duplicate	Copies shapes and puts the copies on the same page at once, without using the clipboard.	duplicate copy clone ctrl+d
+shape.connection_points	Doubles or halves the connection points of a shape's edges, keeping every connector glued.	connection points double halve glue
+connector.add	Adds a connector from a shape, a connection point or a place to another, glued at both ends, in the page's style.	connector add connect join glue
+connector.reverse_ends	Swaps the begin and the end of connectors and lines, with what each end is glued to.	reverse ends swap connector line ctrl+alt+r
+shape.draw	Draws a shape with a drawing tool from the points of a stroke: a rectangle, an ellipse, a line, a freeform curve, an arc or a pencil stroke.	draw shape tool rectangle ellipse line arc pencil freeform
+shape.close	Closes a shape's open path with a straight line from its last point to its first, so that it takes a fill.	close shape path fill
+shape.vertices	Lists the points of a shape: each path's vertices and the middle of each segment on the page, and whether each may be edited, with the reason when it may not.	vertices points path segment list edit pencil
+shape.vertex_move	Moves one vertex of a shape's path to a place on the page. The segments on either side follow it, and the box is refitted unless its size is locked.	move vertex point path edit pencil
+shape.vertex_add	Adds a vertex to the outline of a shape at the place nearest a point, splitting the segment there in two on the same curve.	add vertex point outline split edit pencil ctrl+click
+shape.vertex_delete	Takes one vertex out of a shape's path, so that the next segment starts from the vertex before it. A path keeps two vertices at least.	delete remove vertex point path edit pencil
+shape.segment_bend	Bends a segment of a shape's path so that it passes through a place: a straight segment becomes an arc, and an arc dragged back to the line is straight again.	bend segment arc curve straight edit pencil
+shape.arc_eccentricity	Sets the angle of the axis and the ratio of the two axes of an elliptical arc in a shape's path, so that the arc turns or flattens.	arc ellipse eccentricity axis angle ratio edit pencil
+edit.replace	Replaces text found in the shapes' text with other text, in one step of Undo.	replace find text substitute
+text.insert_field	Puts a field in a shape's text: a date, page, document, geometry, shape or data value, or a formula, shown in a format.	field insert date page number formula
+text.update_fields	Works out the text of fields again, for a shape, a page or the whole drawing.	update fields refresh recalculate
+text.insert	Puts characters, a symbol say, into a shape's text, keeping its format and fields.	insert text symbol characters
+layer.add	Adds a layer to a page, with the settings you give.	add layer new layer
+layer.set	Changes a layer's name, visibility, printing, lock, snap, glue, colour and whether it is active.	layer properties set lock hide colour
+layer.assign	Puts shapes on layers, adds them to layers or takes them off.	assign layer layers shapes
+layer.delete	Removes a layer from a page, or every layer no shape is on. Its shapes stay unless asked.	remove layer delete layer unreferenced
+shape.pin	Moves the pin of shapes, the point they turn about, to a place in their own frame, without moving them.	pin rotation centre center point
+shape.autospace	Spaces shapes, or the joined shapes of a page, so that the gaps between them are the page's space.	auto space spacing distribute
+shape.rotate_diagram	Turns or mirrors the places of the shapes that connectors join, keeping each gap between them, in one step of Undo.	rotate diagram flip turn mirror flow direction
+page.spacing	Sets the space across and up and down that Auto Space and Re-Layout Page leave between shapes.	spacing space gap page
+page.avoid_page_breaks	Sets whether Auto Space keeps shapes off the page breaks of a page.	avoid page breaks setting
+shape.move_off_page_breaks	Moves shapes, or every shape of a page, off the edges of the printed sheets.	move off page breaks sheets print
+text.block_resize	Gives a shape's text block a size, apart from the shape.	text block resize size label
+PageOrientation	Turns the page on view upright (Portrait) or on its side (Landscape). The printer paper turns with it, and the way the page is held now is marked.	orientation portrait landscape upright sideways turn page rotate page design
+PageOrientationPortrait	Holds the page on view upright, with its printer paper, and brings the whole page into view.	portrait upright vertical orientation page tall
+PageOrientationLandscape	Lays the page on view on its side, with its printer paper, and brings the whole page into view.	landscape sideways horizontal orientation page wide
+PageSize	The named page sizes in five families, Standard, Metric (ISO), JIS, ANSI Engineering and ANSI Architectural, with the page's size marked, then Fit to Drawing and More Page Sizes.	size page size letter a4 legal tabloid a3 ansi architectural jis paper dimensions design
+MorePageSizes	Opens Page Setup on its Page Size tab, where you can type a size of your own or fit the page to the size of its printer paper.	more page sizes custom size page setup dimensions width height
+AutoSizePage	Lets the page grow by whole sheets of its printer paper when you drop or move a shape past its edge. The button is pressed while the page grows by itself, and choosing a size turns it off.	auto size grow expand page enlarge automatic size sheets
+PageSetupDialog	Opens the Page Setup dialog on its Page Size tab, for the page on view: the printer paper, the size, the drawing scale, the page's name and type, routing and alt text.	page setup dialog size paper scale shift+f5 properties
+ThemesGallery	DiaCraft's five themes, Tidepool, Fernwood, Cinderglow, Inkstone and Plumline. Resting on a tile shows its theme on the page, and a click gives it to the page on view. Right-click a tile for Apply to All Pages.	theme themes look design colours colors fonts tidepool fernwood cinderglow inkstone plumline all pages
+ThemeNone	Takes the theme off the page on view: its shapes go back to the plain look of a page with no theme. The row is marked while the page has none.	no theme remove theme plain clear theme default look
+ThemeVariantsGallery	The four variants of the page's theme, Original, Shifted, Single hue and Opposite: each picks the theme's colours and styles together. Greyed on a page with no theme. The arrow opens Colors, Effects, Connectors and Embellishment.	variants variant theme colours colors styles original shifted single hue opposite
+EmbellishmentAutomatic	Gives the page's theme the level of detail its style variant sets.	embellishment automatic detail theme level
+EmbellishmentLow	Asks the shapes that read the page's theme for little detail.	embellishment low detail theme level plain
+EmbellishmentMedium	Asks the shapes that read the page's theme for a medium level of detail.	embellishment medium detail theme level
+EmbellishmentHigh	Asks the shapes that read the page's theme for the most detail.	embellishment high detail theme level decorative
+PageSetupPageDialog	Opens the Page Setup dialog on its Page Properties tab: the page's name, its type, the background page it shows and its units.	page setup page properties background page type name units
+PageRelayoutGallery	Lays out the shapes selected, or the whole page, again as a flowchart, a hierarchy, a compact tree, a ring or a circle, and routes the connectors again, in one step.	re-layout relayout layout arrange tidy flowchart hierarchy tree radial circular auto layout
+LayoutMoreOptions	Opens the Configure Layout dialog: the style, direction, alignment and spacing of a layout, the connectors' style and look, and whether the page grows, with a preview.	configure layout more layout options spacing direction alignment preview
+ConnectorsGallery	Sets the style of the connectors selected, or of new connectors on the page when none is: right angle, straight or curved. Show Line Jumps turns the page's line jumps on and off.	connectors connector style right angle straight curved line jumps routing
+ConnectorRightAngle	Routes the connectors selected, or the page's new connectors, in straight lines that turn at right angles.	right angle orthogonal elbow connector style routing
+ConnectorStraightLines	Draws the connectors selected, or the page's new connectors, as straight lines from end to end.	straight lines connector style direct
+ConnectorCurvedLines	Draws the connectors selected, or the page's new connectors, as smooth curves.	curved lines curve connector style smooth
+PageSetupLayoutAndRoutingDialog	Opens the Page Setup dialog on its Layout and Routing tab: how the page's connectors are routed, how they cross and how far apart shapes are kept.	layout and routing routing connectors line jumps spacing page setup
+SmartSpace	Evens out the gaps between shapes: the shapes selected, or with nothing selected the shapes that connectors join. A gap up to four times the page's spacing closes to it, and connectors follow.	auto space spacing even out gaps distribute space shapes evenly tidy
+ShapeDataWindow	Opens or closes the Shape Data window, which shows the data of the one shape selected and lets you type its values. Ticked while the window is open.	shape data window fields properties values pane data
+ExternalDataWindow	Opens or closes the External Data window, which lists the rows of the data sets the drawing holds, one tab each. Ticked while the window is open.	external data window data sets rows table tabs import dock
+window.externalData	Shows, closes or docks the External Data window, below the drawing or as a pane at the right. A new window docks it where you left it.	external data window show hide close dock bottom right pane data sets
+window.externalDataArrange	Arranges the rows of a data set in the External Data window by a column, or puts them back in their first order. Not a step of Undo. Greyed until the drawing holds a data set.	arrange by sort order rows column external data ascending descending original order
+window.columnSettings	Opens Column Settings for the data set in front: show, hide, order, rename and size its columns, and say what their values are. Greyed until the drawing holds a data set.	column settings columns rename hide order width data type units currency external data
+window.showLinkedRow	Shows the row of data that a shape is linked to: the External Data window opens and selects it. A shape linked to rows of several data sets lists them. Greyed unless one linked shape is selected.	show linked row find data row shape external data link
+window.externalDataSelect	Selects rows of the data set in front in the External Data window: a list of rows, or all of them. Not a step of Undo. Greyed until the drawing holds a data set.	select rows select all external data window rows data set
+window.showLinkedShapes	Goes to a shape that a row of data is linked to and selects it, or selects all the row's shapes on the page on view. Greyed until the drawing holds a data set.	linked shapes row link shape go to select more external data
+window.renameDataSet	Lets you type a new name for the data set in front, in its tab. Greyed until the drawing holds a data set.	rename data set data source name tab external data
+window.sourceProperties	Opens Source Properties for the data set in front: its kind, location, time last read and row counts, its display name and the rule for replacing a link. Greyed until the drawing holds a data set.	source properties data source type location refreshed total rows linked rows replace existing links prompt always never external data
+AccessibilityChecker	Opens the Accessibility Assistant pane, which checks the drawing for shapes and pages with no alt text, file names as alt text, default page names and links with no description, and leads you to each.	accessibility check checker alt text alternative text screen reader errors warnings a11y
+ReviewNewComment	Adds a comment to the shape selected, or to the page when nothing is selected: the Comments pane opens with a box to type it in.	new comment add comment note review annotate feedback
+CommentingPane	Opens and closes the Comments pane, as the button above the menu does.	comments pane comment panel open close show hide review menu
+ShowTags	Shows or hides the comments' markers on the page. Ticked while they show. Adding a comment shows them.	reveal tags show markup markers comments hide markup review
+ExportPicture	Saves the page on view as a picture: a PNG, SVG or PDF file, or every page as a web page, as Export in the File view does. The drawing and its file stay as they are.	export picture image png svg pdf save as picture web page html
+BrowserFullScreen	In the browser version, fills the screen with DiaCraft and keeps the keys the browser would take. Ticked while full screen: hold Esc to leave. Greyed in the desktop app.	full screen browser fullscreen keys escape web
+ShowRuler	Shows or hides the rulers along the top and the left of the drawing area. The drawing keeps the choice when it is saved.	ruler rulers show hide measure
+ShowPageBreaks	Shows or hides a dashed line across the page wherever it runs onto another sheet of its printer paper.	page breaks breaks sheets print tiles dashed show hide
+guide.add	Adds a guide to a page: a line by its orientation and place, or a guide point at x and y, as a drag from the corner where the rulers meet does. One undo step.	guide guides guide point ruler rulers corner drag snap line up
+guide.move	Moves a guide: a line to a place along its axis, or a guide point to x and y, or several guides together by one offset. The shapes glued to a guide move with it, in the same undo step.	guide guides guide point move drag glue together
+guide.delete	Deletes a guide or a guide point, or several guides given together, in one undo step named Delete. The shapes held to a guide stay where they are, no longer held, and one Undo brings the guide and the hold back.	guide guides guide point delete remove several together
+ShowGuides	Shows or hides the page's guides. While hidden they cannot be taken hold of, and the shapes glued to them stay. The drawing keeps the choice when it is saved.	guides guide lines show hide snap glue
+TaskPanesMenu	Opens or closes the Shapes window and the Shape Data, Pan & Zoom and Size & Position panes. A row is ticked while its pane is open.	task panes panes windows shapes shape data pan zoom size position open
+ShapeDataWindowShowHide	Opens or closes the Shape Data window, which shows the data of the one shape selected and lets you type its values.	shape data window fields properties values pane
+PanAndZoomWindow	Opens or closes the Pan & Zoom pane: the whole page in small, with a frame round the part in view that you drag to move or resize.	pan zoom pane overview navigate thumbnail
+SizeAndPositionWindow	Opens or closes the Size & Position pane, where you type the place, size and angle of the shapes selected.	size position pane x y width height angle pin
+DynamicGrid	Lines a shape you drag up with the edges and middles of the shapes near it and with the page's margins, and spaces it as its neighbours are spaced. The drawing keeps the choice.	dynamic grid alignment align snap guides smart guides spacing
+AutoConnect	Shows arrows round a shape the pointer rests on: a click joins it to its nearest neighbour that way, or to a copy. Greyed while Enable AutoConnect is off in Options.	autoconnect auto connect arrows join connect quick shapes
+ConnectionPoints	Marks the connection points of the shapes in view with every tool. Off, they show only while you draw or drag a connector. The drawing keeps the choice.	connection points points glue connector show hide
+SnapToggle	Turns all snapping on or off for the drawing. Off, a drag goes where the pointer goes. The status bar's Snap mark shows the same switch.	snap snapping magnet on off pull
+SnapToGrid	Pulls shapes to the lines of the grid as you drag them. The ruler's subdivisions pull too unless they are turned off in Snap & Glue.	snap to grid grid snap align lines
+SnapAndGlueDialog	Opens the Snap & Glue dialog: what shapes snap to, what connector ends glue to, the shape extension lines and how strongly each kind of target pulls.	snap and glue snap glue dialog strength extensions alt+f9 settings
+ShowShapeSheet	Opens the ShapeSheet of the shape selected, or of the page when no shape is, in a tab under the drawing area. The arrow chooses the shape, the page or the document.	shapesheet sheet cells formulas show shapesheet developer
+ShowShapeSheetShape	Opens the ShapeSheet of the shape selected. Greyed with no shape selected.	shapesheet shape sheet cells formulas
+ShowShapeSheetPage	Opens the ShapeSheet of the page on view.	shapesheet page sheet cells formulas
+ShowShapeSheetDocument	Opens the ShapeSheet of the drawing itself.	shapesheet document drawing sheet cells formulas
+OperationsMenu	Makes new shapes from the shapes selected: Union, Combine, Fragment, Intersect, Subtract, Join, Trim and Offset. A row is greyed when its operation cannot work on the selection.	operations union combine fragment intersect subtract join trim offset boolean shapes
+DrawingExplorer	Opens or closes Drawing Explorer, a tree of the drawing's pages, styles, masters and patterns. Ticked while it is open.	drawing explorer tree pages styles masters patterns explorer pane
+OrgChartLayoutGallery	Six layouts of the whole org chart: four with the reports side by side, toward a direction, and two hanging in a column to one side. The page's layout is marked.	org chart layout top to bottom left to right hanging organization chart
+OrgChartLayoutTopToBottom	Lays the org chart out with each manager's reports side by side below it.	org chart layout top to bottom down
+OrgChartLayoutBottomToTop	Lays the org chart out with each manager's reports side by side above it.	org chart layout bottom to top up
+OrgChartLayoutLeftToRight	Lays the org chart out with each manager's reports to its right.	org chart layout left to right
+OrgChartLayoutRightToLeft	Lays the org chart out with each manager's reports to its left.	org chart layout right to left
+OrgChartLayoutHangingRight	Lays the org chart out with each manager's reports in a column below it, to the right.	org chart layout hanging right column
+OrgChartLayoutHangingLeft	Lays the org chart out with each manager's reports in a column below it, to the left.	org chart layout hanging left column
+OrgChartRelayout	Lays the org chart out again, keeping its layout and each manager's own arrangement, and routes its connectors again.	re-layout relayout org chart organization chart tidy layout again
+OrgChartArrangeSubordinates	Sets how the reports of the manager selected sit: side by side, in a column to the right or the left, or as the chart's layout has them. The manager's own choice is marked.	arrange subordinates reports manager horizontal vertical org chart
+OrgChartArrangeHorizontal	Puts the reports of the manager selected side by side under it.	horizontal reports subordinates side by side org chart
+OrgChartArrangeVerticalRight	Puts the reports of the manager selected in a column under it, to the right.	vertical right column reports subordinates org chart
+OrgChartArrangeVerticalLeft	Puts the reports of the manager selected in a column under it, to the left.	vertical left column reports subordinates org chart
+OrgChartArrangeInherit	Lets the reports of the manager selected follow the chart's layout again.	same as chart inherit reports subordinates org chart
+OrgChartPictureInsert	Puts a picture on the one position selected, from a file you choose.	insert picture photo position org chart image
+OrgChartPictureInsertOne	Chooses a picture file and puts it on the one position selected. PNG, JPEG, BMP, EMF and WMF are drawn.	picture photo position org chart image file
+OrgChartPictureChange	Chooses another picture file for the one position selected.	change picture photo replace position org chart
+OrgChartPictureDelete	Takes the picture off the one position selected.	delete picture remove photo position org chart
+OrgChartPictureHide	Hides the picture of the one position selected and keeps it, or shows it again. Ticked while it is hidden.	hide picture show photo position org chart
+InsertSwimlane	Adds a lane after the lane selected, or at the end when none is. The arrow adds one before or after.	swimlane lane add insert cross-functional flowchart function
+SwimlaneInsertBefore	Adds a lane before the lane selected, as thick as it. The lanes after it make room.	insert swimlane before lane add cross-functional
+SwimlaneInsertAfter	Adds a lane after the lane selected, as thick as it. The lanes after it make room.	insert swimlane after lane add cross-functional
+InsertSeparator	Splits the phase selected, or the last one, in two. A structure with no phases is given two. The lanes keep their length.	separator phase split divide cross-functional flowchart
+SwimlaneOrientation	Turns the cross-functional flowchart: lanes one under the next, or side by side. The way it lies now is marked.	orientation horizontal vertical swimlane turn lanes cross-functional
+SwimlaneHorizontal	Lays the lanes one under the next, across the page.	horizontal lanes swimlane orientation rows
+SwimlaneVertical	Stands the lanes side by side, down the page.	vertical lanes swimlane orientation columns
+SwimlaneDirection	Runs the cross-functional flowchart from the left or from the right. Right to Left is its mirror image. The way it runs now is marked.	direction right to left to right mirror swimlane cross-functional flowchart
+SwimlaneLeftToRight	Runs the flowchart from the left, with the lane labels at the left end.	left to right direction swimlane flowchart
+SwimlaneRightToLeft	Mirrors the flowchart: the lane labels go to the right end, the phases run from the right, the shapes in the lanes move with them, and a side title or a pool's name strip goes to the right side.	right to left direction mirror swimlane flowchart
+SwimlaneEarlier	Moves the lane selected one place back along the lanes, with what it holds.	move earlier lane up left reorder swimlane
+SwimlaneLater	Moves the lane selected one place on along the lanes, with what it holds.	move later lane down right reorder swimlane
+RotateLaneLabel	Moves the label strip of the lanes selected, or of every lane, from their side to their top, or back. The words stay.	rotate lane label turn label lane title swimlane
+FitToContents	Makes the containers selected just big enough for what they hold, with their margin round it. Greyed on a container that holds nothing.	fit to contents fit container shrink resize members
+AutomaticResize	Sets how the containers selected resize as shapes come and go: not at all, growing as needed, or always fitting what they hold. Their way is marked.	automatic resize auto resize container grow fit expand
+AutomaticResizeNone	Keeps the size of the containers selected as shapes come and go.	no automatic resize fixed size container
+AutomaticResizeExpandAsNeeded	Lets the containers selected grow when a shape is put past their edge.	expand as needed grow container resize
+AutomaticResizeAlwaysFitToContents	Keeps the containers selected just big enough for what they hold, growing and shrinking.	always fit to contents fit shrink grow container
+ContainerHeadingStyles	Puts the heading of the containers selected on their top, right, bottom or left side, or turns its words. The side they have is marked.	heading style heading position title container side
+ContainerHeadingTop	Puts the heading of the containers selected across their top.	heading top container title
+ContainerHeadingRight	Puts the heading of the containers selected down their right side.	heading right container title side
+ContainerHeadingBottom	Puts the heading of the containers selected across their bottom.	heading bottom container title
+ContainerHeadingLeft	Puts the heading of the containers selected down their left side.	heading left container title side
+ContainerRotateHeading	Turns the words of the heading of the containers selected.	rotate heading turn heading container title
+ContainerLock	Locks the containers selected, so that shapes cannot be added to them or taken out. Ticked while they are locked.	lock container members locked membership
+SelectContents	Selects the shapes the containers selected hold. Greyed on a container that holds nothing.	select contents members container select all inside
+ContainerDisband	Deletes the frame of the containers selected and leaves the shapes they held on the page.	disband container remove frame ungroup members
+ContainerMargin1	Gives the containers selected no margin: 0 mm, or 0 in.	margin none zero container
+ContainerMargin2	Gives the containers selected a margin of 2.5 mm, or 0.0625 in.	margin container small
+ContainerMargin3	Gives the containers selected a margin of 5 mm, or 0.125 in.	margin container small
+ContainerMargin4	Gives the containers selected a margin of 7.5 mm, or 0.1875 in.	margin container
+ContainerMargin5	Gives the containers selected a margin of 10 mm, or 0.25 in.	margin container
+ContainerMargin6	Gives the containers selected a margin of 15 mm, or 0.375 in.	margin container
+ContainerMargin7	Gives the containers selected a margin of 20 mm, or 0.5 in.	margin container large
+ContainerMargin8	Gives the containers selected a margin of 30 mm, or 0.75 in.	margin container large
+ContainerMargin9	Gives the containers selected a margin of 40 mm, or 1 in.	margin container large
+ShapeSheetShowFormulas	Shows each cell's formula in the ShapeSheet. Formulas and Values are both on at first, and one always stays on.	formulas show formulas shapesheet cells view
+ShapeSheetShowValues	Shows the value each cell works out to in the ShapeSheet. Formulas and Values are both on at first, and one always stays on.	values show values shapesheet cells results view
+ShapeSheetShowSections	Opens a card of boxes, one for each section of the sheet on top: untick a section to hide it.	sections show sections hide sections shapesheet view
+ShapeSheetInsertSection	Opens a card of the sections the sheet can take: tick the ones to add and choose OK. A section the sheet cannot take is greyed.	insert section add section shapesheet sections
+ShapeSheetDeleteSection	Deletes the section of the cell selected. Greyed on the section that holds the shape's size and place.	delete section remove section shapesheet
+ShapeSheetInsertRow	Adds a row after the row selected.	insert row add row shapesheet rows
+ShapeSheetDeleteRow	Deletes the row selected. A row the sheet needs, such as a row of the shape's text, is refused, and the tip says why.	delete row remove row shapesheet rows
+ShapeSheetEditFormula	Opens a card with a box of several lines for the formula of the cell selected. OK puts it in the cell. Ctrl+E does the same.	edit formula formula box long formula shapesheet ctrl+e
+ShapeData	Adds a row to the sheet's Shape Data section.	shape data row add row property shapesheet
+ShapeSheetShapeAction	Adds a row to the Actions section selected, an item of the shape's right-click menu.	shape action action row menu item add row shapesheet
+page.relayout	Lays out the shapes of a page, or the shapes named, again in the page's own style or the one given, and routes the connectors again, in one step.	re-layout relayout layout page arrange
+orgchart.relayout	Lays out the org chart of a page again, keeping its layout and each manager's arrangement.	re-layout relayout org chart organization chart
+page.alt_text	Reads, sets or clears the title and the description a screen reader speaks for a page.	alt text page title description accessibility screen reader
+swimlane.create	Makes a cross-functional flowchart on a page: a frame of lanes, and phases if asked, with a label on each.	add swimlanes create cross-functional flowchart lanes phases
+swimlane.insert	Adds a lane to a cross-functional flowchart, before or after a lane, or at the end.	insert swimlane add lane cross-functional
+swimlane.insert_phase	Splits a phase of a cross-functional flowchart in two. A structure with no phases is given two.	insert separator phase split cross-functional
+swimlane.direction	Runs a cross-functional flowchart from left to right or from right to left, its mirror image, in one undo step.	direction right to left to right mirror swimlane cross-functional
+window.settings.set	Shows or hides the rulers, the grid, the guides and the connection points of the drawing. The drawing keeps them, and the change is no step of undo.	show rulers grid guides connection points view settings
+operations.union	Makes one shape of the outline round all the shapes selected, with the first one's text and format, and deletes them. One step.	union unite merge weld outline operations
+operations.combine	Makes one shape of the outlines of all the shapes selected, with a hole where they overlap. One step.	combine holes cut out operations
+operations.fragment	Cuts the shapes selected into a new shape for each area their outlines make. One step.	fragment split pieces divide cut operations
+operations.intersect	Keeps only the area every shape selected covers, as one new shape. One step.	intersect overlap common area operations
+operations.subtract	Cuts the other shapes selected out of the first one, which keeps its text and data. One step.	subtract cut out remove hole minus operations
+operations.join	Makes one shape of the lines selected whose ends meet. One step.	join connect lines paths chain operations
+operations.trim	Cuts the lines and outlines selected where they cross or touch, into a shape for each piece. One step.	trim cut split lines pieces operations
+operations.offsetDialog	Opens the Offset dialog for the shapes selected, with a distance in the page's unit.	offset dialog outline parallel inset outset distance operations
+sample.list	Lists the sample diagrams: their names, what each shows and the stencils it uses. File, New, Sample Diagrams shows them.	sample samples example demo list diagrams stencils
+window.sampleDetail	Opens File, New, Sample Diagrams with the pane of one sample, or closes that pane.	sample samples example demo pane detail open
+CompareDrawings	Compares the drawing on view with another drawing file and lists what changed: shapes added, removed, moved, resized, retyped or reformatted, Shape Data, glue and pages. Neither drawing is changed.	compare drawings files difference diff changes version older newer review what changed
+OrgChartDataCompare	Compares the positions of this org chart with another version of it, and lists the positions added or removed and the names, titles, data, managers and kinds that changed.	org chart organization data compare versions positions changed manager title name
+drawing.compare	Lists the changes between the drawing on view and another drawing file, as data: each with its words, its old and new value and its page and shape, and the count of each kind. It changes nothing, and can write the list as a CSV file.	compare drawings files difference diff changes versions csv results older newer
+window.compareDrawings	Opens the Compare Drawings dialog, or compares at once with the other drawing you name, and opens the Compare pane. It can compare again, save the list as a CSV file, show a line of the pane, or close the pane.	compare drawings dialog pane compare again save results close
+DiagramCheckMenu	Checks the drawing against its rules and lists what breaks them in the Issues pane. The arrow opens the rule choices: which rule sets are checked, and where rules are imported from.	check diagram validate validation rules issues process flowchart
+DiagramCheck	Checks every foreground page against the drawing's active rule sets and lists the issues in the Issues pane. A drawing with no rule set is checked against the DiaCraft Rule Set, which the check imports. One undo step.	check diagram validate validation rules issues
+RulesToCheck	Lists the rule sets of the drawing. A ticked rule set is checked and an unticked one is left out; its issues come back when you tick it again.	rules rule set check enable disable validation flowchart
+RulesImportFrom	Puts the Flowchart Rule Set or the DiaCraft Rule Set into the drawing, or every rule set of another open drawing. A rule set the drawing holds under the same name is replaced.	import rules rule set flowchart diacraft validation
+IgnoreThisIssueMenu	Hides the issue selected in the Issues pane, or its rule, until you ask to see ignored issues. The arrow opens the five ignore choices.	ignore issue rule hide validation
+IgnoreThisIssue	Hides the issue selected in the Issues pane. A new check keeps it hidden. One undo step.	ignore issue hide validation
+IgnoreRule	Hides every issue the selected issue's rule raises. A new check keeps the rule ignored. One undo step.	ignore rule hide validation
+StopIgnoringThisIssue	Brings back an issue that was ignored on its own. One undo step.	stop ignoring issue show validation
+StopIgnoringRule	Brings back the issues of a rule that was ignored. One undo step.	stop ignoring rule show validation
+ShowIgnoredIssues	Lists the ignored issues too, in shaded rows. A setting of the drawing, saved with it. One undo step.	show ignored issues hidden validation
+IssuesWindow	Shows or hides the Issues pane, which lists the issues of the last check. It does not check the drawing again.	issues window pane validation check list
+process.check_diagram	Checks every foreground page against the drawing's active rule sets and replaces the issues of the rules it ran. A drawing with no active rule set is checked against the DiaCraft Rule Set, which it imports.	check diagram validate validation rules issues process
+process.issues	Lists the issues of the last check, in the order of the Issues pane: each with its rule, category, page, shape and the fix it offers.	issues list validation rules check
+process.ignore_issue	Hides one issue until Show Ignored Issues is on. A new check keeps it hidden.	ignore issue hide validation
+process.stop_ignoring_issue	Brings back an issue that was ignored on its own.	stop ignoring issue validation
+process.ignore_rule	Hides every issue the rule of an issue raises.	ignore rule hide validation
+process.stop_ignoring_rule	Brings back the issues of a rule that was ignored.	stop ignoring rule validation
+process.show_ignored	Turns the listing of ignored issues on or off. A setting of the drawing, saved with it.	show ignored issues validation
+process.rule_sets	Lists the rule sets of the drawing with their rules, whether each runs, and how many issues each rule has.	rule sets rules validation list
+process.rule_set_enable	Ticks or unticks a rule set: only a ticked one is checked.	rule set enable disable validation check
+process.import_rules	Imports the Flowchart Rule Set, the DiaCraft Rule Set or every rule set of a drawing file. A rule set with the same universal name is replaced.	import rules rule set flowchart diacraft validation
+process.issue_shapes	Answers the page and the shapes of an issue's fix: for overlapping shapes, the shape and each shape it overlaps now.	issue shapes overlap select both validation
+window.checkDiagram	Checks the drawing against its rules, as Check Diagram does. When it finds an issue the Issues pane opens; when it finds none a box says so and no pane opens.	check diagram validate validation issues rules
+window.showIssue	Shows an issue of the last check: its page, with its shape selected, and the Issues pane with the issue marked.	issue show go to select validation pane
+window.ignoreIssue	Ignores the issue selected in the Issues pane, or its rule, or stops ignoring it. One undo step.	ignore issue rule stop ignoring validation
+window.showIgnoredIssues	Lists the ignored issues in the Issues pane, or hides them again.	show ignored issues validation hidden

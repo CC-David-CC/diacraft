@@ -15,6 +15,7 @@ use super::look::{FieldPart, Wf, plain, put, text};
 use crate::stencil::MASTER_SHAPE_ID;
 pub(in crate::stencil) use crate::stencil::family_general::figure::Member;
 use crate::stencil::family_general::figure::{E, Path, Pen, Seg, f, h, mm, mm_member, w};
+use crate::stencil::maths::SameMaths;
 use crate::stencil::number_text;
 
 /// The line of the wireframe style: a mid grey.
@@ -390,7 +391,7 @@ impl Bx {
         let points: Vec<(f64, f64)> = (0..=n)
             .map(|k| {
                 let a = a0 + (a1 - a0) * f64::from(k) / f64::from(n);
-                (u + ru * a.cos(), v + rv * a.sin())
+                (u + ru * a.same_cos(), v + rv * a.same_sin())
             })
             .collect();
         self.line(&points)
@@ -485,7 +486,7 @@ pub(in crate::stencil) fn star(b: Bx) -> Path {
         .map(|k| {
             let a = FRAC_PI_2 + PI * f64::from(k) / 5.0;
             let r = if k % 2 == 0 { 0.45 } else { 0.18 };
-            (0.5 + r * a.cos(), 0.5 + r * a.sin())
+            (0.5 + r * a.same_cos(), 0.5 + r * a.same_sin())
         })
         .collect();
     b.poly(&points)
@@ -544,7 +545,7 @@ pub(in crate::stencil) fn turn(b: Bx, back: bool) -> Vec<Path> {
     let arc: Vec<(f64, f64)> = (0..=10)
         .map(|k| {
             let a = PI * f64::from(k) / 10.0;
-            mirror((0.55 + 0.32 * a.cos(), 0.25 + 0.4 * a.sin()))
+            mirror((0.55 + 0.32 * a.same_cos(), 0.25 + 0.4 * a.same_sin()))
         })
         .collect();
     let head: Vec<(f64, f64)> = [(0.1, 0.42), (0.23, 0.12), (0.36, 0.42)].into_iter().map(mirror).collect();
@@ -588,7 +589,7 @@ pub(in crate::stencil) fn ring_of_dots(b: Bx, n: u8) -> Vec<Path> {
     (0..n)
         .map(|k| {
             let a = TAU * f64::from(k) / f64::from(n);
-            b.oval(0.5 + 0.36 * a.cos(), 0.5 + 0.36 * a.sin(), 0.07, 0.07)
+            b.oval(0.5 + 0.36 * a.same_cos(), 0.5 + 0.36 * a.same_sin(), 0.07, 0.07)
         })
         .collect()
 }

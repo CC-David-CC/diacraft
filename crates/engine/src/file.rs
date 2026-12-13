@@ -164,6 +164,55 @@ pub fn read_file_stamped(path: &Path, max_bytes: u64) -> Result<(Vec<u8>, FileSt
     read_opened_stamped(&real, max_bytes)
 }
 
+/// Why a file of the program's own (a pre-built stencil file) was not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnFileError {
+    /// The folder is not there, or is no folder.
+    NoFolder,
+    /// The folder holds no file of that name.
+    NoFile,
+    /// The file is not as long as it should be.
+    WrongSize,
+    /// Anything else, such as a folder or a pipe in the file's place.
+    Failed(FileError),
+}
+
+/// The bytes of the file `name` in `dir`, a folder of the program's own files, which must be exactly `bytes` long: the size is looked at before a byte is read, and again after.
+///
+/// **No person names this path**, so the automation roots are not asked (they hold what a caller of the control channel names, and a caller names neither the folder nor the file). `name` is one
+/// file name, never a path. The file is opened without waiting, and what was opened is looked at again.
+pub(crate) fn read_own_file(dir: &Path, name: &str, bytes: u64) -> Result<Vec<u8>, OwnFileError> {
+    if !dir.is_dir() {
+        return Err(OwnFileError::NoFolder);
+    }
+    let mut parts = Path::new(name).components();
+    if !matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None)) {
+        return Err(OwnFileError::NoFile);
+    }
+    let path = dir.join(name);
+    let failed = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::NotFound => OwnFileError::NoFile,
+        _ => OwnFileError::Failed(classify(&error)),
+    };
+    let look = |meta: std::fs::Metadata| match (meta.is_file(), meta.len() == bytes) {
+        (false, _) => Err(OwnFileError::Failed(FileError::NotAFile)),
+        (true, false) => Err(OwnFileError::WrongSize),
+        (true, true) => Ok(()),
+    };
+    look(std::fs::metadata(&path).map_err(failed)?)?;
+    let file = open_without_waiting(&path).map_err(failed)?;
+    look(file.metadata().map_err(failed)?)?;
+    let wanted = usize::try_from(bytes).map_err(|_| OwnFileError::Failed(FileError::OutOfMemory))?;
+    let mut found = Vec::new();
+    // One byte more than the size tells a file that grew while it was read.
+    found.try_reserve_exact(wanted.saturating_add(1)).map_err(|_| OwnFileError::Failed(FileError::OutOfMemory))?;
+    file.take(bytes.saturating_add(1)).read_to_end(&mut found).map_err(failed)?;
+    if found.len() != wanted {
+        return Err(OwnFileError::WrongSize);
+    }
+    Ok(found)
+}
+
 /// [`read_file`] without its first look: opens `path` and reads what it opened if that is a regular file. The part of `read_file` that
 /// answers for a path that changed after the first look, which a test cannot time and so runs on its own.
 #[cfg(test)]

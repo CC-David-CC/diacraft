@@ -6,7 +6,10 @@
 #   NAME     what goes in the file name: the release's version (0.2.0), or a label for a test build. Letters, digits, `.`, `_` and `-` only. A tag (v0.2.0) is named
 #            as its version, with no `v` in the file name.
 #   OUT_DIR  where the installer is written; created when it is not there.
-#   BIN_DIR  a folder holding the release programs `diacraft.exe` and `diacraft-cli.exe`.
+#   BIN_DIR  a folder holding the release programs `diacraft.exe` and `diacraft-cli.exe`, and `stencils\` beside them, the stencil files of the build (`cargo xtask stencils` writes
+#            them there): the installer puts them in `stencils` beside the programs, and the script stops when that folder is not there or holds
+#            files that are not the build's (packaging/stencils.sh). The names of the files are in a fragment of the installer's source that the script writes
+#            (packaging/windows/stencils.wxs is its template).
 #
 # Writes OUT_DIR/diacraft-NAME-windows-CPU.msi (CPU is x64 or arm64, read from the programs, as WiX says them) and prints its path. The name follows the
 # downloads' (diacraft-<version>-windows-<cpu>), which also says what CPU it is for.
@@ -76,7 +79,23 @@ png_size=$(wc -c <"$png" | tr -d ' ')
 } >"$stage/DiaCraft.ico"
 need "$stage/DiaCraft.ico"
 
-defines=(-d "Version=$version" -d "BinDir=$(win "$bin")" -d "RepoRoot=$(win "$root")" -d "IconFile=$(win "$stage/DiaCraft.ico")")
+# The stencil files: held to the stencil index, and named, each in a <File> of the fragment WiX is given beside the installer's own source (the template has the line `@FILES@`, which is
+# replaced by those lines; the ids are numbers, the files are named by `Source`).
+check_stencils "$bin/stencils" "the folder of the programs"
+stencil_lines=$stage/stencil-files.xml
+number=0
+for file in "$bin/stencils"/*"$stencil_suffix"; do
+    number=$((number + 1))
+    printf '        <File Id="Stencil_%s" Source="$(StencilDir)\\%s" />\n' "$number" "$(basename "$file")"
+done >"$stencil_lines"
+[ "$number" -gt 0 ] || die "no stencil file to install in $bin/stencils"
+[ -f "$root/packaging/windows/stencils.wxs" ] || die "missing $root/packaging/windows/stencils.wxs"
+awk -v lines="$stencil_lines" '$0 == "@FILES@" { while ((getline line < lines) > 0) print line; close(lines); next } { print }' "$root/packaging/windows/stencils.wxs" >"$stage/stencils.wxs"
+if grep -q '@[A-Z]*@' "$stage/stencils.wxs"; then
+    die "the stencil fragment has a word that nothing fills in: $(grep -o '@[A-Z]*@' "$stage/stencils.wxs" | head -n 1)"
+fi
+
+defines=(-d "Version=$version" -d "BinDir=$(win "$bin")" -d "RepoRoot=$(win "$root")" -d "IconFile=$(win "$stage/DiaCraft.ico")" -d "StencilDir=$(win "$bin/stencils")")
 case $repo_url in
 https://*) defines+=(-d "HomePage=$repo_url") ;;
 esac
@@ -84,6 +103,6 @@ esac
 msi=$out/diacraft-$name-windows-$(file_arch windows "$arch").msi
 rm -f "$msi"
 # -pdbtype none: no .wixpdb is written beside the installer. The installer's checks (ICE) run, which is what -sval would turn off.
-"$wix" build -nologo -arch "$wix_arch" -pdbtype none "${defines[@]}" -o "$(win "$msi")" "$(win "$root/packaging/windows/diacraft.wxs")" >&2
+"$wix" build -nologo -arch "$wix_arch" -pdbtype none "${defines[@]}" -o "$(win "$msi")" "$(win "$stage/stencils.wxs")" "$(win "$root/packaging/windows/diacraft.wxs")" >&2
 [ -s "$msi" ] || die "the installer was not written: $msi"
 echo "$msi"

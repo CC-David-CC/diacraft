@@ -174,10 +174,44 @@ jobs:
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
           gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "DiaCraft $TAG" --notes-file notes.md ${flags[@]+"${flags[@]}"}
 
+  # The stencil files, made once for every download and for the web app. The programs and the web module carry the committed stencil index, and refuse a file that is not the one it
+  # names. The generator writes the same files on every system; should it ever not, the release stops here, and no download holds a file its programs refuse (docs/releasing.md, "The stencil files").
+  stencils:
+    name: Stencil files
+    needs: plan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      - name: Write the stencil files
+        run: cargo xtask stencils --out stencil-files
+
+      - name: Hold them to the stencil index
+        run: bash packaging/smoke.sh --stencil-files stencil-files
+
+      - name: Keep the stencil files as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diacraft-stencils-${{ needs.plan.outputs.name }}
+          path: stencil-files
+          if-no-files-found: error
+          retention-days: 7
+
   # Linux, for each CPU. Each build runs on a runner of its own CPU (nothing is cross compiled), so the smoke test runs the programs that were built.
   linux:
     name: Linux (${{ matrix.arch }})
-    needs: [plan, draft]
+    needs: [plan, draft, stencils]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -259,6 +293,12 @@ jobs:
 
       - name: Build the app and the command line
         run: cargo build --release --locked --target "$TARGET" -p diacraft -p diacraft-cli
+
+      - name: Take the stencil files beside the programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diacraft-stencils-${{ needs.plan.outputs.name }}
+          path: target/${{ matrix.target }}/release/stencils
 
       # The tag a run by hand on a branch makes up is not the version in Cargo.toml: only a release is held to it.
       - name: Smoke test the programs
@@ -402,7 +442,7 @@ jobs:
   # Windows, for each CPU, each built on a runner of its own CPU.
   windows:
     name: Windows (${{ matrix.arch }})
-    needs: [plan, draft]
+    needs: [plan, draft, stencils]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -453,6 +493,12 @@ jobs:
       # runner the host is the target too, and the flags are still only the programs'. mimalloc's C code is built there by the ARM64 C++ compiler of Visual Studio.
       - name: Build the app and the command line
         run: cargo build --release --locked --target "$TARGET" -p diacraft -p diacraft-cli
+
+      - name: Take the stencil files beside the programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diacraft-stencils-${{ needs.plan.outputs.name }}
+          path: target/${{ matrix.target }}/release/stencils
 
       # ---- Signing hook (the owner fills this in: docs/releasing.md, "Signing"). Secrets to add to the repository:
       #   WINDOWS_CERTIFICATE            the code-signing certificate as a .pfx file, in base64
@@ -578,7 +624,7 @@ jobs:
 
   macos:
     name: macOS
-    needs: [plan, draft]
+    needs: [plan, draft, stencils]
     # Apple silicon. The Intel build is made on the same machine (a cross build, for the Intel Macs). Each build is packaged on its own, as a zip and a disk image (the owner,
     # 2026-11-25: there is no universal download, one program for both chips).
     runs-on: macos-26
@@ -610,6 +656,18 @@ jobs:
 
       - name: Build the app and the command line for both architectures
         run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin -p diacraft -p diacraft-cli
+
+      - name: Take the stencil files beside the Apple silicon programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diacraft-stencils-${{ needs.plan.outputs.name }}
+          path: target/aarch64-apple-darwin/release/stencils
+
+      - name: Take the stencil files beside the Intel programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diacraft-stencils-${{ needs.plan.outputs.name }}
+          path: target/x86_64-apple-darwin/release/stencils
 
       - name: Smoke test the programs
         run: |
@@ -784,7 +842,7 @@ jobs:
   # nothing is inline, each folder has the headers of its own site (the app's policy is the app's alone), and no memory is shared.
   site:
     name: Website and web app
-    needs: plan
+    needs: [plan, stencils]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     permissions:
@@ -817,10 +875,16 @@ jobs:
       - name: Check the pages
         run: cargo xtask site
 
+      - name: Take the stencil files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diacraft-stencils-${{ needs.plan.outputs.name }}
+          path: stencil-files
+
       # The pages copied into site-dist (their links to the app are the address in site/site.json), trunk build --release --locked in apps/diacraft-web, the app made into app-dist (the app
       # at its root, with its own _headers), and the checks of what is there.
       - name: Build the web app and make the two sites
-        run: cargo xtask site --web --out site-dist --app-out app-dist
+        run: cargo xtask site --web --stencils stencil-files --out site-dist --app-out app-dist
 
       - name: Keep the pages as an artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -969,7 +1033,7 @@ jobs:
       cancel-in-progress: false
     env:
       NAME: ${{ needs.plan.outputs.name }}
-      WRANGLER_VERSION: 4.169.0
+      WRANGLER_VERSION: 4.172.0
       # wrangler sends Cloudflare a report of each command unless told not to.
       WRANGLER_SEND_METRICS: "false"
     steps:

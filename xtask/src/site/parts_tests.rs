@@ -134,7 +134,7 @@ fn the_manifest_names_the_glue_the_parts_and_the_assets_with_their_sizes_and_has
     let assets = m["assets"].as_object().unwrap();
     assert_eq!(
         assets.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["cover", "empty-quick-shapes", "empty-search", "empty-start", "imported-file", "licenses", "no-stencils", "splash"]
+        ["cover", "empty-quick-shapes", "empty-search", "empty-start", "help-en", "imported-file", "licenses", "no-stencils", "splash"]
     );
     for (key, _, stem, extension, _) in ASSETS {
         let entry = &assets[key];
@@ -145,6 +145,10 @@ fn the_manifest_names_the_glue_the_parts_and_the_assets_with_their_sizes_and_has
         assert_eq!(file, format!("assets/{stem}-{}.{extension}", &parts::sha256(&on_disk)[..16]));
     }
     assert_eq!(fs::read(out.path().join(assets["splash"]["file"].as_str().unwrap())).unwrap(), b"splash picture");
+    // The help tree's topics, packed in one file the program reads back.
+    let packed = fs::read_to_string(out.path().join(assets["help-en"]["file"].as_str().unwrap())).unwrap();
+    let topics = diacraft_help::catalog::unpack(&packed).unwrap();
+    assert_eq!(topics.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["home", "use-help"]);
     assert_eq!(fs::read(out.path().join(assets["licenses"]["file"].as_str().unwrap())).unwrap(), b"DiaCraft: third-party licences (the web build)\n");
 }
 
@@ -185,7 +189,8 @@ fn a_module_of_several_parts_is_cut_joined_and_checked() {
 
 #[test]
 fn a_module_over_the_budget_is_refused_by_the_check_and_one_at_it_is_not() {
-    assert_eq!(MODULE_BUDGET, 34 * 1024 * 1024, "the budget is 34 MiB (owner ruling 2026-12-03, Q57 (a))");
+    // The owner's ruling of 2026-12-12 ((a)): at a release, the next whole MiB above the release candidate's module.
+    assert_eq!(MODULE_BUDGET, 28 * 1024 * 1024, "the budget is the one the doc comment of MODULE_BUDGET gives, with its reason");
     let at = module_of_size(MODULE_BUDGET as usize - 15);
     assert_eq!(at.len() as u64, MODULE_BUDGET);
     app::check(out_dir_with(&at).path()).unwrap();
@@ -196,8 +201,8 @@ fn a_module_over_the_budget_is_refused_by_the_check_and_one_at_it_is_not() {
 }
 
 #[test]
-fn a_module_just_over_32_mib_is_cut_into_five_parts_and_checked() {
-    // With the 34 MiB budget a module above 32 MiB is five parts of at most 8 MiB, and the check accepts them.
+fn a_module_just_over_32_mib_is_cut_into_five_parts() {
+    // A module above 32 MiB is five parts of at most 8 MiB. (Whether the check takes it is the budget's: the test above.)
     let bytes = module_of_size(32 * 1024 * 1024 + 1 - 15);
     assert_eq!(bytes.len() as u64, 32 * 1024 * 1024 + 1);
     let out = out_dir_with(&bytes);
@@ -206,8 +211,6 @@ fn a_module_just_over_32_mib_is_cut_into_five_parts_and_checked() {
     assert_eq!(listed.len(), 5);
     let sizes: Vec<u64> = listed.iter().map(|p| p["bytes"].as_u64().unwrap()).collect();
     assert!(sizes.iter().all(|s| *s <= PART_LIMIT) && sizes.iter().sum::<u64>() == bytes.len() as u64, "{sizes:?}");
-    let report = app::check(out.path()).unwrap();
-    assert_eq!(report.module.parts, sizes);
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------ what is refused

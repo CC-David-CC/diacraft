@@ -1547,6 +1547,25 @@ fn page_tiles_include_the_position_and_box_of_connector_labels() {
     }
 }
 
+#[test]
+fn m_edge_r7_a_connectors_own_label_turns_a_quarter_for_horizontal_0() {
+    let ends = free((100.0, 100.0), (300.0, 100.0));
+    let read = read_cells(&edge_labelled("e", "horizontal=0;", "Flow", "", &ends));
+    let edge = only_connector(&read);
+    assert_eq!(crate::text_vectors::text(&edge), "Flow");
+    close(S(&edge).n("TxtAngle"), std::f64::consts::FRAC_PI_2, "draw.io's -90 degrees: the text reads bottom to top");
+    assert_eq!(S(&edge).u("TxtAngle").as_deref(), Some("DEG"));
+}
+
+#[test]
+fn m_edge_r7_a_connectors_own_label_with_no_horizontal_key_stays_level() {
+    let ends = free((100.0, 100.0), (300.0, 100.0));
+    let read = read_cells(&edge_labelled("e", "", "Flow", "", &ends));
+    let edge = only_connector(&read);
+    assert_eq!(crate::text_vectors::text(&edge), "Flow");
+    close(S(&edge).n("TxtAngle"), 0.0, "no horizontal key: the text stays level");
+}
+
 /// Two rectangular terminals joined by a vertical guide. The first terminal is wide, so the imported
 /// connector also has a horizontal lead on its top face. A sized child vertex has its own upright box.
 fn vertical_child(source_style: &str, offset_y: f64, shape: &str, own_text: bool) -> String {

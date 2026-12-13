@@ -84,9 +84,7 @@ pub(super) fn draw(facts: &'static Facts, _: &'static Extra, fig: &mut Figure) {
             title.text = Some("Legend:");
             fig.text_member(title);
         }
-        // A text block with a leader from its side to the begin point (M18): straight, or two legs at a right angle.
-        "horizontal-callout" => fig.pen.path(Path::from(f("0"), f("0")).line(w(1.0), f("0")).open()),
-        "right-angle-horizontal" => fig.pen.path(Path::from(f("0"), f("0")).line(w(0.5), f("0")).line(w(0.5), w(0.2)).line(w(1.0), w(0.2)).open()),
+        // A text block with a leader from its side to the begin point (M18), straight or in two legs at a right angle, has a size rule of its own: `own_frames.rs` draws it.
         _ => {}
     }
 }

@@ -15,9 +15,10 @@ use crate::error::{EngineError, Result, bad, failed, internal, shown, shown_pani
 use crate::guard;
 
 /// Declares a [`CommandSpec`]: `cmd!("id", "Label", ["Menu", "Submenu"], Some("Cmd+K"), "params doc", enabled, run)`.
-/// `cmd!(query …)` is for a command that only reads: it is not journaled. The label is a literal or a constant (`clipboard::COPY_DRAWIO_LABEL`).
+/// `cmd!(query …)` is for a command that only reads: it is not journaled. The label is a literal or a constant (`clipboard::COPY_DRAWIO_LABEL`), and so is the params doc, which
+/// may be a `concat!` of literals.
 macro_rules! cmd {
-    ($id:literal, $label:expr, [$($menu:literal),*], $shortcut:expr, $params:literal, $enabled:expr, $run:expr) => {
+    ($id:literal, $label:expr, [$($menu:literal),*], $shortcut:expr, $params:expr, $enabled:expr, $run:expr) => {
         $crate::cmd::CommandSpec {
             id: $id,
             label: $label,
@@ -29,7 +30,7 @@ macro_rules! cmd {
             journal: true,
         }
     };
-    (query $id:literal, $label:expr, [$($menu:literal),*], $shortcut:expr, $params:literal, $enabled:expr, $run:expr) => {
+    (query $id:literal, $label:expr, [$($menu:literal),*], $shortcut:expr, $params:expr, $enabled:expr, $run:expr) => {
         $crate::cmd::CommandSpec {
             id: $id,
             label: $label,
@@ -55,19 +56,29 @@ mod change_shape;
 mod clipboard;
 pub use clipboard::COPY_DRAWIO_LABEL;
 mod comment;
+mod compare;
 mod conn_points;
 mod connector;
 mod container;
 mod control;
 mod data_graphic;
+mod data_graphic_definitions;
+mod data_graphic_fields;
+mod data_graphic_json;
+mod data_link;
+mod data_linking;
+mod data_refresh;
 mod draw_tools;
 mod edit;
+mod edit_points;
 mod effects;
 mod file;
 mod find;
 mod format;
 mod garden;
 mod group;
+mod hand_drawn;
+mod help;
 mod insert;
 mod layer;
 mod list;
@@ -82,21 +93,28 @@ mod params;
 mod path;
 mod placement;
 mod print;
+pub use print::print_snapshot;
+mod process;
+mod properties;
 mod protect;
 mod protection;
 mod relayout;
 mod report;
 mod routing;
 mod ruler_grid;
+mod sample;
 mod schedule;
 mod select;
 mod shape;
+mod shape_effects;
 mod shapedata;
+mod shapedata_sets;
 mod shapeops;
 mod sheet;
 mod sheet_rows;
 mod snap_params;
 mod snapping;
+mod stencil_copy;
 mod stencils;
 mod swimlane;
 mod template;
@@ -108,6 +126,7 @@ pub use batch::MAX_BATCH_STEPS;
 pub(crate) use file::save_as_allows;
 #[cfg(kani)]
 pub(crate) use file::{SavePath, Target, Why, odg_variant_of_extension, save_path, save_peak};
+pub use stencils::Arrived;
 pub(crate) use stencils::reopen_file as reopen_stencil_file;
 
 /// A command's implementation. It gets the session and its params, which [`Session::run_spec`] has
@@ -212,6 +231,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         let mut specs = Vec::new();
         specs.extend(app::specs());
         specs.extend(file::specs());
+        specs.extend(properties::specs());
         specs.extend(edit::specs());
         specs.extend(find::specs());
         specs.extend(page::specs());
@@ -222,10 +242,13 @@ pub fn command_specs() -> &'static [CommandSpec] {
         specs.extend(ruler_grid::specs());
         specs.extend(orgchart::specs());
         specs.extend(print::specs());
+        specs.extend(sample::specs());
         specs.extend(shape::specs());
         specs.extend(select::specs());
         specs.extend(draw_tools::specs());
+        specs.extend(edit_points::specs());
         specs.extend(stencils::specs());
+        specs.extend(stencil_copy::specs());
         specs.extend(connector::specs());
         specs.extend(conn_points::specs());
         specs.extend(autoconnect::specs());
@@ -237,6 +260,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         specs.extend(format::specs());
         specs.extend(next_shape::specs());
         specs.extend(effects::specs());
+        specs.extend(hand_drawn::specs());
+        specs.extend(shape_effects::specs());
         specs.extend(clipboard::specs());
         specs.extend(group::specs());
         specs.extend(change_shape::specs());
@@ -247,10 +272,18 @@ pub fn command_specs() -> &'static [CommandSpec] {
         specs.extend(swimlane::specs());
         specs.extend(insert::specs());
         specs.extend(shapedata::specs());
+        specs.extend(shapedata_sets::specs());
         specs.extend(data_graphic::specs());
+        specs.extend(data_graphic_definitions::specs());
+        specs.extend(data_graphic_fields::specs());
+        specs.extend(data_link::specs());
+        specs.extend(data_linking::specs());
+        specs.extend(data_refresh::specs());
         specs.extend(report::specs());
+        specs.extend(compare::specs());
         specs.extend(actions::specs());
         specs.extend(alt_text::specs());
+        specs.extend(process::specs());
         specs.extend(sheet::specs());
         specs.extend(sheet_rows::specs());
         specs.extend(callout::specs());
@@ -265,6 +298,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         specs.extend(schedule::specs());
         specs.extend(garden::specs());
         specs.extend(panel::specs());
+        specs.extend(help::specs());
         specs
     })
 }

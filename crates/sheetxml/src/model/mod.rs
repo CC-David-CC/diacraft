@@ -79,6 +79,7 @@ mod blobs;
 pub(crate) mod byvalue;
 mod comments;
 pub mod cost;
+mod data_sets;
 mod decode;
 mod encode;
 pub mod escape;
@@ -90,15 +91,17 @@ mod share;
 mod stamp;
 mod stream;
 mod unitfp;
+mod validation;
 pub mod vocab;
 mod weigh;
 
 pub use blobs::{MemBlobs, blob_extension, blob_path};
+pub use data_sets::{encode_data_source, pack_cells, unpack_cells};
 pub use decode::{
-    DEF_ENTRY_BYTES, check_decodes, check_decodes_from, decode, decode_from, decode_held, decode_master, decode_page, decode_shape, decode_sheet,
-    decode_style, part_lists,
+    DEF_ENTRY_BYTES, PartContext, check_decodes, check_decodes_from, decode, decode_data_source, decode_document_part, decode_from, decode_held,
+    decode_master, decode_master_part, decode_page, decode_page_part, decode_shape, decode_sheet, decode_style, part_lists,
 };
-pub use encode::{encode, encode_held, encode_master, encode_page, encode_shape, encode_sheet, encode_style};
+pub use encode::{encode, encode_held, encode_master, encode_master_by_name, encode_page, encode_shape, encode_sheet, encode_style};
 pub use gauge::{Broken, SaveFigures, SaveGrowth, gauge_bytes_read, save_figures, save_growth};
 /// For the Kani harnesses of the crate (`crate::kani_proofs`).
 #[cfg(kani)]

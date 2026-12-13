@@ -33,6 +33,7 @@
 
 mod affected;
 mod cells;
+mod chain;
 mod changes;
 mod commit;
 mod compare;
@@ -40,6 +41,7 @@ mod convert;
 mod cycle;
 mod entry;
 mod eval;
+mod expressions;
 mod facts;
 mod field_text;
 mod fn_cells;
@@ -56,10 +58,12 @@ mod fn_ops;
 mod fn_path;
 mod fn_text;
 mod fn_trig;
+mod fn_validation;
 mod heirs;
 mod index;
 mod locate;
 mod master_literal;
+pub mod maths;
 mod names;
 mod ops;
 mod pages;
@@ -78,6 +82,7 @@ mod shapes;
 mod store;
 mod strnum;
 mod theme_colour;
+mod theme_effects;
 mod theme_eval;
 mod theme_names;
 mod theme_tables;
@@ -88,14 +93,17 @@ pub mod work;
 mod kani_proofs;
 
 pub use cells::{CellEval, CellKind};
+pub use chain::answering_cells;
 pub use changes::{Changes, Since, changes_between, changes_between_with};
 pub use commit::{CommitReport, Scope, commit, commit_changed, commit_changed_with, commit_in, commit_scratch_estimate, write_value};
 pub use entry::{EvalResult, Evaluated, evaluate_text, evaluate_text_with};
 pub use eval::{
     Budget, CellAddress, Clock, EvalCtx, EvalOptions, EvalStats, Evaluator, FileInfo, OperandMode, ScratchAllowance, SetfMode, with_scratch_allowance,
 };
+pub use expressions::{Evaluation, Expression, is_action_function, knows_function};
 pub use field_text::{
-    MAX_INHERITED_FIELDS, as_field_value, clock_at, field_picture, field_text, inherited_parts, inherited_text, saved_field_text, utc_iso,
+    MAX_INHERITED_FIELDS, Worker, as_field_value, clock_at, colour_as_number, field_picture, field_text, inherited_parts, inherited_parts_with,
+    inherited_text, inherited_text_with, saved_field_text, saved_field_text_with, utc_iso,
 };
 pub use fn_measure::Fonts;
 pub use heirs::read_off_the_pages;

@@ -200,6 +200,11 @@ fn date_pictures() {
         ("PIC", "1.5", "[hh]:[mm]:[ss]", "36:00:00"),
         ("PIC", "0.75", "[h]", "18"),
         ("PIC", "2.25", "[hh]:[mm]\"\"m\"\"", "54:00m"),
+        // Elapsed weeks. The largest unit takes the whole amount, and days after it take what is left.
+        ("PIC", "21", "[w]", "3"),
+        ("PIC", "17", "[ww]", "02"),
+        ("PIC", "17.5", "[w] [d] [h]", "2 3 12"),
+        ("PIC", "17", "[d]", "17"),
     ]);
 }
 

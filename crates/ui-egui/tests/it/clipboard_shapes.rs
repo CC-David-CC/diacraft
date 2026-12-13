@@ -28,7 +28,7 @@ const TEXT: &str = "text/plain;charset=utf-8";
 
 /// How a put is answered.
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Puts {
+pub(crate) enum Puts {
     #[default]
     Taken,
     Refused,
@@ -48,7 +48,7 @@ pub(crate) struct Desk {
     pub(crate) held: BTreeMap<String, Vec<u8>>,
     /// The window whose copy it holds, if any.
     pub(crate) owner: Option<u32>,
-    puts: Puts,
+    pub(crate) puts: Puts,
     pub(crate) hold_reads: bool,
     pub(crate) unavailable: bool,
     /// The formats of each item a window handed over.
@@ -119,7 +119,7 @@ impl Desk {
     }
 
     /// Answers the puts held, oldest first, taken or refused; a put the window gave up before it began is not made.
-    fn release_puts(&mut self, answers: &[bool]) {
+    pub(crate) fn release_puts(&mut self, answers: &[bool]) {
         for taken in answers {
             let Some((window, item, slot, cancelled)) = self.waiting_puts.pop_front() else { panic!("no put waits") };
             let answer = if *cancelled.lock().unwrap() {
@@ -138,6 +138,11 @@ impl Desk {
             let offer = self.offer(window, trust);
             *slot.lock().unwrap() = Some(offer);
         }
+    }
+
+    /// The formats of each item a window handed over, oldest first.
+    pub(crate) fn formats_handed(&self) -> Vec<Vec<Format>> {
+        self.handed.iter().map(|(_, formats)| formats.clone()).collect()
     }
 
     /// Another program puts `text` there.

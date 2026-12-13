@@ -24,7 +24,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
          with nothing to change being refused); \
          master: text, the id or the name of a master of a built-in stencil, or of the stencil named by `stencil` (for a stencil opened from a file the \
          master's id, a whole number or its text, or its name: see stencil.list); \
-         stencil: text, optional, the id of a stencil in stencil.list (the built-in stencils are searched when it is left out); \
+         stencil: text, optional, the id of a stencil in stencil.list, a closed bundled one too, as shape.drop takes it (the built-in stencils are searched when it is left out); \
          page: whole number, optional, the id of the page (default: the first page holding all the shapes)",
         can_change,
         change
@@ -71,10 +71,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     let entry;
     let replacement = match from {
         Some(id) if stencil::named_stencil(id).is_none() => {
-            opened = s
-                .stencils()
-                .get(id)
-                .cloned()
+            opened = super::stencils::stencil_for_use(s, id, ID)?
                 .ok_or_else(|| bad(ID, format!("no stencil `{}` is open (see stencil.list; stencil.open opens a file)", shown(id))))?;
             entry = opened
                 .find(&key)

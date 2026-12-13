@@ -139,17 +139,14 @@ fn a_loop_of_a_thousand_containers_put_in_by_hand_is_not_fitted_and_its_plan_is_
 }
 
 #[test]
-fn a_margin_is_the_reference_cell_then_the_own_row_then_the_default_and_never_negative_or_not_finite() {
+fn a_margin_is_what_the_cell_holds_or_the_default_and_never_negative_or_not_finite() {
     use super::settings::chosen_margin;
-    // The reference's cell wins, DiaCraft's own row is read where it is none, and the default where neither is.
-    assert_eq!(chosen_margin(Some(0.5), Some(0.25), 0.1), 0.5);
-    assert_eq!(chosen_margin(None, Some(0.25), 0.1), 0.25);
-    assert_eq!(chosen_margin(None, None, 0.1), 0.1);
-    // A reference cell that holds no finite number gives way to the own row; a number below 0 is 0, and one that is no finite number is 0.
-    assert_eq!(chosen_margin(Some(f64::NAN), Some(0.25), 0.1), 0.25);
-    assert_eq!(chosen_margin(Some(-1.0), Some(0.25), 0.1), 0.0);
-    assert_eq!(chosen_margin(None, Some(f64::INFINITY), 0.1), 0.0);
-    assert_eq!(chosen_margin(None, None, f64::NAN), 0.0);
+    assert_eq!(chosen_margin(Some(0.5), 0.1), 0.5);
+    assert_eq!(chosen_margin(None, 0.1), 0.1);
+    // A number below 0 is 0, and one that is no finite number is 0.
+    assert_eq!(chosen_margin(Some(-1.0), 0.1), 0.0);
+    assert_eq!(chosen_margin(Some(f64::INFINITY), 0.1), 0.0);
+    assert_eq!(chosen_margin(None, f64::NAN), 0.0);
 }
 
 #[test]
@@ -177,7 +174,7 @@ fn classes(count: u32) -> (Document, Vec<u32>) {
     let ids = (0..count)
         .map(|n| {
             let id = crate::draw::drop_shape(&mut doc, 1, spec, f64::from(n % 10) * 3.0, f64::from(n / 10) * 3.0).unwrap().id;
-            crate::stencil::uml_class::lists::on_drop(&mut doc, 1, id, spec.id, id).unwrap();
+            crate::stencil::hooks::uml_items(&mut doc, 1, id, spec.id, id).unwrap();
             id
         })
         .collect();

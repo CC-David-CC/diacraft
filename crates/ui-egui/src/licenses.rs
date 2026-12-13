@@ -265,9 +265,12 @@ impl DiacraftApp {
             }
             ui.spacing_mut().item_spacing.y = spacing;
             ui.add_space(8.0);
-            let button = ui.add(egui::Button::new(RichText::new("Close").font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
-            seen.push(("licenses.close", button.rect));
-            close = button.clicked();
+            ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "licenses_window", None);
+                let button = ui.add(egui::Button::new(RichText::new("Close").font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
+                seen.push(("licenses.close", button.rect));
+                close = button.clicked();
+            });
         });
         crate::ask::keep_centred(ctx, modal.response.rect);
         for (name, rect) in seen {

@@ -31,13 +31,16 @@ use diacraft_sheetxml::model::{
     BlobId, BlobSource, Budget, CodecError, DecodeNote, PartLists, PartSource, Stamp, decode_from, part_lists, stamp_of_bytes,
 };
 
-use crate::decoded::{BlobRecord, Decoded, EntryRecord, ExtraRecord, PartRecord, Print, blobs_named_bytes, items_of, print_as_current};
+use crate::decoded::{BlobRecord, Decoded, EntryRecord, ExtraRecord, PartRecord, blobs_named_bytes, items_of};
 use crate::error::NativeError;
 use crate::kind::{FORMAT, Kind, Sniffed, sniff_bytes};
 use crate::limits::{Limits, Pools, pools};
 use crate::manifest::{self, Manifest, Row};
 use crate::names::{DOCUMENT, MANIFEST, MIMETYPE, NativeJudge, PREVIEW, STATE, role};
 use crate::state::{self, State, highest_ids};
+
+mod lazy;
+pub use lazy::{CACHED_BYTES, CACHED_MASTERS, CacheUse, LazyPackage, Visit};
 
 /// What a read lost or did not understand, for the note a person is shown. Each is a count, and **none names anything from the file** (2.10, 5.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,8 +129,6 @@ struct Package<'a> {
     failure: Option<NativeError>,
     /// The stamp of the bytes of the document part as they were inflated, taken when it was read (a write compares it with the part it would make, beside the checksum).
     document_stamp: Option<Stamp>,
-    /// What those bytes are with the earlier namespace read as the current one, when they hold it.
-    document_as_current: Option<Print>,
 }
 
 impl Package<'_> {
@@ -156,7 +157,6 @@ impl Package<'_> {
         let bytes = self.archive.inflate(index, &mut self.work)?;
         if stamped {
             self.document_stamp = Some(stamp_of_bytes(&bytes));
-            self.document_as_current = print_as_current(&bytes);
         }
         let parsed = parse_counted(&bytes, &self.xml, &mut self.work);
         drop(bytes);
@@ -285,7 +285,7 @@ struct Record {
 /// package for the read to return.
 struct Blobs<'c, 'a> {
     package: &'c RefCell<Package<'a>>,
-    records: HashMap<u32, Record>,
+    records: Arc<HashMap<u32, Record>>,
     loaded: RefCell<HashMap<u32, Arc<[u8]>>>,
     /// The blobs that threads inflated before the decode asked for them, by number: what each came to, to be given when it is asked for, **as if it had been inflated then**.
     prefetched: RefCell<HashMap<u32, Prefetched>>,
@@ -302,7 +302,12 @@ struct Prefetched {
 /// The smallest blob worth a thread: a smaller one is inflated in less time than it takes to hand over, and **a blob that is stored is copied at the speed of memory** and is never prefetched.
 const PREFETCH_MIN_BYTES: u64 = 64 * 1024;
 
-impl Blobs<'_, '_> {
+impl<'c, 'a> Blobs<'c, 'a> {
+    /// The blobs of `package` that `records` name, none inflated yet.
+    fn new(package: &'c RefCell<Package<'a>>, records: Arc<HashMap<u32, Record>>) -> Blobs<'c, 'a> {
+        Blobs { package, records, loaded: RefCell::new(HashMap::new()), prefetched: RefCell::new(HashMap::new()), ahead: 0 }
+    }
+
     /// Inflates the blobs the decode will ask for, **on threads, before it asks**: each into the buffer it is made into when asked for (`Package::inflate_arc`: exactly the size the
     /// directory states, which the pool was charged for with the sum of the records' before anything was inflated, so what the threads hold is what the pool was charged for and no more). The
     /// blobs are given to the decode when it asks for them as if inflated then: **their cost is counted, their errors are met, and the package total counts them, in the order the decode asks**, so the
@@ -311,7 +316,7 @@ impl Blobs<'_, '_> {
     fn prefetch(&self, threads: usize) -> usize {
         let package = self.package.borrow_mut();
         let mut named: HashMap<usize, Vec<u32>> = HashMap::new();
-        for (id, record) in &self.records {
+        for (id, record) in self.records.iter() {
             // The size the directory states is the record's (the check `get` makes), and the blob is worth a thread.
             let Some(index) = record.entry else { continue };
             let deflated = package.archive.entries().get(index).is_some_and(|e| e.compression() == Some(Method::Deflated));
@@ -420,19 +425,18 @@ pub fn read(bytes: &[u8], limits: &Limits) -> Result<(Document, Opened), NativeE
         index,
         failure: None,
         document_stamp: None,
-        document_as_current: None,
     };
     let mut budget = pools.budget(&limits.container);
     let manifest = read_manifest(&mut package, sniffed_kind, &mut budget, limits)?;
     let mut plan = Plan::of(&manifest, &package, &mut budget)?;
     // The document part is charged by the decode, element by element, as every part is: only the manifest and the state are no part of the model.
     let document_tree = package.tree_of(DOCUMENT, true)?;
-    let (document_stamp, document_as_current) = (package.document_stamp, package.document_as_current);
+    let document_stamp = package.document_stamp;
     let lists = part_lists(&document_tree)?;
     plan.check_lists(&lists)?;
     let records = plan.records(&lists, &package, &pools)?;
     let package = RefCell::new(package);
-    let mut blobs = Blobs { package: &package, records, loaded: RefCell::new(HashMap::new()), prefetched: RefCell::new(HashMap::new()), ahead: 0 };
+    let mut blobs = Blobs::new(&package, Arc::new(records));
     let threads = if cfg!(target_arch = "wasm32") { 1 } else { diacraft_container::spare::threads_beside(limits.threads, limits.max_memory) };
     if threads > 1 {
         blobs.ahead = blobs.prefetch(threads);
@@ -498,7 +502,6 @@ pub fn read(bytes: &[u8], limits: &Limits) -> Result<(Document, Opened), NativeE
     let mut remembered = Decoded {
         document: entry_record(&package.archive, plan.document),
         document_stamp,
-        document_as_current,
         preview: plan.preview.and_then(|i| entry_record(&package.archive, i)),
         extras: kept,
         ..Decoded::default()

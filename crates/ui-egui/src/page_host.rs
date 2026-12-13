@@ -51,6 +51,26 @@ pub fn browser_of(user_agent: &str) -> Browser {
     }
 }
 
+/// The kind of window a page is in: what a browser does with Alt and F10 may differ between them ([`ALT_KEYS_SAFE`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowKind {
+    /// A tab of a browser's window.
+    Tab,
+    /// A window of its own: an installed web app, or a window opened with `--app`.
+    OwnWindow,
+}
+
+/// **The browsers and kinds of window where Alt and F10 alone show KeyTips** (the owner's ruling (a), 2026-12-07): one row for each, and only after a measurement on
+/// DiaCraft's own web build shows that the page gets both of the key's events (the press and the release) and that the browser then does nothing of its own with them once the page has called
+/// `preventDefault()`. **No row yet: the measurement is not made** (`docs/website.md`, "KeyTips in the browser"). The browser version takes only Alt+Period, or Control+Period on a Mac, until then.
+pub const ALT_KEYS_SAFE: &[(Browser, WindowKind)] = &[];
+
+/// Whether `rows` holds the browser and the kind of window.
+pub fn alt_keys_safe_in(rows: &[(Browser, WindowKind)], browser: Browser, own_window: bool) -> bool {
+    let kind = if own_window { WindowKind::OwnWindow } else { WindowKind::Tab };
+    rows.contains(&(browser, kind))
+}
+
 /// What the window can offer to open it in a window of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Offer {
@@ -87,6 +107,12 @@ pub trait PageHost: Send + Sync {
 
     /// Leaves full screen, and lets the keyboard go.
     fn leave_full_screen(&self);
+
+    /// Whether Alt and F10 alone are the window's in this browser and kind of window ([`ALT_KEYS_SAFE`]): the page then calls `preventDefault()` on their press and release, and the window shows KeyTips for
+    /// them as the desktop does. With no row in the list the window is not asked what kind of window it is in.
+    fn alt_keys_safe(&self) -> bool {
+        !ALT_KEYS_SAFE.is_empty() && alt_keys_safe_in(ALT_KEYS_SAFE, self.browser(), self.own_window())
+    }
 
     /// What the browser said when a request for full screen or for the install prompt was refused, in words, once. `None` when there is nothing new.
     fn refusal(&self) -> Option<String> {
@@ -242,7 +268,7 @@ impl DiacraftApp {
     /// start of every frame and again at the end of the window's drawing, so that an edit, a save or a new drawing is known to the browser in the frame that made it, and not one later.
     pub(crate) fn sync_leave_guard(&mut self) {
         let Some(host) = self.page.host().cloned() else { return };
-        let dirty = self.is_dirty();
+        let dirty = self.is_dirty() || self.has_unsent_text();
         if dirty != self.page.guarding {
             self.page.guarding = dirty;
             host.guard_leaving(dirty);
@@ -336,3 +362,6 @@ mod tests {
         assert!(UNLOCKED_WORDS.contains("Hold Esc"));
     }
 }
+
+#[cfg(kani)]
+mod kani_k23;

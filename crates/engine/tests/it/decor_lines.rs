@@ -321,10 +321,10 @@ fn two_line_end_masters_differ_in_the_first_three_groups_of_their_unique_ids() {
     // Another drawing, and another build of the same, give the same identities.
     let mut other = blank_session();
     assert_eq!(ends(&mut other).1, first);
-    // A master of the old form (the UniqueID the BaseID's text, as 0.2.5 wrote it) is the same master: no second copy.
+    // A master under another `UniqueID` (here its `BaseID`'s text) is the same master: no second copy.
     let mut old = blank_session();
     let (id, _) = ends(&mut old);
-    old.edit("test: the old form", |d| {
+    old.edit("test: another UniqueID", |d| {
         for at in 0..d.masters.len() {
             let m = std::sync::Arc::make_mut(d.masters.get_mut(at).unwrap());
             if let Some(base) = m.raw.get("BaseID").map(str::to_owned) {

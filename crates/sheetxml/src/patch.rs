@@ -44,14 +44,14 @@
 //! [`patch_list`], [`Items`] and [`match_items`] are not about sheets: a format patches its own lists (pages, masters, shapes) with them, and
 //! gives its own error type, which only has to be made from a [`PatchError`].
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use diacraft_container::xml::{El, Node};
-use diacraft_doc::{Cell, Cells, Passthrough, Row, Section, SectionKey, Sheet};
+use diacraft_doc::{Cell, CellPlace, Cells, Passthrough, Row, Section, SectionKey, Sheet, first_ten_rank};
 
 use crate::build::{
-    cell_attrs, cell_children, cell_el, prefix_cell, prefix_row, prefix_section, row_attrs, row_el, section_attrs, section_el, sheet_is_empty,
+    cell_children, cell_el, element_attrs, prefix_cell, prefix_row, prefix_section, row_attrs, row_el, section_attrs, section_el, sheet_is_empty,
     sheet_only_attrs, sheet_only_el, with_prefix_sheet,
 };
 use crate::ns::{Scope, Vocabulary};
@@ -470,9 +470,11 @@ pub fn has_name(el: &El) -> bool {
 
 // ----------------------------------------------------------------------------------------------------------------- sheets
 
-/// Patches the `Cell` children of `el` (the sheet's, a section's, a row's): where the two models give a different cell, its attributes and
-/// content are patched, a cell that is gone is taken out with the white space before it, and a new cell goes after the last cell there.
-fn patch_cells<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Cells, now: &Cells, prefix: &str) -> Result<(), PatchError> {
+/// Patches the `Cell` children of `el` (the sheet's, a section's, a row's, as `place` says): where the two models give a different cell, its attributes and
+/// content are patched, a cell that is gone is taken out with the white space before it, and a new cell goes where puts it:
+/// one of the ten transform cells of a sheet among the ten the element begins with, any other after the last cell there. The cells the element holds stay
+/// where they stand.
+fn patch_cells<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Cells, now: &Cells, place: CellPlace<'_>, prefix: &str) -> Result<(), PatchError> {
     if base == now {
         return Ok(());
     }
@@ -498,7 +500,7 @@ fn patch_cells<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Cells, now: &Ce
             Some(n) if n == b => {}
             Some(n) => {
                 if let Some(Node::El(c)) = el.children.get_mut(at) {
-                    patch_cell(c, b, n);
+                    patch_cell(c, name.as_str(), b, n);
                 }
             }
             None => {
@@ -506,30 +508,47 @@ fn patch_cells<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Cells, now: &Ce
             }
         }
     }
-    let added: Vec<Node> = now
-        .iter()
+    // The new cells, in the order a writer writes them (the ten transform cells first and in their order, the others after).
+    let added: Vec<(&str, Node)> = now
+        .written(place)
+        .into_iter()
         .filter(|(name, _)| !base.contains_key(*name))
         .map(|(name, c)| {
             let mut made = cell_el(name.as_str(), c);
             prefix_cell(&mut made, prefix);
-            Node::El(made)
+            (name.as_str(), Node::El(made))
         })
         .collect();
     if remove.is_empty() && added.is_empty() {
         return Ok(());
     }
-    // New cells go after the last cell that stays; with none, before the first section; with none, first.
-    let last_kept = first.values().filter(|i| !remove.contains(i)).max().copied();
+    // Where each new cell goes, as the index of the child it goes before. The cells that stay, in the order of the element.
+    let mut kept: Vec<(usize, &str)> = first.iter().filter(|(_, i)| !remove.contains(*i)).map(|(name, i)| (*i, name.as_str())).collect();
+    kept.sort_unstable_by_key(|(i, _)| *i);
     let first_section = el.children.iter().position(|n| matches!(n, Node::El(e) if e.is("Section")));
-    let insert_at = last_kept.map(|i| i + 1).or(first_section).unwrap_or(0);
+    // Ahead of every cell: before the first one, and with none before the first section; with none, first.
+    let ahead = kept.first().map(|(i, _)| *i).or(first_section).unwrap_or(0);
+    // After the last cell that stays.
+    let after = kept.last().map_or(ahead, |(i, _)| i + 1);
+    // The cells of the ten that the element begins with.
+    let leading: Vec<(usize, usize)> = match place {
+        CellPlace::Sheet => kept.iter().map_while(|(i, name)| first_ten_rank(name).map(|rank| (*i, rank))).collect(),
+        CellPlace::Section | CellPlace::Row(_) => Vec::new(),
+    };
+    let mut at: BTreeMap<usize, Vec<Node>> = BTreeMap::new();
+    for (name, node) in added {
+        let rank = first_ten_rank(name).filter(|_| place == CellPlace::Sheet);
+        let before = match rank {
+            Some(rank) => leading.iter().rfind(|(_, held)| *held < rank).map_or(ahead, |(i, _)| i + 1),
+            None => after,
+        };
+        at.entry(before).or_default().push(node);
+    }
     let old = std::mem::take(&mut el.children);
-    let mut out: Vec<Node> = Vec::with_capacity(old.len() + added.len());
-    let mut added = Some(added);
+    let mut out: Vec<Node> = Vec::with_capacity(old.len() + at.values().map(Vec::len).sum::<usize>());
     for (i, node) in old.into_iter().enumerate() {
-        if i == insert_at
-            && let Some(a) = added.take()
-        {
-            out.extend(a);
+        if let Some(new) = at.remove(&i) {
+            out.extend(new);
         }
         if remove.contains(&i) {
             if matches!(out.last(), Some(Node::Text(t)) if is_blank(t)) {
@@ -539,16 +558,14 @@ fn patch_cells<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Cells, now: &Ce
         }
         out.push(node);
     }
-    if let Some(a) = added {
-        out.extend(a);
-    }
+    out.extend(at.into_values().flatten());
     el.children = out;
     Ok(())
 }
 
 /// A cell that is in both models and differs.
-fn patch_cell(el: &mut El, base: &Cell, now: &Cell) {
-    sync_attrs(el, &cell_attrs(base), &cell_attrs(now));
+fn patch_cell(el: &mut El, name: &str, base: &Cell, now: &Cell) {
+    sync_attrs(el, &element_attrs(name, base), &element_attrs(name, now));
     if base.extra != now.extra {
         el.children = cell_children(now);
     }
@@ -573,7 +590,7 @@ pub fn patch_sheet_children_prefixed<V: Vocabulary, E: From<PatchError>>(
 
 fn patch_sheet<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Sheet, now: &Sheet, prefix: &str) -> Result<(), PatchError> {
     unsupported_unless(same_unknown_nodes(&base.passthrough, &now.passthrough), "a change to the unknown elements of a sheet")?;
-    patch_cells(el, sc, &base.cells, &now.cells, prefix)?;
+    patch_cells(el, sc, &base.cells, &now.cells, CellPlace::Sheet, prefix)?;
     if base.sections.is_empty() && now.sections.is_empty() {
         return Ok(());
     }
@@ -602,7 +619,7 @@ fn patch_section<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Section, now:
         remove_attr(el, "IX");
     }
     unsupported_unless(same_unknown_nodes(&base.passthrough, &now.passthrough), "a change to the unknown elements of a section")?;
-    patch_cells(el, sc, &base.cells, &now.cells, prefix)?;
+    patch_cells(el, sc, &base.cells, &now.cells, CellPlace::Section, prefix)?;
     if base.rows.is_empty() && now.rows.is_empty() {
         return Ok(());
     }
@@ -616,8 +633,8 @@ fn patch_section<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Section, now:
         is_it: &|_: &El, _: &Row| true,
     };
     let identity = Identity { same: &same_row, fingerprint: &row_fingerprint };
-    patch_list_with(el, sc, &kind, Some(&identity), &b, &n, &mut |e, esc, b, n| patch_row(e, esc, b, n, prefix), &mut |r| {
-        let mut made = row_el(r);
+    patch_list_with(el, sc, &kind, Some(&identity), &b, &n, &mut |e, esc, b, n| patch_row(e, esc, name, b, n, prefix), &mut |r| {
+        let mut made = row_el(name, r);
         prefix_row(&mut made, prefix);
         Ok(made)
     })
@@ -662,10 +679,10 @@ fn unknown_fingerprint(raw: &diacraft_doc::RawAttrs, passthrough: &Passthrough, 
     }
 }
 
-fn patch_row<V: Vocabulary>(el: &mut El, sc: &Scope<V>, base: &Row, now: &Row, prefix: &str) -> Result<(), PatchError> {
+fn patch_row<V: Vocabulary>(el: &mut El, sc: &Scope<V>, section: &str, base: &Row, now: &Row, prefix: &str) -> Result<(), PatchError> {
     sync_attrs(el, &row_attrs(base), &row_attrs(now));
     unsupported_unless(same_unknown_nodes(&base.passthrough, &now.passthrough), "a change to the unknown elements of a row")?;
-    patch_cells(el, sc, &base.cells, &now.cells, prefix)
+    patch_cells(el, sc, &base.cells, &now.cells, CellPlace::Row(section), prefix)
 }
 
 /// An element that is only a sheet (`PageSheet`, `DocumentSheet`), found among the children of `parent` by its name, made if the new sheet has

@@ -416,58 +416,6 @@ fn unknown_bits_and_odd_words_are_kept_as_read_through_a_change() {
 }
 
 #[test]
-fn a_file_from_m323_with_only_diacraft_s_part_reads_its_values_and_a_change_moves_them_into_the_words() {
-    // Kept every option but the ruler and the grid in the part, and made no other word. Its values are read where the word is absent.
-    let dir = Dir::new();
-    let path = dir.path("m323.vsdx");
-    let solution = r#"<SolutionXML Name="DiaCraft"><dc:Data xmlns:dc="urn:app.diacraft:extension" dc:version="1"><dc:snap snap="0" glue="1" alignment_box="1" intersections="0" guides="0" glue_geometry="1" glue_handles="0" glue_vertices="1" glue_connection_points="0" glue_guides="0" dynamic_grid="0"/></dc:Data></SolutionXML>"#;
-    let bytes =
-        diacraft_testkit::package::VsdxBuilder::new().page(diacraft_testkit::package::PageSpec::new(1, "A")).solution("DiaCraft", solution).build();
-    std::fs::write(&path, bytes).unwrap();
-    let mut s = Session::isolated();
-    run(&mut s, "file.open", json!({"path": path}));
-    let r = run(&mut s, "snap.settings", json!({}));
-    for (option, value) in [
-        ("snap", false),
-        ("glue", true),
-        ("alignment_box", true),
-        ("intersections", false),
-        ("guides", false),
-        ("glue_geometry", true),
-        ("glue_vertices", true),
-        ("glue_connection_points", false),
-        ("glue_guides", false),
-        ("dynamic_grid", false),
-    ] {
-        assert_eq!(r[option], json!(value), "{option}: the part's value");
-    }
-    assert_eq!(r["grid"], json!(true), "an option the part never held is its default");
-    assert_eq!(r["words"]["SnapSettings"], Value::Null);
-    // A change of any option writes the child again with the switches only, and the values the part gave go into their words, so that none is lost.
-    run(&mut s, "snap.set", json!({"grid": false}));
-    let copy = dir.path("m323b.vsdx");
-    run(&mut s, "file.save_as", json!({"path": copy}));
-    let solution = part_text(&copy, "/visio/solutions/solution1.xml");
-    assert!(solution.contains(r#"snap="0""#) && solution.contains(r#"glue="1""#) && !solution.contains("alignment_box"), "{solution}");
-    let mut t = Session::isolated();
-    run(&mut t, "file.open", json!({"path": copy}));
-    let after = run(&mut t, "snap.settings", json!({}));
-    for (option, value) in [
-        ("snap", false),
-        ("alignment_box", true),
-        ("intersections", false),
-        ("guides", false),
-        ("glue_geometry", true),
-        ("glue_guides", false),
-        ("dynamic_grid", false),
-        ("grid", false),
-    ] {
-        assert_eq!(after[option], json!(value), "{option} is where the file left it");
-    }
-    assert!(after["words"]["GlueSettings"].is_string() && after["words"]["DynamicGridEnabled"] == json!("0"), "{after}");
-}
-
-#[test]
 fn a_file_with_both_the_part_and_the_words_reads_the_words_where_they_disagree() {
     let dir = Dir::new();
     let path = dir.path("both.vsdx");
@@ -861,8 +809,8 @@ fn a_page_in_a_scaled_drawing_keeps_its_guides_in_drawing_units() {
 }
 
 #[test]
-fn a_guide_that_shapes_are_glued_to_is_not_deleted_and_moves_with_its_pin() {
-    // A file's guide with a `Connect` row naming it holds shapes whose formulas follow it; deleting it would leave them naming a shape that is gone.
+fn a_guide_that_shapes_are_glued_to_moves_with_its_pin_and_is_deleted_with_the_rows_that_name_it() {
+    // A file's guide with a `Connect` row naming it holds shapes whose formulas follow it; deleting it releases them (census: nothing is refused) and takes the row.
     let mut s = blank_session();
     let guide = run(&mut s, "guide.add", json!({"page": 1, "orientation": "vertical", "at": 3.0}));
     let id = u32::try_from(guide["id"].as_u64().unwrap()).unwrap();
@@ -883,13 +831,14 @@ fn a_guide_that_shapes_are_glued_to_is_not_deleted_and_moves_with_its_pin() {
         Ok(())
     })
     .unwrap();
-    let kept = unjournaled(&s);
-    let err = s.execute("guide.delete", &json!({"id": id})).unwrap_err();
-    assert!(matches!(err, EngineError::Failed { .. }), "{err}");
-    assert_eq!(unjournaled(&s), kept, "refused, nothing changed");
-    // It can still be moved: the pin moves, and what reads it is worked out again.
+    // It can be moved: the pin moves, and what reads it is worked out again.
     assert_eq!(run(&mut s, "guide.move", json!({"id": id, "at": 3.5}))["moved"], json!(true));
     assert_eq!(run(&mut s, "guide.list", json!({}))["guides"][0]["at"], json!(3.5));
+    // It is deleted, with the row that names it.
+    run(&mut s, "guide.delete", json!({"id": id}));
+    assert_eq!(run(&mut s, "guide.list", json!({}))["guides"], json!([]));
+    assert!(s.document().unwrap().page(1).unwrap().connects.is_empty(), "no row names the guide that went");
+    assert_eq!(check_session(&s), Ok(()));
 }
 
 #[test]

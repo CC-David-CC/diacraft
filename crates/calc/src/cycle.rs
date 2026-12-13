@@ -48,6 +48,10 @@ impl Evaluator<'_, '_> {
                     if self.ctx.memo.contains_key(&key) || visiting.contains(&key) {
                         continue;
                     }
+                    // A reader's working out reads a cell it reads as saved as saved: the cells that cell reads are not its business.
+                    if self.ctx.held_reads && key != root && !self.read_as_worked(&key.0, &key.1) {
+                        continue;
+                    }
                     if !self.ctx.hold_bytes(2 * KEY_BYTES) {
                         break;
                     }

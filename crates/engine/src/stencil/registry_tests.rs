@@ -156,27 +156,7 @@ fn a_master_with_known_rows_and_one_observed_size_keeps_one_identity_and_one_siz
 #[test]
 fn only_two_sizes_that_are_variants_make_identities_in_the_shipped_catalogue() {
     for master in stencils().iter().flat_map(|s| s.masters()) {
-        // UML Class's three classifiers keep the identity they had before they became lists beside their own, and so do Up Ribbon, which had the generic Ribbon's (S-R10), Pentagon,
-        // the 6-Point Star, Heart and the Cross, drawn anew since 0.2.5 (S-R8, S-R10), and the masters of BPMN Shapes.
-        let rebuilt = master.id.starts_with("bpmn.")
-            || matches!(
-                master.id,
-                "uml-class.class"
-                    | "uml-class.interface"
-                    | "uml-class.enumeration"
-                    | "decorative.ribbon"
-                    | "pentagon"
-                    | "decorative.star-6"
-                    | "decorative.heart"
-                    | "decorative.cross"
-            );
-        let expected = if master.has_unit_sizes() {
-            3
-        } else if rebuilt {
-            2
-        } else {
-            1
-        };
+        let expected = if master.has_unit_sizes() { 2 } else { 1 };
         assert_eq!(master.identities().len(), expected, "{}", master.id);
     }
     // Process and Decision of Basic Flowchart have an observed size for each unit system.
@@ -189,10 +169,10 @@ fn only_two_sizes_that_are_variants_make_identities_in_the_shipped_catalogue() {
     let general: BTreeSet<&str> = super::family_general::own_ids().filter(|id| spec(id).has_unit_sizes()).collect();
     assert_eq!(general, evidence);
     assert_eq!(evidence.len(), 46);
-    // A master with a metric reading alone has no variants: the Pentagon, which has the identity of ordinal 56 and, since it was drawn anew, 0.2.5's (S-R8).
+    // A master with a metric reading alone has no variants: the Pentagon, which has the identity of ordinal 56 alone.
     let pentagon = spec("pentagon");
     assert!(!pentagon.has_unit_sizes());
-    assert_eq!(pentagon.identities(), ["{D1AC0001-0000-4000-8000-000000000038}", "{D1AC0001-0000-4000-8000-000000000008}"]);
+    assert_eq!(pentagon.identities(), ["{D1AC0001-0000-4000-8000-000000000038}"]);
 }
 
 // ---- a default size held in a `User` row, on a scaled page -------------------------------------------------------------------------------
@@ -534,7 +514,7 @@ fn a_member_of_two_stencils_is_one_definition_and_its_context_is_the_instances()
     assert!(master_entry(&two, OBSERVED).get("member_of").is_none(), "a member with nothing different says nothing");
     assert!(master_entry(&open(&mut s, ONE), LINE).get("member_of").is_none(), "its home");
     assert_eq!(find_master_in(find_stencil(TWO).unwrap(), "Registry Line").map(|m| m.id), Some(LINE));
-    assert_eq!(super::stencil_of_guid(&spec(LINE).guid()), Some(ONE), "a drawing's masters name the home");
+    assert_eq!(super::stencil_of_guid(&spec(LINE).guid_for(Units::Us)), Some(ONE), "a drawing's masters name the home");
     // The search lists it under each stencil that lists it.
     let hits = found(&mut s, "registry line");
     assert_eq!((hits[ONE].clone(), hits[TWO].clone()), (vec![LINE.to_owned()], vec![LINE.to_owned()]), "{hits:?}");

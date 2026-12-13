@@ -9,6 +9,9 @@
 
 mod attrs;
 mod bytes;
+mod cell_order;
+mod cell_text;
+mod data_sets;
 mod delta;
 mod ext;
 mod fuzz;
@@ -44,6 +47,7 @@ mod model_stream_write;
 mod model_table;
 mod model_units;
 mod model_util;
+mod model_validation;
 mod model_vectors;
 mod model_weigh;
 mod namespaces;

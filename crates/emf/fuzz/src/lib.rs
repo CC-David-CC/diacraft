@@ -136,6 +136,7 @@ fn text_run(t: &mut EmfTarget, b: &mut Bytes<'_>) {
             y: if how.is_multiple_of(7) { i as f64 * 0.01 } else { 0.0 },
             advance: 0.1,
             chars: i..i + 1,
+            drawn: Some(c),
         })
         .collect();
     if how.is_multiple_of(5) {

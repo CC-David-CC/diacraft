@@ -129,6 +129,68 @@ pub struct ShapeLabel<'a> {
     pub description: &'a str,
     /// The shape's `Name`, else its `NameU`, else empty.
     pub name: &'a str,
+    /// The `ID` of the page that holds the shape, or `None` for a shape a master holds (a member an instance takes from its master): a writer that matches a shape to a
+    /// link or an anchor of its own reads this and [`ShapeLabel::id`] together.
+    pub page: Option<u32>,
+    /// The shape's `ID` in its part.
+    pub id: u32,
+}
+
+/// A masked layer ([`Target::push_mask`]): what a glow, soft edges, a reflection and an inner shadow are drawn in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layer {
+    /// The part of the paper, in paper inches, the layer can paint in.
+    pub area: Rect,
+    /// How far past what is seen, in paper inches, a pixel outside can still be drawn on one inside: the reach of the layer's blur.
+    pub reach: f64,
+    /// Whether the content shows where the mask has **no** ink (a glow, which is outside its shape, and an inner shadow, which is outside its
+    /// moved shape), or where it has (soft edges, a reflection's fade). The mask is painted black on nothing for the first and white on nothing
+    /// for the second, so that a writer of luminance masks can take it as it is.
+    pub outside: bool,
+    /// The opacity of the whole layer, 0 to 1.
+    pub opacity: f64,
+}
+
+/// The whole pixels of a target that a layer takes: the left top corner, in the target's units, and the size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerPixels {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl LayerPixels {
+    /// How many pixels there are.
+    pub fn count(&self) -> u64 {
+        u64::from(self.width).saturating_mul(u64::from(self.height))
+    }
+}
+
+impl Layer {
+    /// The pixels the layer takes of a target of `size` (its own units) seen through `to_px`: its area, cut to the target and the layer's reach
+    /// past it, rounded out to whole units. `None` when nothing of it is seen. The answer depends on the whole target and the layer only, so a
+    /// frame drawn in bands makes the same layer in each.
+    pub fn pixels(&self, to_px: Affine, size: (f64, f64)) -> Option<LayerPixels> {
+        let px = to_px.transform_rect_bbox(self.area);
+        let [a, b, c, d, ..] = to_px.as_coeffs();
+        let reach = (self.reach * a.hypot(b).max(c.hypot(d))).max(0.0);
+        let seen = Rect::new(0.0, 0.0, size.0, size.1);
+        if !(px.x0.is_finite() && px.y0.is_finite() && px.x1.is_finite() && px.y1.is_finite() && reach.is_finite()) {
+            return None;
+        }
+        let shown = px.intersect(seen);
+        if !(shown.width() > 0.0 && shown.height() > 0.0) {
+            return None;
+        }
+        let cut = px.intersect(seen.inflate(reach, reach));
+        let (x0, y0, x1, y1) = (cut.x0.floor(), cut.y0.floor(), cut.x1.ceil(), cut.y1.ceil());
+        // Inside the coordinates a target takes, so the casts keep them.
+        if x0.abs() > COORD_LIMIT_PX || y0.abs() > COORD_LIMIT_PX || x1.abs() > COORD_LIMIT_PX || y1.abs() > COORD_LIMIT_PX {
+            return None;
+        }
+        Some(LayerPixels { x: x0 as i32, y: y0 as i32, width: (x1 - x0) as u32, height: (y1 - y0) as u32 })
+    }
 }
 
 /// What a page is drawn on. See the module documentation.
@@ -161,10 +223,55 @@ pub trait Target {
     where
         Self: Sized;
 
+    /// [`Target::blurred`] for a drawing a closure of the target's own cannot make, as a reflection's copy of a shape: what is drawn until
+    /// [`Target::pop_blur`] is blurred. Only called when [`Target::can_mask`] and [`Target::can_blur`].
+    fn push_blur(&mut self, _sigma: f64) {}
+
+    fn pop_blur(&mut self) {}
+
     /// Can this target blur? One that cannot gets a hard-edged shadow, and the walk says so.
     fn can_blur(&self) -> bool {
         true
     }
+
+    /// The pixels a blur or a layer is made of, to one of the target's own units, along each side: 1 for a target drawn at its own size, more
+    /// for a writer that rasterises a blur finer than its units, as a PDF does at 300 to the inch. The reach of a blur is bounded
+    /// in those pixels.
+    fn blur_pixels_per_unit(&self) -> f64 {
+        1.0
+    }
+
+    /// Can this target draw masked layers ([`Target::push_mask`]) and move what is drawn ([`Target::push_transform`])? One that cannot is given
+    /// no glow, soft edges, reflection or inner shadow, and the walk says so.
+    fn can_mask(&self) -> bool {
+        false
+    }
+
+    /// Begins a masked layer: what is drawn until [`Target::mask_content`] is its mask, which counts by what it covers. Only called when
+    /// [`Target::can_mask`] and [`Target::can_blur`]. A layer's content may hold another layer, and a blur may hold a layer.
+    fn push_mask(&mut self, _layer: &Layer) {}
+
+    /// The mask is whole: what is drawn until [`Target::pop_mask`] is the layer's content.
+    fn mask_content(&mut self) {}
+
+    /// Puts the content, cut by the mask and at the layer's opacity, onto what is under the layer.
+    fn pop_mask(&mut self) {}
+
+    /// Moves what is drawn until [`Target::pop_transform`] by `transform`, from paper inches to paper inches (a reflection's mirror).
+    /// [`Target::to_px`] answers with it for as long, so what is culled, checked and measured is what is drawn. Only called when
+    /// [`Target::can_mask`].
+    fn push_transform(&mut self, _transform: Affine) {}
+
+    fn pop_transform(&mut self) {}
+
+    /// The pixels the layer would take, which the walk counts against `MAX_BLUR_PIXELS_PER_FRAME`; `None` when nothing of it is seen.
+    fn layer_pixels(&self, layer: &Layer) -> Option<u64> {
+        layer.pixels(self.to_px(), self.size()).map(|p| p.count())
+    }
+
+    /// Narrows or expands a print writer's path culling to a drawing or to sheet furniture.
+    /// This does not change the actual clip or reset the writer's budget.
+    fn print_ink_bounds(&mut self, _bounds: Rect) {}
 
     /// Clips what is drawn until [`Target::pop_clip`] to `path` (paper inches).
     fn push_clip(&mut self, path: &BezPath);
@@ -175,10 +282,10 @@ pub trait Target {
     /// The image is stretched, not tiled, and what is drawn is cut by the clip in force.
     fn image(&mut self, image: &Arc<Pixmap>, place: Affine);
 
-    /// A mark to [`Target::rewind`] to: how many clips and layers are in force now.
+    /// A mark to [`Target::rewind`] to: how many clips, layers and transforms are in force now.
     fn mark(&self) -> usize;
 
-    /// Pops the clips and layers pushed since `mark`, and puts back whatever state a drawing cut short could have left changed.
+    /// Pops the clips, layers and transforms pushed since `mark`, and puts back whatever state a drawing cut short could have left changed.
     fn rewind(&mut self, mark: usize);
 
     /// How many steps the target holds for later, for one that writes them down (`record.rs`) and is held to a count; 0 for the others.
@@ -219,8 +326,8 @@ pub trait Target {
 
     /// The most pixels the filter layer of a blur can hold: `paper` (a box in paper inches) in the target's units, cut to the target, with
     /// `spread_px` and the rasteriser's rounding to whole tiles added on every side. The raster layer's pixmap is that size and is kept until
-    /// the frame ends; an SVG filter costs its viewer much the same, and a target that cannot blur ([`Target::can_blur`]) is never asked to.
-    /// The walk counts it against `MAX_BLUR_PIXELS_PER_FRAME` for every target that blurs.
+    /// the frame ends; an SVG filter costs its viewer much the same, a PDF counts the picture it makes of the blur, and a target that cannot
+    /// blur ([`Target::can_blur`]) is never asked to. The walk counts it against `MAX_BLUR_PIXELS_PER_FRAME` for every target that blurs.
     fn blur_layer_pixels(&self, paper: Rect, spread_px: f64) -> u64 {
         let px = self.to_px().transform_rect_bbox(paper).intersect(self.pixel_rect());
         let (w, h) = (px.width(), px.height());

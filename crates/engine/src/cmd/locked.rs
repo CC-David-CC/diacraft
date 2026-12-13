@@ -5,7 +5,7 @@
 //! The rule is the registry's, not each command's: it is asked of every command before it runs ([`refuse`], from `Session::check`), so a command added later cannot skip it.
 //!
 //! * **Which commands.** Every command that is journaled (a query, which only reads, still answers): the shapes it names are the `ids` it is given and its `id`, except for the
-//!   commands of [`ID_NAMES_NO_SHAPE`], whose `id` is a page's, a master's or a stencil's, the `container` of a `container.*` command (it is changed: its members and its box) and the `lane` or `phase` of a `swimlane.*` command. A connector's ends (`from`, `to`, `target`) are not edits of the shapes they are glued to: the
+//!   commands of [`ID_NAMES_NO_SHAPE`], whose `id` is a page's, a master's or a stencil's, the `container` of a `container.*` command (it is changed: its members and its box), the `lane` or `phase` of a `swimlane.*` command and the `shapes` of `data.link`, `data.unlink` and `data.autolink`. A connector's ends (`from`, `to`, `target`) are not edits of the shapes they are glued to: the
 //!   layers' Glue box governs them (`draw::layers::glue_refusal`).
 //! * **A call that only reads is no edit**. A command that reads and writes in one call is journaled, as a command that can write is, so the journal flag cannot tell its reads
 //!   from its writes: [`READ_UNLESS_GIVEN`] lists those commands with the keys that make a call a write, and a call that gives none of them answers about a shape on a locked layer. Every other
@@ -27,9 +27,9 @@ use crate::Session;
 use crate::draw::{self, layers};
 use crate::error::{Result, bad};
 
-/// The commands whose `id` names no shape: a page's (`page.*`), a master's (`master.alt_text`) or a stencil's (`stencil.*`). Their `ids`, if they had any, would be shapes.
+/// The commands whose `id` names no shape: a page's (`page.*`), a master's (`master.alt_text`), a stencil's (`stencil.*`) or a help topic's (`help.topic`). Their `ids`, if they had any, would be shapes.
 pub(crate) const ID_NAMES_NO_SHAPE: &[&str] =
-    &["page.rename", "page.duplicate", "page.delete", "page.move", "master.alt_text", "stencil.open", "stencil.close"];
+    &["page.rename", "page.duplicate", "page.delete", "page.move", "master.alt_text", "stencil.open", "stencil.close", "help.topic"];
 
 /// The commands that pass over a shape on a locked layer themselves (they change the others, name it in their answer's `skipped`, and are refused in the words of the lock when
 /// every shape they name is on one), so the registry does not refuse them for it.
@@ -67,6 +67,18 @@ fn named_shapes(spec: &CommandSpec, p: &Value) -> Vec<u32> {
         && let Some(container) = p.get("container").and_then(whole)
     {
         ids.push(container);
+    }
+    // The shapes a data command links, unlinks or matches are changed: their fields are written.
+    if matches!(spec.id, "data.link" | "data.unlink" | "data.autolink")
+        && let Some(Value::Array(items)) = p.get("shapes")
+    {
+        ids.extend(items.iter().take(super::params::MAX_IDS).filter_map(whole));
+    }
+    // The group `shape.add_to_group` names is changed too: its members and its box.
+    if spec.id == "shape.add_to_group"
+        && let Some(group) = p.get("group").and_then(whole)
+    {
+        ids.push(group);
     }
     // The lane or phase a `swimlane.*` command names is changed too: its place in the list and its box, and what it holds.
     if spec.id.starts_with("swimlane.") {

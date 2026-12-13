@@ -14,7 +14,8 @@
 //! Duplicate take only what is selected. A paste of shapes uses the session's clipboard. Desktop Copy and Cut also put the displayed labels on the
 //! system clipboard, in selection order, one shape per line with a group's members after it. A shape with no text of its own inherits its master's text, including displayed field
 //! values. An explicitly empty text hides an inherited label. If every label is empty, no text is put there. Text fields use the system
-//! clipboard through eframe's `clipboard` feature for Copy, Cut and Paste.
+//! clipboard through eframe's `clipboard` feature for Copy, Cut and Paste, but for Copy and Cut of selected characters in a shape's text box, which put their rich
+//! form there too (`edit/text_copy.rs`).
 //!
 //! In a window with a host (the desktop app) a copy puts the shapes themselves there too, in DiaCraft's format, with the labels' text, as one item
 //! And a paste takes what the system clipboard holds (`system_clipboard/window.rs`); egui takes the labels only when the host cannot.
@@ -28,9 +29,18 @@ use diacraft_engine::{EngineError, Result};
 use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
+use crate::ask::Card;
 use crate::edit::{ClickPlace, Cx};
 use crate::format::OnView;
-use crate::system_clipboard::{Ask, Cut, SystemCopy};
+use crate::system_clipboard::{Ask, Cut, PageCopy, SystemCopy};
+use crate::theme::Tokens;
+
+/// What Convert to Group asks the person about: the shapes selected when it was chosen, and the drawing's revision then.
+#[derive(Clone, Debug)]
+pub struct BreakMaster {
+    ids: Vec<u32>,
+    revision: u64,
+}
 
 /// The most shapes whose labels go to the system clipboard, and the most characters: a selection of thousands is not a text.
 const MAX_LABEL_SHAPES: usize = 2_000;
@@ -150,7 +160,7 @@ pub fn labels_of(doc: &Document, page: u32, ids: &[u32]) -> String {
 }
 
 /// The `ID`s an answer holds under `key`, as numbers.
-fn ids_of(answer: &Value, key: &str) -> Vec<u32> {
+pub(crate) fn ids_of(answer: &Value, key: &str) -> Vec<u32> {
     answer
         .get(key)
         .and_then(Value::as_array)
@@ -166,9 +176,16 @@ impl DiacraftApp {
         shown.and_then(|p| doc.page(p)).is_some_and(|p| p.shapes.iter().any(|s| s.kind != ShapeType::Guide && !s.del))
     }
 
-    /// `clipboard.copy`: `edit.copy` of the selection, and the text of its labels for the system clipboard. With nothing selected, every shape of the page on
-    /// view and the page's picture.
+    /// `clipboard.copy`: with characters selected in the open text box, those characters, as its Ctrl+C copies them (`edit/text_copy.rs`). Otherwise
+    /// `edit.copy` of the selection, and the text of its labels for the system clipboard. With nothing selected, every shape of the page on view and the page's
+    /// picture.
     pub(crate) fn clipboard_copy(&mut self) -> Result<()> {
+        if self.ask_the_box_to_copy(false) {
+            return Ok(());
+        }
+        if self.ui.edit.editing_text() {
+            return Err(EngineError::BadParams { cmd: "clipboard.copy".to_owned(), msg: "no text is selected in the open text box".to_owned() });
+        }
         if let (OnView::Nothing, Some(page)) = (self.selection_on_view(), self.current_page()) {
             return self.copy_the_page(page);
         }
@@ -196,8 +213,32 @@ impl DiacraftApp {
             self.set_notice(&notes.join("; "));
         }
         if !text.is_empty() {
-            self.ui.system_copy = Some(SystemCopy { labels: text, shapes: false, serial: self.session.copy_serial(), cut: None });
+            self.ui.system_copy =
+                Some(SystemCopy { labels: text, label: None, shapes: false, serial: self.session.copy_serial(), cut: None, page: None });
         }
+        Ok(())
+    }
+
+    /// `window.copyPagePicture`: the pictures of the whole page `page` (the page on view when left out), on its paper with its backgrounds, go on
+    /// the system clipboard **alone**: no shapes, no labels, no text, whatever is selected, and for any page, a background page and an empty page too. It changes nothing
+    /// in the drawing and is no undo step, and the session's own copy is kept. What is on the system clipboard is no longer the session's copy, so a paste reads it
+    /// (the picture) and not the shapes copied before. There is no engine command: a program that wants the picture of a page uses `file.export`.
+    pub(crate) fn copy_page_picture(&mut self, page: Option<u32>) -> Result<()> {
+        const ID: &str = "window.copyPagePicture";
+        let failed = |msg: &str| EngineError::Failed { cmd: ID.to_owned(), msg: msg.to_owned() };
+        let page = match page {
+            Some(page) => page,
+            None => self.current_page().ok_or_else(|| failed("no document open"))?,
+        };
+        if self.system_clipboard.is_none() {
+            return Err(failed("there is no system clipboard to put the picture on"));
+        }
+        let picture = self.session.page_picture(page)?;
+        let name = self.session.document().and_then(|doc| doc.page(page)).map(|p| diacraft_engine::shown(&p.name, 40)).unwrap_or_default();
+        self.session.clipboard_handed_over();
+        let serial = self.session.copy_serial();
+        self.ui.system_copy =
+            Some(SystemCopy { labels: String::new(), label: None, shapes: false, serial, cut: None, page: Some(PageCopy { picture, name }) });
         Ok(())
     }
 
@@ -209,17 +250,22 @@ impl DiacraftApp {
         Ok(())
     }
 
-    /// `clipboard.cut`: `edit.cut` of the selection (one undo step), the text of its labels for the system clipboard, and out of the selection what the cut removed (a shape its
-    /// locks kept stays selected). A person's cut in a window with a host copies first (`edit.cut` with `copy_only`, so that the engine says what a cut copies), and takes the
+    /// `clipboard.cut`: with characters selected in the open text box, those characters, as its Ctrl+X cuts them. Otherwise `edit.cut` of the selection (one undo step), the text of its labels for the system clipboard, and out of the selection what the cut removed (a shape its
+    /// locks kept stays selected, and the one the answer says to select after is selected). A person's cut in a window with a host copies first (`edit.cut` with `copy_only`, so that the engine says what a cut copies), and takes the
     /// shapes off once the system clipboard has them (`system_clipboard/window.rs`).
     pub(crate) fn clipboard_cut(&mut self) -> Result<()> {
+        if self.ask_the_box_to_copy(true) {
+            return Ok(());
+        }
+        if self.ui.edit.editing_text() {
+            return Err(EngineError::BadParams { cmd: "clipboard.cut".to_owned(), msg: "no text is selected in the open text box".to_owned() });
+        }
         let (page, ids) = self.selection_target("clipboard.cut")?;
         let labels = self.session.document().map(|doc| labels_of(doc, page, &ids)).unwrap_or_default();
         if !self.pastes_from_the_system() {
             let answer = self.execute("edit.cut", &json!({"ids": ids, "page": page}))?;
             self.queue_system_copy(labels);
-            let gone = crate::edit::removed_by(&answer, &ids);
-            self.ui.edit.drop_from_selection(page, &gone);
+            self.ui.edit.after_removal(page, &answer, &ids);
             return Ok(());
         }
         let takes = self.session.cut_takes(page, &ids)?;
@@ -324,10 +370,44 @@ impl DiacraftApp {
         Ok(())
     }
 
+    /// `arrange.add_to_group`: `shape.add_to_group` of the one group selected and the shapes selected with it; the group is selected.
+    pub(crate) fn arrange_add_to_group(&mut self) -> Result<()> {
+        const ID: &str = "arrange.add_to_group";
+        let (page, _) = self.selection_target(ID)?;
+        let (group, ids) = self
+            .selection_to_add()
+            .ok_or_else(|| EngineError::BadParams { cmd: ID.to_owned(), msg: "select one group and the shapes to add to it".to_owned() })?;
+        self.execute("shape.add_to_group", &json!({"group": group, "ids": ids, "page": page}))?;
+        self.select(&[group]);
+        Ok(())
+    }
+
+    /// `arrange.remove_from_group`: `shape.remove_from_group` of the members selected; the shapes taken out are selected, and what a lock kept is said in the status bar.
+    pub(crate) fn arrange_remove_from_group(&mut self) -> Result<()> {
+        let (page, _) = self.selection_target("arrange.remove_from_group")?;
+        let ids = self.selected_members();
+        let answer = match self.execute("shape.remove_from_group", &json!({"ids": ids, "page": page})) {
+            Ok(answer) => answer,
+            Err(e) => {
+                self.set_notice(&e.to_string());
+                return Err(e);
+            }
+        };
+        self.select(&ids_of(&answer, "ids"));
+        self.ui.change_note = answer.get("says").and_then(Value::as_str).map(str::to_owned);
+        Ok(())
+    }
+
     /// `arrange.convert_to_group`: `shape.convert_to_group` of the selection; the new groups are selected, and what was left as it is or drawn differently is said in the status bar, as a refusal is.
-    pub(crate) fn arrange_convert_to_group(&mut self) -> Result<()> {
+    /// **A person is asked first where the conversion would break a shape from its master** ([`Self::break_master_card`]); a program says so with `break_master`, and is refused in words
+    /// without it.
+    pub(crate) fn arrange_convert_to_group(&mut self, break_master: bool) -> Result<()> {
         let (page, ids) = self.selection_target("arrange.convert_to_group")?;
-        let answer = match self.execute("shape.convert_to_group", &json!({"ids": ids, "page": page})) {
+        if !break_master && self.person_acts() && self.session.document().is_some_and(|doc| draw::convert_group::breaks_a_master(doc, page, &ids)) {
+            self.ui.break_master = Some(BreakMaster { ids, revision: self.session.revision() });
+            return Ok(());
+        }
+        let answer = match self.execute("shape.convert_to_group", &json!({"ids": ids, "page": page, "break_master": break_master})) {
             Ok(answer) => answer,
             Err(e) => {
                 self.set_notice(&e.to_string());
@@ -345,6 +425,30 @@ impl DiacraftApp {
             .collect();
         self.ui.change_note = (!said.is_empty()).then(|| said.join("; "));
         Ok(())
+    }
+
+    /// The question before Convert to Group breaks a shape from its master. **The words are DiaCraft's.** OK converts, Cancel and Escape change nothing; a drawing or a selection a program changed while
+    /// the question was open is not converted.
+    pub(crate) fn break_master_card(&mut self, ctx: &egui::Context, t: Tokens) {
+        let Some(asking) = self.ui.break_master.clone() else { return };
+        let card = Card {
+            id: "card_break_master",
+            heading: "Break the link to the master?",
+            detail: "Converting to a group breaks the link between a shape and its master. The shape looks the same afterwards.",
+            buttons: &[("OK", "breakmaster.ok", true), ("Cancel", "breakmaster.cancel", true)],
+            cancel: 1,
+        };
+        let Some(answer) = self.show_card(ctx, t, &card) else { return };
+        self.ui.break_master = None;
+        if answer == 0 {
+            if asking.revision == self.session.revision() && self.ui.edit.selection() == asking.ids.as_slice() {
+                // A refusal is said in the status bar by the command itself.
+                let _ = self.execute("arrange.convert_to_group", &json!({"break_master": true}));
+            } else {
+                self.set_notice("The drawing changed while the question was open: choose Convert to Group again.");
+            }
+        }
+        ctx.request_repaint();
     }
 
     /// The copy the last copy or cut asked to put on the system clipboard, if it is still waiting: taken by the frame, which sends it to the host's clipboard

@@ -20,6 +20,7 @@ cbmc-args = ["--unwindset", "memcmp.0:12"]
 # XML trees, and builds the document model (layer 1), parsing the formulas its reader writes with the formula crate (layer 0). Every
 # dependency builds for wasm32.
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-container = { workspace = true }
 diacraft-doc = { workspace = true }
 # The script type of a letter (`diacraft_fonts::script::script_of` and `slot_of_script`), which says which of a run's three languages its letters are in.
@@ -42,7 +43,7 @@ diacraft-doc = { workspace = true, features = ["test-support"] }
 # that is encrypted): the versions the container crate uses.
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 crc32fast = "1.5.6"
-# The files that a build made before the id moved to `diacraft.app` wrote (`tests/it/old_namespace.rs`, APPID). The testkit depends on the engine, which depends on this crate; Cargo allows
+# The doors and the models of the tests (`tests/it/door.rs`). The testkit depends on the engine, which depends on this crate; Cargo allows
 # that cycle for a dev-dependency, and the tests that use it are integration tests (`tests/it`), which link this crate once.
 diacraft-testkit = { workspace = true }
 # The counting allocator of the test binary (`tests/it/main.rs`): `memory_counted` counts what a read keeps.

@@ -26,7 +26,8 @@
 //! theme. The links are underlined, so they are not told by their colour alone.
 //!
 //! **What is ours.** The words and their order (the version, the git release, the © line, the licence line with its two links) are the owner's brief; no reference is read. The
-//! link under them, Third-party licences, is ours: it runs `app.licenses`, which hands the screen over to the window of `licenses.rs`. **About adds the
+//! link under them, Third-party licences, is ours: it runs `app.licenses`, which hands the screen over to the window of `licenses.rs`. About alone has a
+//! second link on that row, GitHub, which opens the project's public repository as the licence names open their pages. **About adds the
 //! notice** ([`TRADEMARK`], owner 2026-11-23: the trademark line, that OpenDocument Format is an OASIS Standard, the marks of LibreOffice and OpenOffice, since 2026-11-25 those of
 //! ArchiMate, UML and BPMN, since 0.2.4 draw.io's, and who DiaCraft is not affiliated with), whole, in a zone of its own ([`LEGAL_ZONE`]): the clear corner over the picture's title, apart from the rows
 //! above, so it takes no room from them. Its text is laid out at `LEGAL_SIZE` and, if the face is so wide that it would not fit the corner, smaller (`fit_size`); it is never cut and
@@ -44,6 +45,7 @@ use diacraft_engine::build_info::BuildInfo;
 
 use crate::app::DiacraftApp;
 use crate::branding::{Picture, SPLASH_HEIGHT, SPLASH_WIDTH};
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens};
 
 /// How long the start splash stays, by the window's clock, while the pointer is not over it.
@@ -54,6 +56,10 @@ pub const MIT_URL: &str = "https://opensource.org/license/mit";
 
 /// The page of the Apache License 2.0, where its name links to.
 pub const APACHE_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
+
+/// The page of the project's public repository, where About's GitHub link goes: the help's own address of it (the third of its sites, `diacraft_help::host`), which the
+/// help home's "DiaCraft on GitHub" link opens too, so that the two links cannot name different places.
+const PROJECT_URL: &str = diacraft_help::host::WEB_PREFIXES[2];
 
 /// What the link to the third-party licences says when the pointer rests on it.
 pub const LICENSES_HINT: &str = if cfg!(target_arch = "wasm32") {
@@ -99,6 +105,9 @@ const FIT_STEPS: usize = 40;
 const ROW_GAP: f32 = 2.0;
 const LICENCE_ROW_GAP: f32 = 1.0;
 const GROUP_GAPS: [f32; 3] = [2.0, 2.0, 1.0];
+
+/// The space between the link to the third-party licences and About's GitHub link, which share the last row, in the picture's pixels.
+const LINK_GAP: f32 = 12.0;
 
 /// The gaps of the text block in points, for a picture shown at `k` points to its pixel: between its six rows (the version, the git release, the © line, the licence's two
 /// rows and the link), and the more space between their groups. The block is its rows' heights and this.
@@ -261,7 +270,8 @@ impl DiacraftApp {
     /// Escape, before anything else takes it: it dismisses the panel and is used up, so the drawing under it does not also clear its selection. Run at the start of a
     /// frame, before the shortcuts and the drawing's keys.
     pub(crate) fn splash_keys(&mut self, ctx: &Context) {
-        if self.ui.splash.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        // Over About, Escape is the Help pane's while the pane has the keyboard.
+        if self.ui.splash.is_some() && !self.help_keys_held() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.ui.splash = None;
         }
     }
@@ -332,6 +342,11 @@ impl DiacraftApp {
             shown.zone = Some(zone);
             shown.on_panel = response.clicked() || response.secondary_clicked();
             self.paint_text(ui, &t, (panel, zone), about, &mut shown);
+            // About is a dialog, with its help button at the bottom left; the splash at the start is none.
+            if about {
+                let corner = Rect::from_min_size(pos2(panel.left(), panel.bottom() - 26.0), vec2(26.0, 26.0));
+                ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| crate::widgets::dialog_help(ui, "splash", None));
+            }
         });
         crate::ask::keep_centred(ctx, modal.response.rect);
         splash.panel = shown.panel;
@@ -371,7 +386,7 @@ impl DiacraftApp {
 
     /// The text over the picture, in the zone: the version, the git release, the © line, the licence line with its two links and the link to the third-party licences, each
     /// line one row that is cut short with `…` if it does not fit the zone's width, the licence two rows that break where its sentence does. The block is laid out from the
-    /// zone's bottom up: it starts its own height above the bottom (never above the zone's top). About adds the notice in its own zone.
+    /// zone's bottom up: it starts its own height above the bottom (never above the zone's top). About adds the GitHub link beside the last link, and the notice in its own zone.
     fn paint_text(&self, ui: &mut Ui, t: &Tokens, (panel, zone): (Rect, Rect), about: bool, shown: &mut Shown) {
         let k = panel.width() / ART_SIZE.x;
         let font = |size: f32| FontId::proportional((size * k).max(1.0));
@@ -436,11 +451,22 @@ impl DiacraftApp {
                 *opened = Some(APACHE_URL);
             }
             rects.push(("splash.licence", licence.response.rect));
-            // The third-party licences: a link under the licence line that runs `app.licenses` (`licenses.rs`).
+            // The third-party licences: a link under the licence line that runs `app.licenses` (`licenses.rs`). About adds the GitHub link on the same row, so the block keeps
+            // its six rows and its height.
             ui.add_space(GROUP_GAPS[2] * k);
-            let third = link(ui, "Third-party licences", LICENSES_HINT, font(LINE_SIZE), t.splash_link);
-            rects.push(("splash.link.licenses", third.0));
-            *licenses = third.1;
+            ui.horizontal(|ui| {
+                let third = link(ui, "Third-party licences", LICENSES_HINT, font(LINE_SIZE), t.splash_link);
+                rects.push(("splash.link.licenses", third.0));
+                *licenses = third.1;
+                if about {
+                    ui.add_space(LINK_GAP * k);
+                    let project = link(ui, "GitHub", PROJECT_URL, font(LINE_SIZE), t.splash_link);
+                    rects.push(("splash.link.project", project.0));
+                    if project.1 {
+                        *opened = Some(PROJECT_URL);
+                    }
+                }
+            });
         });
         if about {
             // The notice, About's alone: wrapped in its own zone, the clear corner over the picture's title, at the size that holds it whole in that zone.
@@ -489,7 +515,7 @@ fn link(ui: &mut Ui, text: &str, url: &str, font: FontId, colour: Color32) -> (R
     let response: Response = ui.add(Label::new(RichText::new(text).font(font).color(colour).underline()).sense(Sense::click()).selectable(false));
     response.widget_info(|| WidgetInfo::labeled(Role::Link, true, text));
     let rect = response.rect;
-    let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(url);
+    let response = response.on_hover_cursor(CursorIcon::PointingHand).screen_tip(url);
     (rect, response.clicked())
 }
 

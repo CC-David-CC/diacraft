@@ -1,5 +1,5 @@
-//! The series of a master's identity: the four hexadecimal digits of the GUID, so 0 to 65,535. These tests hold every identity an older build wrote to the
-//! same bytes, hold the masters of a high series to identities of their own, and hold every shipped identity to one master.
+//! The series of a master's identity: the four hexadecimal digits of the GUID, so 0 to 65,535. These tests hold the identities of a sample of masters to
+//! their bytes, hold the masters of a high series to identities of their own, and hold every shipped identity to one master.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -9,25 +9,24 @@ use diacraft_sheetxml::model::stamp_of_bytes;
 
 use super::*;
 
-// ---- what every older build wrote ------------------------------------------------------------------------------------------------------------
+// ---- the text of an identity -----------------------------------------------------------------------------------------------------------------
 
-/// Masters of every group of series and the identity each was given: Basic Shapes and the Basic Flowchart (the first form, `D1AC000<series>`), every other library of the first batches, the
-/// moved two-digit series of the second batch, the Embellishments at series 40 and the hidden line end. Seven rows are masters renewed: 0.2.6 keeps no identity of
-/// 0.2.5 for them (owner, 2026-12-05), so each row holds the one the master writes now, which still spells its series.
-const OLD_IDENTITIES: [(&str, &str); 17] = [
+/// Masters of every group of series and the identity each has: Basic Shapes and the Basic Flowchart, every other library of the first batches, the two-digit series of the second batch,
+/// the Embellishments at series 40 and the hidden line end. A master that was renewed or rebuilt holds the one it writes now, which still spells its series.
+const IDENTITIES: [(&str, &str); 17] = [
     ("rectangle", "{D1AC0001-0000-4000-8000-000000000001}"),
     ("trapezoid", "{D1AC0001-0000-4000-8000-00000000000C}"),
     ("process", "{D1AC0002-0000-4000-8000-000000000001}"),
     ("decorative.star-5", "{D1AC0004-0000-4000-8000-000000000001}"),
     ("arrows.right", "{D1AC0005-0000-4000-8000-000000000025}"),
-    ("gane-sarson.data-flow", "{D1AC0006-0000-4000-8000-000000000008}"),
+    ("gane-sarson.data-flow", "{D1AC0006-0000-4000-8000-000000000009}"),
     ("xfunc.separator", "{D1AC0007-0000-4000-8000-000000000009}"),
-    ("orgchart.vacancy", "{D1AC0008-0000-4000-8000-000000000006}"),
-    ("uml-usecase.actor", "{D1AC000A-0000-4000-8000-00000000000B}"),
+    ("orgchart.vacancy", "{D1AC0008-0000-4000-8000-000000000018}"),
+    ("uml-usecase.actor", "{D1AC000A-0000-4000-8000-000000000019}"),
     ("uml-sequence.lifeline", "{D1AC000B-0000-4000-8000-000000000014}"),
-    ("bpmn.task", "{D1AC000F-0000-4000-8000-000000000001}"),
+    ("bpmn.task", "{D1AC000F-0000-4000-8000-00000000002B}"),
     ("network.router", "{D1AC0011-0000-4000-8000-000000000001}"),
-    ("computers.server", "{D1AC0012-0000-4000-8000-00000000001C}"),
+    ("computers.storage", "{D1AC0012-0000-4000-8000-000000000029}"),
     ("chen.entity", "{D1AC0015-0000-4000-8000-00000000000C}"),
     ("embellishments.tide-spandrel", "{D1AC0028-0000-4000-8000-000000000001}"),
     ("embellishments.silt-chain", "{D1AC0028-0000-4000-8000-000000000012}"),
@@ -35,21 +34,19 @@ const OLD_IDENTITIES: [(&str, &str); 17] = [
 ];
 
 #[test]
-fn the_identities_older_builds_wrote_are_the_text_they_were() {
-    for (id, want) in OLD_IDENTITIES {
-        // A master rebuilt under a new identity writes the new one; the text the older build wrote is the old one it keeps.
+fn the_identities_of_a_sample_of_masters_are_the_text_they_are() {
+    for (id, want) in IDENTITIES {
         let master = find_any(id).unwrap_or_else(|| panic!("no master {id}"));
-        assert_eq!(master.old_guid().unwrap_or_else(|| master.guid()), want, "{id}");
+        assert_eq!(master.guid(), want, "{id}");
     }
     let decision = find_master("decision").unwrap();
-    assert_eq!(decision.guid(), "{D1AC0002-0000-4000-8000-000000000002}", "what a drawing of before the unit sizes holds");
+    assert_eq!(decision.guid(), "{D1AC0002-0000-4000-8000-000000000002}", "the identity its two sizes are made from");
     assert_eq!(decision.guid_for(Units::Us), "{D1AC0002-0001-4000-8000-000000000002}");
     assert_eq!(decision.guid_for(Units::Metric), "{D1AC0002-0002-4000-8000-000000000002}");
-    // A rebuilt master writes its new identity, and the one it had is still one of its identities (UML Class's three classifiers, lists).
+    // A rebuilt master writes its new identity (UML Class's three classifiers, lists).
     let class = find_master("uml-class.class").unwrap();
-    assert_eq!(class.guid(), "{D1AC0009-0000-4000-8000-000000000014}");
-    assert!(class.identities().contains(&"{D1AC0009-0000-4000-8000-000000000001}".to_owned()), "{:?}", class.identities());
-    // Gave Process a size for each unit system: its two unit identities are new, and the identity of a drawing made before them still names it.
+    assert_eq!(class.guid(), "{D1AC0009-0000-4000-8000-00000000002A}");
+    // Gave Process a size for each unit system, each with an identity made from the master's.
     let process = find_master("process").unwrap();
     assert_eq!(process.guid(), "{D1AC0002-0000-4000-8000-000000000001}");
     assert_eq!(process.guid_for(Units::Us), "{D1AC0002-0001-4000-8000-000000000001}");
@@ -90,7 +87,8 @@ const PINS: [(&str, u16, usize, &str); 17] = [
     ("bpmn", 19, 19, "3fdac17d88e0e0df"),
     ("c4", 12, 12, "3dd182ef8721c7b9"),
     ("network", 12, 12, "8a6d20543f9e232c"),
-    ("computers", 16, 16, "ff62110e5ee6b506"),
+    // Deleted the 14 hidden masters this series held, so the pin is of the two that are left (ordinals 3 and 15).
+    ("computers", 16, 2, "bf96c8d05c99badb"),
     ("crows-foot", 8, 8, "1c857a00ae42c9e8"),
     ("chen", 11, 11, "6c04d70ecf322e54"),
     ("embellishments", 18, 18, "7bccdfa1ef8bbdc3"),
@@ -137,7 +135,7 @@ const GIVEN_VARIANTS: [&str; 19] = [
 
 /// The masters that were rebuilt under a new identity after the pins were taken, with the ordinal each had (UML Class's classifiers, lists; Up Ribbon, which
 /// was the generic Ribbon: S-R10; Pentagon, the 6-Point Star, Heart and the Cross, drawn anew: S-R8 and S-R10; and the nineteen of BPMN Shapes, rebuilt by
-///). The stamp reads them as the pinned build wrote them, from the old identity each keeps (`MasterSpec::old_guid`).
+///). The stamp reads them as the pinned build wrote them, from the ordinal each had here: no master keeps that identity.
 const REBUILT: [(&str, u16); 27] = [
     ("uml-class.class", 1),
     ("uml-class.interface", 2),
@@ -179,14 +177,15 @@ fn no_master_of_a_shipped_stencil_changed_identity() {
             .flat_map(|s| s.masters().iter().filter(move |m| home(s.id, m) == id))
             .filter(|m| was(m) <= top)
             .map(|m| {
-                // A master renewed writes an ordinal of its own and keeps none of the pinned build's, whose ordinal its descriptor still declares: the stamp reads that.
-                // The identity it writes now is held by the table test of `catalogue_tests::renewed`.
+                // A master renewed, or one 0.2.7 gave other drop sizes, writes an ordinal of its own and keeps none of the pinned build's: the stamp reads the ordinal that
+                // build wrote. The identity it writes now is held by the table test of `catalogue_tests::renewed` and by the list's own (`meta/renewed.rs`).
                 if m.written_identity() != m.identity {
-                    let (series, at) = m.identity;
+                    let (series, at) = (m.identity.0, was(m));
                     let was_written = format!("{{D1AC{series:04X}-0000-4000-8000-{at:012X}}}");
                     return (at, format!("{at} {} {was_written} {was_written} {was_written}\n", m.id));
                 }
-                if let Some(old) = m.old_guid() {
+                if REBUILT.iter().any(|(rebuilt, _)| *rebuilt == m.id) {
+                    let old = format!("{{D1AC{:04X}-0000-4000-8000-{:012X}}}", m.identity.0, was(m));
                     return (was(m), format!("{} {} {old} {old} {old}\n", was(m), m.id));
                 }
                 let given = GIVEN_VARIANTS.contains(&m.id);
@@ -236,10 +235,12 @@ fn a_series_is_compared_whole_and_never_by_its_low_byte() {
     // Each has the low byte of a series that means something: 2 (the Decision), 8 (the Organization Chart Shapes), 40 (the Embellishments).
     let decision = meta::catalog_of(&descriptor(2, 2)).expect("control");
     assert!(meta::catalog_of(&descriptor(0x0102, 2)).is_none_or(|other| !std::ptr::eq(other, decision)), "series 258 is not the Decision's");
-    assert!(orgchart::is_position(&descriptor(8, 1)), "control");
-    let position_like = descriptor(0x0108, 1);
+    // A position is told by its series and by its id, `orgchart.<kind>`.
+    let named = |series| MasterSpec { id: "orgchart.executive", ..descriptor(series, 1) };
+    assert!(orgchart::is_position(&named(8)), "control");
+    let position_like = named(0x0108);
     assert!(!orgchart::is_position(&position_like));
-    assert!(orgchart::dressing(&position_like).is_none());
+    assert!(hooks::dressing(&position_like).is_none());
     let mut painted = diacraft_doc::Shape::new(1);
     embellishments::paint(&descriptor(40, 1), &mut painted);
     assert_ne!(painted, diacraft_doc::Shape::new(1), "control");
@@ -323,7 +324,8 @@ fn the_identity_guard_names_a_shared_identity_and_a_taken_namespace_and_no_serie
 
 #[test]
 fn the_high_series_fixtures_are_the_whole_catalogue_while_installed_and_leave_the_shipped_one_as_it_was() {
-    let rectangle = "{D1AC0001-0000-4000-8000-000000000001}";
+    // The identity of Rectangle's US size.
+    let rectangle = "{D1AC0001-0001-4000-8000-000000000001}";
     let shipped = all_masters().count();
     let shipped_is_read = move || {
         assert_eq!(all_masters().count(), shipped);

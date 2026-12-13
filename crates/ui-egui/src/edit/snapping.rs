@@ -28,7 +28,8 @@
 //! **A drag begins by asking for it, the first frames go as the pointer made them (no snap is asked or sent: the preview is the release), and the moves after
 //! that are queries (the review: 36 ms a move when each move read the page again; 81 ms for the first on 5,000 shapes).
 //!
-//! **Alt held turns snapping off for the drag** (the window's own, as the docs say): nothing is asked and no `snap` is sent.
+//! **Alt held turns snapping off for the drag** (the window's own, as the docs say): nothing is asked and no `snap` is sent. A connector's end, and the end of a line a drawing tool
+//! draws, is still glued to a connection point it is on (`point_under`, `edit/gesture.rs`): the glue is not a snap.
 //!
 //! Lengths are paper inches, as the editing commands have them. What is sent is rounded to a millionth of an inch ([`super::inch`]), and the preview is
 //! worked out from the rounded numbers, so that it is the release to the last digit the engine sees.

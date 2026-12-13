@@ -6,8 +6,8 @@
 //! * Our rule: a master with a US and a metric size is dropped at the size of the units of **the page it is dropped on**: metric when the
 //!   unit the page's drawing scale shows is a metric length (`DrawingScale`'s `U`: `MM`, `CM`, `M` or `KM`), else the unit its page scale shows, else US, which is what a new drawing's page is.
 //! * Our rule: each size of such a master ([`Sizes::Variants`]) is a master of its own in a drawing, with the identity of its units ([`MasterSpec::guid_for`]): a drawing that holds
-//!   both holds both sizes, none rounded into the other, and a drawing made by an older version keeps its master (the identity the older version wrote, [`MasterSpec::guid`]) and its shapes as
-//!   they are. A new drop beside it copies the new master.
+//!   both holds both sizes, none rounded into the other. A drawing made by an older DiaCraft keeps its master and its shapes as they are; the master counts as another program's, and a new drop
+//!   beside it copies the new master.
 //! * Our rule: sizes a source gives that make no such pair ([`Sizes::Observed`]: one unit known, or both without a variant) are **evidence, not a variant**: the master has one
 //!   identity, drops at its own size (which the family writes), and a listing says them as `observed`. No metadata but [`Sizes::Variants`] changes an identity.
 //! * Our rule, from M11: a menu row holds the name the source gives, the percent sign of an item that goes to the bottom included.
@@ -27,49 +27,12 @@
 use diacraft_doc::{Cell, CellName, Document, FormulaSlot, Page, Row, SectionKey, Shape, Sheet, Value};
 
 use super::dress::{FieldDef, FieldKind};
-use super::family::Context;
 use super::group_master::{self, Factor};
 use super::look::Flag;
 use super::{MasterSpec, catalogue, number_text, put};
 use crate::draw::actions::{Behaviour, Dialog};
 
-mod renewed;
-
-/// Owner ruling 2026-12-03 on: the masters that were rebuilt under a new identity, each as `(now, before)`:
-/// UML Class's Class, Interface and Enumeration, lists now, under ordinals 20 to 22 in place of 1 to 3; Up Ribbon under ordinal 23 in place of 8, the generic Ribbon's of 0.2.5; drawn anew
-/// since 0.2.5 under the same ordinals, Pentagon (56 of series 1 in place of 8) and the 6-Point Star, Heart and Cross (24 to 26 of series 4 in place of 2, 5 and 7); and the nineteen masters of
-/// BPMN Shapes, rebuilt, from 20 (Task) to 38 of series 15 in place of 1 to 19 (the owner's rulings; S-R10, S-R8).
-/// The old `BaseID` stays one of the master's identities, so a drawing that holds it is still known as that master; a drop matches only the new one
-/// ([`MasterSpec::guid_for`]), so it never takes the old master of a drawing. The masters renewed since ([`renewed`]) keep no old identity and have no row here.
-const OLD_IDENTITIES: [((u16, u16), (u16, u16)); 27] = [
-    ((1, 56), (1, 8)),
-    ((4, 23), (4, 8)),
-    ((4, 24), (4, 2)),
-    ((4, 25), (4, 5)),
-    ((4, 26), (4, 7)),
-    ((9, 20), (9, 1)),
-    ((9, 21), (9, 2)),
-    ((9, 22), (9, 3)),
-    ((15, 20), (15, 1)),
-    ((15, 21), (15, 2)),
-    ((15, 22), (15, 3)),
-    ((15, 23), (15, 4)),
-    ((15, 24), (15, 5)),
-    ((15, 25), (15, 6)),
-    ((15, 26), (15, 7)),
-    ((15, 27), (15, 8)),
-    ((15, 28), (15, 9)),
-    ((15, 29), (15, 10)),
-    ((15, 30), (15, 11)),
-    ((15, 31), (15, 12)),
-    ((15, 32), (15, 13)),
-    ((15, 33), (15, 14)),
-    ((15, 34), (15, 15)),
-    ((15, 35), (15, 16)),
-    ((15, 36), (15, 17)),
-    ((15, 37), (15, 18)),
-    ((15, 38), (15, 19)),
-];
+pub(crate) mod renewed;
 
 /// The units of a page, which choose between the two sizes a master has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,6 +298,21 @@ impl Pattern {
             Pattern::Line { .. } => "line",
         }
     }
+
+    /// The pattern the stencil index writes as `word` (`index/write.rs`): the kind and how it is laid, with `-scaled` after it.
+    pub(super) fn of_word(word: &str) -> Option<Pattern> {
+        let (word, scaled) = word.strip_suffix("-scaled").map_or((word, false), |rest| (rest, true));
+        Some(match word {
+            "fill-repeat" => Pattern::Fill { tiling: Tiling::Repeat, scaled },
+            "fill-centre" => Pattern::Fill { tiling: Tiling::Centre, scaled },
+            "fill-stretch" => Pattern::Fill { tiling: Tiling::Stretch, scaled },
+            "line-deformed" => Pattern::Line { mode: LineMode::Deformed, scaled },
+            "line-tiled" => Pattern::Line { mode: LineMode::Tiled, scaled },
+            "line-stretched" => Pattern::Line { mode: LineMode::Stretched, scaled },
+            "line-annotated" => Pattern::Line { mode: LineMode::Annotated, scaled },
+            _ => return None,
+        })
+    }
 }
 
 /// A field of a data row with no known default and no known prompt (M10: neither is known).
@@ -345,6 +323,17 @@ pub(super) const fn field(row: &'static str, label: &'static str, kind: FieldKin
 /// What the catalogue holds of a master, `None` for a master it holds nothing of.
 pub(super) fn catalog_of(spec: &MasterSpec) -> Option<&'static Catalog> {
     catalogue::current().catalog_of(spec)
+}
+
+/// The Shape Data rows a drop puts on the page, as the tables give them: only the site and map stencils declare one.
+#[cfg(feature = "stencil-tables")]
+fn tables_page_data(spec: &MasterSpec) -> &'static [FieldDef] {
+    super::family_maps_site::page_data(spec)
+}
+
+#[cfg(not(feature = "stencil-tables"))]
+fn tables_page_data(_: &MasterSpec) -> &'static [FieldDef] {
+    &[]
 }
 
 /// The `PatternFlags` the master `spec` is built with: its declared pattern's, else a hidden line end's (`line_ends.rs`), else 0.
@@ -360,13 +349,22 @@ impl MasterSpec {
 
     /// What the master is as a pattern, as its family declares it; `None` for a master that is no pattern.
     pub(crate) fn pattern(&self) -> Option<Pattern> {
-        catalog_of(self).and_then(|c| c.pattern)
+        match self.record() {
+            Some(record) => record.pattern.as_deref().and_then(Pattern::of_word),
+            None => catalog_of(self).and_then(|c| c.pattern),
+        }
     }
 
     /// The layers a drop of this master from `stencil` (the home stencil when `None`) puts the shape on: the membership's where it says them, else the master's own.
-    pub(crate) fn layers_in(&self, stencil: Option<&str>) -> &'static [&'static str] {
-        let membership: Option<&Context> = stencil.and_then(|id| catalogue::current().context_of(id, self.id));
-        membership.and_then(|c| c.layers).or_else(|| catalog_of(self).map(|c| c.layers)).unwrap_or(&[])
+    pub(crate) fn layers_in(&self, stencil: Option<&str>) -> Vec<&'static str> {
+        let membership = stencil.and_then(|id| catalogue::current().membership(id, self.id));
+        if let Some(layers) = membership.and_then(|membership| membership.layers) {
+            return layers;
+        }
+        match self.record() {
+            Some(record) => record.layers.iter().map(String::as_str).collect(),
+            None => catalog_of(self).map_or_else(Vec::new, |c| c.layers.to_vec()),
+        }
     }
 
     /// Whether the master is a pattern and no shape to drop: a hidden master its family declares a fill or line pattern (the garden tiles). A drop of it is refused in
@@ -378,17 +376,33 @@ impl MasterSpec {
     /// The Shape Data rows a drop of this master puts on the page when it has none of that name (ours): a page-wide value the master reads by `ThePage!Prop.<row>`, as
     /// the roads' base width. Only the site and map stencils declare one.
     pub(crate) fn page_data(&self) -> &'static [FieldDef] {
-        super::family_maps_site::page_data(self)
+        match self.record() {
+            Some(record) => super::records::page_data(record),
+            None => tables_page_data(self),
+        }
     }
 
     /// The size this master has on a page of `units`, in drawing units: the size its family gives ([`MasterSpec::declared_size_in`]) as its drawing scale reads it (`scale.rs`).
     pub fn size_in(&self, units: Units) -> (f64, f64) {
+        if let Some(record) = self.record() {
+            let built = match units {
+                Units::Us => record.built_us,
+                Units::Metric => record.built_metric,
+            };
+            return built.unwrap_or_else(|| self.declared_size_in(units));
+        }
         super::scale::drawing_size(self, units, self.declared_size_in(units))
     }
 
     /// The size this master's family gives it for a page of `units`: the variant's, or its own (a master with one size). For a master of a scaled stencil it is read by the basis of the
     /// stencil's scale (a size on paper or in drawing units, `scale.rs`).
     pub(crate) fn declared_size_in(&self, units: Units) -> (f64, f64) {
+        if let Some((us, metric)) = self.record().and_then(|record| record.variants) {
+            return match units {
+                Units::Us => us,
+                Units::Metric => metric,
+            };
+        }
         match catalog_of(self).map(|c| c.sizes) {
             Some(Sizes::Variants { us, metric }) => {
                 let size = match units {
@@ -403,7 +417,10 @@ impl MasterSpec {
 
     /// Whether the master has a US and a metric size.
     pub fn has_unit_sizes(&self) -> bool {
-        matches!(catalog_of(self).map(|c| c.sizes), Some(Sizes::Variants { .. }))
+        match self.record() {
+            Some(record) => record.variants.is_some(),
+            None => matches!(catalog_of(self).map(|c| c.sizes), Some(Sizes::Variants { .. })),
+        }
     }
 
     /// The `BaseID` of the master a drawing gets on a page of `units`: a master with two sizes has an identity for each, with the units in the second group
@@ -417,7 +434,7 @@ impl MasterSpec {
             Units::Us => 1,
             Units::Metric => 2,
         };
-        format!("{{D1AC{series:04X}-{variant:04X}-4000-8000-{at:012X}}}")
+        guid_text(series, variant, at)
     }
 
     /// The series and ordinal the master writes: the ones its descriptor declares, or, for a master renewed ([`renewed`]), its series and the new ordinal.
@@ -425,50 +442,48 @@ impl MasterSpec {
         (self.identity.0, renewed::ordinal_of(self.id).unwrap_or(self.identity.1))
     }
 
-    /// Every identity a drawing may hold this master by: the one older versions wrote and, for a master with two sizes, each size's; and, for a master that was rebuilt under a new identity, the
-    /// one it had ([`MasterSpec::old_guid`]). A master renewed holds the identity it writes alone: the one older versions wrote is not kept ([`renewed`]).
+    /// Every identity a drawing may hold this master by, which are the ones a drop writes ([`MasterSpec::guid_for`]): each size's for a master with two sizes, else the one. An identity an older
+    /// DiaCraft wrote for the master is none of them (no compatibility with older versions before 1.0.0; owner, 2026-12-05).
     pub(crate) fn identities(&self) -> Vec<String> {
-        let mut all = vec![self.guid()];
-        if self.has_unit_sizes() {
-            all.push(self.guid_for(Units::Us));
-            all.push(self.guid_for(Units::Metric));
-        }
-        all.extend(self.old_guid());
-        all
-    }
-
-    /// The `BaseID` the master had before it was rebuilt under a new identity ([`OLD_IDENTITIES`]): a drawing that holds it is known as the master, and a drop never takes it.
-    pub(crate) fn old_guid(&self) -> Option<String> {
-        OLD_IDENTITIES
-            .iter()
-            .find(|(now, _)| *now == self.written_identity())
-            .map(|(_, (series, at))| format!("{{D1AC{series:04X}-0000-4000-8000-{at:012X}}}"))
+        if self.has_unit_sizes() { vec![self.guid_for(Units::Us), self.guid_for(Units::Metric)] } else { vec![self.guid()] }
     }
 
     /// The keys a translation table looks the words of the Shape Data rows the catalogue holds up by: `(row, label key, prompt key)`. **Keys hold the stable ids of a master and its rows and
     /// never a displayed word**, so that a renamed label keeps its key. A master's own name is not among them: it is keyed by the master's id in the one name table (`names.rs`).
+    #[cfg(feature = "stencil-tables")]
     pub fn data_keys(&self) -> Vec<(&'static str, String, String)> {
-        let rows = catalog_of(self).map_or(&[][..], |c| c.data);
+        let rows = self.table_catalog().map_or(&[][..], |c| c.data);
         rows.iter()
             .map(|f| (f.row, format!("master.{}.data.{}.label", self.id, f.row), format!("master.{}.data.{}.prompt", self.id, f.row)))
             .collect()
     }
 
     /// The keys of the shortcut-menu items the catalogue holds: `(row, menu key)`.
+    #[cfg(feature = "stencil-tables")]
     pub fn action_keys(&self) -> Vec<(&'static str, String)> {
-        let rows = catalog_of(self).map_or(&[][..], |c| c.actions);
+        let rows = self.table_catalog().map_or(&[][..], |c| c.actions);
         rows.iter().map(|a| (a.row, format!("master.{}.action.{}.menu", self.id, a.row))).collect()
     }
 
     /// What no source says of this master yet, in words; empty for a master the catalogue holds nothing of.
+    #[cfg(feature = "stencil-tables")]
     pub fn unknown(&self) -> &'static [&'static str] {
-        catalog_of(self).map_or(&[][..], |c| c.unknown)
+        self.table_catalog().map_or(&[][..], |c| c.unknown)
+    }
+
+    /// What the family's tables hold of the master, for a descriptor of the index too.
+    #[cfg(feature = "stencil-tables")]
+    fn table_catalog(&self) -> Option<&'static Catalog> {
+        match self.record() {
+            Some(_) => catalogue::table_spec(self.id).and_then(|spec| catalogue::with_tables(|| catalog_of(spec))),
+            None => catalog_of(self),
+        }
     }
 
     /// The report a drop of this master runs: `Some` for a report master, which places no shape of its own. The window draws such a
     /// master's tile from its own figure and never runs the report for it, and a sweep that drops every master passes it over.
     pub fn report(&self) -> Option<&'static crate::report::Report> {
-        catalog_of(self).and_then(|c| c.report)
+        super::hooks::report_of(self)
     }
 
     /// The word of the group a drop of this master places in its place: `Some` for a master whose drop places no shape of it, as a report master places none. The
@@ -479,8 +494,14 @@ impl MasterSpec {
 
     /// The group a drop of this master places, as a family declares it.
     pub(crate) fn built_group(&self) -> Option<&'static super::family::BuiltGroup> {
-        catalogue::current().built_of(self.id)
+        super::hooks::built_of(self)
     }
+}
+
+/// The text of a built-in identity ([`MasterSpec::guid`]): the series and the ordinal, and in the second group `variant`, 0 or the units of a master with two sizes
+/// ([`MasterSpec::guid_for`]).
+pub(super) fn guid_text(series: u16, variant: u16, ordinal: u16) -> String {
+    format!("{{D1AC{series:04X}-{variant:04X}-4000-8000-{ordinal:012X}}}")
 }
 
 /// A cell of a flag of a menu row, as the files hold a boolean: none for `Off`.

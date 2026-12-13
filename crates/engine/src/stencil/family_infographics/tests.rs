@@ -4,8 +4,9 @@
 
 mod vectors;
 
-use super::pictogram::{figures, share_at};
+use super::pictogram::figures;
 use super::{STENCILS, own_ids};
+use crate::stencil::hooks::charts::share_at;
 use crate::stencil::{MAX_ROWS, MAX_SECTIONS, MasterSpec, Units, ensure_master_in, find_master};
 use vectors::VECTORS;
 

@@ -5,6 +5,7 @@
 //! what the answer says, and what the session is told of the file it now stands on: its form, and nothing of its bytes (NP10), since every save writes it whole from the model.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use diacraft_doc::Document;
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ use crate::across::{Carried, Options, hold::is_macro_part};
 use crate::draw::{DrawioOptions, DrawioSave, save_drawio_in_picture, save_drawio_within};
 use crate::error::{bad, failed, macros_not_allowed};
 use crate::file::{DrawioImage, DrawioState, FileFormat, OpenFile, drawio_extension, write_target};
+use crate::session::Restamp;
 use crate::{Result, Session, shown};
 use diacraft_mxfile::embed::Image;
 
@@ -32,6 +34,8 @@ pub(super) struct Asked {
     pub by_extension: bool,
     pub options: Options,
     pub compressed: bool,
+    /// The modified time this save records and writes.
+    pub time: Option<Arc<str>>,
 }
 
 /// **The first half of a save as a draw.io file**, as the other makers of `make_save` are: the file made in memory, which writes no file and changes no session.
@@ -54,13 +58,15 @@ pub(super) fn make(s: &Session, cmd: &str, path: &Path, target: PathBuf, asked: 
     let image = DrawioImage::of_path(&target);
     let variant = image.map_or_else(|| variant_of(&target), DrawioImage::variant);
     let extension = image.map_or_else(|| variant_of(&target), DrawioImage::extension);
+    // The file holds the drawing with the time of this save, as the drawing in the session will (W-R2): a save that records none writes the time the drawing holds.
+    let written_doc = crate::view::with_modified(Arc::clone(&doc), asked.time.as_ref());
     let mut skipped = None;
     let mut saved = match image {
-        None => file_of(cmd, &doc, compressed)?,
+        None => file_of(cmd, &written_doc, compressed)?,
         Some(image) => {
-            let drawn = draw_page(cmd, &doc, None, &Drawing::plain(Picture::holding(image)))?;
+            let drawn = draw_page(cmd, &written_doc, None, &Drawing::plain(Picture::holding(image)))?;
             skipped = Some(skipped_json(&drawn.exported.skipped));
-            image_of(cmd, &doc, compressed, image, &drawn.exported.bytes)?
+            image_of(cmd, &written_doc, compressed, image, &drawn.exported.bytes)?
         }
     };
     // A save that leaves the project out says nothing of it, the choice being the caller's: only an export does (M-OUT-WARN).
@@ -89,7 +95,8 @@ pub(super) fn make(s: &Session, cmd: &str, path: &Path, target: PathBuf, asked: 
         let baseline = Document::clone(&doc);
         s.mark_saved(&doc, file, baseline);
     });
-    Ok(Made::new(Writer::DrawioModel, FileFormat::Drawio, result, saved.bytes, path, target, settle))
+    let restamp = (asked.time.is_some() && s.is_as_stamped()).then_some(Restamp::Pending);
+    Ok(Made::new(Writer::DrawioModel, FileFormat::Drawio, result, saved.bytes, path, target, settle).records(asked.time, restamp))
 }
 
 /// **An export of a draw.io file**: every page, whatever `page` says, as a copy: no undo step, nothing marked saved and no file given to the drawing. The pictures' options are

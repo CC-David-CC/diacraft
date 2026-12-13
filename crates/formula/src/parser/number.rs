@@ -32,6 +32,31 @@ fn digits(bytes: &[u8], from: usize) -> usize {
     from + bytes.get(from..).map_or(0, |b| b.iter().take_while(|c| c.is_ascii_digit()).count())
 }
 
+/// The first exponent digit after a number, if an exponent starts at `end`. A bare E can instead begin a unit, as in `1EM`.
+fn exponent_start(bytes: &[u8], end: usize) -> Option<usize> {
+    if !matches!(bytes.get(end), Some(b'e' | b'E')) {
+        return None;
+    }
+    let start = end + 1 + usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+    bytes.get(start).is_some_and(u8::is_ascii_digit).then_some(start)
+}
+
+/// How long the number at the start of `bytes` is, by R16: digits, a point and digits (`5.` and `.5` too), and an exponent. Also
+/// whether it is only digits. Nothing there that a number begins with is a length of 0.
+fn number_len(bytes: &[u8]) -> (usize, bool) {
+    let mut end = digits(bytes, 0);
+    let mut whole = true;
+    if bytes.get(end) == Some(&b'.') {
+        end = digits(bytes, end + 1);
+        whole = false;
+    }
+    if let Some(start) = exponent_start(bytes, end) {
+        end = digits(bytes, start);
+        whole = false;
+    }
+    (end, whole)
+}
+
 impl<'a> Parser<'a> {
     /// A number literal, with whatever unit follows it. The next character is a digit, or a point and a digit.
     pub(super) fn number(&mut self) -> Res<Node> {
@@ -43,26 +68,10 @@ impl<'a> Parser<'a> {
         self.leaf(expr)
     }
 
-    /// The number at the position, by R16: digits, a point and digits (`5.` and `.5` too), and an exponent. Also whether it was
-    /// only digits.
+    /// The number at the position ([`number_len`]). Also whether it was only digits.
     fn scan_number(&mut self) -> Res<(f64, bool)> {
         let rest = self.rest();
-        let bytes = rest.as_bytes();
-        let mut end = digits(bytes, 0);
-        let mut whole = true;
-        if bytes.get(end) == Some(&b'.') {
-            end = digits(bytes, end + 1);
-            whole = false;
-        }
-        if matches!(bytes.get(end), Some(b'e' | b'E')) {
-            // An exponent has digits; without them the letter is not part of the number (`1EM` is a unit).
-            let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
-            let exponent_end = digits(bytes, end + 1 + sign);
-            if exponent_end > end + 1 + sign {
-                end = exponent_end;
-                whole = false;
-            }
-        }
+        let (end, whole) = number_len(rest.as_bytes());
         if end > MAX_NUMBER_TEXT {
             return self.fail(ParseErrorKind::NumberOutOfRange);
         }
@@ -214,8 +223,8 @@ impl<'a> Parser<'a> {
         Ok(Some(Expr::Number(Number::Measured { value, unit, power })))
     }
 
-    /// A whole power straight after a unit (`^2`, `^-1`): it belongs to the unit. A power that is not a whole number
-    /// (`^1.5`), or has a blank before it or after the `^`, or is not a number at all, is the operator `^`.
+    /// A plain integer power straight after a unit (`^2`, `^-1`) belongs to the unit. A decimal or exponent notation,
+    /// whitespace before or after the `^`, or a non-numeric operand makes it the operator `^`.
     fn unit_power(&mut self) -> Res<Option<i32>> {
         let rest = self.rest();
         let bytes = rest.as_bytes();
@@ -225,13 +234,14 @@ impl<'a> Parser<'a> {
         let sign = bytes.get(1).copied();
         // E11 leaves a sign `unknown`; it belongs to the power, as the negative powers need.
         let start = if matches!(sign, Some(b'+' | b'-')) { 2 } else { 1 };
-        let end = digits(bytes, start);
-        if end == start || (bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)) {
+        let (len, whole) = number_len(bytes.get(start..).unwrap_or_default());
+        if len == 0 || !whole {
             return Ok(None);
         }
-        if end - start > MAX_POWER_DIGITS {
+        if len > MAX_POWER_DIGITS {
             return self.fail(ParseErrorKind::NumberOutOfRange);
         }
+        let end = start + len;
         let Some(magnitude) = rest.get(start..end).and_then(|t| t.parse::<i32>().ok()) else { return self.fail(ParseErrorKind::BadNumber) };
         self.pos += end;
         Ok(Some(if sign == Some(b'-') { -magnitude } else { magnitude }))
@@ -309,3 +319,6 @@ impl<'a> Parser<'a> {
         Some(Expr::Number(Number::Implicit { value, unit, measure }))
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs;

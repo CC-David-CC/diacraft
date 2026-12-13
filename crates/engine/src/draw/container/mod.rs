@@ -42,6 +42,7 @@ mod membership;
 mod page;
 mod settings;
 pub mod swimlane;
+pub mod swimlane_direction;
 pub mod swimlane_style;
 
 #[cfg(test)]
@@ -501,8 +502,8 @@ pub fn set_resize(doc: &mut Document, page: u32, ids: &[u32], mode: Resize) -> R
 ///
 /// **A cross-functional frame** (census) takes the length in its `User.visMargins` and gives
 /// it to **every lane** of its structure, in each lane's `User.msvSDContainerMargin`; its own `User.msvSDContainerMargin` is not written, and stays 0. A lane named alone takes the length in its
-/// own `msvSDContainerMargin` (ours: the census chose no length with a lane selected). Each part keeps DiaCraft's own row, `User.DiaCraftContainerMargin`, at the same length beside it, so that a
-/// build before this one reads it too. **Any other container** takes the length in DiaCraft's own row alone, as before. **A part that has the length already is not written** (within
+/// own `msvSDContainerMargin` (ours: the census chose no length with a lane selected). **Any other container** takes the length in DiaCraft's own row, `User.DiaCraftContainerMargin`.
+/// **A part that has the length already is not written** (within
 /// [`MARGIN_SAME_INCHES`], the Margins menu's mark), so that the length marked changes nothing and is no undo step. **A lane on a locked layer is passed over**,
 /// and noted: the command's own check reaches only the shapes it names, and a frame reaches its lanes.
 pub fn set_margin(doc: &mut Document, page: u32, ids: &[u32], margin: f64) -> Result<Fitted, Problem> {
@@ -513,10 +514,7 @@ pub fn set_margin(doc: &mut Document, page: u32, ids: &[u32], margin: f64) -> Re
     let (writes, passed) = margin_writes(doc, page, ids, margin)?;
     let before = doc.clone();
     for (_, at, cell) in &writes {
-        put_row(doc, page, *at, MARGIN_ROW, length_cell(margin))?;
-        if let Some(cell) = cell {
-            put_row(doc, page, *at, cell.row(), length_cell(margin))?;
-        }
+        put_row(doc, page, *at, cell.map_or(MARGIN_ROW, lists::MarginCell::row), length_cell(margin))?;
     }
     // The containers named and the lanes written are brought to the margin by their setting.
     let mut touched = Unique::new();
@@ -528,7 +526,7 @@ pub fn set_margin(doc: &mut Document, page: u32, ids: &[u32], margin: f64) -> Re
     Ok(refit(doc, page, &touched, false)?.passed(passed))
 }
 
-/// A part Margins writes: its `ID`, its place in the page's list and the reference cell it holds its margin in, besides DiaCraft's own row.
+/// A part Margins writes: its `ID`, its place in the page's list and the reference cell it holds its margin in; `None` for a container whose margin is DiaCraft's own row.
 type MarginWrite = (u32, usize, Option<lists::MarginCell>);
 
 /// What Margins writes: a part that has `margin` already is left out, and so is one on a locked layer. → the parts to write, and the parts passed over.
@@ -884,7 +882,7 @@ pub fn select_contents(doc: &Document, page: u32, ids: &[u32]) -> Result<Vec<u32
     Ok(out.into_vec())
 }
 
-/// Puts `members` at the end of the list `list`, in that order, on both sides (the wireframe bars and lists a drop fills, `stencil/family_wireframe/lists.rs`). The list and the
+/// Puts `members` at the end of the list `list`, in that order, on both sides (the wireframe bars and lists a drop fills, `stencil/hooks/wireframe_lists.rs`). The list and the
 /// members are on `page`; nothing is laid out.
 pub(crate) fn fill_list(doc: &mut Document, page: u32, list: u32, members: &[u32]) -> Result<(), Problem> {
     let graph = {
@@ -898,6 +896,26 @@ pub(crate) fn fill_list(doc: &mut Document, page: u32, list: u32, members: &[u32
     graph.write(doc, page)?;
     // The members of a classifier list stand in the containers it is in.
     items::after_fill(doc, page, list, members)
+}
+
+/// [`fill_list`] for a list whose members are containers and that is no list of lanes (the outer list of a data graphics legend): the list is then given the role row that says it is no part
+/// of a swimlane structure, as `add_member` gives one, so that a field container moved afterwards is not laid out as a lane.
+pub(crate) fn fill_plain_list(doc: &mut Document, page: u32, list: u32, members: &[u32]) -> Result<(), Problem> {
+    fill_list(doc, page, list, members)?;
+    keep_plain_lists(doc, page, &[list])
+}
+
+/// Makes `member` a member of `container` on both sides (codes 1 and 4) and **nothing else**: the container is not fitted and nothing is laid out. It is what a command that builds a
+/// whole structure of known places asks (Insert Legend); a loop, which no command may make, is refused in words.
+pub(crate) fn tie_member(doc: &mut Document, page: u32, container: u32, member: u32) -> Result<(), Problem> {
+    let graph = {
+        let p = Page::read(doc, page)?;
+        let mut graph = Graph::new();
+        graph.join(&p, container, member, None)?;
+        graph
+    };
+    graph.write(doc, page)?;
+    Ok(())
 }
 
 /// How a shape was put in a container by [`add_member`].
@@ -1538,7 +1556,17 @@ impl<'a> Holders<'a> {
 
     /// Whether the shape is a list: typed `List`, or holding shapes as a list does (code 2 of its `Relationships`).
     pub(crate) fn is_list(&self, id: u32) -> Result<bool, Problem> {
-        Ok(self.0.typed(id) == Some("List") || !self.0.list_members_of(id)?.is_empty())
+        Ok(self.is_typed_list(id) || !self.0.list_members_of(id)?.is_empty())
+    }
+
+    /// Whether the shape's `User.msvStructureType` says `List`, whatever it holds ([`Holders::is_list`] also takes a shape that holds members as a list does and is typed nothing).
+    pub(crate) fn is_typed_list(&self, id: u32) -> bool {
+        self.0.typed(id) == Some("List")
+    }
+
+    /// Whether the shape is the frame of a Cross-Functional Flowchart or of a BPMN pool, with its lists or without them.
+    pub(crate) fn is_frame(&self, id: u32) -> Result<bool, Problem> {
+        Ok(lists::role(&self.0, id)? == lists::Role::Frame || is_pool_frame(&self.0, id)?)
     }
 
     /// The items of the list `id` alone, in the order it names them (code 2 of its `Relationships`): the lanes of a list of lanes. [`Holders::parts`] gives its members as a container
@@ -1573,6 +1601,13 @@ impl<'a> Holders<'a> {
     /// a BPMN pool's frame: a pool that DiaCraft made says so in its own row, and one from a file by the category `Pool` of its frame (M12).
     pub(crate) fn flowchart_of(&self, list: u32) -> Result<Option<(u32, Option<u32>)>, Problem> {
         flowchart_of(&self.0, list)
+    }
+
+    /// The frame of the BPMN pool whose list of lanes `list` is, told as [`Holders::flowchart_of`] tells a pool. `None` for any other shape.
+    pub(crate) fn pool_of(&self, list: u32) -> Result<Option<u32>, Problem> {
+        let Some(structure) = lists::structure_of(&self.0, list)? else { return Ok(None) };
+        let Some(frame) = structure.frame.filter(|_| structure.lanes == list) else { return Ok(None) };
+        Ok(is_pool_frame(&self.0, frame)?.then_some(frame))
     }
 
     /// Whether the shape stands in a container or a list.

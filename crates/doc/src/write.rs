@@ -235,6 +235,9 @@ fn apply(target: &mut Counted<'_>, write: CellWrite, judged: Judged) -> Result<W
         Lookup::Found(cell) => Some(cell.clone()),
         _ => None,
     };
+    // A cell that holds its value as the text of its element and is given another value is written once, as `V`: the text it held is the old value's and is dropped.
+    // A whole cell (`CellEdit::Cell`) is the writer's own to judge, and is kept as given.
+    let held_as_text = !matches!(edit, CellEdit::Cell(_)) && old.as_ref().is_some_and(|cell| cell.value_is_text(addr.cell.as_str()));
     let new = match edit {
         CellEdit::Formula { formula, value } => {
             let mut cell = old.unwrap_or_default();
@@ -269,8 +272,11 @@ fn apply(target: &mut Counted<'_>, write: CellWrite, judged: Judged) -> Result<W
         }
         CellEdit::Cell(cell) => cell,
     };
-    // A text the cell holds says `STR` (`string_unit.rs`): the cell of an instance that holds a cached result of an inherited formula says it too, the unit of the master's cell being none of its own.
     let mut new = new;
+    if held_as_text && !new.value_is_text(addr.cell.as_str()) {
+        new.drop_text();
+    }
+    // A text the cell holds says `STR` (`string_unit.rs`): the cell of an instance that holds a cached result of an inherited formula says it too, the unit of the master's cell being none of its own.
     new.fit_string_unit(addr.section.as_ref().map(|key| key.name.as_str()), addr.cell.as_str());
     target.set_cell(&addr, new)?;
     if let (Some(t), Some(section), Some(row)) = (row_type, &addr.section, &addr.row) {

@@ -193,14 +193,11 @@ fn an_unedited_save_is_the_file_it_read_and_a_files_own_cells_keep_what_they_had
     run(&mut s, "file.save", json!({}));
     let saved = std::fs::read(&path).unwrap();
     assert_eq!(block(&part(&saved, "/pages/page1.xml")), block(&before), "a file's own cells keep what they had");
-    // The save named DiaCraft as the writer of the file, so a save of it with no edit gives the text of its `User` and `Field` rows the unit they lack and
-    // changes no other cell: the `Property` row's cells are as the other program wrote them.
+    // The save named DiaCraft as the writer of the file. A save of it again gives its `User` and `Field` rows no unit all the same: the cells the file holds stay as they are (owner, 2026-12-07).
     let mut again = opened(&path);
     run(&mut again, "file.save", json!({}));
     let resaved = part(&std::fs::read(&path).unwrap(), "/pages/page1.xml");
-    let property = |text: &str| text[text.find("<Section N=\"Property\"").unwrap()..text.find("</Section>").unwrap()].to_owned();
-    assert_eq!(property(&resaved), property(&before), "the row of Shape Data keeps what it had");
-    assert!(resaved.contains("V=\"kept\"") && resaved.matches("U=\"STR\"").count() == 2, "the user row and the field row say STR now:\n{resaved}");
+    assert_eq!(block(&resaved), block(&before), "a second save gives the same cells as the first:\n{resaved}");
     // The cell that is edited says what it holds.
     let mut edit = opened(&path);
     run(&mut edit, "shapedata.set", json!({"id": 1, "row": "Name", "value": "Bea"}));

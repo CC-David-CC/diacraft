@@ -1,8 +1,9 @@
 //! A connector's end glued to another connector or a line, in `.odg` files (the owner's rulings
 //! Q-CG1 and Q-CG2 of 2026-12-05, both as the spec is written).
 //!
-//! * A line DiaCraft draws is written as a custom shape whose glue points hold the added row, and a `draw:line` of a file that is saved in place gets the row as a `draw:glue-point` in
-//!   LibreOffice's own form.
+//! * A line DiaCraft draws (1-D) is written as a `draw:line` with the glue point its connection row is (the owner's ruling (b1) of 2026-12-10), the end glued to it
+//!   naming that point, in a new file and in a save in place; and a `draw:line` of a file that is saved in place gets the row as a `draw:glue-point` in LibreOffice's own form. LibreOffice
+//!   places such a point of a line on the box the line takes up on the page, in the page's axes (measured on LibreOffice 26.8.3.1, 2026-12-10), and so do the writer and the reader.
 //! * An end glued to a connector DiaCraft wrote is written free at the place DiaCraft draws it, with no `draw:end-shape`, and the glue rides in DiaCraft's data: read again, the end
 //!   is glued while the markup still puts it where the glue does, and free at the markup's place when another program moved it.
 //! * An end whose `draw:end-shape` names a `draw:connector` (LibreOffice's own connector-to-connector glue) reads as point glue to a row added on that connector at the place the file
@@ -248,29 +249,328 @@ fn v10_an_end_glued_to_a_connector_is_written_free_where_it_is_drawn_and_the_glu
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------ V9
 
-#[test]
-fn v9_a_line_drawn_in_diacraft_holds_the_row_in_its_glue_points_and_the_end_names_it() {
+/// The place at the share `t` of the way from `a` to `b`.
+fn along(a: P, b: P, t: f64) -> P {
+    (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1))
+}
+
+/// A connector from the shape `from` glued to a point of the line `line` at `at` (inches, y up).
+fn glue_to_line(s: &mut Session, from: u32, line: u32, at: P) -> u32 {
+    made_id(&run(s, "connector.add", json!({"from": {"id": from}, "to": {"id": line, "x": at.0, "y": at.1}})))
+}
+
+fn draw_line(s: &mut Session, from: P, to: P) -> u32 {
+    made_id(&run(s, "shape.draw", json!({"page": 1, "tool": "line", "points": [[from.0, from.1], [to.0, to.1]]})))
+}
+
+/// A rectangle, a line drawn from `from` to `to`, and a connector from the rectangle glued to the line at the share `t` of its length: the session, the rectangle, the line and the connector.
+fn line_and_connector(from: P, to: P, t: f64) -> (Session, u32, u32, u32) {
     let mut s = blank_session();
-    let d = drop_shape(&mut s, "legacy.rectangle", 3.0, 3.0);
-    let l = made_id(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "line", "points": [[2.0, 6.0], [6.0, 6.0]]})));
-    let c = made_id(&run(&mut s, "connector.add", json!({"from": {"id": d}, "to": {"x": 3.0, "y": 5.0}})));
-    run(&mut s, "connector.reconnect", json!({"id": c, "end": "end", "target": {"id": l, "x": 3.0, "y": 6.0}}));
+    let d = drop_shape(&mut s, "legacy.rectangle", 1.0, 1.0);
+    let l = draw_line(&mut s, from, to);
+    let c = glue_to_line(&mut s, d, l, along(from, to, t));
+    (s, d, l, c)
+}
+
+/// The first `draw:line` of `content`, from its start tag to its end tag.
+fn line_element(content: &str) -> &str {
+    let at = content.find("<draw:line ").expect("a line");
+    let end = at + content[at..].find("</draw:line>").unwrap_or_else(|| panic!("a line with no children: {}", &content[at..]));
+    &content[at..end]
+}
+
+/// The `draw:glue-point` elements of `inside`: each one's id, and its `svg:x` and `svg:y` in centimetres.
+fn glue_points_in(inside: &str) -> Vec<(String, P)> {
+    inside
+        .match_indices("<draw:glue-point ")
+        .map(|(at, _)| {
+            let tag = &inside[at..at + inside[at..].find('>').expect("a tag's end")];
+            let length = |name: &str| {
+                let text = attr(tag, name).unwrap_or_else(|| panic!("no {name}: {tag}"));
+                assert!(text.ends_with("cm"), "LibreOffice's own form is in centimetres: {tag}");
+                number_of(&text)
+            };
+            (attr(tag, "draw:id").expect("an id"), (length("svg:x"), length("svg:y")))
+        })
+        .collect()
+}
+
+/// Where LibreOffice measures a point at the share `t` along a line from `a` to `b` (inches, y up): the `svg:x` and `svg:y` of a `draw:glue-point` in centimetres, from the centre of the box
+/// the line takes up on the page (10 cm is the whole box, y down), 0 along an axis the box has no length on.
+fn in_the_pages_box(a: P, b: P, t: f64) -> P {
+    let side = |d: f64| if d.abs() < 1.0e-6 { 0.0 } else { d.signum() };
+    (10.0 * (t - 0.5) * side(b.0 - a.0), -10.0 * (t - 0.5) * side(b.1 - a.1))
+}
+
+/// The one glue point of the one line of `content`, which must have the id 4 and be at `want`.
+fn assert_one_point_at(content: &str, want: P) {
+    let points = glue_points_in(line_element(content));
+    assert_eq!(points.len(), 1, "{points:?} in {content}");
+    assert_eq!(points[0].0, "4", "{points:?}");
+    assert!(near_point(points[0].1, want), "{points:?} want {want:?}");
+}
+
+/// The connector `name` of `content` is glued at its end to the line, at the glue id `point`.
+fn assert_end_named(content: &str, name: &str, point: &str) {
+    let tag = connector_tag(content, name);
+    assert_eq!(attr(&tag, "draw:end-shape"), attr(line_element(content), "draw:id"), "{tag}");
+    assert_eq!(attr(&tag, "draw:end-glue-point").as_deref(), Some(point), "{tag}");
+}
+
+/// The part of the connector `name`'s end glue in `d` and the place of its end.
+fn end_glue(d: &Document, name: &str) -> (Vec<u32>, P) {
+    let id = id_of(d, 0, name);
+    (glue_by_name(d).into_iter().filter(|g| g.0 == name && g.1 == "end").map(|g| g.3).collect(), end_at(d, id, "End"))
+}
+
+/// The end of the connector `name` is glued to the part `part` and is at `at`.
+fn assert_glued_at(d: &Document, name: &str, part: u32, at: P) {
+    let (parts, end) = end_glue(d, name);
+    assert_eq!(parts, [part], "{:?}", glue_by_name(d));
+    assert!(near_point(end, at), "{end:?} want {at:?}");
+}
+
+/// `content` without any attribute of DiaCraft's own, as another program writes the file.
+fn without_diacraft_data(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(at) = rest.find(" diacraft:") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let open = tail.find('"').expect("an attribute's value");
+        let close = tail[open + 1..].find('"').expect("its end");
+        rest = &tail[open + close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn v9_an_end_glued_to_a_line_drawn_in_diacraft_is_written_at_its_place_and_glued_again_on_reading() {
+    let (mut s, _, _, c) = line_and_connector((2.0, 6.0), (6.0, 6.0), 0.25);
     let dir = Dir::new();
-    let path = dir.path("line.odg");
-    run(&mut s, "file.save_as", json!({ "path": path }));
+    run(&mut s, "file.save_as", json!({ "path": dir.path("line.odg") }));
     let bytes = dir.read("line.odg");
     let content = content_of(&bytes);
-    let tag = connector_tag(&content, &format!("Connector.{c}"));
-    // A line DiaCraft draws is a custom shape, whose glue points LibreOffice keeps: the end names it and a point past the four standard ones.
-    assert!(attr(&tag, "draw:end-shape").is_some(), "{tag}");
-    let point: u32 = attr(&tag, "draw:end-glue-point").expect("a glue point").parse().unwrap();
-    assert!(point >= 4, "{tag}");
-    assert!(content.contains("draw:glue-points="), "the custom shape lists the added point: {content}");
+    // A line DiaCraft draws is a `draw:line`, and the connection point added to it is its `draw:glue-point`, with the id 4: the line's rows are its own, from row 0.
+    assert_eq!(content.matches("<draw:line ").count(), 1, "{content}");
+    assert_one_point_at(&content, (-2.5, 0.0));
+    assert!(content.contains(r#"diacraft:glue="own""#), "{content}");
+    let name = format!("Connector.{c}");
+    assert_end_named(&content, &name, "4");
     let back = open_bytes_in(&dir, "again.odg", &bytes);
-    let doc = back.document().unwrap();
-    let c_again = doc.pages.get(0).unwrap().shapes.iter().find(|s| s.name_u.as_deref() == Some(&format!("Connector.{c}"))).unwrap().id;
-    assert!(glue_by_name(doc).iter().any(|g| g.1 == "end" && g.3 >= 100), "glued again: {:?}", glue_by_name(doc));
-    assert!(near_point(end_at(doc, c_again, "End"), (3.0, 6.0)), "{:?}", end_at(doc, c_again, "End"));
+    assert_glued_at(back.document().unwrap(), &name, 100, (3.0, 6.0));
+}
+
+#[test]
+fn v9_the_glue_point_of_a_line_that_runs_any_way_is_written_on_the_box_it_takes_up_on_the_page() {
+    // Slanting down and up, upright, and drawn from right to left. LibreOffice puts the point on the page's box, not on the line's own frame.
+    for (from, to) in [((2.0, 6.0), (6.0, 4.0)), ((2.0, 4.0), (6.0, 6.0)), ((3.0, 7.0), (3.0, 3.0)), ((6.0, 6.0), (2.0, 6.0))] {
+        let (mut s, _, _, c) = line_and_connector(from, to, 0.25);
+        let dir = Dir::new();
+        run(&mut s, "file.save_as", json!({ "path": dir.path("line.odg") }));
+        let bytes = dir.read("line.odg");
+        let content = content_of(&bytes);
+        assert_one_point_at(&content, in_the_pages_box(from, to, 0.25));
+        let name = format!("Connector.{c}");
+        assert_end_named(&content, &name, "4");
+        let back = open_bytes_in(&dir, "again.odg", &bytes);
+        assert_glued_at(back.document().unwrap(), &name, 100, along(from, to, 0.25));
+        // Without DiaCraft's data the point is the line's fifth row (after the four every shape has), at the same place.
+        let foreign = crate::conn_points_files::with_content(&bytes, &without_diacraft_data(&content));
+        let other = open_bytes_in(&dir, "foreign.odg", &foreign);
+        assert_glued_at(other.document().unwrap(), &name, 104, along(from, to, 0.25));
+    }
+}
+
+#[test]
+fn v9_a_second_point_on_a_line_of_a_diacraft_file_is_added_beside_the_first_when_the_file_is_saved_in_place() {
+    let (mut s, d, l, c) = line_and_connector((2.0, 6.0), (6.0, 6.0), 0.25);
+    let dir = Dir::new();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("line.odg") }));
+    let mut s = open_bytes_in(&dir, "again.odg", &dir.read("line.odg"));
+    let second = glue_to_line(&mut s, d, l, (5.0, 6.0));
+    let saved = run(&mut s, "file.save", json!({}));
+    assert_eq!(saved["edited"], true, "{saved}");
+    let bytes = dir.read("again.odg");
+    let content = content_of(&bytes);
+    let points = glue_points_in(line_element(&content));
+    assert_eq!(points.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["4", "5"], "{content}");
+    assert!(near_point(points[0].1, (-2.5, 0.0)) && near_point(points[1].1, (2.5, 0.0)), "{points:?}");
+    let (first, second) = (format!("Connector.{c}"), format!("Connector.{second}"));
+    assert_end_named(&content, &first, "4");
+    assert_end_named(&content, &second, "5");
+    let back = open_bytes_in(&dir, "third.odg", &bytes);
+    assert_glued_at(back.document().unwrap(), &first, 100, (3.0, 6.0));
+    assert_glued_at(back.document().unwrap(), &second, 101, (5.0, 6.0));
+}
+
+#[test]
+fn v9_a_line_saved_with_nothing_glued_to_it_takes_its_glue_point_when_the_file_is_saved_in_place() {
+    let mut s = blank_session();
+    drop_shape(&mut s, "legacy.rectangle", 1.0, 1.0);
+    draw_line(&mut s, (2.0, 6.0), (6.0, 4.0));
+    let dir = Dir::new();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("line.odg") }));
+    assert!(!content_of(&dir.read("line.odg")).contains("<draw:glue-point "), "a line with no point has no glue point");
+    let mut s = open_bytes_in(&dir, "again.odg", &dir.read("line.odg"));
+    let shapes = &s.document().unwrap().pages.get(0).unwrap().shapes;
+    let one_d = |line: bool| shapes.iter().find(|s| s.sheet.cell("BeginX").is_some() == line).unwrap().id;
+    let (d, l) = (one_d(false), one_d(true));
+    let c = glue_to_line(&mut s, d, l, (3.0, 5.5));
+    run(&mut s, "file.save", json!({}));
+    let bytes = dir.read("again.odg");
+    let content = content_of(&bytes);
+    assert_one_point_at(&content, (-2.5, -2.5));
+    let name = format!("Connector.{c}");
+    assert_end_named(&content, &name, "4");
+    let back = open_bytes_in(&dir, "third.odg", &bytes);
+    assert_glued_at(back.document().unwrap(), &name, 100, (3.0, 5.5));
+}
+
+#[test]
+fn v9_turning_a_line_of_a_file_writes_its_glue_point_again_for_the_way_it_runs_now() {
+    let (mut s, _, l, c) = line_and_connector((2.0, 6.0), (6.0, 6.0), 0.25);
+    let dir = Dir::new();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("line.odg") }));
+    let mut s = open_bytes_in(&dir, "again.odg", &dir.read("line.odg"));
+    run(&mut s, "shape.rotate", json!({"ids": [l], "by": 90}));
+    let (a, b) = (end_at(s.document().unwrap(), l, "Begin"), end_at(s.document().unwrap(), l, "End"));
+    run(&mut s, "file.save", json!({}));
+    let bytes = dir.read("again.odg");
+    let content = content_of(&bytes);
+    assert_one_point_at(&content, in_the_pages_box(a, b, 0.25));
+    let name = format!("Connector.{c}");
+    assert_end_named(&content, &name, "4");
+    let back = open_bytes_in(&dir, "third.odg", &bytes);
+    assert_glued_at(back.document().unwrap(), &name, 100, along(a, b, 0.25));
+}
+
+/// The start tag `tag` with the lengths `names` moved by `inches`, each in the unit it was written in.
+fn shifted(tag: &str, names: &[&str], inches: f64) -> String {
+    let mut out = tag.to_owned();
+    for name in names {
+        let written = attr(tag, name).unwrap_or_else(|| panic!("no {name} in {tag}"));
+        let per_inch = if written.ends_with("cm") {
+            2.54
+        } else if written.ends_with("mm") {
+            25.4
+        } else {
+            1.0
+        };
+        let unit: String = written.chars().skip_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-')).collect();
+        out = out.replace(&format!(" {name}=\"{written}\""), &format!(" {name}=\"{}{unit}\"", number_of(&written) + inches * per_inch));
+    }
+    out
+}
+
+#[test]
+fn v9_a_line_that_libreoffice_moved_keeps_the_connector_glued_to_it() {
+    let (mut s, _, _, c) = line_and_connector((2.0, 6.0), (6.0, 6.0), 0.25);
+    let dir = Dir::new();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("line.odg") }));
+    let bytes = dir.read("line.odg");
+    let content = content_of(&bytes);
+    let name = format!("Connector.{c}");
+    // What LibreOffice writes once a person drags the line 1 inch down: the line's ends and the glued end move (the file's y runs down), and the glue point goes with the line.
+    let (line, connector) = (tag_of(&content, "draw:line"), connector_tag(&content, &name));
+    let moved = content.replacen(&line, &shifted(&line, &["svg:y1", "svg:y2"], 1.0), 1);
+    let moved = moved.replacen(&connector, &shifted(&connector, &["svg:y2"], 1.0), 1);
+    assert_ne!(moved, content, "the line and the end were moved by hand");
+    let again = open_bytes_in(&dir, "moved.odg", &crate::conn_points_files::with_content(&bytes, &moved));
+    assert_glued_at(again.document().unwrap(), &name, 100, (3.0, 5.0));
+    // The same file without DiaCraft's data.
+    let foreign = open_bytes_in(&dir, "foreign.odg", &crate::conn_points_files::with_content(&bytes, &without_diacraft_data(&moved)));
+    assert_glued_at(foreign.document().unwrap(), &name, 104, (3.0, 5.0));
+}
+
+#[test]
+fn v9_a_drawn_line_read_from_a_file_and_written_as_a_new_one_has_one_glue_point_for_its_one_row() {
+    let (mut s, _, _, c) = line_and_connector((2.0, 6.0), (6.0, 4.0), 0.25);
+    let dir = Dir::new();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("line.odg") }));
+    let mut s = open_bytes_in(&dir, "again.odg", &dir.read("line.odg"));
+    run(&mut s, "file.save_as", json!({ "path": dir.path("between.diacraft") }));
+    let mut s = open_bytes_in(&dir, "native.diacraft", &dir.read("between.diacraft"));
+    run(&mut s, "file.save_as", json!({ "path": dir.path("new.odg") }));
+    let bytes = dir.read("new.odg");
+    let content = content_of(&bytes);
+    assert_one_point_at(&content, in_the_pages_box((2.0, 6.0), (6.0, 4.0), 0.25));
+    let name = format!("Connector.{c}");
+    assert_end_named(&content, &name, "4");
+    let back = open_bytes_in(&dir, "third.odg", &bytes);
+    assert_glued_at(back.document().unwrap(), &name, 100, (3.0, 5.5));
+}
+
+/// A `draw:line` from (`x1`, `y1`) to (`x2`, `y2`) cm with one glue point of id 4 at the lengths (`gx`, `gy`) cm, and a connector whose end names it.
+fn line_with_point((x1, y1, x2, y2): (f64, f64, f64, f64), (gx, gy): P) -> Drawing {
+    Drawing::new().page(&format!(
+        r#"<draw:line draw:style-name="gr1" draw:text-style-name="P1" draw:layer="layout" draw:name="L" xml:id="l" draw:id="l" svg:x1="{x1}cm" svg:y1="{y1}cm" svg:x2="{x2}cm" svg:y2="{y2}cm"><draw:glue-point draw:id="4" svg:x="{gx}cm" svg:y="{gy}cm" draw:escape-direction="auto"/><text:p/></draw:line>{}"#,
+        connector("C", "c", r#"draw:end-shape="l" draw:end-glue-point="4""#, (1.0, 28.0, 2.0, 27.0)),
+    ))
+}
+
+#[test]
+fn a_glue_point_of_a_line_of_a_file_is_where_libreoffice_puts_the_end_glued_to_it() {
+    // The line's ends, the point's `svg:x` and `svg:y`, and where LibreOffice 26.8.3.1 put the end of a connector glued to it (converted without a window, 2026-12-10), in
+    // centimetres from the page's top left.
+    let cases = [
+        ((2.0, 5.0, 10.0, 5.0), (-2.5, 0.0), (4.0, 5.0)),
+        ((2.0, 8.0, 10.0, 14.0), (-2.5, 0.0), (4.0, 11.0)),
+        ((2.0, 16.0, 10.0, 22.0), (-2.5, -2.5), (4.0, 17.5)),
+        ((2.0, 30.0, 10.0, 24.0), (-2.5, 0.0), (4.0, 27.0)),
+        ((14.0, 5.0, 14.0, 13.0), (-2.5, 0.0), (14.0, 9.0)),
+        ((17.0, 5.0, 17.0, 13.0), (0.0, -2.5), (17.0, 7.0)),
+        ((26.0, 16.0, 18.0, 16.0), (-2.5, 0.0), (20.0, 16.0)),
+        ((26.0, 26.0, 18.0, 20.0), (-2.5, 0.0), (20.0, 23.0)),
+    ];
+    for (ends, point, (x, y)) in cases {
+        let dir = Dir::new();
+        let s = open_drawing(&dir, &line_with_point(ends, point));
+        let d = s.document().unwrap();
+        let l = id_of(d, 0, "L");
+        let found = points_of(d, l).into_iter().find(|p| p.0 == 4).unwrap_or_else(|| panic!("{ends:?}: no row 4"));
+        let want = (x / 2.54, page_height(d) - y / 2.54);
+        assert!(near_point(found.1, want), "{ends:?} {point:?}: {:?} want {want:?}", found.1);
+        assert!(glue_by_name(d).contains(&("C".to_owned(), "end", "L".to_owned(), 104)), "{:?}", glue_by_name(d));
+    }
+}
+
+#[test]
+fn v9_a_slanted_draw_line_of_a_file_gets_the_added_row_where_libreoffice_will_find_it() {
+    // From (2, 5) to (10, 11) cm: a place a quarter of the way along is at (4, 6.5) cm, a quarter of the box left of its middle and a quarter above it.
+    let drawing = Drawing::new().page(&format!("{}{}", line("L", "l", (2.0, 5.0, 10.0, 11.0)), rectangle("D", "d", (14.0, 20.0, 3.0, 2.0)),));
+    let dir = Dir::new();
+    let mut s = open_drawing(&dir, &drawing);
+    let d = s.document().unwrap();
+    let (l, rect) = (id_of(d, 0, "L"), id_of(d, 0, "D"));
+    let at = (4.0 / 2.54, page_height(d) - 6.5 / 2.54);
+    let c = glue_to_line(&mut s, rect, l, at);
+    run(&mut s, "file.save", json!({}));
+    let bytes = dir.read("a.odg");
+    let content = content_of(&bytes);
+    assert_one_point_at(&content, (-2.5, -2.5));
+    let name = format!("Connector.{c}");
+    assert_end_named(&content, &name, "4");
+    let back = open_bytes_in(&dir, "again.odg", &bytes);
+    assert_glued_at(back.document().unwrap(), &name, 104, at);
+}
+
+#[test]
+fn v9_a_line_of_a_file_written_as_a_new_file_keeps_the_added_row_as_a_glue_point() {
+    let drawing = Drawing::new().page(&format!("{}{}", line("L", "l", (2.0, 5.0, 10.0, 11.0)), rectangle("D", "d", (14.0, 20.0, 3.0, 2.0)),));
+    let dir = Dir::new();
+    let mut s = open_drawing(&dir, &drawing);
+    let d = s.document().unwrap();
+    let (l, rect) = (id_of(d, 0, "L"), id_of(d, 0, "D"));
+    let at = (4.0 / 2.54, page_height(d) - 6.5 / 2.54);
+    let c = glue_to_line(&mut s, rect, l, at);
+    run(&mut s, "file.save_as", json!({ "path": dir.path("between.diacraft") }));
+    let mut s = open_bytes_in(&dir, "native.diacraft", &dir.read("between.diacraft"));
+    run(&mut s, "file.save_as", json!({ "path": dir.path("new.odg") }));
+    let content = content_of(&dir.read("new.odg"));
+    assert_one_point_at(&content, (-2.5, -2.5));
+    assert_end_named(&content, &format!("Connector.{c}"), "4");
 }
 
 #[test]

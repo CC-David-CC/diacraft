@@ -653,6 +653,7 @@ impl DiacraftApp {
             }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
+                crate::widgets::dialog_help(ui, card.id, None);
                 let button = ui.add(egui::Button::new(egui::RichText::new(&card.yes.1).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                 yes = if program_used { button.clicked_by(egui::PointerButton::Primary) } else { button.clicked() };
                 drawn.push((card.yes.0, button.rect));

@@ -9,6 +9,7 @@
 //! from 0 at the top; an odd space is in the left column, its middle `1.06 sx` from the left edge, an even one in the right column, `2.34 sx`; the middle of row `r` is
 //! `(1.06 + 0.52 r) sy` below the top edge. Each space has a slot of 1.08 by 0.48, the size of a single breaker, and its number outside the column.
 
+use crate::stencil::maths::SameMaths;
 use crate::stencil::{Flag, OwnedPath, Seg, fh, fw, kit};
 
 /// The width of an enclosure, the height of a row of two spaces, and the room above the first row and below the last, in inches at the default size.
@@ -282,7 +283,7 @@ fn pole(width: f64, y: f64) -> Vec<Run> {
     let arc = (0..=8)
         .map(|i| {
             let angle = std::f64::consts::PI * f64::from(i) / 8.0;
-            (middle - half * angle.cos(), y + r + 0.14 * angle.sin())
+            (middle - half * angle.same_cos(), y + r + 0.14 * angle.same_sin())
         })
         .collect();
     out.push(arc);

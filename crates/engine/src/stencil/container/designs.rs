@@ -773,7 +773,7 @@ fn section(ix: u32, f: &Frame, steps: &[Step]) -> Section {
 fn part_section(part: &str) -> Section {
     let mut user = Section::new("User", None);
     let value = Cell::with_formula(&format!("\"{part}\""), Some(Value::from_text(part))).with_unit("STR");
-    let cells = std::collections::BTreeMap::from([(CellName::new("Value"), value)]);
+    let cells = std::iter::once((CellName::new("Value"), value)).collect();
     user.append_row(Arc::new(Row { name: Some(Arc::from(PART_ROW)), cells, ..Row::default() }));
     user
 }

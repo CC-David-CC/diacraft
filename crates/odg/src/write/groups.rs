@@ -100,18 +100,46 @@ pub(crate) fn extent(shape: &Shape) -> Option<Box4> {
     Some((pose.centre.0 - ex, pose.centre.1 - ey, pose.centre.0 + ex, pose.centre.1 + ey))
 }
 
+/// What `shape` takes up in its parent's frame, as the reader counts it: its extent for a leaf, and for a group the box of its members carried by its own place. A stack of the shapes still to
+/// look at, so no input makes the walk recurse; one step for each shape.
+pub(crate) fn span_of(shape: &Shape, steps: &mut u64) -> Span {
+    // The shapes still to look at, each with the map of the groups between it and `shape`'s parent.
+    let mut stack: Vec<(&Shape, Option<Affine>)> = vec![(shape, Some(Affine::IDENTITY))];
+    let mut out = Span::Empty;
+    while let Some((here, map)) = stack.pop() {
+        *steps = steps.saturating_add(1);
+        if here.children.is_empty() {
+            out = out.join(extent(here).map_or(Span::Unreadable, Span::Box).carried(map));
+        } else {
+            let inner = map.zip(own::local_to_parent(&here.sheet)).map(|(m, l)| own::compose(&m, &l));
+            stack.extend(here.children.iter().map(|c| (&**c, inner)));
+        }
+    }
+    out
+}
+
 /// What the members of each new group take up in the group's own frame, for the list of new shapes `news` (a group is followed by its members, so a member's place is
 /// after its group's): **the shapes that the reader would find inside the group, to the leaves.** A member that is a group counts by the box of its own members (carried
 /// by its map), and not by its own frame, which the file does not keep: the reader makes each group's frame from its members, so the frame of a group round it is the box of
 /// theirs. One pass from the last shape to the first, each shape once, so the cost is the number of shapes and no more. Gives one entry for each new shape (the span of a
 /// shape that holds no member is [`Span::Empty`]), or none at all when the list holds no member of a group.
 pub(crate) fn spans_inside(news: &[NewShape], steps: &mut u64) -> Result<Vec<Span>, WriteError> {
-    if news.iter().all(|n| n.parent.is_none()) {
+    if news.iter().all(|n| n.parent.is_none() && n.shape.children.is_empty()) {
         return Ok(Vec::new());
     }
     let mut inside: Vec<Span> = Vec::new();
     inside.try_reserve_exact(news.len()).map_err(|_| WriteError::Limit { what: "memory for the new shapes of a page", max: news.len() as u64 })?;
     inside.resize(news.len(), Span::Empty);
+    // The members of a new group that are shapes of the file, moved into it: they are no new shape, and count in its box from the model.
+    let new_ids: std::collections::HashSet<u32> = news.iter().map(|n| n.shape.id).collect();
+    for (k, n) in news.iter().enumerate() {
+        for member in n.shape.children.iter().filter(|m| !new_ids.contains(&m.id)) {
+            let span = span_of(member, steps);
+            if let Some(slot) = inside.get_mut(k) {
+                *slot = slot.join(span);
+            }
+        }
+    }
     for (k, n) in news.iter().enumerate().rev() {
         *steps = steps.saturating_add(1);
         let Some(parent) = n.parent else { continue };
@@ -191,13 +219,15 @@ fn is_plain_turn_gained(base: &diacraft_doc::Sheet, name: &str, cell: &diacraft_
         && cell.value.as_ref().and_then(diacraft_doc::Value::number).is_some_and(f64::is_finite)
 }
 
-/// Whether a group's change (`delta`, from the sheet `base` the file's group has) holds an edit of a frame cell that the file cannot say: a cell of the frame given a formula
+/// Whether a group's change (`delta`, from the sheet `base` the file's group has) holds an edit of a frame cell that the file cannot say (`moved` says the group changed lists in this save, so a
+/// formula Group or Add to Group gave it of its frame or pose rides in its entry): a cell of the frame given a formula
 /// or other content, one set as a number to put the pin elsewhere, or one taken out. The frame is the box of the members and no entry of the document file carries it, so
 /// such an edit would be written nowhere. **A turn cell the model gained at 0 is not one** ([`is_turn_gained_at_zero`]): it is the turn the file's group has, and the
 /// change that holds it beside another cell is saved. **Nor is a size that goes back to the master's formula** ([`is_size_gone_back_to_the_master`]).
-pub(crate) fn frame_cell_edited(base: &diacraft_doc::Sheet, delta: &own::Tier2Delta) -> bool {
+pub(crate) fn frame_cell_edited(base: &diacraft_doc::Sheet, delta: &own::Tier2Delta, moved: bool) -> bool {
     delta.cells.iter().any(|(name, cell)| {
         own::POSE_CELLS.contains(&name.as_str())
+            && !(moved && rides_as_frame_formula(name.as_str(), cell))
             && !is_turn_gained_at_zero(base, name.as_str(), cell)
             && !is_plain_turn_gained(base, name.as_str(), cell)
             && !is_size_gone_back_to_the_master(base, name.as_str(), cell)
@@ -490,8 +520,8 @@ pub(crate) const ATTR_MEMBERS_BOX: &str = "box";
 pub(crate) const ATTR_FRAME: &str = "frame";
 
 /// The name of the attribute of a group's entry that holds its turn and flips on the page (item 5): `a fx fy`, the page turn in radians as the shortest text
-/// that reads back as it, then the page `FlipX` and `FlipY` as `0` or `1`. It rides beside `box` and `frame` and never as a cell of the entry's sheet: a build that knows no `turn` ignores an
-/// attribute it does not know, where it would have put a cell over the group and turned it a second time.
+/// that reads back as it, then the page `FlipX` and `FlipY` as `0` or `1`. It rides beside `box` and `frame` and never as a cell of the entry's sheet: the reader needs the
+/// page turn before it measures the members, and a group's `Angle`, `FlipX` and `FlipY` cells say its turn in the group round it, not on the page.
 pub(crate) const ATTR_TURN: &str = "turn";
 
 /// The attribute of a group's entry that says which standard glue id (0 top, 1 right, 2 bottom, 3 left) each of the group's first four connection rows is on (
@@ -785,21 +815,21 @@ mod tests {
             cell.formula = FormulaSlot::Inherit;
             cell
         };
-        assert!(!frame_cell_edited(&base, &delta(vec![("Width", inherited(2.0)), ("Height", inherited(3.0))], &[])));
+        assert!(!frame_cell_edited(&base, &delta(vec![("Width", inherited(2.0)), ("Height", inherited(3.0))], &[]), false));
         for name in ["PinX", "PinY", "LocPinX", "LocPinY", "Angle", "FlipX", "FlipY"] {
-            assert!(frame_cell_edited(&base, &delta(vec![(name, inherited(0.0))], &[])), "{name}");
+            assert!(frame_cell_edited(&base, &delta(vec![(name, inherited(0.0))], &[]), false), "{name}");
         }
         let mut bad = inherited(2.0);
         bad.error = Some(Arc::from("#REF!"));
-        assert!(frame_cell_edited(&base, &delta(vec![("Width", bad)], &[])), "an error");
+        assert!(frame_cell_edited(&base, &delta(vec![("Width", bad)], &[]), false), "an error");
         let mut bad = inherited(2.0);
         bad.raw = RawAttrs::from_pairs([("X", "1")]);
-        assert!(frame_cell_edited(&base, &delta(vec![("Width", bad)], &[])), "an attribute");
+        assert!(frame_cell_edited(&base, &delta(vec![("Width", bad)], &[]), false), "an attribute");
         let mut bad = inherited(2.0);
         bad.value = Some(Value::from_text("wide"));
-        assert!(frame_cell_edited(&base, &delta(vec![("Width", bad)], &[])), "no number");
-        assert!(frame_cell_edited(&Sheet::default(), &delta(vec![("Width", inherited(2.0))], &[])), "a cell the file's group does not have");
-        assert!(frame_cell_edited(&base, &delta(vec![], &["Width"])), "taken out");
+        assert!(frame_cell_edited(&base, &delta(vec![("Width", bad)], &[]), false), "no number");
+        assert!(frame_cell_edited(&Sheet::default(), &delta(vec![("Width", inherited(2.0))], &[]), false), "a cell the file's group does not have");
+        assert!(frame_cell_edited(&base, &delta(vec![], &["Width"]), false), "taken out");
     }
 
     /// A turn cell the model gained at 0 is no edit of the group's frame, and every other change of a pose cell is.
@@ -808,42 +838,42 @@ mod tests {
         let base = frame();
         // Gained at 0, a constant and nothing else: the turn the file's group has.
         for turn in ["Angle", "FlipX", "FlipY"] {
-            assert!(!frame_cell_edited(&base, &delta(vec![(turn, number(0.0))], &[])), "{turn} at 0");
+            assert!(!frame_cell_edited(&base, &delta(vec![(turn, number(0.0))], &[]), false), "{turn} at 0");
         }
-        assert!(!frame_cell_edited(&base, &delta(vec![("Angle", number(0.0)), ("FlipX", number(0.0)), ("FlipY", number(0.0))], &[])));
+        assert!(!frame_cell_edited(&base, &delta(vec![("Angle", number(0.0)), ("FlipX", number(0.0)), ("FlipY", number(0.0))], &[]), false));
         // A cell that is no pose cell, or no change at all.
-        assert!(!frame_cell_edited(&base, &delta(vec![("Comment", Cell::constant(Value::from_text("hi")))], &[])));
-        assert!(!frame_cell_edited(&base, &own::Tier2Delta::default()));
+        assert!(!frame_cell_edited(&base, &delta(vec![("Comment", Cell::constant(Value::from_text("hi")))], &[]), false));
+        assert!(!frame_cell_edited(&base, &own::Tier2Delta::default(), false));
         // A turn that is not 0, a value that is no number, a cell with a formula, an error, an attribute or content of its own.
-        assert!(!frame_cell_edited(&base, &delta(vec![("Angle", number(0.5))], &[])), "a turn is written");
-        assert!(frame_cell_edited(&base, &delta(vec![("FlipX", number(1.0))], &[])), "a flip");
-        assert!(frame_cell_edited(&base, &delta(vec![("Angle", Cell::constant(Value::from_text("none")))], &[])), "no number");
+        assert!(!frame_cell_edited(&base, &delta(vec![("Angle", number(0.5))], &[]), false), "a turn is written");
+        assert!(frame_cell_edited(&base, &delta(vec![("FlipX", number(1.0))], &[]), false), "a flip");
+        assert!(frame_cell_edited(&base, &delta(vec![("Angle", Cell::constant(Value::from_text("none")))], &[]), false), "no number");
         let mut with = number(0.0);
         with.formula = diacraft_doc::FormulaSlot::NoFormula;
-        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[])), "a formula slot");
+        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[]), false), "a formula slot");
         let mut with = number(0.0);
         with.error = Some(Arc::from("#REF!"));
-        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[])), "an error");
+        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[]), false), "an error");
         let mut with = number(0.0);
         with.raw = RawAttrs::from_pairs([("X", "1")]);
-        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[])), "an attribute");
+        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[]), false), "an attribute");
         let mut with = number(0.0);
         with.extra = Some(Arc::new(CellExtra { text: Some(Arc::from("t")), ..CellExtra::default() }));
-        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[])), "content");
+        assert!(frame_cell_edited(&base, &delta(vec![("Angle", with)], &[]), false), "content");
         // A cell the file's group has too is not gained: a change of it is an edit (a formula, or a pin set as a number).
         let mut had = frame();
         had.cells.insert(CellName::new("Angle"), number(0.0));
-        assert!(frame_cell_edited(&had, &delta(vec![("Angle", number(0.0))], &[])), "present in both");
+        assert!(frame_cell_edited(&had, &delta(vec![("Angle", number(0.0))], &[]), false), "present in both");
         // The other pose cells at 0 are not turn cells, and a cell taken out is an edit whatever it is.
         for name in ["PinX", "LocPinX", "Width", "BeginX", "BeginY", "EndX", "EndY"] {
-            assert!(frame_cell_edited(&base, &delta(vec![(name, number(0.0))], &[])), "{name} at 0");
+            assert!(frame_cell_edited(&base, &delta(vec![(name, number(0.0))], &[]), false), "{name} at 0");
         }
         for name in ["LocPinX", "Angle", "FlipY"] {
-            assert!(frame_cell_edited(&base, &delta(Vec::new(), &[name])), "{name} taken out");
+            assert!(frame_cell_edited(&base, &delta(Vec::new(), &[name]), false), "{name} taken out");
         }
-        assert!(!frame_cell_edited(&base, &delta(Vec::new(), &["Comment"])), "a cell of no frame taken out");
+        assert!(!frame_cell_edited(&base, &delta(Vec::new(), &["Comment"]), false), "a cell of no frame taken out");
         // One cell that is an edit among the cells gained at 0 makes the change one.
-        assert!(frame_cell_edited(&base, &delta(vec![("Angle", number(0.0)), ("PinX", number(0.0))], &[])));
+        assert!(frame_cell_edited(&base, &delta(vec![("Angle", number(0.0)), ("PinX", number(0.0))], &[]), false));
     }
 
     /// The span of both: nothing is the other, a member that is not numbers makes the whole so, and two boxes are the box of both (each edge the nearer of the two).
@@ -890,6 +920,7 @@ mod tests {
             shape: Arc::new(shape),
             after: crate::write::compare::Anchor::First,
             parent: None,
+            in_group: None,
             outer: Affine::IDENTITY,
             outer_turn: crate::write::own::PageTurn::NONE,
             at: diacraft_doc::ShapeRef::top(diacraft_doc::Owner::Page(0), 0),

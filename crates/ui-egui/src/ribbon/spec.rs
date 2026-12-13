@@ -29,6 +29,10 @@ pub enum Kind {
     Combo,
     /// A strip of tiles with a drop-down arrow at its end.
     Gallery,
+    /// The name over a group of rows of a menu: it does nothing, takes no focus and is not a control.
+    Heading,
+    /// The line between two groups of rows of a menu: it does nothing, takes no focus and has no caption.
+    Separator,
 }
 
 /// What a control that stands for a style or an alignment shows of the selection (`format.rs`).
@@ -76,6 +80,10 @@ pub enum Body {
     Variants,
     /// The four colour variants of the page's theme, as the rows of the Colors menu.
     VariantColours,
+    /// The tiles of the Variants menu's Effects sub-menu: the schemes of `theme.list`, each drawn by the renderer (`ribbon/scheme_tiles.rs`).
+    ThemeEffects,
+    /// The tiles of the Variants menu's Connectors sub-menu: the same schemes, each drawn with their connectors (`ribbon/scheme_tiles.rs`).
+    ThemeConnectors,
     /// The tiles of the container gallery (`container_ui.rs`).
     ContainerStyles,
     /// The nine margins of the Container Format tab, in the units of the page on view (`container_ui.rs`).
@@ -102,6 +110,12 @@ pub enum Body {
     DataGraphics,
     /// The tiles of the Cross-Functional Flowchart tab's Style gallery: the engine's twelve styles, drawn as pictures with their names (`swimlane_ui.rs`).
     SwimlaneStyles,
+    /// The rows of Rules to Check: the drawing's rule sets, each ticked while it is checked (`ribbon/rule_rows.rs`).
+    RuleSets,
+    /// The rows of Import Rules From: the rule sets DiaCraft ships (`ribbon/rule_rows.rs`).
+    RuleSources,
+    /// The data sets of Show Linked Row, for a shape linked to rows of several (`ribbon/linked_rows.rs`). The menu gives the row this body while it is so (`controls::menu_item_now`).
+    LinkedRows,
 }
 
 /// What a row of a menu stands for in the state of the page on view, so that the row of the one the page has is marked.
@@ -114,6 +128,8 @@ pub enum Mark {
     ConnectorStyle(&'static str),
     /// The page has no theme.
     NoTheme,
+    /// The page's embellishment level is this one, as `theme.embellishment` spells it (`automatic`, `low`, `medium`, `high`).
+    Embellishment(&'static str),
     /// The letters of the selection show this case, as `text.format` spells it (`normal`, `all_caps`, `initial_caps`, `small_caps`).
     Case(&'static str),
     /// The paragraphs of the selection have this bullet (0 for none).
@@ -126,6 +142,8 @@ pub enum Mark {
     ContainerMargin(&'static str),
     /// The lanes of the page's structure lie this way, as `swimlane.orientation` spells it (`horizontal`, `vertical`).
     SwimlaneOrientation(&'static str),
+    /// The structure of lanes selected (else the page's first) runs this way, as `swimlane.direction` spells it (`left_to_right`, `right_to_left`).
+    SwimlaneDirection(&'static str),
     /// The page's org chart is laid out this way, a word of `orgchart.layout`.
     OrgLayout(&'static str),
     /// The position selected arranges its reports this way, a word of `orgchart.arrange`.
@@ -152,6 +170,8 @@ pub struct Palette {
     pub default: Caption,
     /// Whether the command takes a colour of the page's theme and `default` under `key`: the palette then has Use Default, Theme Colors and Variant Colors above the fixed colours.
     pub themed: bool,
+    /// Whether its rows take KeyTips in an open menu: Use Default U, No Fill or No Line N, More Colors M. The swatches take none.
+    pub keyed: bool,
 }
 
 /// What a menu item draws at its left, in place of an icon.
@@ -203,6 +223,8 @@ pub struct Ctl {
     pub body: Body,
     /// The controls inside a menu, split button or gallery.
     pub items: &'static [Ctl],
+    /// Its KeyTip, the key to type at its tab's level. `""`: it has none and shows no box.
+    pub key: &'static str,
 }
 
 pub(super) const fn i(base: Base) -> Icon {
@@ -225,6 +247,7 @@ pub(super) const fn c(id: &'static str, icon: Icon) -> Ctl {
         mark: Mark::None,
         body: Body::None,
         items: &[],
+        key: "",
     }
 }
 
@@ -240,6 +263,12 @@ impl Ctl {
     pub(super) const fn g(mut self, label: &'static str) -> Ctl {
         self.label = label;
         self.confirmed = false;
+        self
+    }
+
+    /// Its KeyTip.
+    const fn k(mut self, key: &'static str) -> Ctl {
+        self.key = key;
         self
     }
 
@@ -263,6 +292,13 @@ impl Ctl {
 
     const fn check(mut self) -> Ctl {
         self.kind = Kind::Check;
+        self
+    }
+
+    /// A line between two groups of rows of a menu: no caption is drawn, and it has no command or key.
+    const fn separator(mut self) -> Ctl {
+        self.kind = Kind::Separator;
+        self.label = "";
         self
     }
 
@@ -301,7 +337,17 @@ impl Ctl {
             more: Caption { text: "More Colors...", confirmed: false },
             default: Caption { text: "Use Default", confirmed: false },
             themed: true,
+            keyed: false,
         });
+        self
+    }
+
+    /// The rows of its palette take their KeyTips.
+    const fn keyed_rows(mut self) -> Ctl {
+        if let Some(mut palette) = self.palette {
+            palette.keyed = true;
+            self.palette = Some(palette);
+        }
         self
     }
 
@@ -344,13 +390,21 @@ pub struct Group {
     pub launcher: Option<Ctl>,
     /// The icon of the single button the group folds into when the window is narrow.
     pub icon: Icon,
+    /// The KeyTip of that single button (`""`: none).
+    pub key: &'static str,
 }
 
 const fn g(id: &'static str, label: &'static str, confirmed: bool, icon: Icon, slots: &'static [Slot]) -> Group {
-    Group { id, label, confirmed, slots, launcher: None, icon }
+    Group { id, label, confirmed, slots, launcher: None, icon, key: "" }
 }
 
 impl Group {
+    /// The KeyTip of the group when it is folded.
+    const fn k(mut self, key: &'static str) -> Group {
+        self.key = key;
+        self
+    }
+
     const fn launch(mut self, c: Ctl) -> Group {
         self.launcher = Some(c);
         self
@@ -362,6 +416,8 @@ impl Group {
 pub struct Tab {
     pub id: &'static str,
     pub label: &'static str,
+    /// Its KeyTip on the first level (`""`: none).
+    pub key: &'static str,
     pub groups: &'static [Group],
 }
 
@@ -371,19 +427,25 @@ const NONE: &[Ctl] = &[];
 // ---------------------------------------------------------------------------------------------------- Home
 
 const PASTE_ITEMS: &[Ctl] = &[
-    c("Paste", i(Base::Clipboard)).g("Paste").cmd("clipboard.paste"),
+    c("Paste", i(Base::Clipboard)).k("P").g("Paste").cmd("clipboard.paste"),
     // Paste Special... with the census's ellipsis: the dialog of `paste_special.rs`.
-    c("PasteSpecialDialog", i(Base::Clipboard)).l("Paste Special...").cmd("window.pasteSpecial"),
+    c("PasteSpecialDialog", i(Base::Clipboard)).k("S").l("Paste Special...").cmd("window.pasteSpecial"),
     // Paste as Hyperlink, the label the census saw: a link to the address the clipboard's text is, or to the drawing copied shapes came from.
-    c("PasteAsHyperlink", i(Base::Link)).l("Paste as Hyperlink").cmd("window.pasteAsHyperlink"),
-    c("PasteDuplicate", i(Base::Pages)).g("Paste Duplicate").cmd("clipboard.duplicate"),
+    c("PasteAsHyperlink", i(Base::Link)).k("H").l("Paste as Hyperlink").cmd("window.pasteAsHyperlink"),
+    // The row reads Duplicate, as the census saw it; the id and the KeyTip are the control list's.
+    c("PasteDuplicate", i(Base::Pages)).k("L").l("Duplicate").cmd("clipboard.duplicate"),
 ];
-/// The items of Change Case: the dialog's Case box, one at a time. **Their parameters are `text.format`'s.**
+/// The items of Change Case: the dialog's Case box, one at a time. **Their parameters are `text.format`'s.** The
+/// captions are the four the census saw; the Text dialog's Case box keeps its own words.
 const CASE_ITEMS: &[Ctl] = &[
-    c("TextNormalCase", i(Base::CaseAa)).g("Normal Case").cmd_with("format.text", r#"{"case":"normal"}"#).mark(Mark::Case("normal")),
-    c("TextAllCaps", i(Base::CaseAa)).g("All Caps").cmd_with("format.text", r#"{"case":"all_caps"}"#).mark(Mark::Case("all_caps")),
-    c("TextInitialCaps", i(Base::CaseAa)).g("Initial Caps").cmd_with("format.text", r#"{"case":"initial_caps"}"#).mark(Mark::Case("initial_caps")),
-    c("TextSmallCaps", i(Base::CaseAa)).g("Small Caps").cmd_with("format.text", r#"{"case":"small_caps"}"#).mark(Mark::Case("small_caps")),
+    c("TextNormalCase", i(Base::CaseAa)).k("N").l("Normal").cmd_with("format.text", r#"{"case":"normal"}"#).mark(Mark::Case("normal")),
+    c("TextAllCaps", i(Base::CaseAa)).k("A").l("All Caps").cmd_with("format.text", r#"{"case":"all_caps"}"#).mark(Mark::Case("all_caps")),
+    c("TextInitialCaps", i(Base::CaseAa))
+        .k("E")
+        .l("Capitalize Each Word")
+        .cmd_with("format.text", r#"{"case":"initial_caps","label":"Capitalize Each Word"}"#)
+        .mark(Mark::Case("initial_caps")),
+    c("TextSmallCaps", i(Base::CaseAa)).k("S").l("Small Caps").cmd_with("format.text", r#"{"case":"small_caps"}"#).mark(Mark::Case("small_caps")),
 ];
 /// The items of the Bullets menu: None and the seven marks of `Bullet`'s table. **The ids and the captions are ours**: the map names the button
 /// and no style (the glyphs of the styles are not described).
@@ -398,15 +460,19 @@ const BULLET_ITEMS: &[Ctl] = &[
     c("BulletCheck", i(Base::Bullets)).g("Check Mark").cmd_with("format.text", r#"{"bullet":7}"#).mark(Mark::Bullet(7)),
 ];
 const DRAWING_TOOLS: &[Ctl] = &[
-    c("RectangleTool", i(Base::Rect)).l("Rectangle").cmd("tool.rectangle"),
-    c("EllipseTool", i(Base::Ellipse)).l("Ellipse").cmd("tool.ellipse"),
-    c("LineTool", i(Base::Line)).l("Line").cmd("tool.line"),
-    c("FreeformTool", i(Base::Freeform)).l("Freeform").cmd("tool.freeform"),
-    c("ArcTool", i(Base::Arc)).l("Arc").cmd("tool.arc"),
-    c("PencilTool", i(Base::Pencil)).l("Pencil").cmd("tool.pencil"),
+    c("RectangleTool", i(Base::Rect)).k("R").l("Rectangle").cmd("tool.rectangle"),
+    c("EllipseTool", i(Base::Ellipse)).k("E").l("Ellipse").cmd("tool.ellipse"),
+    c("LineTool", i(Base::Line)).k("L").l("Line").cmd("tool.line"),
+    c("FreeformTool", i(Base::Freeform)).k("F").l("Freeform").cmd("tool.freeform"),
+    c("ArcTool", i(Base::Arc)).k("A").l("Arc").cmd("tool.arc"),
+    c("PencilTool", i(Base::Pencil)).k("P").l("Pencil").cmd("tool.pencil"),
 ];
-const STYLES_ITEMS: &[Ctl] =
-    &[c("AllowThemes", i(Base::Palette)).l("Allow Themes"), c("RemoveTheme", i(Base::Palette).with(Badge::Cross)).l("Remove Theme")];
+/// Allow Themes is a check item (`format.allowThemes`: ticked while no shape selected holds a theme lock, a press sends the other state). Remove Theme (`format.removeTheme`) takes the theme
+/// off the shapes selected, and is greyed where none of them has one it can lose.
+const STYLES_ITEMS: &[Ctl] = &[
+    c("AllowThemes", i(Base::Palette)).k("A").l("Allow Themes").check().cmd("format.allowThemes"),
+    c("RemoveTheme", i(Base::Palette).with(Badge::Cross)).k("M").l("Remove Theme").cmd("format.removeTheme"),
+];
 /// A transparency item of the Fill or the Line menu: `format.shape` with the key and the percent. **Ids of items under a map id are ours**, as are their captions (the map lists the
 /// galleries and not what is in them).
 macro_rules! transparency {
@@ -420,7 +486,7 @@ const FILL_TRANSPARENCY_ITEMS: &[Ctl] = &[
     transparency!("FillTransparency50", "50%", "fill_transparency", 50),
     transparency!("FillTransparency75", "75%", "fill_transparency", 75),
     transparency!("FillTransparency100", "100% (clear)", "fill_transparency", 100),
-    c("FillTransparencyMore", i(Base::Bucket)).g("More Transparency Options...").cmd("format.options"),
+    c("FillTransparencyMore", i(Base::Bucket)).k("M").g("More Transparency Options...").cmd("format.options"),
 ];
 const LINE_TRANSPARENCY_ITEMS: &[Ctl] = &[
     transparency!("LineTransparency0", "0% (opaque)", "line_transparency", 0),
@@ -428,7 +494,7 @@ const LINE_TRANSPARENCY_ITEMS: &[Ctl] = &[
     transparency!("LineTransparency50", "50%", "line_transparency", 50),
     transparency!("LineTransparency75", "75%", "line_transparency", 75),
     transparency!("LineTransparency100", "100% (clear)", "line_transparency", 100),
-    c("LineTransparencyMore", i(Base::PenLine)).g("More Transparency Options...").cmd("format.options"),
+    c("LineTransparencyMore", i(Base::PenLine)).k("M").g("More Transparency Options...").cmd("format.options"),
 ];
 /// A gradient preset of the Fill menu: `format.gradient` for the shapes selected, with the colour they have and a lighter one (the engine's start). The pane's Gradient fill holds the stops.
 const GRADIENT_ITEMS: &[Ctl] = &[
@@ -440,7 +506,7 @@ const GRADIENT_ITEMS: &[Ctl] = &[
     c("FillGradientRectangular", i(Base::Bucket))
         .g("Rectangular, from the Center")
         .cmd_with("format.gradient", r#"{"kind":"rectangular","origin":"center"}"#),
-    c("FillGradientMore", i(Base::Bucket)).g("More Gradients...").cmd("format.options"),
+    c("FillGradientMore", i(Base::Bucket)).k("M").g("More Gradients...").cmd("format.options"),
 ];
 /// A pattern item of the Fill menu: `format.shape` with the `FillPattern` number. The ground is what the shape has.
 macro_rules! pattern {
@@ -475,19 +541,33 @@ const PATTERN_ITEMS: &[Ctl] = &[
     pattern!("FillPattern24", "Fine lattice", 24),
 ];
 const FILL_ITEMS: &[Ctl] = &[
-    c("FillGradientMenu", i(Base::Bucket)).g("Gradient").menu(GRADIENT_ITEMS),
-    c("FillPatternMenu", i(Base::Bucket)).g("Pattern").menu(PATTERN_ITEMS),
-    c("FillTransparencyMenu", i(Base::Bucket)).g("Transparency").menu(FILL_TRANSPARENCY_ITEMS),
-    c("FillDialog", i(Base::Bucket)).l("Fill Options...").cmd("format.options"),
+    c("FillGradientMenu", i(Base::Bucket)).k("G").g("Gradient").menu(GRADIENT_ITEMS),
+    c("FillPatternMenu", i(Base::Bucket)).k("P").g("Pattern").menu(PATTERN_ITEMS),
+    c("FillTransparencyMenu", i(Base::Bucket)).k("T").g("Transparency").menu(FILL_TRANSPARENCY_ITEMS),
+    c("FillDialog", i(Base::Bucket)).k("F").l("Fill Options...").cmd("format.options"),
 ];
+/// The name over a group of rows of a menu (`Kind::Heading`), as the reference's galleries name their groups (`shape-effects.md`). It does nothing and has no command.
+const fn heading(id: &'static str, label: &'static str) -> Ctl {
+    let mut ctl = c(id, i(Base::Shadow)).l(label);
+    ctl.kind = Kind::Heading;
+    ctl
+}
+/// A "No ..." item of an Effects sub-menu: its command with `none`.
+macro_rules! effect_none {
+    ($id:literal, $label:literal, $command:literal, $args:literal) => {
+        c($id, i(Base::Shadow)).l($label).cmd_with($command, $args)
+    };
+}
 /// A shadow preset of the Effects menu: `format.shadow` with the preset's word (`shape.shadow`). The gallery's contents are `named` only, so the words are ours.
 macro_rules! shadow {
     ($id:literal, $label:literal, $word:literal) => {
         c($id, i(Base::Shadow)).g($label).cmd_with("format.shadow", concat!("{\"preset\":\"", $word, "\"}"))
     };
 }
+/// Shadow keeps DiaCraft's own presets until the reference's 24 tiles are measured; the nine offset ones stand under Outer, and Inner and Perspective are empty.
 const SHADOW_ITEMS: &[Ctl] = &[
     shadow!("ShadowNone", "No Shadow", "none"),
+    heading("ShadowOuterGroup", "Outer"),
     shadow!("ShadowBottomRight", "Offset Bottom Right", "bottom_right"),
     shadow!("ShadowBottom", "Offset Bottom", "bottom"),
     shadow!("ShadowBottomLeft", "Offset Bottom Left", "bottom_left"),
@@ -497,7 +577,47 @@ const SHADOW_ITEMS: &[Ctl] = &[
     shadow!("ShadowTopRight", "Offset Top Right", "top_right"),
     shadow!("ShadowTop", "Offset Top", "top"),
     shadow!("ShadowTopLeft", "Offset Top Left", "top_left"),
-    c("ShadowOptionsDialog", i(Base::Shadow)).g("Shadow Options...").cmd_with("format.options", r#"{"tab":"Effects"}"#),
+    heading("ShadowInnerGroup", "Inner"),
+    heading("ShadowPerspectiveGroup", "Perspective"),
+    c("ShadowOptionsDialog", i(Base::Shadow)).k("S").l("Shadow Options...").cmd_with("format.options", r#"{"tab":"Effects","section":"Shadow"}"#),
+];
+// The other five galleries show their "No ..." item, their group names with nothing under them until the reference's tiles are measured, and an options item that opens
+// the gallery's section of the Format Shape pane.
+const REFLECTION_ITEMS: &[Ctl] = &[
+    effect_none!("ReflectionNone", "No Reflection", "format.reflection", r#"{"preset":"none"}"#),
+    heading("ReflectionVariationsGroup", "Reflection Variations"),
+    c("ReflectionsMoreOptions", i(Base::Shadow))
+        .k("R")
+        .l("Reflection Options...")
+        .cmd_with("format.options", r#"{"tab":"Effects","section":"Reflection"}"#),
+];
+const GLOW_ITEMS: &[Ctl] = &[
+    effect_none!("GlowNone", "No Glow", "format.glow", r#"{"preset":"none"}"#),
+    heading("GlowVariationsGroup", "Glow Variations"),
+    c("GlowsMoreOptions", i(Base::Shadow)).k("G").l("Glow Options...").cmd_with("format.options", r#"{"tab":"Effects","section":"Glow"}"#),
+];
+const SOFT_EDGE_ITEMS: &[Ctl] = &[
+    effect_none!("SoftEdgesNone", "No Soft Edges", "format.softEdges", r#"{"preset":"none"}"#),
+    heading("SoftEdgeVariationsGroup", "Soft Edge Variations"),
+    c("SoftEdgesMoreOptions", i(Base::Shadow))
+        .k("S")
+        .l("Soft Edges Options...")
+        .cmd_with("format.options", r#"{"tab":"Effects","section":"Soft Edges"}"#),
+];
+/// A bevel has no preset word: No Bevel is no top and no bottom bevel.
+const BEVEL_ITEMS: &[Ctl] = &[
+    effect_none!("BevelNone", "No Bevel", "format.bevel", r#"{"top":"none","bottom":"none"}"#),
+    c("_3DBevelOptionsDialog", i(Base::Shadow)).k("O").l("3-D Options...").cmd_with("format.options", r#"{"tab":"Effects","section":"3-D Format"}"#),
+];
+const ROTATION_3D_ITEMS: &[Ctl] = &[
+    effect_none!("RotationNone", "No Rotation", "format.rotation3d", r#"{"preset":"none"}"#),
+    heading("RotationParallelGroup", "Parallel"),
+    heading("RotationPerspectiveGroup", "Perspective"),
+    heading("RotationObliqueGroup", "Oblique"),
+    c("_3DRotationOptionsDialog", i(Base::Shadow))
+        .k("R")
+        .l("3-D Rotation Options...")
+        .cmd_with("format.options", r#"{"tab":"Effects","section":"3-D Rotation"}"#),
 ];
 /// A weight item: `format.shape` with the weight in points. **Ids of items under a map id are ours**, as are their captions (the map lists the
 /// galleries and not what is in them).
@@ -665,59 +785,67 @@ pub(crate) const END_ARROW_ITEMS: &[Ctl] = &[
     line_end!(45, end),
 ];
 const ARROW_ITEMS: &[Ctl] = &[
-    c("BeginArrowMenu", i(Base::PenLine).with(Badge::Arrow)).g("Begin Arrow").menu(BEGIN_ARROW_ITEMS),
-    c("EndArrowMenu", i(Base::PenLine).with(Badge::Arrow)).g("End Arrow").menu(END_ARROW_ITEMS),
+    c("BeginArrowMenu", i(Base::PenLine).with(Badge::Arrow)).k("B").g("Begin Arrow").menu(BEGIN_ARROW_ITEMS),
+    c("EndArrowMenu", i(Base::PenLine).with(Badge::Arrow)).k("E").g("End Arrow").menu(END_ARROW_ITEMS),
     // DiaCraft's own ends (`line_styles.rs`), after the numbered ones; their ids and captions are ours.
-    c("DecorativeBeginMenu", i(Base::PenLine).with(Badge::Arrow)).g("Decorative Begin").menu(BEGIN_MARKER_ITEMS),
-    c("DecorativeEndMenu", i(Base::PenLine).with(Badge::Arrow)).g("Decorative End").menu(END_MARKER_ITEMS),
+    c("DecorativeBeginMenu", i(Base::PenLine).with(Badge::Arrow)).k("DB").g("Decorative Begin").menu(BEGIN_MARKER_ITEMS),
+    c("DecorativeEndMenu", i(Base::PenLine).with(Badge::Arrow)).k("DE").g("Decorative End").menu(END_MARKER_ITEMS),
     // The Arrows gallery ends in "more arrows" (`ArrowsMore`): the Format Shape pane's Line section holds every end, with their sizes' neighbours.
-    c("ArrowsMore", i(Base::PenLine).with(Badge::Arrow)).g("More Arrows...").cmd("format.options"),
+    c("ArrowsMore", i(Base::PenLine).with(Badge::Arrow)).k("M").g("More Arrows...").cmd("format.options"),
 ];
 const LINE_ITEMS: &[Ctl] = &[
-    c("LineWeightGallery", i(Base::PenLine)).l("Weight").menu(WEIGHT_ITEMS),
-    c("LineTransparencyMenu", i(Base::PenLine)).g("Transparency").menu(LINE_TRANSPARENCY_ITEMS),
-    c("LinePatternGallery", i(Base::PenLine)).l("Dashes").menu(DASH_ITEMS),
+    c("LineWeightGallery", i(Base::PenLine)).k("W").l("Weight").menu(WEIGHT_ITEMS),
+    c("LineTransparencyMenu", i(Base::PenLine)).k("T").g("Transparency").menu(LINE_TRANSPARENCY_ITEMS),
+    c("LinePatternGallery", i(Base::PenLine)).k("D").l("Dashes").menu(DASH_ITEMS),
     // DiaCraft's own dash styles (`line_styles.rs`): their ids and captions are ours.
-    c("DecorativeDashMenu", i(Base::PenLine)).g("Decorative Dashes").menu(DASH_STYLE_ITEMS),
-    c("LineArrowsGallery", i(Base::PenLine).with(Badge::Arrow)).l("Arrows").menu(ARROW_ITEMS),
-    c("LineDialog", i(Base::PenLine)).l("Line Options...").cmd("format.options"),
+    c("DecorativeDashMenu", i(Base::PenLine)).k("E").g("Decorative Dashes").menu(DASH_STYLE_ITEMS),
+    c("LineArrowsGallery", i(Base::PenLine).with(Badge::Arrow)).k("A").l("Arrows").menu(ARROW_ITEMS),
+    c("LineDialog", i(Base::PenLine)).k("L").l("Line Options...").cmd("format.options"),
 ];
 const EFFECT_ITEMS: &[Ctl] = &[
-    c("ObjectEffectShadowGallery", i(Base::Shadow)).g("Shadow").menu(SHADOW_ITEMS),
-    c("ReflectionGallery", i(Base::Shadow)).l("Reflection"),
-    c("ObjectEffectGlowGallery", i(Base::Shadow)).l("Glow"),
-    c("ObjectEffectSoftEdgesGallery", i(Base::Shadow)).l("Soft Edges"),
-    c("BevelShapeGallery", i(Base::Shadow)).g("Bevel"),
-    c("_3DRotationGallery", i(Base::Shadow)).l("3-D Rotation"),
+    c("ObjectEffectShadowGallery", i(Base::Shadow)).k("S").g("Shadow").menu(SHADOW_ITEMS),
+    c("ReflectionGallery", i(Base::Shadow)).k("R").l("Reflection").menu(REFLECTION_ITEMS),
+    c("ObjectEffectGlowGallery", i(Base::Shadow)).k("G").l("Glow").menu(GLOW_ITEMS),
+    c("ObjectEffectSoftEdgesGallery", i(Base::Shadow)).k("E").l("Soft Edges").menu(SOFT_EDGE_ITEMS),
+    c("BevelShapeGallery", i(Base::Shadow)).k("B").g("Bevel").menu(BEVEL_ITEMS),
+    c("_3DRotationGallery", i(Base::Shadow)).k("D").l("3-D Rotation").menu(ROTATION_3D_ITEMS),
 ];
 /// The items of Rotate Shapes. **Their ids and captions are ours**: the map names the gallery and says nothing of what is in it. **Reverse Ends** is the last: the
 /// reference application keeps the command off its ribbon, and older versions of it kept it in this menu, which the project follows (
 /// "Reverse Ends"). It acts on the connectors and lines selected and is greyed for any other shape.
 const ROTATE_ITEMS: &[Ctl] = &[
-    c("ShapesRotateRight", i(Base::TurnRight)).g("Rotate Right 90\u{b0}").cmd_with("arrange.rotate", r#"{"by":-90}"#),
-    c("ShapesRotateLeft", i(Base::TurnLeft)).g("Rotate Left 90\u{b0}").cmd_with("arrange.rotate", r#"{"by":90}"#),
-    c("ShapesFlipVertical", i(Base::FlipV)).g("Flip Vertical").cmd_with("arrange.flip", r#"{"axis":"vertical"}"#),
-    c("ShapesFlipHorizontal", i(Base::FlipH)).g("Flip Horizontal").cmd_with("arrange.flip", r#"{"axis":"horizontal"}"#),
-    c("ShapesReverseEnds", i(Base::Swap)).g("Reverse Ends").cmd("arrange.reverseEnds"),
+    c("ShapesRotateRight", i(Base::TurnRight)).k("R").g("Rotate Right 90\u{b0}").cmd_with("arrange.rotate", r#"{"by":-90}"#),
+    c("ShapesRotateLeft", i(Base::TurnLeft)).k("L").g("Rotate Left 90\u{b0}").cmd_with("arrange.rotate", r#"{"by":90}"#),
+    c("ShapesFlipVertical", i(Base::FlipV)).k("V").g("Flip Vertical").cmd_with("arrange.flip", r#"{"axis":"vertical"}"#),
+    c("ShapesFlipHorizontal", i(Base::FlipH)).k("H").g("Flip Horizontal").cmd_with("arrange.flip", r#"{"axis":"horizontal"}"#),
+    c("ShapesReverseEnds", i(Base::Swap)).k("E").g("Reverse Ends").cmd("arrange.reverseEnds"),
+];
+/// The items of Rotate Diagram, which turn the places of the shapes that connectors join and leave each shape as it stands. The four captions are
+/// the reference application's, in its order; the ids are ours.
+const ROTATE_DIAGRAM_ITEMS: &[Ctl] = &[
+    c("DiagramRotateRight", i(Base::TurnRight)).k("R").g("Rotate Right").cmd_with("arrange.rotate_diagram", r#"{"how":"rotate_right"}"#),
+    c("DiagramRotateLeft", i(Base::TurnLeft)).k("L").g("Rotate Left").cmd_with("arrange.rotate_diagram", r#"{"how":"rotate_left"}"#),
+    c("DiagramFlipVertical", i(Base::FlipV)).k("V").g("Flip Vertical").cmd_with("arrange.rotate_diagram", r#"{"how":"flip_vertical"}"#),
+    c("DiagramFlipHorizontal", i(Base::FlipH)).k("H").g("Flip Horizontal").cmd_with("arrange.rotate_diagram", r#"{"how":"flip_horizontal"}"#),
 ];
 /// The items of Position: the space commands first, as the menu's pages list them, then the page breaks, then the rotations. The ids and captions of
 /// the first four are ours, as the map lists none for them.
 const POSITION_ITEMS: &[Ctl] = &[
     c("AutoSpace", i(Base::Align)).g("Auto Space").cmd("window.autoSpace"),
-    c("SpacingOptionsDialog", i(Base::Gear)).g("Spacing Options...").cmd("window.spacingOptions"),
-    c("ShapesMoveOffPageBreaks", i(Base::Page)).g("Move off Page Breaks").cmd("arrange.moveOffPageBreaks"),
-    c("AvoidPageBreaks", i(Base::Page)).g("Avoid Page Breaks").check().cmd("arrange.avoidPageBreaks"),
-    c("ShapesRotateGallery", i(Base::Resize)).l("Rotate Shapes").menu(ROTATE_ITEMS),
-    c("RotateDiagram", i(Base::Resize)).l("Rotate Diagram"),
+    c("SpacingOptionsDialog", i(Base::Gear)).k("O").g("Spacing Options...").cmd("window.spacingOptions"),
+    c("ShapesMoveOffPageBreaks", i(Base::Page)).k("P").g("Move off Page Breaks").cmd("arrange.moveOffPageBreaks"),
+    c("AvoidPageBreaks", i(Base::Page)).k("A").g("Avoid Page Breaks").check().cmd("arrange.avoidPageBreaks"),
+    c("ShapesRotateGallery", i(Base::Resize)).k("T").l("Rotate Shapes").menu(ROTATE_ITEMS),
+    c("RotateDiagram", i(Base::Resize)).k("D").l("Rotate Diagram").menu(ROTATE_DIAGRAM_ITEMS),
 ];
 /// The items of Align, six moves to the shape selected first. Ids and captions ours.
 const ALIGN_ITEMS: &[Ctl] = &[
-    c("AlignShapesLeft", i(Base::Align)).g("Align Left").cmd_with("arrange.align", r#"{"how":"left"}"#),
-    c("AlignShapesCenter", i(Base::AlignCenter)).g("Align Center").cmd_with("arrange.align", r#"{"how":"center"}"#),
-    c("AlignShapesRight", i(Base::AlignRight)).g("Align Right").cmd_with("arrange.align", r#"{"how":"right"}"#),
-    c("AlignShapesTop", i(Base::AlignTop)).g("Align Top").cmd_with("arrange.align", r#"{"how":"top"}"#),
-    c("AlignShapesMiddle", i(Base::AlignMiddle)).g("Align Middle").cmd_with("arrange.align", r#"{"how":"middle"}"#),
-    c("AlignShapesBottom", i(Base::AlignBottom)).g("Align Bottom").cmd_with("arrange.align", r#"{"how":"bottom"}"#),
+    c("AlignShapesLeft", i(Base::Align)).k("L").g("Align Left").cmd_with("arrange.align", r#"{"how":"left"}"#),
+    c("AlignShapesCenter", i(Base::AlignCenter)).k("C").g("Align Center").cmd_with("arrange.align", r#"{"how":"center"}"#),
+    c("AlignShapesRight", i(Base::AlignRight)).k("R").g("Align Right").cmd_with("arrange.align", r#"{"how":"right"}"#),
+    c("AlignShapesTop", i(Base::AlignTop)).k("T").g("Align Top").cmd_with("arrange.align", r#"{"how":"top"}"#),
+    c("AlignShapesMiddle", i(Base::AlignMiddle)).k("M").g("Align Middle").cmd_with("arrange.align", r#"{"how":"middle"}"#),
+    c("AlignShapesBottom", i(Base::AlignBottom)).k("B").g("Align Bottom").cmd_with("arrange.align", r#"{"how":"bottom"}"#),
 ];
 const FRONT_ITEMS: &[Ctl] = &[
     c("ObjectBringToFront", i(Base::Front)).l("Bring to Front").cmd_with("arrange.order", r#"{"to":"front"}"#),
@@ -728,25 +856,25 @@ const BACK_ITEMS: &[Ctl] = &[
     c("ObjectSendBackward", i(Base::Back)).g("Send Backward").cmd_with("arrange.order", r#"{"to":"backward"}"#),
 ];
 const GROUP_ITEMS: &[Ctl] = &[
-    c("ObjectsGroup", i(Base::Group)).l("Group").cmd("arrange.group"),
-    c("ObjectsUngroup", i(Base::Group).with(Badge::Cross)).l("Ungroup").cmd("arrange.ungroup"),
-    c("ObjectsAddToGroup", i(Base::Group).with(PLUS)).l("Add to Group"),
-    c("ObjectsRemoveFromGroup", i(Base::Group).with(Badge::Minus)).l("Remove from Group"),
-    c("ObjectsConvertToGroup", i(Base::Group)).l("Convert to Group").cmd("arrange.convert_to_group"),
+    c("ObjectsGroup", i(Base::Group)).k("G").l("Group").cmd("arrange.group"),
+    c("ObjectsUngroup", i(Base::Group).with(Badge::Cross)).k("U").l("Ungroup").cmd("arrange.ungroup"),
+    c("ObjectsAddToGroup", i(Base::Group).with(PLUS)).k("A").l("Add to Group").cmd("arrange.add_to_group"),
+    c("ObjectsRemoveFromGroup", i(Base::Group).with(Badge::Minus)).k("R").l("Remove from Group").cmd("arrange.remove_from_group"),
+    c("ObjectsConvertToGroup", i(Base::Group)).k("C").l("Convert to Group").cmd("arrange.convert_to_group"),
 ];
 const FIND_ITEMS: &[Ctl] = &[
-    c("FindDialog", i(Base::Magnifier)).l("Find...").cmd_with("window.find", r#"{"mode":"find"}"#),
-    c("ReplaceDialog", i(Base::Magnifier)).l("Replace...").cmd_with("window.find", r#"{"mode":"replace"}"#),
+    c("FindDialog", i(Base::Magnifier)).k("F").l("Find...").cmd_with("window.find", r#"{"mode":"find"}"#),
+    c("ReplaceDialog", i(Base::Magnifier)).k("R").l("Replace...").cmd_with("window.find", r#"{"mode":"replace"}"#),
 ];
 const LAYER_ITEMS: &[Ctl] = &[
-    c("LayerDialog", i(Base::Layers)).l("Assign to Layer").cmd("window.assignLayer"),
-    c("LayerPropertiesDialog", i(Base::Layers)).l("Layer Properties").cmd("window.layerProperties"),
+    c("LayerDialog", i(Base::Layers)).k("A").l("Assign to Layer").cmd("window.assignLayer"),
+    c("LayerPropertiesDialog", i(Base::Layers)).k("L").l("Layer Properties").cmd("window.layerProperties"),
 ];
 const SELECT_ITEMS: &[Ctl] = &[
-    c("SelectAll", i(Base::Select)).l("Select All").cmd("edit.selectAll"),
-    c("SelectByTypeDialog", i(Base::Select)).l("Select by Type").cmd("window.selectByType"),
-    c("AreaSelect", i(Base::Select)).l("Area Select").cmd("tool.area_select"),
-    c("LassoSelect", i(Base::Select)).l("Lasso Select").cmd("tool.lasso_select"),
+    c("SelectAll", i(Base::Select)).k("A").l("Select All").cmd("edit.selectAll"),
+    c("SelectByTypeDialog", i(Base::Select)).k("T").l("Select by Type").cmd("window.selectByType"),
+    c("AreaSelect", i(Base::Select)).k("S").l("Area Select").cmd("tool.area_select"),
+    c("LassoSelect", i(Base::Select)).k("L").l("Lasso Select").cmd("tool.lasso_select"),
 ];
 
 /// The rows of the Container submenu of the right-click menu: Add to Underlying Container is the one the specifications name.
@@ -765,14 +893,20 @@ const SWIMLANE_INSERT_ITEMS: &[Ctl] = &[
         .cmd_with("window.swimlaneDo", r#"{"op":"insert","value":"after"}"#),
 ];
 
-/// The rows of the Swimlane submenu of the right-click menu of a lane or a phase. **Their ids are ours.**
+/// The two rows of its own that a lane's menu holds, **Insert 'Swimlane' Before** and **Insert 'Swimlane' After**, in a group of their own between the dividers
+/// [`CANVAS_SWIMLANE_DIVIDE_BEFORE`] and [`CANVAS_SWIMLANE_DIVIDE_AFTER`]. **Their ids are ours.**
+const CANVAS_SWIMLANE_DIVIDE_BEFORE: Ctl = c("CanvasSwimlaneDivideBefore", i(Base::Line)).separator();
+const CANVAS_SWIMLANE_BEFORE: Ctl = c("CanvasSwimlaneBefore", i(Base::Table).with(PLUS))
+    .g("Insert 'Swimlane' Before")
+    .cmd_with("window.swimlaneDo", r#"{"op":"insert","value":"before"}"#);
+const CANVAS_SWIMLANE_AFTER: Ctl = c("CanvasSwimlaneAfter", i(Base::Table).with(PLUS))
+    .g("Insert 'Swimlane' After")
+    .cmd_with("window.swimlaneDo", r#"{"op":"insert","value":"after"}"#);
+const CANVAS_SWIMLANE_DIVIDE_AFTER: Ctl = c("CanvasSwimlaneDivideAfter", i(Base::Line)).separator();
+
+/// The rows of the Swimlane submenu of the right-click menu of a lane or a phase. **The submenu is a deliberate addition of DiaCraft's own** (the owner's ruling of 2026-12-10): the reference's
+/// lane and phase menus do not have it. **Their ids are ours.**
 const SWIMLANE_MENU_ITEMS: &[Ctl] = &[
-    c("CanvasSwimlaneBefore", i(Base::Table).with(PLUS))
-        .g("Insert 'Swimlane' Before")
-        .cmd_with("window.swimlaneDo", r#"{"op":"insert","value":"before"}"#),
-    c("CanvasSwimlaneAfter", i(Base::Table).with(PLUS))
-        .g("Insert 'Swimlane' After")
-        .cmd_with("window.swimlaneDo", r#"{"op":"insert","value":"after"}"#),
     c("CanvasSwimlaneSeparator", i(Base::Line).with(PLUS)).g("Insert Separator").cmd_with("window.swimlaneDo", r#"{"op":"separator"}"#),
     c("CanvasSwimlaneRotate", i(Base::TextTurn)).l("Rotate Lane Label").cmd_with("window.swimlaneDo", r#"{"op":"rotate_label"}"#),
 ];
@@ -788,6 +922,19 @@ const SWIMLANE_ORIENTATION_ITEMS: &[Ctl] = &[
         .l("Vertical")
         .cmd_with("window.swimlaneDo", r#"{"op":"orientation","value":"vertical"}"#)
         .mark(Mark::SwimlaneOrientation("vertical")),
+];
+
+/// The rows of the Direction menu of the Cross-Functional Flowchart tab (census F43: a menu of two fixed choices, the structure's marked).
+/// **The captions are the census's, and the ids ours.**
+const SWIMLANE_DIRECTION_ITEMS: &[Ctl] = &[
+    c("SwimlaneLeftToRight", i(Base::ArrowRight))
+        .l("Left to Right")
+        .cmd_with("window.swimlaneDo", r#"{"op":"direction","value":"left_to_right"}"#)
+        .mark(Mark::SwimlaneDirection("left_to_right")),
+    c("SwimlaneRightToLeft", i(Base::ArrowLeft))
+        .l("Right to Left")
+        .cmd_with("window.swimlaneDo", r#"{"op":"direction","value":"right_to_left"}"#)
+        .mark(Mark::SwimlaneDirection("right_to_left")),
 ];
 
 /// The rows of the menu of Home, Tools, Connection Point. **Their ids are ours**, and so are the words: a DiaCraft extra beyond the reference app. They act
@@ -842,9 +989,20 @@ pub const CANVAS_PASTE_SPECIAL: Ctl = c("CanvasPasteSpecial", i(Base::Clipboard)
 /// **Hyperlink...** in the menu of a shape with links: **Edit Hyperlinks...**, after the links listed by name (`link_rows.rs`; item 6).
 pub const CANVAS_EDIT_HYPERLINKS: Ctl = c("CanvasHyperlink", i(Base::Link)).l("Edit Hyperlinks...").cmd("window.hyperlinks");
 
+/// Shortcuts to the existing drawing grid controls, without opening the View tab: Show Grid and Snap to Grid, which are the View tab's boxes, and
+/// Grid Settings..., which opens the Ruler & Grid dialog on the page on view. **Their ids and words are ours**, as the submenu's are.
+const CANVAS_GRID_ITEMS: &[Ctl] = &[
+    c("CanvasShowGrid", i(Base::Grid)).g("Show Grid").check().cmd("view.grid"),
+    c("CanvasSnapToGrid", i(Base::Magnet)).g("Snap to Grid").check().cmd_with("snap.set", r#"{"grid":true}"#),
+    c("CanvasGridSettings", i(Base::Ruler)).g("Grid Settings...").cmd("window.rulerGrid"),
+];
+
 /// The short menu a right click on no shape opens: Cut, Copy, Paste, Paste Special...,
 /// Hyperlink... and Add Comment, and nothing of a shape. **Paste Special...** opens the Paste Special dialog.
+/// **Grid, the first row, is DiaCraft's own addition**: the census read no Grid entry on this menu, and the owner ruled on 2026-12-12 that
+/// the submenu stays as a deliberate difference from the reference menu.
 pub const EMPTY_CANVAS_MENU: &[Ctl] = &[
+    c("CanvasGridMenu", i(Base::Grid)).g("Grid").menu(CANVAS_GRID_ITEMS),
     c("CanvasCut", i(Base::Scissors)).l("Cut").cmd("clipboard.cut"),
     c("CanvasCopy", i(Base::Pages)).l("Copy").cmd("clipboard.copy"),
     c("CanvasPaste", i(Base::Clipboard)).l("Paste").cmd("clipboard.paste"),
@@ -864,29 +1022,48 @@ pub const RIBBON_MENU: &[Ctl] = &[
     c("RibbonHideQuickAccess", i(Base::Eye)).g("Hide Quick Access Toolbar"),
 ];
 
-/// The menu a right click on a lane or a phase opens: the rows of [`CANVAS_MENU`] and the Swimlane submenu.
-pub const LANE_MENU: &[Ctl] = &[
-    c("CanvasCut", i(Base::Scissors)).l("Cut").cmd("clipboard.cut"),
-    c("CanvasCopy", i(Base::Pages)).l("Copy").cmd("clipboard.copy"),
-    c("CanvasCopyDrawio", i(Base::Pages)).g(diacraft_engine::cmd::COPY_DRAWIO_LABEL).cmd("clipboard.copyDrawio"),
-    c("CanvasPaste", i(Base::Clipboard)).l("Paste").cmd("clipboard.paste"),
-    c("CanvasDuplicate", i(Base::Pages)).g("Duplicate").cmd("clipboard.duplicate"),
-    c("CanvasGroupMenu", i(Base::Group)).l("Group").menu(GROUP_ITEMS),
-    c("CanvasSwimlane", i(Base::Table)).g("Swimlane").cmd("window.swimlaneDo").menu(SWIMLANE_MENU_ITEMS),
-    c("CanvasContainer", i(Base::Container)).l("Container").cmd("window.containerDo").menu(CONTAINER_MENU_ITEMS),
-    c("CanvasHyperlink", i(Base::Link)).l("Hyperlink...").cmd("window.hyperlinks"),
-    c("CanvasAddComment", i(Base::Bubble).with(PLUS)).l("Add Comment").cmd("window.newComment"),
-    c("CanvasEditText", i(Base::TextBlock)).l("Edit Text").cmd("window.editText"),
-    c("CanvasData", i(Base::Table)).l("Data").menu(CANVAS_DATA_ITEMS),
-    c("CanvasFormatShape", i(Base::Swatches)).g("Format Shape").cmd_with("window.pane", r#"{"pane":"format_shape","shown":true}"#),
-    c("CanvasAltText", i(Base::Eye)).g("Edit Alt Text...").cmd("window.altText"),
-];
+/// The rows of the menu of a part of a cross-functional flowchart that has one of its own, a lane or a phase: the rows of [`CANVAS_MENU`] (but Connection Points) and the Swimlane submenu
+/// With `$insert` and its dividers after the clipboard rows.
+macro_rules! swimlane_part_menu {
+    ($($insert:expr),*) => {
+        &[
+            c("CanvasCut", i(Base::Scissors)).l("Cut").cmd("clipboard.cut"),
+            c("CanvasCopy", i(Base::Pages)).l("Copy").cmd("clipboard.copy"),
+            c("CanvasCopyDrawio", i(Base::Pages)).g(diacraft_engine::cmd::COPY_DRAWIO_LABEL).cmd("clipboard.copyDrawio"),
+            c("CanvasPaste", i(Base::Clipboard)).l("Paste").cmd("clipboard.paste"),
+            c("CanvasDuplicate", i(Base::Pages)).g("Duplicate").cmd("clipboard.duplicate"),
+            $($insert,)*
+            c("CanvasGroupMenu", i(Base::Group)).l("Group").menu(GROUP_ITEMS),
+            c("CanvasSwimlane", i(Base::Table)).g("Swimlane").cmd("window.swimlaneDo").menu(SWIMLANE_MENU_ITEMS),
+            c("CanvasContainer", i(Base::Container)).l("Container").cmd("window.containerDo").menu(CONTAINER_MENU_ITEMS),
+            c("CanvasHyperlink", i(Base::Link)).l("Hyperlink...").cmd("window.hyperlinks"),
+            c("CanvasAddComment", i(Base::Bubble).with(PLUS)).l("Add Comment").cmd("window.newComment"),
+            c("CanvasEditText", i(Base::TextBlock)).l("Edit Text").cmd("window.editText"),
+            c("CanvasData", i(Base::Table)).l("Data").menu(CANVAS_DATA_ITEMS),
+            c("CanvasFormatShape", i(Base::Swatches)).g("Format Shape").cmd_with("window.pane", r#"{"pane":"format_shape","shown":true}"#),
+            c("CanvasAltText", i(Base::Eye)).g("Edit Alt Text...").cmd("window.altText"),
+        ]
+    };
+}
 
-/// The rows of the Data submenu of a shape's right-click menu (row 9: Shape Data... opens the Shape Data pane, Define Shape Data... the dialog; the rows for the data graphics
-/// are not built). **Their ids are ours.**
+/// The menu a right click on a lane opens: the rows of a phase's menu, with Insert 'Swimlane' Before and Insert 'Swimlane' After after the clipboard rows, in a group of their own
+/// between two dividers.
+pub const LANE_MENU: &[Ctl] =
+    swimlane_part_menu!(CANVAS_SWIMLANE_DIVIDE_BEFORE, CANVAS_SWIMLANE_BEFORE, CANVAS_SWIMLANE_AFTER, CANVAS_SWIMLANE_DIVIDE_AFTER);
+
+/// The menu a right click on a phase opens: the shape's rows and DiaCraft's own Swimlane submenu, with no Insert row.
+pub const PHASE_MENU: &[Ctl] = swimlane_part_menu!();
+
+/// The rows of the Data submenu of a shape's right-click menu (row 9: Shape Data... opens the Shape Data pane, Define Shape Data... the dialog, and Edit Data Graphic... the
+/// dialog of the data graphic the shape has), Show Linked Row, which goes to the shape's row in the External Data window (greyed for a shape linked to none, and a list of the data sets for one linked to rows of several), and Unlink from
+/// Row, which takes the shapes' links to rows away (`link-data.md`; greyed while no shape selected has one). The places of these two under the other two are ours. **Their
+/// ids are ours.**
 const CANVAS_DATA_ITEMS: &[Ctl] = &[
     c("CanvasShapeData", i(Base::Window)).g("Shape Data...").cmd_with("window.pane", r#"{"pane":"shape_data","shown":true}"#),
     c("CanvasDefineShapeData", i(Base::Table)).g("Define Shape Data...").cmd("window.defineShapeData"),
+    c("CanvasEditDataGraphic", i(Base::Chart)).g("Edit Data Graphic...").cmd("window.editDataGraphic"),
+    c("CanvasShowLinkedRow", i(Base::Link)).g("Show Linked Row").cmd("window.showLinkedRow"),
+    c("CanvasUnlinkRow", i(Base::Link).with(Badge::Cross)).g("Unlink from Row").cmd("window.unlinkFromRow"),
 ];
 
 /// The rows of the Reroute menu of a connector's right-click menu: when it may take a new path, the one the connector has marked. **Their ids are ours**; the
@@ -936,6 +1113,7 @@ const CONNECTOR_TOOL_ITEMS: &[Ctl] = &[
 static HOME: Tab = Tab {
     id: "TabHome",
     label: "Home",
+    key: "H",
     groups: &[
         g(
             "GroupClipboard",
@@ -943,14 +1121,15 @@ static HOME: Tab = Tab {
             true,
             i(Base::Clipboard),
             &[
-                Slot::Big(c("PasteMenu", i(Base::Clipboard)).l("Paste").split(PASTE_ITEMS).cmd("clipboard.paste")),
+                Slot::Big(c("PasteMenu", i(Base::Clipboard)).k("V").l("Paste").split(PASTE_ITEMS).cmd("clipboard.paste")),
                 Slot::Stack(&[
-                    c("Cut", i(Base::Scissors)).l("Cut").cmd("clipboard.cut"),
-                    c("Copy", i(Base::Pages)).l("Copy").cmd("clipboard.copy"),
-                    c("FormatPainter", i(Base::Brush)).l("Format Painter").cmd("format.painter"),
+                    c("Cut", i(Base::Scissors)).k("X").l("Cut").cmd("clipboard.cut"),
+                    c("Copy", i(Base::Pages)).k("C").l("Copy").cmd("clipboard.copy"),
+                    c("FormatPainter", i(Base::Brush)).k("FP").l("Format Painter").cmd("format.painter"),
                 ]),
             ],
-        ),
+        )
+        .k("ZL"),
         g(
             "GroupFont",
             "Font",
@@ -958,22 +1137,37 @@ static HOME: Tab = Tab {
             i(Base::TextA),
             &[Slot::Rows(&[
                 &[
-                    c("Font", i(Base::TextA)).l("Font").combo().cmd("format.text"),
-                    c("FontSize", i(Base::TextA)).l("Font Size").combo().cmd("format.text"),
-                    c("FontSizeIncrease", i(Base::FontUp)).l("Increase Font Size").cmd_with("format.size", r#"{"step":"up"}"#),
-                    c("FontSizeDecrease", i(Base::FontDown)).l("Decrease Font Size").cmd_with("format.size", r#"{"step":"down"}"#),
+                    c("Font", i(Base::TextA)).k("FF").l("Font").combo().cmd("format.text"),
+                    c("FontSize", i(Base::TextA)).k("FS").l("Font Size").combo().cmd("format.text"),
+                    c("FontSizeIncrease", i(Base::FontUp)).k("FG").l("Increase Font Size").cmd_with("format.size", r#"{"step":"up"}"#),
+                    c("FontSizeDecrease", i(Base::FontDown)).k("FK").l("Decrease Font Size").cmd_with("format.size", r#"{"step":"down"}"#),
                 ],
                 &[
-                    c("Bold", i(Base::Bold)).l("Bold").cmd_with("format.toggle", r#"{"what":"bold"}"#).press(Press::Bold),
-                    c("Italic", i(Base::Italic)).l("Italic").cmd_with("format.toggle", r#"{"what":"italic"}"#).press(Press::Italic),
-                    c("Underline", i(Base::Underline)).l("Underline").cmd_with("format.toggle", r#"{"what":"underline"}"#).press(Press::Underline),
-                    c("Strikethrough", i(Base::Strike)).l("Strikethrough").cmd_with("format.toggle", r#"{"what":"strike"}"#).press(Press::Strike),
-                    c("ChangeCaseDialogClassic", i(Base::CaseAa)).g("Change Case").menu(CASE_ITEMS),
-                    c("FontColorGallery", i(Base::FontColor)).l("Font Color").menu(NONE).cmd("format.text").palette("color", None),
+                    c("Bold", i(Base::Bold)).k("1").l("Bold").cmd_with("format.toggle", r#"{"what":"bold"}"#).press(Press::Bold),
+                    c("Italic", i(Base::Italic)).k("2").l("Italic").cmd_with("format.toggle", r#"{"what":"italic"}"#).press(Press::Italic),
+                    c("Underline", i(Base::Underline))
+                        .k("3")
+                        .l("Underline")
+                        .cmd_with("format.toggle", r#"{"what":"underline"}"#)
+                        .press(Press::Underline),
+                    c("Strikethrough", i(Base::Strike))
+                        .k("4")
+                        .l("Strikethrough")
+                        .cmd_with("format.toggle", r#"{"what":"strike"}"#)
+                        .press(Press::Strike),
+                    c("ChangeCaseDialogClassic", i(Base::CaseAa)).k("5").g("Change Case").menu(CASE_ITEMS),
+                    c("FontColorGallery", i(Base::FontColor))
+                        .k("FC")
+                        .l("Font Color")
+                        .menu(NONE)
+                        .cmd("format.text")
+                        .palette("color", None)
+                        .keyed_rows(),
                 ],
             ])],
         )
-        .launch(c("FontDialog", i(Base::TextA)).g("Font").cmd_with("window.textDialog", r#"{"tab":"Font"}"#)),
+        .k("ZF")
+        .launch(c("FontDialog", i(Base::TextA)).k("FN").g("Font").cmd_with("window.textDialog", r#"{"tab":"Font"}"#)),
         g(
             "GroupParagraph",
             "Paragraph",
@@ -981,45 +1175,56 @@ static HOME: Tab = Tab {
             i(Base::TextLeft),
             &[Slot::Rows(&[
                 &[
-                    c("TextAlignTop", i(Base::TextTop)).l("Align Top").cmd_with("format.text", r#"{"valign":"top"}"#).press(Press::Top),
+                    c("TextAlignTop", i(Base::TextTop)).k("AT").l("Align Top").cmd_with("format.text", r#"{"valign":"top"}"#).press(Press::Top),
                     c("TextAlignMiddle", i(Base::TextMiddle))
+                        .k("AM")
                         .l("Align Middle")
                         .cmd_with("format.text", r#"{"valign":"middle"}"#)
                         .press(Press::Middle),
                     c("TextAlignBottom", i(Base::TextBottom))
+                        .k("AB")
                         .l("Align Bottom")
                         .cmd_with("format.text", r#"{"valign":"bottom"}"#)
                         .press(Press::Bottom),
                     c("Bullets", i(Base::Bullets))
+                        .k("U")
                         .l("Bullets")
                         .split(BULLET_ITEMS)
                         .cmd_with("format.toggle", r#"{"what":"bullets"}"#)
                         .press(Press::Bullets),
-                    c("TextRotate90Degrees", i(Base::TextTurn)).l("Rotate Text").cmd_with("format.rotateText", r#"{"by":90}"#),
+                    c("TextRotate90Degrees", i(Base::TextTurn)).k("R").l("Rotate Text").cmd_with("format.rotateText", r#"{"by":90}"#),
                     c("TextDirectionLeftToRight", i(Base::ArrowRight))
+                        .k("AD")
                         .g("Left-to-Right")
                         .cmd_with("format.text", r#"{"direction":"ltr"}"#)
                         .press(Press::Ltr),
                     c("TextDirectionRightToLeft", i(Base::ArrowLeft))
+                        .k("AK")
                         .g("Right-to-Left")
                         .cmd_with("format.text", r#"{"direction":"rtl"}"#)
                         .press(Press::Rtl),
                 ],
                 &[
-                    c("AlignLeft", i(Base::TextLeft)).l("Align Left").cmd_with("format.text", r#"{"align":"left"}"#).press(Press::Left),
-                    c("AlignCenter", i(Base::TextCenter)).l("Center").cmd_with("format.text", r#"{"align":"center"}"#).press(Press::Center),
-                    c("AlignRight", i(Base::TextRight)).l("Align Right").cmd_with("format.text", r#"{"align":"right"}"#).press(Press::Right),
-                    c("AlignJustify", i(Base::TextJustify)).l("Justify").cmd_with("format.text", r#"{"align":"justify"}"#).press(Press::Justify),
+                    c("AlignLeft", i(Base::TextLeft)).k("AL").l("Align Left").cmd_with("format.text", r#"{"align":"left"}"#).press(Press::Left),
+                    c("AlignCenter", i(Base::TextCenter)).k("AC").l("Center").cmd_with("format.text", r#"{"align":"center"}"#).press(Press::Center),
+                    c("AlignRight", i(Base::TextRight)).k("AR").l("Align Right").cmd_with("format.text", r#"{"align":"right"}"#).press(Press::Right),
+                    c("AlignJustify", i(Base::TextJustify))
+                        .k("AJ")
+                        .l("Justify")
+                        .cmd_with("format.text", r#"{"align":"justify"}"#)
+                        .press(Press::Justify),
                     c("TextDirectionVertical", i(Base::TextTurn))
+                        .k("AV")
                         .g("Vertical Text")
                         .cmd_with("format.toggle", r#"{"what":"vertical"}"#)
                         .press(Press::Vertical),
-                    c("IndentDecreaseWord", i(Base::IndentLess)).l("Decrease Indent").cmd_with("format.text", r#"{"indent":"decrease"}"#),
-                    c("IndentIncreaseWord", i(Base::IndentMore)).l("Increase Indent").cmd_with("format.text", r#"{"indent":"increase"}"#),
+                    c("IndentDecreaseWord", i(Base::IndentLess)).k("AO").l("Decrease Indent").cmd_with("format.text", r#"{"indent":"decrease"}"#),
+                    c("IndentIncreaseWord", i(Base::IndentMore)).k("AI").l("Increase Indent").cmd_with("format.text", r#"{"indent":"increase"}"#),
                 ],
             ])],
         )
-        .launch(c("ParagraphDialog", i(Base::TextLeft)).g("Paragraph").cmd_with("window.textDialog", r#"{"tab":"Paragraph"}"#)),
+        .k("ZP")
+        .launch(c("ParagraphDialog", i(Base::TextLeft)).k("G").g("Paragraph").cmd_with("window.textDialog", r#"{"tab":"Paragraph"}"#)),
         g(
             "GroupTools",
             "Tools",
@@ -1027,17 +1232,18 @@ static HOME: Tab = Tab {
             i(Base::Pointer),
             &[
                 Slot::Stack(&[
-                    c("PointerTool", i(Base::Pointer)).l("Pointer Tool").cmd("tool.pointer"),
-                    c("ConnectorTool", i(Base::Connector)).l("Connector").split(CONNECTOR_TOOL_ITEMS).cmd("tool.connector"),
-                    c("TextTool", i(Base::TextA)).l("Text").cmd("tool.text"),
+                    c("PointerTool", i(Base::Pointer)).k("P").l("Pointer Tool").cmd("tool.pointer"),
+                    c("ConnectorTool", i(Base::Connector)).k("H").l("Connector").split(CONNECTOR_TOOL_ITEMS).cmd("tool.connector"),
+                    c("TextTool", i(Base::TextA)).k("T").l("Text").cmd("tool.text"),
                 ]),
                 Slot::Stack(&[
-                    c("DrawingToolsMenu", i(Base::Rect)).l("Drawing Tools").split(DRAWING_TOOLS).cmd("tool.rectangle"),
-                    c("ConnectionPointTool", i(Base::Dot)).l("Connection Point").menu(CONNECTION_POINT_ITEMS),
-                    c("TextBlockTool", i(Base::TextBlock)).l("Text Block").cmd("tool.text_block"),
+                    c("DrawingToolsMenu", i(Base::Rect)).k("D").l("Drawing Tools").split(DRAWING_TOOLS).cmd("tool.rectangle"),
+                    c("ConnectionPointTool", i(Base::Dot)).k("K").l("Connection Point").menu(CONNECTION_POINT_ITEMS),
+                    c("TextBlockTool", i(Base::TextBlock)).k("B").l("Text Block").cmd("tool.text_block"),
                 ]),
             ],
-        ),
+        )
+        .k("ZO"),
         g(
             "GroupShapeStyles",
             "Shape Styles",
@@ -1045,45 +1251,67 @@ static HOME: Tab = Tab {
             i(Base::Swatches),
             &[
                 Slot::Big(
-                    c("ShapeStylesGallery", i(Base::Swatches)).l("Quick Styles").cmd("format.quickStyle").menu(STYLES_ITEMS).body(Body::QuickStyles),
+                    c("ShapeStylesGallery", i(Base::Swatches))
+                        .k("SS")
+                        .l("Quick Styles")
+                        .cmd("format.quickStyle")
+                        .menu(STYLES_ITEMS)
+                        .body(Body::QuickStyles),
                 ),
                 Slot::Stack(&[
-                    c("FillColorGallery", i(Base::Bucket)).l("Fill").menu(FILL_ITEMS).cmd("format.shape").palette("fill", Some("No Fill")),
-                    c("LineColorGallery", i(Base::PenLine)).l("Line").menu(LINE_ITEMS).cmd("format.shape").palette("line", Some("No Line")),
-                    c("ShapeEffectsMenu", i(Base::Shadow)).l("Effects").menu(EFFECT_ITEMS),
+                    c("FillColorGallery", i(Base::Bucket))
+                        .k("I")
+                        .l("Fill")
+                        .menu(FILL_ITEMS)
+                        .cmd("format.shape")
+                        .palette("fill", Some("No Fill"))
+                        .keyed_rows(),
+                    c("LineColorGallery", i(Base::PenLine))
+                        .k("L")
+                        .l("Line")
+                        .menu(LINE_ITEMS)
+                        .cmd("format.shape")
+                        .palette("line", Some("No Line"))
+                        .keyed_rows(),
+                    c("ShapeEffectsMenu", i(Base::Shadow)).k("SE").l("Effects").menu(EFFECT_ITEMS),
                 ]),
             ],
         )
-        .launch(c("ObjectFormatDialog", i(Base::Swatches)).l("Format Object").cmd_with("window.pane", r#"{"pane":"format_shape","shown":true}"#)),
+        .k("ZY")
+        .launch(
+            c("ObjectFormatDialog", i(Base::Swatches)).k("SP").l("Format Object").cmd_with("window.pane", r#"{"pane":"format_shape","shown":true}"#),
+        ),
         g(
             "GroupArrange",
             "Arrange",
             true,
             i(Base::Align),
             &[
-                Slot::Big(c("AlignGallery", i(Base::Align)).l("Align").menu(ALIGN_ITEMS)),
-                Slot::Big(c("PositionMenu", i(Base::Move)).l("Position").menu(POSITION_ITEMS)),
+                Slot::Big(c("AlignGallery", i(Base::Align)).k("AS").l("Align").menu(ALIGN_ITEMS)),
+                Slot::Big(c("PositionMenu", i(Base::Move)).k("O").l("Position").menu(POSITION_ITEMS)),
                 Slot::Stack(&[
-                    c("ObjectBringToFrontMenu", i(Base::Front)).g("Bring to Front").menu(FRONT_ITEMS),
-                    c("ObjectSendToBackMenu", i(Base::Back)).g("Send to Back").menu(BACK_ITEMS),
-                    c("ObjectsGroupMenu", i(Base::Group)).l("Group").menu(GROUP_ITEMS),
+                    c("ObjectBringToFrontMenu", i(Base::Front)).k("AF").g("Bring to Front").menu(FRONT_ITEMS),
+                    c("ObjectSendToBackMenu", i(Base::Back)).k("AE").g("Send to Back").menu(BACK_ITEMS),
+                    c("ObjectsGroupMenu", i(Base::Group)).k("AG").l("Group").menu(GROUP_ITEMS),
                 ]),
             ],
-        ),
+        )
+        .k("ZA"),
         g(
             "GroupEditing",
             "Editing",
             true,
             i(Base::Magnifier),
             &[
-                Slot::Big(c("ReplaceShape", i(Base::Swap)).l("Change Shape").cmd("arrange.changeShape").menu(NONE).body(Body::Masters)),
+                Slot::Big(c("ReplaceShape", i(Base::Swap)).k("N").l("Change Shape").cmd("arrange.changeShape").menu(NONE).body(Body::Masters)),
                 Slot::Stack(&[
-                    c("FindMenu", i(Base::Magnifier)).l("Find").menu(FIND_ITEMS),
-                    c("LayersMenu", i(Base::Layers)).l("Layers").menu(LAYER_ITEMS),
-                    c("SelectMenu", i(Base::Select)).l("Select").menu(SELECT_ITEMS),
+                    c("FindMenu", i(Base::Magnifier)).k("FD").l("Find").menu(FIND_ITEMS),
+                    c("LayersMenu", i(Base::Layers)).k("M").l("Layers").menu(LAYER_ITEMS),
+                    c("SelectMenu", i(Base::Select)).k("E").l("Select").menu(SELECT_ITEMS),
                 ]),
             ],
-        ),
+        )
+        .k("ZN"),
     ],
 };
 
@@ -1092,13 +1320,16 @@ static HOME: Tab = Tab {
 const NEW_PAGE_ITEMS: &[Ctl] = &[
     c("BlankPageInsert", i(Base::Page).with(PLUS)).l("Blank Page").cmd("page.add"),
     // Opens Page Setup on a new background page's draft; its OK adds the page.
-    c("BackgroundPageInsert", i(Base::Page)).l("Background Page...").cmd_with("window.pageSetup", r#"{"tab":"Page Properties","new":"background"}"#),
-    c("DuplicateThisPage", i(Base::Pages)).l("Duplicate This Page").cmd("page.duplicate"),
+    c("BackgroundPageInsert", i(Base::Page))
+        .k("B")
+        .l("Background Page...")
+        .cmd_with("window.pageSetup", r#"{"tab":"Page Properties","new":"background"}"#),
+    c("DuplicateThisPage", i(Base::Pages)).k("D").l("Duplicate This Page").cmd("page.duplicate"),
 ];
 const PICTURE_ITEMS: &[Ctl] = &[
-    c("PictureInsertFromFile", i(Base::Picture)).l("Pictures").cmd("window.insertPicture"),
-    c("InsertM365Picture", i(Base::Picture)).l("Stock Images"),
-    c("ClipArtInsertDialog", i(Base::Picture)).l("Online Pictures"),
+    c("PictureInsertFromFile", i(Base::Picture)).k("P").l("Pictures").cmd("window.insertPicture"),
+    c("InsertM365Picture", i(Base::Picture)).k("S").l("Stock Images"),
+    c("ClipArtInsertDialog", i(Base::Picture)).k("O").l("Online Pictures"),
 ];
 /// The rows of the Symbol menu: the symbols a drawing's text most often wants (`insert_symbol.rs`, ours: the map names the gallery and not what is in it), each sending `window.symbol`, and More Symbols.
 const SYMBOL_ITEMS: &[Ctl] = &[
@@ -1121,59 +1352,73 @@ const SYMBOL_ITEMS: &[Ctl] = &[
 ];
 const TEXT_BOX_ITEMS: &[Ctl] = &[
     c("TextBoxInsertHorizontal", i(Base::TextBlock)).l("Draw Horizontal Text Box").cmd("tool.text"),
-    c("TextBoxInsertVertical", i(Base::TextBlock)).l("Vertical Text Box"),
+    c("TextBoxInsertVertical", i(Base::TextBlock)).k("V").l("Vertical Text Box").cmd("tool.vertical_text"),
 ];
 
 static INSERT: Tab = Tab {
     id: "TabInsert",
     label: "Insert",
+    key: "N",
     groups: &[
         g(
             "GroupInsertPages",
             "Pages",
             true,
             i(Base::Page),
-            &[Slot::Big(c("BlankPageInsertMenu", i(Base::Page).with(PLUS)).l("New Page").split(NEW_PAGE_ITEMS).cmd("page.add"))],
-        ),
+            &[Slot::Big(c("BlankPageInsertMenu", i(Base::Page).with(PLUS)).k("N1").l("New Page").split(NEW_PAGE_ITEMS).cmd("page.add"))],
+        )
+        .k("ZP"),
         g(
             "GroupInsertIllustrations",
             "Illustrations",
             true,
             i(Base::Picture),
             &[
-                Slot::Big(c("FlyoutAnchorInsertPictures", i(Base::Picture)).l("Pictures").menu(PICTURE_ITEMS)),
-                Slot::Big(c("IconInsertFromFile", i(Base::Star)).l("Icons")),
-                Slot::Big(c("ChartInsert", i(Base::Chart)).l("Chart")),
-                Slot::Big(c("CadDrawing", i(Base::Ruler)).l("CAD Drawing")),
+                Slot::Big(c("FlyoutAnchorInsertPictures", i(Base::Picture)).k("P").l("Pictures").menu(PICTURE_ITEMS)),
+                Slot::Big(c("IconInsertFromFile", i(Base::Star)).k("NS").l("Icons")),
+                Slot::Big(c("ChartInsert", i(Base::Chart)).k("C").l("Chart")),
+                Slot::Big(c("CadDrawing", i(Base::Ruler)).k("D").l("CAD Drawing")),
             ],
-        ),
+        )
+        .k("ZI"),
         g(
             "GroupDiagramParts",
             "Diagram Parts",
             true,
             i(Base::Container),
             &[
-                Slot::Big(c("ContainerGallery", i(Base::Container)).l("Container").cmd("window.containerAdd").menu(NONE).body(Body::ContainerStyles)),
-                Slot::Big(c("CalloutGallery", i(Base::Callout)).l("Callout").cmd("window.callout").menu(NONE).body(Body::Callouts)),
-                Slot::Big(c("QuickConnectorTool", i(Base::Connector)).l("Connector")),
+                Slot::Big(
+                    c("ContainerGallery", i(Base::Container)).k("O").l("Container").cmd("window.containerAdd").menu(NONE).body(Body::ContainerStyles),
+                ),
+                Slot::Big(c("CalloutGallery", i(Base::Callout)).k("A").l("Callout").cmd("window.callout").menu(NONE).body(Body::Callouts)),
+                Slot::Big(c("QuickConnectorTool", i(Base::Connector)).k("Q").l("Connector")),
             ],
-        ),
-        g("GroupInsertLinks", "Links", true, i(Base::Link), &[Slot::Big(c("HyperlinkInsert", i(Base::Link)).l("Link").cmd("window.hyperlinks"))]),
+        )
+        .k("ZD"),
+        g(
+            "GroupInsertLinks",
+            "Links",
+            true,
+            i(Base::Link),
+            &[Slot::Big(c("HyperlinkInsert", i(Base::Link)).k("H").l("Link").cmd("window.hyperlinks"))],
+        )
+        .k("ZL"),
         g(
             "GroupTextBoxText",
             "Text",
             true,
             i(Base::TextBlock),
             &[
-                Slot::Big(c("TextBoxInsertMenu", i(Base::TextBlock)).l("Text Box").split(TEXT_BOX_ITEMS).cmd("tool.text")),
+                Slot::Big(c("TextBoxInsertMenu", i(Base::TextBlock)).k("X").l("Text Box").split(TEXT_BOX_ITEMS).cmd("tool.text")),
                 Slot::Stack(&[
-                    c("ScreenTip", i(Base::Callout)).l("ScreenTip"),
-                    c("OleObjectctInsert", i(Base::Window)).l("Object"),
-                    c("FieldInsert", i(Base::Mark)).l("Field").cmd("window.field"),
+                    c("ScreenTip", i(Base::Callout)).k("S").l("ScreenTip").cmd("window.screenTip"),
+                    c("OleObjectctInsert", i(Base::Window)).k("J").l("Object"),
+                    c("FieldInsert", i(Base::Mark)).k("T").l("Field").cmd("window.field"),
                 ]),
-                Slot::Big(c("SymbolInsertGallery", i(Base::Symbol)).l("Symbol").menu(SYMBOL_ITEMS)),
+                Slot::Big(c("SymbolInsertGallery", i(Base::Symbol)).k("U").l("Symbol").menu(SYMBOL_ITEMS)),
             ],
-        ),
+        )
+        .k("ZT"),
     ],
 };
 
@@ -1182,6 +1427,7 @@ static INSERT: Tab = Tab {
 static DRAW: Tab = Tab {
     id: "TabDrawInk",
     label: "Draw",
+    key: "JI",
     groups: &[
         g(
             "GroupWrite",
@@ -1189,14 +1435,15 @@ static DRAW: Tab = Tab {
             true,
             i(Base::Pencil),
             &[
-                Slot::Big(c("DrawSelectTool", i(Base::Select)).l("Select")),
+                Slot::Big(c("DrawSelectTool", i(Base::Select)).k("P").l("Select")),
                 Slot::Stack(&[
-                    c("FingerPaintingMode", i(Base::Pointer)).l("Draw with Touch"),
-                    c("InkEraser", i(Base::Pencil).with(Badge::Cross)).l("Stroke Eraser"),
-                    c("LassoSelect", i(Base::Select)).l("Lasso Select").cmd("tool.lasso_select"),
+                    c("FingerPaintingMode", i(Base::Pointer)).k("W").l("Draw with Touch"),
+                    c("InkEraser", i(Base::Pencil).with(Badge::Cross)).k("E").l("Stroke Eraser"),
+                    c("LassoSelect", i(Base::Select)).k("L").l("Lasso Select").cmd("tool.lasso_select"),
                 ]),
             ],
-        ),
+        )
+        .k("ZT"),
         g(
             "GroupPens",
             "Pens",
@@ -1204,32 +1451,38 @@ static DRAW: Tab = Tab {
             i(Base::PenLine),
             &[
                 Slot::Big(
-                    c("PensGallery", i(Base::Pencil)).l("Pens").menu(&[c("PenAddFavorite", i(Base::Star)).l("Add Current Pen to Favorite Pens")]),
+                    c("PensGallery", i(Base::Pencil))
+                        .k("G")
+                        .l("Pens")
+                        .menu(&[c("PenAddFavorite", i(Base::Star)).k("A").l("Add Current Pen to Favorite Pens")]),
                 ),
                 Slot::Stack(&[
-                    c("InkColorPicker", i(Base::Palette)).l("Color").menu(NONE),
-                    c("LineThickness", i(Base::PenLine)).l("Thickness").menu(&[c("PenPressure", i(Base::PenLine)).l("Pen Pressure")]),
+                    c("InkColorPicker", i(Base::Palette)).k("C").l("Color").menu(NONE),
+                    c("LineThickness", i(Base::PenLine)).k("T1").l("Thickness").menu(&[c("PenPressure", i(Base::PenLine)).k("P").l("Pen Pressure")]),
                 ]),
             ],
-        ),
+        )
+        .k("ZP"),
         g(
             "GroupDrawCreate",
             "Create",
             false,
             i(Base::Rect),
             &[Slot::Stack(&[
-                c("InkShapeClose", i(Base::Freeform)).g("Close Shape").cmd("draw.closeShape"),
-                c("InkAutoCreateShapes", i(Base::Rect)).g("Auto-Create Shapes"),
-                c("DrawConvertInkToGeometry", i(Base::Freeform).with(Badge::Arrow)).g("Ink to Shape"),
+                c("InkShapeClose", i(Base::Freeform)).k("S").g("Close Shape").cmd("draw.closeShape"),
+                c("InkAutoCreateShapes", i(Base::Rect)).k("A").g("Auto-Create Shapes"),
+                c("DrawConvertInkToGeometry", i(Base::Freeform).with(Badge::Arrow)).k("I").g("Ink to Shape"),
             ])],
-        ),
+        )
+        .k("ZC"),
         g(
             "GroupDrawConvert",
             "Convert",
             true,
             i(Base::TextA),
-            &[Slot::Big(c("DrawConvertInkToText", i(Base::TextA).with(Badge::Arrow)).l("Ink to Text"))],
-        ),
+            &[Slot::Big(c("DrawConvertInkToText", i(Base::TextA).with(Badge::Arrow)).k("T2").l("Ink to Text"))],
+        )
+        .k("ZO"),
         // **A DiaCraft extra beyond the map** (owner, 2026-11-25): the shape operations are hard to find under Developer, Shape Design, so the Draw tab has a
         // menu of the same items ([`DRAW_OPERATIONS`]: the Developer menu's and Fit Curve), in a group of its own after Convert: it is the last group, so the row gives it up first when the
         // window is narrow. The control has an id of its own (`DrawShapeOperations`); Developer keeps `OperationsMenu`, as the map has it.
@@ -1238,8 +1491,9 @@ static DRAW: Tab = Tab {
             "Shape Operations",
             false,
             i(Base::Rect),
-            &[Slot::Big(c("DrawShapeOperations", i(Base::Rect)).g("Operations").menu(DRAW_OPERATIONS))],
-        ),
+            &[Slot::Big(c("DrawShapeOperations", i(Base::Rect)).k("O").g("Operations").menu(DRAW_OPERATIONS))],
+        )
+        .k("ZS"),
     ],
 };
 
@@ -1260,49 +1514,64 @@ const ORIENTATION_ITEMS: &[Ctl] = &[
 /// The rows of Size under its list of named sizes. Fit to Drawing fits the page in view to its shapes (`page.fit_to_drawing`); More Page Sizes
 /// opens Page Setup on its Page Size tab.
 const FIT_ITEMS: &[Ctl] = &[
-    c("PageFitToDrawing", i(Base::Fit)).l("Fit to Drawing").cmd("page.fit_to_drawing"),
-    c("MorePageSizes", i(Base::Page)).l("More Page Sizes...").cmd_with("window.pageSetup", r#"{"tab":"Page Size"}"#),
+    c("PageFitToDrawing", i(Base::Fit)).k("F").l("Fit to Drawing").cmd("page.fit_to_drawing"),
+    c("MorePageSizes", i(Base::Page)).k("M").l("More Page Sizes...").cmd_with("window.pageSetup", r#"{"tab":"Page Size"}"#),
 ];
 /// The row under Change Style's tiles (census; the id is the map's): **Apply Automatic Layouts to Shape Styles**, a check item checked when the window
 /// opens. The mark is the window's own (provisional), and a family chosen sends it as `orgchart.change_family`'s `layout` (`org_ui.rs`).
 const ORG_FAMILY_ITEMS: &[Ctl] =
     &[c("LayoutApplyToShapeStyle", i(Base::Swap)).l("Apply Automatic Layouts to Shape Styles").check().cmd("window.orgChartAutoLayout")];
 /// The rows under the Themes gallery's tiles. No Theme is ours (names it and the map has no id for it): it sends `theme.apply` with `none`.
-/// Apply Theme to New Shapes has no engine setting behind it yet: new shapes always take the page's theme.
+/// Apply Theme to New Shapes is the person's setting (`theme.apply_to_new_shapes`): the box shows it, and a press sends the other state.
 const THEME_TILES: &[Ctl] = &[
     c("ThemeNone", i(Base::Square)).g("No Theme").cmd_with("theme.apply", r#"{"theme":"none"}"#).mark(Mark::NoTheme),
-    c("ThemeApplyToNewShapes", i(Base::Palette)).l("Apply Theme to New Shapes"),
+    c("ThemeApplyToNewShapes", i(Base::Palette)).k("A").l("Apply Theme to New Shapes").check().cmd("theme.apply_to_new_shapes"),
 ];
-/// The row under the Colors menu's four colour variants. Custom colour sets have no engine command.
-const COLOUR_ITEMS: &[Ctl] = &[c("ThemeColorsCreateNew", i(Base::Plus)).l("Create New Theme Colors...")];
+/// The row under the Colors menu's colour variants, the drawing's own sets and the built-in sets: New Theme Colors (`theme_colours_dialog.rs`), quiet on a page with no theme.
+const COLOUR_ITEMS: &[Ctl] = &[c("ThemeColorsCreateNew", i(Base::Plus)).l("Create New Theme Colors...").cmd("window.themeColors")];
+/// The four levels of the Embellishment sub-menu: each sends `theme.embellishment` for the page on view, and the page's is marked.
+const EMBELLISHMENT_ITEMS: &[Ctl] = &[
+    c("EmbellishmentAutomatic", i(Base::Star))
+        .l("Automatic")
+        .cmd_with("theme.embellishment", r#"{"level":"automatic"}"#)
+        .mark(Mark::Embellishment("automatic")),
+    c("EmbellishmentLow", i(Base::Star)).l("Low").cmd_with("theme.embellishment", r#"{"level":"low"}"#).mark(Mark::Embellishment("low")),
+    c("EmbellishmentMedium", i(Base::Star)).l("Medium").cmd_with("theme.embellishment", r#"{"level":"medium"}"#).mark(Mark::Embellishment("medium")),
+    c("EmbellishmentHigh", i(Base::Star)).l("High").cmd_with("theme.embellishment", r#"{"level":"high"}"#).mark(Mark::Embellishment("high")),
+];
+/// The rows of the Variants menu: its four sub-menus.
 const VARIANT_ITEMS: &[Ctl] = &[
     c("ThemeColorsGallery", i(Base::Palette)).l("Colors").cmd("theme.color_set").menu(COLOUR_ITEMS).body(Body::VariantColours),
-    c("ThemeEffectsGallery", i(Base::Shadow)).g("Effects"),
-    c("ThemeConnectorsGallery", i(Base::Connector)).l("Connectors"),
-    c("EmbellishmentGallery", i(Base::Star)).l("Embellishment"),
+    c("ThemeEffectsGallery", i(Base::Shadow)).g("Effects").cmd("theme.effects").menu(NONE).body(Body::ThemeEffects),
+    c("ThemeConnectorsGallery", i(Base::Connector)).l("Connectors").cmd("theme.connectors").menu(NONE).body(Body::ThemeConnectors),
+    c("EmbellishmentGallery", i(Base::Star)).l("Embellishment").cmd("theme.embellishment").menu(EMBELLISHMENT_ITEMS),
 ];
 /// The rows of Connectors. The three styles style the connectors selected, and the page's default for new connectors when none is (`connector.style`;
 /// the window adds `ids` and `page`, `ribbon/design.rs`); the row of the page's default is marked. Show Line Jumps is the page's check box
 /// (`connector.line_jumps`, which the window sends with the state the page is not in).
 const CONNECTOR_ITEMS: &[Ctl] = &[
     c("ConnectorRightAngle", i(Base::Connector))
+        .k("R")
         .l("Right Angle")
         .cmd_with("connector.style", r#"{"style":"right_angle"}"#)
         .mark(Mark::ConnectorStyle("right_angle")),
     c("ConnectorStraightLines", i(Base::Line))
+        .k("S")
         .l("Straight Lines")
         .cmd_with("connector.style", r#"{"style":"straight"}"#)
         .mark(Mark::ConnectorStyle("straight")),
     c("ConnectorCurvedLines", i(Base::Arc))
+        .k("C")
         .l("Curved Lines")
         .cmd_with("connector.style", r#"{"style":"curved"}"#)
         .mark(Mark::ConnectorStyle("curved")),
-    c("ConnectorShowLineJumps", i(Base::Freeform)).l("Show Line Jumps").check().cmd_with("connector.line_jumps", r#"{"show":true}"#),
+    c("ConnectorShowLineJumps", i(Base::Freeform)).k("J").l("Show Line Jumps").check().cmd_with("connector.line_jumps", r#"{"show":true}"#),
 ];
 
 static DESIGN: Tab = Tab {
     id: "TabDesign",
     label: "Design",
+    key: "G",
     groups: &[
         g(
             "GroupPrintPreviewPageSetup",
@@ -1310,28 +1579,31 @@ static DESIGN: Tab = Tab {
             true,
             i(Base::Page),
             &[
-                Slot::Big(c("PageOrientation", i(Base::PagePortrait)).l("Orientation").menu(ORIENTATION_ITEMS)),
-                Slot::Big(c("PageSize", i(Base::Resize)).l("Size").menu(FIT_ITEMS).body(Body::PageSizes)),
-                Slot::Big(c("AutoSizePage", i(Base::Fit)).l("Auto Size").cmd("page.auto_size").press(Press::AutoSize)),
+                Slot::Big(c("PageOrientation", i(Base::PagePortrait)).k("O").l("Orientation").menu(ORIENTATION_ITEMS)),
+                Slot::Big(c("PageSize", i(Base::Resize)).k("SZ").l("Size").menu(FIT_ITEMS).body(Body::PageSizes)),
+                Slot::Big(c("AutoSizePage", i(Base::Fit)).k("A").l("Auto Size").cmd("page.auto_size").press(Press::AutoSize)),
             ],
         )
-        .launch(c("PageSetupDialog", i(Base::Page)).l("Page Setup").cmd_with("window.pageSetup", r#"{"tab":"Page Size"}"#)),
+        .k("ZS")
+        .launch(c("PageSetupDialog", i(Base::Page)).k("SP").l("Page Setup").cmd_with("window.pageSetup", r#"{"tab":"Page Size"}"#)),
         g(
             "GroupThemes",
             "Themes",
             true,
             i(Base::Palette),
-            &[Slot::Gallery(c("ThemesGallery", i(Base::Palette)).g("Themes").cmd("theme.apply").body(Body::Themes).gallery(THEME_TILES))],
-        ),
+            &[Slot::Gallery(c("ThemesGallery", i(Base::Palette)).k("H").g("Themes").cmd("theme.apply").body(Body::Themes).gallery(THEME_TILES))],
+        )
+        .k("ZT"),
         g(
             "GroupThemeVariants",
             "Variants",
             true,
             i(Base::Palette),
             &[Slot::Gallery(
-                c("ThemeVariantsGallery", i(Base::Swatches)).l("Variants").cmd("theme.variant").body(Body::Variants).gallery(VARIANT_ITEMS),
+                c("ThemeVariantsGallery", i(Base::Swatches)).k("V").l("Variants").cmd("theme.variant").body(Body::Variants).gallery(VARIANT_ITEMS),
             )],
-        ),
+        )
+        .k("ZP"),
         g(
             "GroupBackgrounds",
             "Backgrounds",
@@ -1340,21 +1612,29 @@ static DESIGN: Tab = Tab {
             &[
                 Slot::Big(
                     c("BackgroundsGallery", i(Base::Picture))
+                        .k("B")
                         .l("Backgrounds")
                         .cmd("page.design_background")
                         // Background Color opens the Fill menu's palette beside its row, with no No Fill.
                         .menu(&[c("BackgroundColor", i(Base::Bucket))
+                            .k("B")
                             .l("Background Color")
                             .cmd("format.backgroundColor")
                             .palette("background_color", None)])
                         .body(Body::PageBackgrounds),
                 ),
                 Slot::Big(
-                    c("BordersAndTitlesGallery", i(Base::Table)).l("Borders & Titles").cmd("page.design_border").menu(NONE).body(Body::PageBorders),
+                    c("BordersAndTitlesGallery", i(Base::Table))
+                        .k("D")
+                        .l("Borders & Titles")
+                        .cmd("page.design_border")
+                        .menu(NONE)
+                        .body(Body::PageBorders),
                 ),
             ],
         )
-        .launch(c("PageSetupPageDialog", i(Base::Page)).l("Page Setup").cmd_with("window.pageSetup", r#"{"tab":"Page Properties"}"#)),
+        .k("ZB")
+        .launch(c("PageSetupPageDialog", i(Base::Page)).k("SB").l("Page Setup").cmd_with("window.pageSetup", r#"{"tab":"Page Properties"}"#)),
         g(
             "GroupLayoutRouting",
             "Layout",
@@ -1363,16 +1643,19 @@ static DESIGN: Tab = Tab {
             &[
                 Slot::Big(
                     c("PageRelayoutGallery", i(Base::Swap))
+                        .k("R")
                         .l("Re-Layout Page")
                         .cmd("window.relayout")
-                        .menu(&[c("LayoutMoreOptions", i(Base::Gear)).l("More Layout Options...").cmd("window.relayoutOptions")])
+                        .menu(&[c("LayoutMoreOptions", i(Base::Gear)).k("M").l("More Layout Options...").cmd("window.relayoutOptions")])
                         .body(Body::Layouts),
                 ),
-                Slot::Big(c("ConnectorsGallery", i(Base::Connector)).l("Connectors").menu(CONNECTOR_ITEMS)),
+                Slot::Big(c("ConnectorsGallery", i(Base::Connector)).k("C").l("Connectors").menu(CONNECTOR_ITEMS)),
             ],
         )
+        .k("ZL")
         .launch(
             c("PageSetupLayoutAndRoutingDialog", i(Base::Connector))
+                .k("LR")
                 .l("Layout & Routing")
                 .cmd_with("window.pageSetup", r#"{"tab":"Layout and Routing"}"#),
         ),
@@ -1381,36 +1664,94 @@ static DESIGN: Tab = Tab {
 
 // ---------------------------------------------------------------------------------------------------- Data
 
-const REFRESH_ITEMS: &[Ctl] =
-    &[c("DataRefreshAllDialog", i(Base::Refresh)).g("Refresh All"), c("DataRefreshDialog", i(Base::Refresh)).l("Refresh Data...")];
+/// The menu of Refresh All: Refresh All, Refresh Data... and the check item Autolink After Refresh (the census read its caption; its id is ours).
+const REFRESH_ITEMS: &[Ctl] = &[
+    c("DataRefreshAllDialog", i(Base::Refresh)).g("Refresh All").cmd("window.refreshAll"),
+    c("DataRefreshDialog", i(Base::Refresh)).k("D").l("Refresh Data...").cmd("window.refreshData"),
+    c("DataAutolinkAfterRefresh", i(Base::Refresh)).k("L").g("Autolink After Refresh").check().cmd("window.autolinkAfterRefresh"),
+];
+/// Insert Legend (`data-graphics.md`): Horizontal lays the field containers of the legend side by side and Vertical one under the next (`data_graphic.legend`). The KeyTips are the census's.
+const LEGEND_ITEMS: &[Ctl] = &[
+    c("LegendInsertHorizontal", i(Base::Table)).k("H").g("Horizontal").cmd_with("data_graphic.legend", r#"{"direction":"horizontal"}"#),
+    c("LegendInsertVertical", i(Base::Table)).k("V").g("Vertical").cmd_with("data_graphic.legend", r#"{"direction":"vertical"}"#),
+];
+/// The rows of Advanced Data Graphics under the gallery's tiles: the two dialogs and the drawing's own Apply after Linking Data to Shapes (`data_graphic.after_link`).
+/// The captions are the census's (`VC-CUSTOM-bc7267ed8d35`, `VC-CUSTOM-5b586ce2841a`, `VC-CUSTOM-50c264b25acd`).
 const ADV_GRAPHICS: &[Ctl] = &[
-    c("DataGraphicCreateNew", i(Base::Chart).with(PLUS)).g("New Data Graphic"),
-    c("DataGraphicEdit", i(Base::Chart)).g("Edit Data Graphic"),
-    c("DataGraphicApplyAfterLinkingData", i(Base::Chart)).g("Apply After Linking Data"),
+    c("DataGraphicCreateNew", i(Base::Chart).with(PLUS)).k("C").l("Create New Data Graphic...").cmd("window.newDataGraphic"),
+    c("DataGraphicEdit", i(Base::Chart)).k("E").l("Edit Data Graphic...").cmd("window.editDataGraphic"),
+    c("DataGraphicApplyAfterLinkingData", i(Base::Chart)).k("A").l("Apply after Linking Data to Shapes").check().cmd("data_graphic.after_link"),
+];
+
+/// The choices of Position (`data-graphics.md`): the six presets, then the submenus Horizontal and Vertical (`POSITION_HORIZONTAL`, `POSITION_VERTICAL`). Each choice
+/// moves the items of the field highlighted in Data Graphic Fields (`window.dataGraphicPosition`, `panes/data_graphic_fields.rs`). The ids are ours. A preset gives both sides of
+/// the item's own position at once.
+const DATA_POSITION_ITEMS: &[Ctl] = &[
+    c("DataGraphicPositionAboveLeft", i(Base::Move))
+        .g("Above shape, left")
+        .cmd_with("window.dataGraphicPosition", r#"{"horizontal":"left","vertical":"above"}"#),
+    c("DataGraphicPositionBelowLeft", i(Base::Move))
+        .g("Below shape, left")
+        .cmd_with("window.dataGraphicPosition", r#"{"horizontal":"left","vertical":"below"}"#),
+    c("DataGraphicPositionTopFarRight", i(Base::Move))
+        .g("Top, far right")
+        .cmd_with("window.dataGraphicPosition", r#"{"horizontal":"far_right","vertical":"top"}"#),
+    c("DataGraphicPositionBottomFarRight", i(Base::Move))
+        .g("Bottom, far right")
+        .cmd_with("window.dataGraphicPosition", r#"{"horizontal":"far_right","vertical":"bottom"}"#),
+    c("DataGraphicPositionTopLeft", i(Base::Move)).g("Top, left").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"left","vertical":"top"}"#),
+    c("DataGraphicPositionTopRight", i(Base::Move))
+        .g("Top, right")
+        .cmd_with("window.dataGraphicPosition", r#"{"horizontal":"right","vertical":"top"}"#),
+    c("DataGraphicPositionHorizontal", i(Base::Move)).g("Horizontal").menu(POSITION_HORIZONTAL),
+    c("DataGraphicPositionVertical", i(Base::Move)).g("Vertical").menu(POSITION_VERTICAL),
+];
+/// The seven places of Horizontal, left to right (ours until the reference's order is read).
+const POSITION_HORIZONTAL: &[Ctl] = &[
+    c("DataGraphicPositionFarLeft", i(Base::Move)).g("Far Left").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"far_left"}"#),
+    c("DataGraphicPositionLeftEdge", i(Base::Move)).g("Left Edge").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"left_edge"}"#),
+    c("DataGraphicPositionLeft", i(Base::Move)).g("Left").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"left"}"#),
+    c("DataGraphicPositionCenter", i(Base::Move)).g("Center").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"center"}"#),
+    c("DataGraphicPositionRight", i(Base::Move)).g("Right").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"right"}"#),
+    c("DataGraphicPositionRightEdge", i(Base::Move)).g("Right Edge").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"right_edge"}"#),
+    c("DataGraphicPositionFarRight", i(Base::Move)).g("Far Right").cmd_with("window.dataGraphicPosition", r#"{"horizontal":"far_right"}"#),
+];
+/// The seven places of Vertical, top to bottom (ours until the reference's order is read).
+const POSITION_VERTICAL: &[Ctl] = &[
+    c("DataGraphicPositionAbove", i(Base::Move)).g("Above Shape").cmd_with("window.dataGraphicPosition", r#"{"vertical":"above"}"#),
+    c("DataGraphicPositionTopEdge", i(Base::Move)).g("Top Edge").cmd_with("window.dataGraphicPosition", r#"{"vertical":"top_edge"}"#),
+    c("DataGraphicPositionTop", i(Base::Move)).g("Top").cmd_with("window.dataGraphicPosition", r#"{"vertical":"top"}"#),
+    c("DataGraphicPositionMiddle", i(Base::Move)).g("Middle").cmd_with("window.dataGraphicPosition", r#"{"vertical":"middle"}"#),
+    c("DataGraphicPositionBottom", i(Base::Move)).g("Bottom").cmd_with("window.dataGraphicPosition", r#"{"vertical":"bottom"}"#),
+    c("DataGraphicPositionBottomEdge", i(Base::Move)).g("Bottom Edge").cmd_with("window.dataGraphicPosition", r#"{"vertical":"bottom_edge"}"#),
+    c("DataGraphicPositionBelow", i(Base::Move)).g("Below Shape").cmd_with("window.dataGraphicPosition", r#"{"vertical":"below"}"#),
 ];
 
 static DATA: Tab = Tab {
     id: "TabData",
     label: "Data",
+    key: "A",
     groups: &[
         g(
             "GroupCreateFromData",
             "Create from Data",
             true,
             i(Base::Database),
-            &[Slot::Big(c("AttachDataSource", i(Base::Database).with(PLUS)).l("Create"))],
-        ),
+            &[Slot::Big(c("AttachDataSource", i(Base::Database).with(PLUS)).k("C3").l("Create"))],
+        )
+        .k("ZC"),
         g(
             "GroupExternalData",
             "External Data",
             true,
             i(Base::Database),
             &[
-                Slot::Big(c("QuickDataLinkDataToShapes", i(Base::Table).with(Badge::Arrow)).l("Quick Import")),
-                Slot::Big(c("DataLinkDataToShapes", i(Base::Table).with(Badge::Arrow)).l("Custom Import")),
-                Slot::Big(c("RefreshMenu", i(Base::Refresh)).l("Refresh All").menu(REFRESH_ITEMS)),
+                Slot::Big(c("QuickDataLinkDataToShapes", i(Base::Table).with(Badge::Arrow)).k("Q").l("Quick Import").cmd("window.quickImport")),
+                Slot::Big(c("DataLinkDataToShapes", i(Base::Table).with(Badge::Arrow)).k("I1").l("Custom Import").cmd("window.dataSelector")),
+                Slot::Big(c("RefreshMenu", i(Base::Refresh)).k("R").l("Refresh All").split(REFRESH_ITEMS).cmd("window.refreshAll")),
             ],
-        ),
+        )
+        .k("ZE"),
         g(
             "GroupDataGraphics",
             "Data Graphics",
@@ -1419,70 +1760,79 @@ static DATA: Tab = Tab {
             &[
                 Slot::Big(
                     c("DataGraphicCalloutsGallery", i(Base::Chart))
+                        .k("D1")
                         .l("Data Graphics")
                         .cmd("data_graphic.apply")
-                        .menu(&[c("MoreDataGraphics", i(Base::Chart)).g("More Data Graphics")])
+                        .menu(&[c("MoreDataGraphics", i(Base::Chart)).g("More Data Graphics").cmd("window.newDataGraphic")])
                         .body(Body::DataGraphics),
                 ),
-                Slot::Big(c("DataGraphicPosition", i(Base::Move)).l("Position").menu(&[
-                    c("DataGraphicPositionHorizontal", i(Base::Move)).g("Horizontal"),
-                    c("DataGraphicPositionVertical", i(Base::Move)).g("Vertical"),
-                ])),
-                Slot::Big(c("DataGraphicsConfigure", i(Base::Gear)).l("Configure")),
-                Slot::Big(c("SmartSpace", i(Base::Align)).l("Auto Space").cmd("window.autoSpace")),
+                Slot::Big(c("DataGraphicPosition", i(Base::Move)).k("Y").l("Position").menu(DATA_POSITION_ITEMS)),
+                Slot::Big(c("DataGraphicsConfigure", i(Base::Gear)).k("C1").l("Configure").cmd("window.dataGraphicConfigure")),
+                Slot::Big(c("SmartSpace", i(Base::Align)).k("S").l("Auto Space").cmd("window.autoSpace")),
             ],
-        ),
+        )
+        .k("ZG"),
         g(
             "GroupDisplayData",
             "Display Data",
             true,
             i(Base::Table),
-            &[Slot::Big(c("LegendInsertGallery", i(Base::Table)).l("Insert Legend").menu(NONE))],
-        ),
+            &[Slot::Big(c("LegendInsertGallery", i(Base::Table)).k("I2").l("Insert Legend").menu(LEGEND_ITEMS))],
+        )
+        .k("ZD"),
         g(
             "GroupDataShowHide",
             "Show/Hide",
             true,
             i(Base::Eye),
             &[Slot::Stack(&[
-                c("ShapeDataWindow", i(Base::Window)).l("Shape Data Window").check().cmd_with("window.pane", r#"{"pane":"shape_data"}"#),
-                c("ExternalDataWindow", i(Base::Window)).l("External Data Window").check(),
-                c("DataOptionsPane", i(Base::Window)).l("Data Graphic Fields").check(),
+                c("ShapeDataWindow", i(Base::Window)).k("H").l("Shape Data Window").check().cmd_with("window.pane", r#"{"pane":"shape_data"}"#),
+                c("ExternalDataWindow", i(Base::Window)).k("E").l("External Data Window").check().cmd("window.externalData"),
+                c("DataOptionsPane", i(Base::Window))
+                    .k("F")
+                    .l("Data Graphic Fields")
+                    .check()
+                    .cmd_with("window.pane", r#"{"pane":"data_graphic_fields"}"#),
             ])],
-        ),
+        )
+        .k("ZS"),
         g(
             "GroupAdvancedDataLinking",
             "Advanced Data Linking",
             true,
             i(Base::Link),
             &[
-                Slot::Big(c("DataAutomaticallyLink", i(Base::Link)).l("Link Data")),
-                Slot::Big(c("DataGraphicsGallery", i(Base::Chart)).l("Advanced Data Graphics").menu(ADV_GRAPHICS)),
+                Slot::Big(c("DataAutomaticallyLink", i(Base::Link)).k("C2").l("Link Data").cmd("window.linkData")),
+                Slot::Big(c("DataGraphicsGallery", i(Base::Chart)).k("D2").l("Advanced Data Graphics").menu(ADV_GRAPHICS).body(Body::DataGraphics)),
             ],
-        ),
+        )
+        .k("ZA"),
     ],
 };
 
 // -------------------------------------------------------------------------------------------------- Process
 
-const LINK_EXISTING: &[Ctl] =
-    &[c("SubprocessBrowseToOtherDocument", i(Base::FolderOpen)).l("Browse to Other Document"), c("SubprocessEditLink", i(Base::Link)).l("Edit Link")];
+const LINK_EXISTING: &[Ctl] = &[
+    c("SubprocessBrowseToOtherDocument", i(Base::FolderOpen)).k("B").l("Browse to Other Document"),
+    c("SubprocessEditLink", i(Base::Link)).k("L").l("Edit Link"),
+];
 const CHECK_ITEMS: &[Ctl] = &[
-    c("DiagramCheck", i(Base::Spelling)).l("Check Diagram"),
-    c("RulesToCheck", i(Base::Gear)).l("Rules to Check"),
-    c("RulesImportFrom", i(Base::FolderOpen)).l("Import Rules From"),
+    c("DiagramCheck", i(Base::Spelling)).l("Check Diagram").cmd("window.checkDiagram"),
+    c("RulesToCheck", i(Base::Gear)).k("R").l("Rules to Check").cmd("process.rule_sets").menu(NONE).body(Body::RuleSets),
+    c("RulesImportFrom", i(Base::FolderOpen)).k("M").l("Import Rules From").cmd("process.import_rules").menu(NONE).body(Body::RuleSources),
 ];
 const IGNORE_ITEMS: &[Ctl] = &[
-    c("IgnoreThisIssue", i(Base::Eye)).l("Ignore This Issue"),
-    c("IgnoreRule", i(Base::Eye)).l("Ignore Rule"),
-    c("StopIgnoringThisIssue", i(Base::Eye)).l("Stop Ignoring This Issue"),
-    c("StopIgnoringRule", i(Base::Eye)).l("Stop Ignoring Rule"),
-    c("ShowIgnoredIssues", i(Base::Eye)).l("Show Ignored Issues"),
+    c("IgnoreThisIssue", i(Base::Eye)).l("Ignore This Issue").cmd_with("window.ignoreIssue", r#"{"rule":false,"on":true}"#),
+    c("IgnoreRule", i(Base::Eye)).l("Ignore Rule").cmd_with("window.ignoreIssue", r#"{"rule":true,"on":true}"#),
+    c("StopIgnoringThisIssue", i(Base::Eye)).l("Stop Ignoring This Issue").cmd_with("window.ignoreIssue", r#"{"rule":false,"on":false}"#),
+    c("StopIgnoringRule", i(Base::Eye)).l("Stop Ignoring Rule").cmd_with("window.ignoreIssue", r#"{"rule":true,"on":false}"#),
+    c("ShowIgnoredIssues", i(Base::Eye)).l("Show Ignored Issues").cmd("window.showIgnoredIssues"),
 ];
 
 static PROCESS: Tab = Tab {
     id: "TabProcess",
     label: "Process",
+    key: "P",
     groups: &[
         g(
             "GroupSubProcess",
@@ -1490,22 +1840,24 @@ static PROCESS: Tab = Tab {
             true,
             i(Base::Pages),
             &[
-                Slot::Big(c("SubprocessCreateNew", i(Base::Page).with(PLUS)).l("Create New")),
-                Slot::Big(c("SubprocessLinkToExisting", i(Base::Link)).l("Link to Existing").menu(LINK_EXISTING)),
-                Slot::Big(c("SubprocessCreateFromSelection", i(Base::Select)).l("Create from Selection")),
+                Slot::Big(c("SubprocessCreateNew", i(Base::Page).with(PLUS)).k("N").l("Create New")),
+                Slot::Big(c("SubprocessLinkToExisting", i(Base::Link)).k("L").l("Link to Existing").menu(LINK_EXISTING)),
+                Slot::Big(c("SubprocessCreateFromSelection", i(Base::Select)).k("S").l("Create from Selection")),
             ],
-        ),
+        )
+        .k("ZS"),
         g(
             "GroupDiagramValidation",
             "Diagram Validation",
             true,
             i(Base::Spelling),
             &[
-                Slot::Big(c("DiagramCheckMenu", i(Base::Spelling)).l("Check Diagram").menu(CHECK_ITEMS)),
-                Slot::Big(c("IgnoreThisIssueMenu", i(Base::Eye)).g("Ignore This Issue").menu(IGNORE_ITEMS)),
-                Slot::Big(c("IssuesWindow", i(Base::Window)).l("Issues Window")),
+                Slot::Big(c("DiagramCheckMenu", i(Base::Spelling)).k("D").l("Check Diagram").cmd("window.checkDiagram").split(CHECK_ITEMS)),
+                Slot::Big(c("IgnoreThisIssueMenu", i(Base::Eye)).k("I").g("Ignore This Issue").menu(IGNORE_ITEMS)),
+                Slot::Big(c("IssuesWindow", i(Base::Window)).k("W").l("Issues Window").check().cmd_with("window.pane", r#"{"pane":"issues"}"#)),
             ],
-        ),
+        )
+        .k("ZV"),
         g(
             "GroupSharepointWorkflow",
             "SharePoint Workflow",
@@ -1513,33 +1865,37 @@ static PROCESS: Tab = Tab {
             i(Base::Globe),
             &[
                 Slot::Stack(&[
-                    c("SharePointWorkflowImport", i(Base::FolderOpen)).l("Import"),
-                    c("SharePointWorkflowExport", i(Base::Save)).l("Export"),
+                    c("SharePointWorkflowImport", i(Base::FolderOpen)).k("P").l("Import"),
+                    c("SharePointWorkflowExport", i(Base::Save)).k("E").l("Export"),
                 ]),
                 Slot::Stack(&[
-                    c("CreateStageViewDiagram", i(Base::Page)).l("Stage Outline"),
-                    c("CreateWorkflowDiagram", i(Base::Page)).l("Create Workflow"),
+                    c("CreateStageViewDiagram", i(Base::Page)).k("T").l("Stage Outline"),
+                    c("CreateWorkflowDiagram", i(Base::Page)).k("O").l("Create Workflow"),
                 ]),
             ],
-        ),
-        g("GroupExport", "Export", true, i(Base::Save), &[Slot::Big(c("ExportToWord", i(Base::Page).with(Badge::Arrow)).l("Word"))]),
+        )
+        .k("ZW"),
+        g("GroupExport", "Export", true, i(Base::Save), &[Slot::Big(c("ExportToWord", i(Base::Page).with(Badge::Arrow)).k("R").l("Word"))]).k("ZE"),
     ],
 };
 
 // -------------------------------------------------------------------------------------------------- Review
 
-const LANGUAGE_ITEMS: &[Ctl] =
-    &[c("SetLanguage", i(Base::Globe)).l("Set Proofing Language..."), c("LanguagePreferences", i(Base::Gear)).l("Language Preferences...")];
+const LANGUAGE_ITEMS: &[Ctl] = &[
+    c("SetLanguage", i(Base::Globe)).k("L").l("Set Proofing Language..."),
+    c("LanguagePreferences", i(Base::Gear)).k("P").l("Language Preferences..."),
+];
+/// The menu under the arrow of the Comments Pane split button: the pane, and the comments' markers on the page, each with a tick
+/// while it shows. Previous and Next are buttons of the pane and not of this menu.
 const COMMENT_ITEMS: &[Ctl] = &[
-    c("CommentingPane", i(Base::Bubble)).g("Commenting Pane"),
-    c("ReviewPreviousComment", i(Base::Bubble)).g("Previous Comment").cmd_with("window.stepComment", r#"{"forward":false}"#),
-    c("ReviewNextComment", i(Base::Bubble)).g("Next Comment").cmd_with("window.stepComment", r#"{"forward":true}"#),
-    c("ShowTags", i(Base::Bubble)).g("Show Markup").check().cmd("comment.markers"),
+    c("CommentingPane", i(Base::Bubble)).l("Comments Pane").check().cmd_with("window.pane", r#"{"pane":"comments"}"#),
+    c("ShowTags", i(Base::Bubble)).k("G").l("Reveal Tags").check().cmd("comment.markers"),
 ];
 
 static REVIEW: Tab = Tab {
     id: "TabReviewWord",
     label: "Review",
+    key: "R",
     groups: &[
         g(
             "GroupProofing",
@@ -1547,10 +1903,11 @@ static REVIEW: Tab = Tab {
             true,
             i(Base::Spelling),
             &[
-                Slot::Big(c("Spelling", i(Base::Spelling)).l("Spelling")),
-                Slot::Stack(&[c("ResearchPane", i(Base::Book)).g("Research"), c("Thesaurus", i(Base::Book)).l("Thesaurus")]),
+                Slot::Big(c("Spelling", i(Base::Spelling)).k("S").l("Spelling")),
+                Slot::Stack(&[c("ResearchPane", i(Base::Book)).k("R").g("Research"), c("Thesaurus", i(Base::Book)).k("E").l("Thesaurus")]),
             ],
-        ),
+        )
+        .k("ZP"),
         g(
             "GroupAccessibility",
             "Accessibility",
@@ -1558,73 +1915,89 @@ static REVIEW: Tab = Tab {
             i(Base::Eye),
             &[Slot::Big(
                 c("AccessibilityChecker", i(Base::Eye).with(Badge::Check))
+                    .k("A")
                     .l("Check Accessibility")
                     .cmd_with("window.pane", r#"{"pane":"accessibility","shown":true}"#),
             )],
-        ),
+        )
+        .k("ZA"),
         g(
             "GroupLanguage",
             "Language",
             true,
             i(Base::Globe),
             &[
-                Slot::Big(c("Translate", i(Base::Globe)).g("Translate")),
-                Slot::Big(c("LanguageCommands", i(Base::Globe)).l("Language").menu(LANGUAGE_ITEMS)),
+                Slot::Big(c("Translate", i(Base::Globe)).k("T").g("Translate")),
+                Slot::Big(c("LanguageCommands", i(Base::Globe)).k("U").l("Language").menu(LANGUAGE_ITEMS)),
             ],
-        ),
+        )
+        .k("ZL"),
         g(
             "GroupComments",
             "Comments",
             true,
             i(Base::Bubble),
             &[
-                Slot::Big(c("ReviewNewComment", i(Base::Bubble).with(PLUS)).l("New Comment").cmd("window.newComment")),
+                Slot::Big(c("ReviewNewComment", i(Base::Bubble).with(PLUS)).k("C").l("New Comment").cmd("window.newComment")),
                 Slot::Big(
                     c("CommentsPaneSplitButton", i(Base::Bubble))
+                        .k("P")
                         .l("Comments Pane")
                         .split(COMMENT_ITEMS)
                         .cmd_with("window.pane", r#"{"pane":"comments"}"#),
                 ),
-                Slot::Big(c("InkTool", i(Base::Pencil)).g("Ink")),
             ],
-        ),
+        )
+        .k("ZC"),
         g(
             "GroupReports",
             "Reports",
             true,
             i(Base::Table),
-            &[Slot::Big(c("ShapeReports", i(Base::Table)).l("Shape Reports").cmd("window.shapeReports"))],
-        ),
+            &[Slot::Big(c("ShapeReports", i(Base::Table)).k("O").l("Shape Reports").cmd("window.shapeReports"))],
+        )
+        .k("ZR"),
+        // DiaCraft's own: the reference's Review tab has no control that compares two drawings.
+        g(
+            "GroupCompare",
+            "Compare",
+            true,
+            i(Base::Swap),
+            &[Slot::Big(c("CompareDrawings", i(Base::Swap)).k("D").l("Compare Drawings").cmd("window.compareDrawings"))],
+        )
+        .k("ZD"),
     ],
 };
 
 // ---------------------------------------------------------------------------------------------------- View
 
 const TASK_PANES: &[Ctl] = &[
-    c("ShapesWindow", i(Base::Window)).l("Shapes").check().cmd("window.shapes"),
-    c("ShapeDataWindowShowHide", i(Base::Window)).l("Shape Data").check().cmd_with("window.pane", r#"{"pane":"shape_data"}"#),
-    c("PanAndZoomWindow", i(Base::Window)).l("Pan & Zoom").check().cmd_with("window.pane", r#"{"pane":"pan_zoom"}"#),
-    c("SizeAndPositionWindow", i(Base::Window)).l("Size & Position").check().cmd_with("window.pane", r#"{"pane":"size_position"}"#),
-    c("DiagramNavigationPane", i(Base::Window)).l("Navigation").check(),
+    c("ShapesWindow", i(Base::Window)).k("S").l("Shapes").check().cmd("window.shapes"),
+    c("ShapeDataWindowShowHide", i(Base::Window)).k("H").l("Shape Data").check().cmd_with("window.pane", r#"{"pane":"shape_data"}"#),
+    c("PanAndZoomWindow", i(Base::Window)).k("P").l("Pan & Zoom").check().cmd_with("window.pane", r#"{"pane":"pan_zoom"}"#),
+    c("SizeAndPositionWindow", i(Base::Window)).k("O").l("Size & Position").check().cmd_with("window.pane", r#"{"pane":"size_position"}"#),
+    c("DiagramNavigationPane", i(Base::Window)).k("N").l("Navigation").check(),
 ];
 const SWITCH_WINDOWS: &[Ctl] = &[c("WindowMoreWindowsDialog", i(Base::Window)).g("More Windows")];
 
 static VIEW: Tab = Tab {
     id: "TabView",
     label: "View",
+    key: "W",
     groups: &[
         // The map gives this group the one control, PowerPoint. Picture is ours (no id of the map, a caption of ours): it opens the same
         // dialog as Export in the File view and writes the page on view as a PNG, an SVG or a PDF.
         g(
-            "GroupExport",
+            "GroupViewExport",
             "Export",
             true,
             i(Base::Save),
             &[
-                Slot::Big(c("ExportPicture", i(Base::Picture).with(Badge::Arrow)).g("Picture").cmd("file.export")),
-                Slot::Big(c("ExportToPowerPoint", i(Base::Page).with(Badge::Arrow)).g("PowerPoint")),
+                Slot::Big(c("ExportPicture", i(Base::Picture).with(Badge::Arrow)).k("PI").g("Picture").cmd("file.export")),
+                Slot::Big(c("ExportToPowerPoint", i(Base::Page).with(Badge::Arrow)).k("PP").g("PowerPoint")),
             ],
-        ),
+        )
+        .k("ZE"),
         // Presentation Mode (`presentation.rs`): the drawing's pages one at a time, full screen, F5. Full Screen is ours: the browser
         // version's own full screen, which asks the browser for the keys it keeps (`page_host.rs`); the map has no such control, and it is another thing than Presentation Mode
         // Neither starts the other. On the desktop the Full Screen control cannot run, and says why.
@@ -1634,10 +2007,11 @@ static VIEW: Tab = Tab {
             true,
             i(Base::Play),
             &[
-                Slot::Big(c("ViewFullScreenView", i(Base::Play)).l("Presentation Mode").cmd("window.presentation")),
-                Slot::Stack(&[c("BrowserFullScreen", i(Base::Resize)).g("Full Screen").check().cmd("window.fullScreen")]),
+                Slot::Big(c("ViewFullScreenView", i(Base::Play)).k("S").l("Presentation Mode").cmd("window.presentation")),
+                Slot::Stack(&[c("BrowserFullScreen", i(Base::Resize)).k("U").g("Full Screen").check().cmd("window.fullScreen")]),
             ],
-        ),
+        )
+        .k("ZV"),
         g(
             "GroupViewShowHide",
             "Show",
@@ -1645,18 +2019,19 @@ static VIEW: Tab = Tab {
             i(Base::Eye),
             &[
                 Slot::Stack(&[
-                    c("ShowRuler", i(Base::Ruler)).l("Ruler").check().cmd("view.rulers"),
-                    c("ShowGrid", i(Base::Grid)).l("Grid").check().cmd("view.grid"),
-                    c("ShowPageBreaks", i(Base::Page)).l("Page Breaks").check().cmd("view.pageBreaks"),
+                    c("ShowRuler", i(Base::Ruler)).k("R").l("Ruler").check().cmd("view.rulers"),
+                    c("ShowGrid", i(Base::Grid)).k("G").l("Grid").check().cmd("view.grid"),
+                    c("ShowPageBreaks", i(Base::Page)).k("B").l("Page Breaks").check().cmd("view.pageBreaks"),
                 ]),
                 Slot::Stack(&[
-                    c("ShowGuides", i(Base::Line)).l("Guides").check().cmd("view.guides"),
-                    c("TaskPanesMenu", i(Base::Window)).l("Task Panes").menu(TASK_PANES),
+                    c("ShowGuides", i(Base::Line)).k("H").l("Guides").check().cmd("view.guides"),
+                    c("TaskPanesMenu", i(Base::Window)).k("V").l("Task Panes").menu(TASK_PANES),
                 ]),
             ],
         )
+        .k("ZS")
         // The launcher opens the Ruler & Grid dialog (`ruler_grid_dialog.rs`).
-        .launch(c("RulerAndGridDialog", i(Base::Ruler)).l("Ruler & Grid").cmd("window.rulerGrid")),
+        .launch(c("RulerAndGridDialog", i(Base::Ruler)).k("L").l("Ruler & Grid").cmd("window.rulerGrid")),
         g(
             "GroupZoom",
             "Zoom",
@@ -1664,11 +2039,12 @@ static VIEW: Tab = Tab {
             i(Base::Magnifier),
             &[
                 // Opens the Zoom dialog (`zoom_dialog.rs`).
-                Slot::Big(c("ZoomDialog", i(Base::Magnifier)).l("Zoom").cmd("window.zoomDialog")),
-                Slot::Big(c("ZoomFitToWindow", i(Base::Fit)).g("Fit to Window").cmd("view.fitPage")),
-                Slot::Big(c("ZoomPageWidth", i(Base::Resize)).g("Page Width").cmd("view.fitWidth")),
+                Slot::Big(c("ZoomDialog", i(Base::Magnifier)).k("Q").l("Zoom").cmd("window.zoomDialog")),
+                Slot::Big(c("ZoomFitToWindow", i(Base::Fit)).k("F").g("Fit to Window").cmd("view.fitPage")),
+                Slot::Big(c("ZoomPageWidth", i(Base::Resize)).k("I").g("Page Width").cmd("view.fitWidth")),
             ],
-        ),
+        )
+        .k("ZZ"),
         // Dynamic Grid is the document's `dynamic_grid` (`snap.set`; a press sends the option the other way from how the document has it, so
         // the `true` here only names the option); AutoConnect is the drawing's box (`autoconnect.set`: the arrows on a shape the pointer rests on); Connection Points is
         // the window's own (`view.connectionPoints`, read from the file's drawing window); the launcher opens the Snap & Glue dialog.
@@ -1683,36 +2059,39 @@ static VIEW: Tab = Tab {
             i(Base::Magnet),
             &[
                 Slot::Stack(&[
-                    c("DynamicGrid", i(Base::Grid)).l("Dynamic Grid").check().cmd_with("snap.set", r#"{"dynamic_grid":true}"#),
-                    c("AutoConnect", i(Base::Connector)).l("AutoConnect").check().cmd("view.autoConnect"),
-                    c("ConnectionPoints", i(Base::Dot)).l("Connection Points").check().cmd("view.connectionPoints"),
+                    c("DynamicGrid", i(Base::Grid)).k("D").l("Dynamic Grid").check().cmd_with("snap.set", r#"{"dynamic_grid":true}"#),
+                    c("AutoConnect", i(Base::Connector)).k("C").l("AutoConnect").check().cmd("view.autoConnect"),
+                    c("ConnectionPoints", i(Base::Dot)).k("T").l("Connection Points").check().cmd("view.connectionPoints"),
                 ]),
                 Slot::Stack(&[
-                    c("SnapToggle", i(Base::Magnet)).g("Snap").check().cmd_with("snap.set", r#"{"snap":true}"#),
-                    c("SnapToGrid", i(Base::Grid)).g("Snap to Grid").check().cmd_with("snap.set", r#"{"grid":true}"#),
+                    c("SnapToggle", i(Base::Magnet)).k("M").g("Snap").check().cmd_with("snap.set", r#"{"snap":true}"#),
+                    c("SnapToGrid", i(Base::Grid)).k("X").g("Snap to Grid").check().cmd_with("snap.set", r#"{"grid":true}"#),
                 ]),
             ],
         )
-        .launch(c("SnapAndGlueDialog", i(Base::Magnet)).l("Snap & Glue").cmd_with("window.snapGlue", r#"{"tab":"General"}"#)),
+        .k("ZA")
+        .launch(c("SnapAndGlueDialog", i(Base::Magnet)).k("K").l("Snap & Glue").cmd_with("window.snapGlue", r#"{"tab":"General"}"#)),
         g(
             "GroupWindow",
             "Window",
             true,
             i(Base::Window),
             &[
-                Slot::Big(c("WindowNew", i(Base::Window).with(PLUS)).l("New Window")),
-                Slot::Big(c("WindowsArrangeAll", i(Base::Window)).l("Arrange All")),
-                Slot::Big(c("WindowsCascade", i(Base::Pages)).l("Cascade")),
-                Slot::Big(c("WindowSwitchWindowsMenuWord", i(Base::Window)).l("Switch Windows").menu(SWITCH_WINDOWS)),
+                Slot::Big(c("WindowNew", i(Base::Window).with(PLUS)).k("N").l("New Window")),
+                Slot::Big(c("WindowsArrangeAll", i(Base::Window)).k("A").l("Arrange All")),
+                Slot::Big(c("WindowsCascade", i(Base::Pages)).k("E").l("Cascade")),
+                Slot::Big(c("WindowSwitchWindowsMenuWord", i(Base::Window)).k("W").l("Switch Windows").menu(SWITCH_WINDOWS)),
             ],
-        ),
+        )
+        .k("ZW"),
         g(
             "GroupMacros",
             "Macros",
             true,
             i(Base::Play),
-            &[Slot::Big(c("MacroPlay", i(Base::Play)).g("Macros")), Slot::Big(c("AddOnsMenu", i(Base::Gear)).l("Add-Ons").menu(NONE))],
-        ),
+            &[Slot::Big(c("MacroPlay", i(Base::Play)).k("PM").g("Macros")), Slot::Big(c("AddOnsMenu", i(Base::Gear)).k("O").l("Add-Ons").menu(NONE))],
+        )
+        .k("ZM"),
     ],
 };
 
@@ -1760,9 +2139,13 @@ const DRAW_OPERATIONS: &[Ctl] = &[
     c("ShapesObjectUpdateAlignmentBox", i(Base::Rect)).g("Update Alignment Box"),
 ];
 
+/// The label of the Developer tab.
+pub const DEVELOPER_TAB: &str = "Developer";
+
 static DEVELOPER: Tab = Tab {
     id: "TabDeveloper",
-    label: "Developer",
+    label: DEVELOPER_TAB,
+    key: "L",
     groups: &[
         g(
             "GroupCode",
@@ -1770,17 +2153,18 @@ static DEVELOPER: Tab = Tab {
             true,
             i(Base::Gear),
             &[
-                Slot::Big(c("VisualBasic", i(Base::Gear)).g("Visual Basic")),
-                Slot::Big(c("MacroPlay", i(Base::Play)).g("Macros")),
+                Slot::Big(c("VisualBasic", i(Base::Gear)).k("V").g("Visual Basic")),
+                Slot::Big(c("MacroPlayDeveloper", i(Base::Play)).k("PM").g("Macros")),
                 Slot::Stack(&[
-                    c("MacroRecord", i(Base::Play)).l("Record Macro"),
-                    c("MacroRecorderPause", i(Base::Play)).g("Pause Recording"),
-                    c("MacroSecurity", i(Base::Gear)).l("Macro Security"),
+                    c("MacroRecord", i(Base::Play)).k("R").l("Record Macro"),
+                    c("MacroRecorderPause", i(Base::Play)).k("S").g("Pause Recording"),
+                    c("MacroSecurity", i(Base::Gear)).k("AS").l("Macro Security"),
                 ]),
                 Slot::Stack(&[c("RecorderStop", i(Base::Play)).g("Stop Recording"), c("RecorderResume", i(Base::Play)).g("Resume Recording")]),
             ],
-        ),
-        g("GroupAddins", "Add-ins", true, i(Base::Gear), &[Slot::Big(c("ComAddInsDialog", i(Base::Gear)).l("COM Add-ins"))]),
+        )
+        .k("ZC"),
+        g("GroupAddins", "Add-ins", true, i(Base::Gear), &[Slot::Big(c("ComAddInsDialog", i(Base::Gear)).k("J").l("COM Add-ins"))]).k("ZA"),
         g(
             "GroupControls",
             "Controls",
@@ -1789,63 +2173,68 @@ static DEVELOPER: Tab = Tab {
             &[
                 Slot::Big(c("ControlsGallery", i(Base::Window)).g("Insert").menu(NONE)),
                 Slot::Stack(&[
-                    c("DesignMode", i(Base::Pencil)).g("Design Mode"),
-                    c("ControlProperties", i(Base::Table)).g("Properties"),
-                    c("ViewVisualBasicCode", i(Base::Page)).g("View Code"),
+                    c("DesignMode", i(Base::Pencil)).k("DM").g("Design Mode"),
+                    c("ControlProperties", i(Base::Table)).k("L").g("Properties"),
+                    c("ViewVisualBasicCode", i(Base::Page)).k("C").g("View Code"),
                 ]),
             ],
-        ),
+        )
+        .k("ZN"),
         g(
             "GroupShapeDesign",
             "Shape Design",
             true,
             i(Base::Table),
             &[
-                Slot::Big(c("ShowShapeSheet", i(Base::Table)).l("Show ShapeSheet").cmd_with("window.shapesheet", "{}").split(SHEET_ITEMS)),
+                Slot::Big(c("ShowShapeSheet", i(Base::Table)).k("H").l("Show ShapeSheet").cmd_with("window.shapesheet", "{}").split(SHEET_ITEMS)),
                 Slot::Stack(&[
-                    c("DeveloperDrawingTools", i(Base::Rect)).g("Drawing Tools").split(DRAWING_TOOLS).cmd("tool.rectangle"),
-                    c("OperationsMenu", i(Base::Rect)).l("Operations").menu(OPERATIONS),
-                    c("ObjectsGroupMenu", i(Base::Group)).l("Group").menu(GROUP_ITEMS),
+                    c("DeveloperDrawingTools", i(Base::Rect)).k("T").g("Drawing Tools").split(DRAWING_TOOLS).cmd("tool.rectangle"),
+                    c("OperationsMenu", i(Base::Rect)).k("O").l("Operations").menu(OPERATIONS),
+                    c("ObjectsGroupMenu", i(Base::Group)).k("AG").l("Group").menu(GROUP_ITEMS),
                 ]),
                 Slot::Stack(&[
-                    c("ShapeName", i(Base::TextA)).l("Shape Name"),
-                    c("ShapeBehavior", i(Base::Gear)).l("Behavior"),
-                    c("ShapeProtection", i(Base::Gear)).l("Protection").cmd("window.protection"),
+                    c("ShapeName", i(Base::TextA)).k("N").l("Shape Name"),
+                    c("ShapeBehavior", i(Base::Gear)).k("B").l("Behavior"),
+                    c("ShapeProtection", i(Base::Gear)).k("PR").l("Protection").cmd("window.protection"),
                 ]),
             ],
-        ),
+        )
+        .k("ZD"),
         g(
             "GroupNewStencil",
             "Stencil",
             true,
             i(Base::Pages),
             &[
-                Slot::Big(c("NewBlankStencilUS", i(Base::Pages).with(PLUS)).l("New Stencil (US Units)")),
-                Slot::Big(c("NewBlankStencilMetric", i(Base::Pages).with(PLUS)).l("New Stencil (Metric)")),
+                Slot::Big(c("NewBlankStencilUS", i(Base::Pages).with(PLUS)).k("F").l("New Stencil (US Units)")),
+                Slot::Big(c("NewBlankStencilMetric", i(Base::Pages).with(PLUS)).k("E").l("New Stencil (Metric)")),
             ],
-        ),
+        )
+        .k("ZS"),
         g(
             "GroupShowHideDeveloper",
             "Show/Hide",
             true,
             i(Base::Eye),
             &[Slot::Stack(&[
-                c("DocumentStencil", i(Base::Pages)).l("Document Stencil").check(),
-                c("DrawingExplorer", i(Base::Window)).l("Drawing Explorer").check().cmd_with("window.pane", r#"{"pane":"drawing_explorer"}"#),
-                c("MasterExplorer", i(Base::Window)).l("Master Explorer").check(),
+                c("DocumentStencil", i(Base::Pages)).k("U").l("Document Stencil").check(),
+                c("DrawingExplorer", i(Base::Window)).k("W").l("Drawing Explorer").check().cmd_with("window.pane", r#"{"pane":"drawing_explorer"}"#),
+                c("MasterExplorer", i(Base::Window)).k("M").l("Master Explorer").check(),
             ])],
-        ),
+        )
+        .k("ZH"),
         g(
             "GroupSdkTools",
             "Tools",
             true,
             i(Base::Gear),
             &[Slot::Stack(&[
-                c("EventMonitor", i(Base::Eye)).g("Event Monitor"),
-                c("PersistentEvents", i(Base::Gear)).g("Persistent Events"),
-                c("PrintShapeSheet", i(Base::Table)).g("Print ShapeSheet"),
+                c("EventMonitor", i(Base::Eye)).k("K").g("Event Monitor"),
+                c("PersistentEvents", i(Base::Gear)).k("Q").g("Persistent Events"),
+                c("PrintShapeSheet", i(Base::Table)).k("X").g("Print ShapeSheet"),
             ])],
-        ),
+        )
+        .k("ZT"),
     ],
 };
 
@@ -1908,6 +2297,7 @@ const ORG_PICTURE_ITEMS: &[Ctl] = &[
 static ORG_CHART: Tab = Tab {
     id: "TabOrgChart",
     label: "Org Chart",
+    key: "O",
     groups: &[
         g(
             "GroupOrgChartLayout",
@@ -1915,15 +2305,16 @@ static ORG_CHART: Tab = Tab {
             true,
             i(Base::Connector),
             &[
-                Slot::Big(c("OrgChartLayoutGallery", i(Base::Connector)).g("Layout").menu(ORG_LAYOUT_ITEMS)),
+                Slot::Big(c("OrgChartLayoutGallery", i(Base::Connector)).k("V").g("Layout").menu(ORG_LAYOUT_ITEMS)),
                 Slot::Stack(&[
-                    c("OrgChartRelayout", i(Base::Swap)).g("Re-Layout").cmd_with("window.orgChartDo", r#"{"op":"relayout"}"#),
-                    c("OrgChartFitToPage", i(Base::Fit)).g("Fit to Page"),
-                    c("OrgChartSynchronize", i(Base::Refresh)).g("Synchronize").menu(NONE),
+                    c("OrgChartRelayout", i(Base::Swap)).k("R").g("Re-Layout").cmd_with("window.orgChartDo", r#"{"op":"relayout"}"#),
+                    c("OrgChartFitToPage", i(Base::Fit)).k("B").g("Fit to Page"),
+                    c("OrgChartSynchronize", i(Base::Refresh)).k("Y").g("Synchronize").menu(NONE),
                 ]),
-                Slot::Big(c("OrgChartArrangeSubordinates", i(Base::Align)).g("Arrange Subordinates").menu(ORG_ARRANGE_ITEMS)),
+                Slot::Big(c("OrgChartArrangeSubordinates", i(Base::Align)).k("LA").g("Arrange Subordinates").menu(ORG_ARRANGE_ITEMS)),
             ],
-        ),
+        )
+        .k("Z1"),
         g(
             "GroupOrgChartArrange",
             "Arrange",
@@ -1931,17 +2322,18 @@ static ORG_CHART: Tab = Tab {
             i(Base::Move),
             &[
                 Slot::Stack(&[
-                    c("OrgChartReportMoveFurther", i(Base::Move)).g("Move Further"),
-                    c("OrgChartReportMoveCloser", i(Base::Move)).g("Move Closer"),
+                    c("OrgChartReportMoveFurther", i(Base::Move)).k("P").g("Move Further"),
+                    c("OrgChartReportMoveCloser", i(Base::Move)).k("O").g("Move Closer"),
                     c("Move", i(Base::Move)).g("Move"),
                 ]),
                 Slot::Stack(&[
-                    c("OrgChartReportMoveLeft", i(Base::ArrowLeft)).g("Move Left"),
-                    c("OrgChartReportMoveRight", i(Base::ArrowRight)).g("Move Right"),
-                    c("OrgChartSubordinatesShowHide", i(Base::Eye)).g("Show/Hide Subordinates"),
+                    c("OrgChartReportMoveLeft", i(Base::ArrowLeft)).k("Q").g("Move Left"),
+                    c("OrgChartReportMoveRight", i(Base::ArrowRight)).k("W").g("Move Right"),
+                    c("OrgChartSubordinatesShowHide", i(Base::Eye)).k("U").g("Show/Hide Subordinates"),
                 ]),
             ],
-        ),
+        )
+        .k("Z2"),
         g(
             "GroupOrgChartShapes",
             "Shapes",
@@ -1952,69 +2344,87 @@ static ORG_CHART: Tab = Tab {
                 // DiaCraft's own (no specification names them).
                 Slot::Big(
                     c("OrgChartChangeStyle", i(Base::Rect))
+                        .k("T")
                         .g("Change Style")
                         .cmd("orgchart.change_family")
                         .menu(ORG_FAMILY_ITEMS)
                         .body(Body::OrgFamilies),
                 ),
-                Slot::Big(c("OrgChartCardStyles", i(Base::Rect)).g("Card Styles").cmd("orgchart.change_style").menu(NONE).body(Body::OrgStyles)),
+                Slot::Big(
+                    c("OrgChartCardStyles", i(Base::Rect)).k("C").g("Card Styles").cmd("orgchart.change_style").menu(NONE).body(Body::OrgStyles),
+                ),
                 Slot::Stack(&[
                     c("OrgChartShapeHeight", i(Base::Resize)).g("Height"),
                     c("OrgChartShapeWidth", i(Base::Resize)).g("Width"),
-                    c("OrgChartPositionTypeChange", i(Base::Move)).g("Position Type"),
+                    c("OrgChartPositionTypeChange", i(Base::Move)).k("N").g("Position Type"),
                 ]),
             ],
-        ),
+        )
+        .k("Z3"),
         g(
             "GroupOrgChartPicture",
             "Picture",
             true,
             i(Base::Picture),
             &[
-                Slot::Big(c("OrgChartPictureInsert", i(Base::Picture).with(PLUS)).g("Insert Picture").menu(ORG_PICTURE_ITEMS)),
+                Slot::Big(c("OrgChartPictureInsert", i(Base::Picture).with(PLUS)).k("I").g("Insert Picture").menu(ORG_PICTURE_ITEMS)),
                 Slot::Stack(&[
-                    c("OrgChartPictureChange", i(Base::Picture)).g("Change Picture").cmd_with("window.orgChartDo", r#"{"op":"picture"}"#),
+                    c("OrgChartPictureChange", i(Base::Picture)).k("A").g("Change Picture").cmd_with("window.orgChartDo", r#"{"op":"picture"}"#),
                     c("OrgChartPictureDelete", i(Base::Picture).with(Badge::Cross))
+                        .k("D")
                         .g("Delete Picture")
                         .cmd_with("window.orgChartDo", r#"{"op":"picture_delete"}"#),
-                    c("OrgChartPictureHide", i(Base::Eye)).g("Hide Picture").cmd_with("window.orgChartDo", r#"{"op":"picture_hide"}"#).check(),
+                    c("OrgChartPictureHide", i(Base::Eye))
+                        .k("SX")
+                        .g("Hide Picture")
+                        .cmd_with("window.orgChartDo", r#"{"op":"picture_hide"}"#)
+                        .check(),
                 ]),
             ],
-        ),
+        )
+        .k("Z4"),
         g(
             "GroupOrgChartOrganizationData",
             "Organization Data",
             true,
             i(Base::Database),
             &[Slot::Stack(&[
-                c("OrgChartDataImport", i(Base::FolderOpen)).g("Import").cmd("orgchart.import"),
-                c("OrgChartDataExport", i(Base::Save)).g("Export"),
-                c("OrgChartDataCompare", i(Base::Swap)).g("Compare"),
+                c("OrgChartDataImport", i(Base::FolderOpen)).k("M").g("Import").cmd("orgchart.import"),
+                c("OrgChartDataExport", i(Base::Save)).k("X").g("Export"),
+                c("OrgChartDataCompare", i(Base::Swap)).k("E").g("Compare").cmd_with("window.compareDrawings", r#"{"scope":"org"}"#),
             ])],
-        ),
+        )
+        .k("Z5"),
     ],
 };
 
 // ---------------------------------------------------------------------------------------------------- Help
 
+/// The five buttons of the reference's tab and About DiaCraft, DiaCraft's own addition after What's New (issue #29). `OfficeFeedbackIcon` of Microsoft's control
+/// list is drawn nowhere.
 static HELP: Tab = Tab {
     id: "HelpTab",
     label: "Help",
+    key: "E",
     groups: &[g(
         "GroupHelpAndSupport",
-        "Help",
+        "Help & Support",
         false,
         i(Base::Help),
         &[
-            Slot::Big(c("Help", i(Base::Help)).g("Help")),
+            Slot::Big(c("Help", i(Base::Help)).k("H").g("Help").cmd("window.help")),
             Slot::Stack(&[
-                c("ContactUs", i(Base::Bubble)).g("Contact Support"),
-                c("OfficeFeedbackHelpTab", i(Base::Bubble)).g("Feedback"),
-                c("ShowTraining", i(Base::Play)).g("Show Training"),
+                c("ContactUs", i(Base::Bubble)).k("C").g("Contact Support").cmd_with("window.help", r#"{"topic":"get-help"}"#),
+                c("OfficeFeedbackHelpTab", i(Base::Bubble)).k("K").g("Feedback").cmd("app.feedback"),
+                c("ShowTraining", i(Base::Play)).k("S").g("Show Training").cmd_with("window.help", r#"{"topic":"learn"}"#),
             ]),
-            Slot::Stack(&[c("OfficeFeedbackIcon", i(Base::Bubble)).g("Feedback Icon"), c("WhatsNewRecentUpdates", i(Base::Star)).g("What's New")]),
+            Slot::Stack(&[
+                c("WhatsNewRecentUpdates", i(Base::Star)).k("W").g("What's New").cmd_with("window.help", r#"{"topic":"whats-new"}"#),
+                c("AboutDiaCraft", i(Base::Window)).k("A").g("About DiaCraft").cmd("app.about"),
+            ]),
         ],
-    )],
+    )
+    .k("Z")],
 };
 
 // ------------------------------------------------------------------------------------------------ Container Format
@@ -2101,42 +2511,50 @@ pub(crate) const CONTAINER_MARGIN_ITEMS_US: &[Ctl] = &[
 ];
 const CONTAINER_RESIZE_ITEMS: &[Ctl] = &[
     c("AutomaticResizeNone", i(Base::Resize))
+        .k("N")
         .l("No Automatic Resize")
         .cmd_with("window.containerDo", r#"{"op":"auto_resize","value":"none"}"#)
         .mark(Mark::ContainerResize("none")),
     c("AutomaticResizeExpandAsNeeded", i(Base::Resize))
+        .k("E")
         .l("Expand as Needed")
         .cmd_with("window.containerDo", r#"{"op":"auto_resize","value":"expand"}"#)
         .mark(Mark::ContainerResize("expand")),
     c("AutomaticResizeAlwaysFitToContents", i(Base::Fit))
+        .k("A")
         .l("Always Fit to Contents")
         .cmd_with("window.containerDo", r#"{"op":"auto_resize","value":"fit"}"#)
         .mark(Mark::ContainerResize("fit")),
 ];
 const CONTAINER_HEADING_ITEMS: &[Ctl] = &[
     c("ContainerHeadingTop", i(Base::TextTop))
+        .k("T")
         .g("Top")
         .cmd_with("window.containerDo", r#"{"op":"heading","value":"top"}"#)
         .mark(Mark::ContainerHeading("top")),
     c("ContainerHeadingRight", i(Base::TextRight))
+        .k("R")
         .g("Right")
         .cmd_with("window.containerDo", r#"{"op":"heading","value":"right"}"#)
         .mark(Mark::ContainerHeading("right")),
     c("ContainerHeadingBottom", i(Base::TextBottom))
+        .k("B")
         .g("Bottom")
         .cmd_with("window.containerDo", r#"{"op":"heading","value":"bottom"}"#)
         .mark(Mark::ContainerHeading("bottom")),
     c("ContainerHeadingLeft", i(Base::TextLeft))
+        .k("L")
         .g("Left")
         .cmd_with("window.containerDo", r#"{"op":"heading","value":"left"}"#)
         .mark(Mark::ContainerHeading("left")),
-    c("ContainerRotateHeading", i(Base::TurnRight)).g("Rotate Heading").cmd_with("window.containerDo", r#"{"op":"heading","value":"rotate"}"#),
+    c("ContainerRotateHeading", i(Base::TurnRight)).k("H").g("Rotate Heading").cmd_with("window.containerDo", r#"{"op":"heading","value":"rotate"}"#),
 ];
 
 /// The contextual tab of a selected container: Size, Container Styles and Membership. The ids are the map's.
 static CONTAINER_FORMAT: Tab = Tab {
     id: "TabFormat",
     label: "Container Format",
+    key: "JC",
     groups: &[
         g(
             "GroupContainerSize",
@@ -2144,11 +2562,14 @@ static CONTAINER_FORMAT: Tab = Tab {
             true,
             i(Base::Resize),
             &[
-                Slot::Big(c("ContainerMargins", i(Base::Resize)).l("Margins").cmd("window.containerDo").menu(&[]).body(Body::ContainerMargins)),
-                Slot::Big(c("FitToContents", i(Base::Fit)).l("Fit to Contents").cmd_with("window.containerDo", r#"{"op":"fit"}"#)),
-                Slot::Big(c("AutomaticResize", i(Base::Resize)).l("Automatic Resize").cmd("window.containerDo").menu(CONTAINER_RESIZE_ITEMS)),
+                Slot::Big(
+                    c("ContainerMargins", i(Base::Resize)).k("M").l("Margins").cmd("window.containerDo").menu(&[]).body(Body::ContainerMargins),
+                ),
+                Slot::Big(c("FitToContents", i(Base::Fit)).k("F").l("Fit to Contents").cmd_with("window.containerDo", r#"{"op":"fit"}"#)),
+                Slot::Big(c("AutomaticResize", i(Base::Resize)).k("A").l("Automatic Resize").cmd("window.containerDo").menu(CONTAINER_RESIZE_ITEMS)),
             ],
-        ),
+        )
+        .k("ZS"),
         g(
             "GroupContainerStyles",
             "Container Styles",
@@ -2157,29 +2578,37 @@ static CONTAINER_FORMAT: Tab = Tab {
             &[
                 Slot::Big(
                     c("ContainerStyles", i(Base::Container))
+                        .k("S")
                         .l("Container Styles")
                         .cmd_with("window.containerDo", r#"{"op":"style"}"#)
                         .menu(NONE)
                         .body(Body::ContainerStyles),
                 ),
-                Slot::Big(c("ContainerHeadingStyles", i(Base::TextTop)).l("Heading Style").cmd("window.containerDo").menu(CONTAINER_HEADING_ITEMS)),
+                Slot::Big(
+                    c("ContainerHeadingStyles", i(Base::TextTop)).k("H").l("Heading Style").cmd("window.containerDo").menu(CONTAINER_HEADING_ITEMS),
+                ),
             ],
-        ),
+        )
+        .k("ZC"),
         g(
             "GroupMembership",
             "Membership",
             true,
             i(Base::Group),
             &[
-                Slot::Big(c("ContainerLock", i(Base::Magnet)).l("Lock Container").cmd_with("window.containerDo", r#"{"op":"lock"}"#).check()),
-                Slot::Big(c("SelectContents", i(Base::Select)).l("Select Contents").cmd_with("window.containerDo", r#"{"op":"select_contents"}"#)),
+                Slot::Big(c("ContainerLock", i(Base::Magnet)).k("L").l("Lock Container").cmd_with("window.containerDo", r#"{"op":"lock"}"#).check()),
+                Slot::Big(
+                    c("SelectContents", i(Base::Select)).k("C").l("Select Contents").cmd_with("window.containerDo", r#"{"op":"select_contents"}"#),
+                ),
                 Slot::Big(
                     c("ContainerDisband", i(Base::Group).with(Badge::Cross))
+                        .k("D")
                         .l("Disband Container")
                         .cmd_with("window.containerDo", r#"{"op":"disband"}"#),
                 ),
             ],
-        ),
+        )
+        .k("ZM"),
     ],
 };
 
@@ -2192,6 +2621,7 @@ pub const CROSS_FUNCTIONAL_TAB: &str = "Cross-Functional Flowchart";
 static CROSS_FUNCTIONAL_FLOWCHART: Tab = Tab {
     id: "TabCrossFunctionalFlowchart",
     label: CROSS_FUNCTIONAL_TAB,
+    key: "S",
     groups: &[
         g(
             "GroupSwimlaneInsert",
@@ -2201,39 +2631,51 @@ static CROSS_FUNCTIONAL_FLOWCHART: Tab = Tab {
             &[
                 Slot::Big(
                     c("InsertSwimlane", i(Base::Table).with(PLUS))
+                        .k("Y1")
                         .l("Swimlane")
                         .cmd_with("window.swimlaneDo", r#"{"op":"insert"}"#)
                         .split(SWIMLANE_INSERT_ITEMS),
                 ),
-                Slot::Big(c("InsertSeparator", i(Base::Line).with(PLUS)).g("Separator").cmd_with("window.swimlaneDo", r#"{"op":"separator"}"#)),
-                Slot::Big(c("InsertPage", i(Base::Page)).l("Page").cmd("page.add")),
+                Slot::Big(
+                    c("InsertSeparator", i(Base::Line).with(PLUS)).k("H").g("Separator").cmd_with("window.swimlaneDo", r#"{"op":"separator"}"#),
+                ),
+                Slot::Big(c("InsertPage", i(Base::Page)).k("P").l("Page").cmd("page.add")),
             ],
-        ),
+        )
+        .k("ZI"),
         g(
             "GroupSwimlaneArrange",
             "Arrange",
             false,
             i(Base::Swap),
             &[
-                Slot::Big(c("SwimlaneOrientation", i(Base::Swap)).g("Orientation").cmd("window.swimlaneDo").menu(SWIMLANE_ORIENTATION_ITEMS)),
-                Slot::Big(c("ContainerMargins", i(Base::Resize)).l("Margins").cmd("window.containerDo").menu(&[]).body(Body::ContainerMargins)),
+                Slot::Big(c("SwimlaneOrientation", i(Base::Swap)).k("O").g("Orientation").cmd("window.swimlaneDo").menu(SWIMLANE_ORIENTATION_ITEMS)),
+                // Census F43: after Orientation, as the reference's Arrange group has it.
+                Slot::Big(c("SwimlaneDirection", i(Base::ArrowRight)).k("D").l("Direction").cmd("window.swimlaneDo").menu(SWIMLANE_DIRECTION_ITEMS)),
+                Slot::Big(
+                    c("ContainerMargins", i(Base::Resize)).k("M").l("Margins").cmd("window.containerDo").menu(&[]).body(Body::ContainerMargins),
+                ),
                 Slot::Stack(&[
-                    c("SwimlaneEarlier", i(Base::ArrowLeft)).g("Move Earlier").cmd_with("window.swimlaneDo", r#"{"op":"earlier"}"#),
-                    c("SwimlaneLater", i(Base::ArrowRight)).g("Move Later").cmd_with("window.swimlaneDo", r#"{"op":"later"}"#),
+                    c("SwimlaneEarlier", i(Base::ArrowLeft)).k("E").g("Move Earlier").cmd_with("window.swimlaneDo", r#"{"op":"earlier"}"#),
+                    c("SwimlaneLater", i(Base::ArrowRight)).k("L").g("Move Later").cmd_with("window.swimlaneDo", r#"{"op":"later"}"#),
                 ]),
             ],
-        ),
+        )
+        .k("ZA"),
         g(
             "GroupSwimlaneDesign",
             "Design",
             true,
             i(Base::TextTurn),
             &[
-                Slot::Big(c("RotateLaneLabel", i(Base::TextTurn)).l("Rotate Lane Label").cmd_with("window.swimlaneDo", r#"{"op":"rotate_label"}"#)),
+                Slot::Big(
+                    c("RotateLaneLabel", i(Base::TextTurn)).k("R").l("Rotate Lane Label").cmd_with("window.swimlaneDo", r#"{"op":"rotate_label"}"#),
+                ),
                 // (owner ruling 2026-11-30, CFF Q3 (a)): the twelve styles of R260 as amended (four rows of three), the one the structure has marked.
-                Slot::Big(c("SwimlaneStyles", i(Base::Container)).l("Style").cmd("window.swimlaneDo").menu(NONE).body(Body::SwimlaneStyles)),
+                Slot::Big(c("SwimlaneStyles", i(Base::Container)).k("T").l("Style").cmd("window.swimlaneDo").menu(NONE).body(Body::SwimlaneStyles)),
             ],
-        ),
+        )
+        .k("ZD"),
     ],
 };
 
@@ -2249,6 +2691,7 @@ pub const SHEET_DESIGN_TAB: &str = "ShapeSheet Design";
 static SHEET_DESIGN: Tab = Tab {
     id: "TabShapeSheetDesign",
     label: SHEET_DESIGN_TAB,
+    key: "JS",
     groups: &[
         g(
             "GroupShapeSheetView",
@@ -2257,62 +2700,72 @@ static SHEET_DESIGN: Tab = Tab {
             i(Base::Table),
             &[
                 Slot::Stack(&[
-                    c("ShapeSheetShowFormulas", i(Base::TextA)).l("Formulas").check().cmd_with("window.sheetView", r#"{"formulas":true}"#),
-                    c("ShapeSheetShowValues", i(Base::Table)).l("Values").check().cmd_with("window.sheetView", r#"{"values":true}"#),
-                    c("ShapeSheetShowSections", i(Base::Layers)).l("Sections").cmd("window.sheetSections").menu(NONE).body(Body::SheetSections),
+                    c("ShapeSheetShowFormulas", i(Base::TextA)).k("F").l("Formulas").check().cmd_with("window.sheetView", r#"{"formulas":true}"#),
+                    c("ShapeSheetShowValues", i(Base::Table)).k("V").l("Values").check().cmd_with("window.sheetView", r#"{"values":true}"#),
+                    c("ShapeSheetShowSections", i(Base::Layers))
+                        .k("S")
+                        .l("Sections")
+                        .cmd("window.sheetSections")
+                        .menu(NONE)
+                        .body(Body::SheetSections),
                 ]),
-                Slot::Big(c("StyleExplorer", i(Base::Palette)).l("Style Explorer").check()),
+                Slot::Big(c("StyleExplorer", i(Base::Palette)).k("L").l("Style Explorer").check()),
             ],
-        ),
+        )
+        .k("ZV"),
         g(
             "GroupShapeSheetSections",
             "Sections",
             true,
             i(Base::Layers),
             &[Slot::Stack(&[
-                c("ShapeSheetInsertSection", i(Base::Layers).with(PLUS)).l("Insert").cmd("window.sheetInsertSection"),
-                c("ShapeSheetDeleteSection", i(Base::Layers).with(Badge::Cross)).l("Delete").cmd("window.sheetDeleteSection"),
+                c("ShapeSheetInsertSection", i(Base::Layers).with(PLUS)).k("I").l("Insert").cmd("window.sheetInsertSection"),
+                c("ShapeSheetDeleteSection", i(Base::Layers).with(Badge::Cross)).k("X").l("Delete").cmd("window.sheetDeleteSection"),
             ])],
-        ),
+        )
+        .k("ZS"),
         g(
             "GroupShapeSheetRows",
             "Rows",
             true,
             i(Base::Table),
             &[Slot::Stack(&[
-                c("ShapeSheetInsertRow", i(Base::Table).with(PLUS)).l("Insert").cmd_with("window.sheetInsertRow", r#"{"at":"after"}"#),
-                c("ShapeSheetDeleteRow", i(Base::Table).with(Badge::Cross)).l("Delete").cmd("window.sheetDeleteRow"),
+                c("ShapeSheetInsertRow", i(Base::Table).with(PLUS)).k("N").l("Insert").cmd_with("window.sheetInsertRow", r#"{"at":"after"}"#),
+                c("ShapeSheetDeleteRow", i(Base::Table).with(Badge::Cross)).k("C").l("Delete").cmd("window.sheetDeleteRow"),
             ])],
-        ),
+        )
+        .k("ZR"),
         g(
             "GroupShapeSheetEditing",
             "Editing",
             true,
             i(Base::TextA),
             &[
-                Slot::Big(c("ShapeSheetEditFormula", i(Base::TextA)).l("Edit Formula").cmd("window.sheetEditFormula")),
+                Slot::Big(c("ShapeSheetEditFormula", i(Base::TextA)).k("E").l("Edit Formula").cmd("window.sheetEditFormula")),
                 Slot::Stack(&[
-                    c("ShapeData", i(Base::Database)).l("Shape Data").cmd_with("window.sheetAddRow", r#"{"section":"Prop"}"#),
-                    c("HyperlinkInsert", i(Base::Link)).l("Link").cmd_with("window.sheetAddRow", r#"{"section":"Hyperlink"}"#),
-                    c("ShapeSheetShapeAction", i(Base::Gear)).l("Shape Action").cmd_with("window.sheetAddRow", r#"{"section":"Actions"}"#),
+                    c("ShapeData", i(Base::Database)).k("D").l("Shape Data").cmd_with("window.sheetAddRow", r#"{"section":"Prop"}"#),
+                    c("SheetHyperlinkAdd", i(Base::Link)).k("H").l("Link").cmd_with("window.sheetAddRow", r#"{"section":"Hyperlink"}"#),
+                    c("ShapeSheetShapeAction", i(Base::Gear)).k("A").l("Shape Action").cmd_with("window.sheetAddRow", r#"{"section":"Actions"}"#),
                 ]),
             ],
-        ),
+        )
+        .k("ZC"),
         g(
             "GroupShapeSheetFormulaTracing",
             "Formula Tracing",
             true,
             i(Base::Window),
             &[
-                Slot::Big(c("ShowFormulaTracingWindow", i(Base::Window)).l("Show Window")),
+                Slot::Big(c("ShowFormulaTracingWindow", i(Base::Window)).k("W").l("Show Window")),
                 Slot::Stack(&[
-                    c("TracePrecedentCells", i(Base::TurnLeft)).l("Trace Precedents"),
-                    c("TraceDependentCells", i(Base::TurnRight)).l("Trace Dependents"),
+                    c("TracePrecedentCells", i(Base::TurnLeft)).k("P").l("Trace Precedents"),
+                    c("TraceDependentCells", i(Base::TurnRight)).k("T").l("Trace Dependents"),
                 ]),
-                Slot::Big(c("TraceBack", i(Base::Undo)).l("Back")),
-                Slot::Big(c("TraceForward", i(Base::Redo)).l("Forward")),
+                Slot::Big(c("TraceBack", i(Base::Undo)).k("B").l("Back")),
+                Slot::Big(c("TraceForward", i(Base::Redo)).k("O").l("Forward")),
             ],
-        ),
+        )
+        .k("ZF"),
     ],
 };
 
@@ -2333,6 +2786,9 @@ pub struct TabContext {
 
 /// The name of the File tab, which comes first and opens the File view, not a ribbon body.
 pub const FILE_TAB: &str = "File";
+
+/// The id of the File tab, as the other tabs have theirs ([`Tab::id`]): the translated labels are looked up by it.
+pub const FILE_TAB_ID: &str = "TabFile";
 
 /// The tabs with a ribbon body that show for `cx`, in the order of the row (Home, Insert, Draw, Design,
 /// Data, Process, Review, View, then Developer if on, Org Chart for an org chart, Help).
@@ -2358,9 +2814,14 @@ pub fn visible_tabs(cx: TabContext) -> Vec<&'static Tab> {
     tabs
 }
 
+/// The whole row for `cx`, File first: each tab's id and its label.
+pub fn tab_row(cx: TabContext) -> Vec<(&'static str, &'static str)> {
+    std::iter::once((FILE_TAB_ID, FILE_TAB)).chain(visible_tabs(cx).into_iter().map(|t| (t.id, t.label))).collect()
+}
+
 /// The labels of the whole row for `cx`, File first.
 pub fn tab_names(cx: TabContext) -> Vec<&'static str> {
-    std::iter::once(FILE_TAB).chain(visible_tabs(cx).into_iter().map(|t| t.label)).collect()
+    tab_row(cx).into_iter().map(|(_, label)| label).collect()
 }
 
 /// The tab with this label, whether or not it shows now.

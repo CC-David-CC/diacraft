@@ -198,3 +198,6 @@ pub fn sign(v: f64) -> i8 {
         0
     }
 }
+
+#[cfg(kani)]
+mod kani_k9;

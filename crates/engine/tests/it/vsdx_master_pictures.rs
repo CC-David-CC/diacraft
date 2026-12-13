@@ -247,11 +247,15 @@ fn a_second_save_of_the_drawing_writes_the_same_bytes() {
     let dir = Dir::new();
     let mut s = new_drawing_with_a_picture_master(&dir);
     let expected = master_pictures(doc(&s));
+    // The save records its time, so both saves read one pinned clock.
+    s.pin_clock(Some(1_800_000_000));
     run(&mut s, "file.save_as", json!({ "path": dir.path("one.vsdx") }));
     let first = dir.read("one.vsdx");
     let mut back = Session::isolated();
     run(&mut back, "file.open", json!({ "path": dir.path("one.vsdx") }));
     assert_eq!(master_pictures(doc(&back)), expected, "the first save holds the picture");
+    // The save records its time, so both saves read one pinned clock.
+    back.pin_clock(Some(1_800_000_000));
     run(&mut back, "file.save_as", json!({ "path": dir.path("two.vsdx") }));
     let (a, b) = (parts(&first), parts(&dir.read("two.vsdx")));
     assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());

@@ -11,7 +11,7 @@ use std::process::Output;
 use diacraft_testkit::package::{MasterSpec, PageSpec, Pkg, VsdxBuilder, cell, shape, typical_shape};
 use serde_json::{Value, json};
 
-use crate::{BIN, TempDir, cli, json_lines, s, text};
+use crate::{BIN, TempDir, cli, cli_env, json_lines, s, text};
 
 /// A drawing of one page of three shapes (a box with geometry, a text and formula cells each: `typical_shape`), a master and a part the model does not hold. The names a person made up
 /// are `Secret`.
@@ -61,6 +61,23 @@ const BOOKKEEPING: [&str; 8] = [
     "/visio/document.xml",
 ];
 
+/// The content of a trip whose one difference is the time of its last Save As, in `part`: the same, with that difference told by name as expected.
+fn assert_same_with_the_save_time_expected(content: &Value, part: &str) {
+    assert_eq!(
+        (content["compared"].clone(), content["same"].clone(), content["count"].clone(), content["differences"].clone()),
+        (json!(true), json!(true), json!(0), json!([])),
+        "{content}"
+    );
+    assert_the_save_time_expected(content, part);
+}
+
+/// The one expected difference of a trip is the time of the save, in `part`.
+fn assert_the_save_time_expected(content: &Value, part: &str) {
+    let expected = content["expected"].as_array().unwrap_or_else(|| panic!("no expected list: {content}"));
+    assert_eq!(expected.len(), 1, "{content}");
+    assert_eq!((expected[0]["what"].clone(), expected[0]["part"].clone()), (json!("save_time"), json!(part)), "{content}");
+}
+
 /// The parts a new shape's master may bring in.
 fn is_a_master_part(part: &str) -> bool {
     part.starts_with("/visio/masters/")
@@ -94,7 +111,7 @@ fn assert_only_the_shape_and_the_bookkeeping(content: &Value, kind: &str, report
 
 // ------------------------------------------------------------------------------------------------------------------------ the visit
 
-/// The plain visit: an unedited VSDX package goes to `.diacraft` and back with the same content, and the line says so in the one shape every line has. (This test and the five of
+/// The plain visit: an unedited VSDX package goes to `.diacraft` and back with the same content but for the time of the save, and the line says so in the one shape every line has. (This test and the five of
 /// `salted` were red until the engine's save of a `.diacraft` drawing as a VSDX type was wired to the model writer, for that reason alone: the engine's refusal was in the line.)
 #[test]
 fn roundtrip_via_diacraft_reports_the_same_content_for_a_built_vsdx() {
@@ -116,10 +133,7 @@ fn roundtrip_via_diacraft_reports_the_same_content_for_a_built_vsdx() {
     // The trip was made to its end: no leg was refused, and the check was made.
     assert_eq!(report["refusal"], Value::Null, "a leg of the trip was refused: {}", shown(&report));
     assert_eq!(report["output"]["bytes"], std::fs::metadata(&output).unwrap().len(), "{}", shown(&report));
-    assert_eq!(report["content"]["compared"], true, "{}", shown(&report));
-    assert_eq!(report["content"]["same"], true, "{}", shown(&report));
-    assert_eq!(report["content"]["count"], 0);
-    assert_eq!(report["content"]["differences"], json!([]));
+    assert_same_with_the_save_time_expected(&report["content"], "/docProps/core.xml");
     assert_eq!(report["model"]["same"], true, "{}", shown(&report));
 }
 
@@ -145,6 +159,10 @@ fn salted(kind: &str) {
     assert_eq!(report["content"]["compared"], true, "{kind}: {}", shown(&report));
     assert_eq!(report["content"]["same"], false, "{kind}: the edit is a difference: {}", shown(&report));
     assert_only_the_shape_and_the_bookkeeping(&report["content"], kind, &report);
+    // The time of the save is told apart as expected, and the edit's differences are counted beside it.
+    assert_the_save_time_expected(&report["content"], "/docProps/core.xml");
+    let counted = report["content"]["differences"].as_array().unwrap();
+    assert!(!counted.iter().any(|d| d["path"].as_str().is_some_and(|path| path.contains("/modified["))), "{}", shown(&report));
     // The model read back holds the edit: it is the model of the edited drawing.
     assert_eq!(report["model"]["same"], true, "{kind}: {}", shown(&report));
 }
@@ -247,6 +265,30 @@ fn the_helper_that_judges_a_salted_edit_holds_for_what_the_splice_writer_makes()
 
 // ------------------------------------------------------------------------------------------------------------------------ a leg that is refused
 
+/// The legacy refusal rule: a legacy binary (compound) file is refused at the open leg in the whole sentence, named by its extension, and
+/// the reader's class word stays in brackets in the line's words for scripts.
+#[test]
+fn a_legacy_binary_file_is_refused_in_words_that_name_it_and_are_not_cut() {
+    let dir = TempDir::new("via-legacy");
+    let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    bytes.resize(512, 0);
+    let input = dir.write("plan.vsd", &bytes);
+    let (report, out) = visit(&input, &dir.path("out.vsdx"), &[]);
+    assert!(out.status.success(), "a refusal is a report: {}", text(&out.stderr));
+    assert_eq!(report["opened"], false, "{}", shown(&report));
+    assert_eq!(report["refusal"]["leg"], "open", "{}", shown(&report));
+    assert_eq!(report["refusal"]["error"], "cannot_open", "{}", shown(&report));
+    let words = report["refusal"]["words"].as_str().expect("the engine's words");
+    assert_eq!(
+        words,
+        "this is a drawing in an older binary format (.vsd), which DiaCraft cannot open yet (ole_with_package_extension)",
+        "{}",
+        shown(&report)
+    );
+    assert!(!words.contains('…'), "the refusal is whole: {words}");
+    assert_never_same(&report);
+}
+
 /// A file that does not open is a report with the leg, the engine's kind and its words, and never says same: the content and the model were not compared.
 #[test]
 fn an_input_that_does_not_open_is_refused_at_the_open_leg_and_nothing_says_same() {
@@ -343,15 +385,8 @@ fn an_odg_drawing_makes_the_whole_trip_and_the_content_check_says_what_it_found(
     assert_eq!(report["refusal"], Value::Null, "the trip finished: {}", shown(&report));
     assert!(report["diacraft"]["bytes"].as_u64().is_some_and(|n| n > 0), "the `.diacraft` file was made: {}", shown(&report));
     assert!(report["output"]["bytes"].as_u64().is_some_and(|n| n > 0) && output.exists(), "the `.odg` was written back: {}", shown(&report));
-    assert_eq!(report["content"]["compared"], true, "{}", shown(&report));
-    assert_eq!(
-        report["content"]["same"],
-        true,
-        "a hand-built file of another program is the content the model writer gives back: {}",
-        shown(&report)
-    );
-    assert_eq!(report["content"]["count"], 0, "{}", shown(&report));
-    assert_eq!(report["content"]["differences"], json!([]), "{}", shown(&report));
+    // A hand-built file of another program is the content the model writer gives back, but for the time of the save, in the `meta.xml` it did not have.
+    assert_same_with_the_save_time_expected(&report["content"], "meta.xml");
     // The output is an `.odg` that opens, with the drawing's two shapes.
     let mut session = diacraft_engine::Session::new();
     session.execute("file.open", &json!({ "path": s(&output) })).unwrap();
@@ -362,6 +397,7 @@ fn an_odg_drawing_makes_the_whole_trip_and_the_content_check_says_what_it_found(
     assert_eq!(edited["refusal"], Value::Null, "{}", shown(&edited));
     assert_eq!(edited["content"]["compared"], true, "{}", shown(&edited));
     assert_eq!(edited["content"]["same"], false, "{}", shown(&edited));
+    assert_the_save_time_expected(&edited["content"], "meta.xml");
     let differences = edited["content"]["differences"].as_array().unwrap();
     assert!(
         !differences.is_empty() && differences.iter().all(|d| d["part"].is_string() && d["path"].is_string() && d["found"].is_string()),
@@ -399,13 +435,8 @@ fn a_template_makes_the_whole_trip_and_comes_back_as_a_template() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!((report["format"].clone(), report["variant"].clone()), (json!("odg"), json!("otg")), "{}", shown(&report));
     assert_eq!(report["refusal"], Value::Null, "the trip finished: {}", shown(&report));
-    assert_eq!(report["content"]["compared"], true, "{}", shown(&report));
-    assert_eq!(
-        (report["content"]["same"].clone(), report["content"]["count"].clone()),
-        (json!(true), json!(0)),
-        "a template came back as a template: {}",
-        shown(&report)
-    );
+    // A template came back as a template.
+    assert_same_with_the_save_time_expected(&report["content"], "meta.xml");
     assert_eq!(diacraft_odg::sniff(&std::fs::read(&output).unwrap()), Some(diacraft_odg::Variant::Template));
     // A drawing is still a drawing: `.odg` is its type, and `.otg` is refused for it.
     let drawing_input = dir.write("in.odg", &crate::odg_save::drawing());
@@ -467,13 +498,11 @@ fn an_odg_trip_whose_only_difference_is_diacrafts_carrier_is_the_same_content() 
         content.contains("diacraft:") || styles.contains("diacraft:") || package.entries().any(|e| e.name.starts_with("DiaCraft/")),
         "the file holds DiaCraft's own carrier"
     );
-    assert_eq!(report["content"]["compared"], true, "{}", shown(&report));
-    assert_eq!(report["content"]["same"], true, "{}", shown(&report));
-    assert_eq!(report["content"]["count"], 0, "{}", shown(&report));
-    // The same through `compare --content`, with the source first.
+    assert_same_with_the_save_time_expected(&report["content"], "meta.xml");
+    // `compare --content`, with the source first, leaves out the time of the save as the trip does (the owner's ruling Q-SMOKESAVETIME (a)), and tells it by name.
     let (line, status) = line_of(&["compare", "--content", s(&input), s(&output)]);
     assert!(status.status.success());
-    assert_eq!(line["content"]["same"], true, "{}", shown(&line));
+    assert_same_with_the_save_time_expected(&line["content"], "meta.xml");
 }
 
 // ------------------------------------------------------------------------------------------------------------------------ the scratch folder
@@ -526,7 +555,12 @@ fn compare_content_of_a_file_with_itself_is_the_same() {
     assert_eq!(report["format"], "vsdx");
     assert_eq!(report["first"], report["second"]);
     assert_eq!(report["first"]["sha256"].as_str().unwrap().len(), 64);
-    assert_eq!(report["content"], json!({ "compared": true, "same": true, "count": 0, "differences": [], "class": null }), "{}", shown(&report));
+    assert_eq!(
+        report["content"],
+        json!({ "compared": true, "same": true, "count": 0, "differences": [], "class": null, "expected": [] }),
+        "{}",
+        shown(&report)
+    );
     assert!(!text(&out.stdout).contains("Secret"), "{}", text(&out.stdout));
 }
 
@@ -558,9 +592,73 @@ fn compare_content_names_a_planted_difference_by_part_path_and_kind() {
         assert!(difference["path"].is_string() && difference["found"].is_string() && difference["part"].is_string(), "{difference}");
     }
     assert!(!text(&out.stdout).contains("Secret"), "{}", text(&out.stdout));
-    // The count is symmetric.
+    // The comparison is oriented as the trip is (the second file is the one a Save As wrote, and the time of that save is left out): the differences in the page are the same either way.
+    let in_the_page = |content: &Value| {
+        content["differences"].as_array().unwrap().iter().filter(|d| d["part"].as_str().is_some_and(|p| p.ends_with("/pages/page1.xml"))).count()
+    };
     let (back, _) = line_of(&["compare", "--content", s(&edited), s(&a)]);
-    assert_eq!(back["content"]["count"], content["count"]);
+    assert_eq!(in_the_page(&back["content"]), in_the_page(content), "{}", shown(&back));
+    // The first file read holds no time here and the file a Save As wrote does: the time is left out of the first line and told by name, and counted in the second, where the second file has none.
+    assert_eq!(content["expected"].as_array().map(Vec::len), Some(1), "{}", shown(&report));
+    assert_eq!(back["content"]["expected"].as_array().map(Vec::len), Some(0), "{}", shown(&back));
+}
+
+/// A VSDX package whose core properties are `inner` and whose page has the width `width`.
+fn with_core(inner: &str, width: &str) -> Vec<u8> {
+    let core = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">{inner}</cp:coreProperties>"
+    );
+    VsdxBuilder::new().core(&core).page(PageSpec::new(1, "Page").sheet(&format!(r#"<Cell N="PageWidth" V="{width}"/>"#))).build()
+}
+
+/// The owner's ruling Q-SMOKESAVETIME (a): `compare --content` leaves out the time of a save, which every Save As writes (two saves of one drawing a second apart are the same content), tells
+/// it by name as `expected`, and leaves out no other difference.
+#[test]
+fn compare_content_leaves_out_the_time_of_a_save_and_no_other_difference() {
+    let dir = TempDir::new("cc-save-time");
+    let time = |at: &str| format!(r#"<dcterms:modified xsi:type="dcterms:W3CDTF">{at}</dcterms:modified>"#);
+    let first = dir.write("first.vsdx", &with_core(&time("2026-12-09T10:00:00Z"), "8.5"));
+    // The same drawing saved a second later.
+    let second = dir.write("second.vsdx", &with_core(&time("2026-12-09T10:00:01Z"), "8.5"));
+    let (line, out) = line_of(&["compare", "--content", s(&first), s(&second)]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let content = &line["content"];
+    assert_eq!(
+        (content["compared"].clone(), content["same"].clone(), content["count"].clone(), content["differences"].clone()),
+        (json!(true), json!(true), json!(0), json!([])),
+        "{}",
+        shown(&line)
+    );
+    assert_eq!(
+        content["expected"],
+        json!([{ "what": "save_time", "part": "/docProps/core.xml", "path": "/coreProperties[0]/modified[0]/#text[0]", "found": "text" }]),
+        "{}",
+        shown(&line)
+    );
+    // A change of the drawing beside the time is still a difference, and the time is still left out.
+    let wider = dir.write("wider.vsdx", &with_core(&time("2026-12-09T10:00:02Z"), "9"));
+    let (line, _) = line_of(&["compare", "--content", s(&first), s(&wider)]);
+    let content = &line["content"];
+    assert_eq!(content["same"], false, "{}", shown(&line));
+    let differences = content["differences"].as_array().unwrap();
+    assert!(
+        !differences.is_empty() && differences.iter().all(|d| d["part"].as_str().is_some_and(|p| p.contains("/pages/"))),
+        "only the page differs: {}",
+        shown(&line)
+    );
+    assert_eq!(content["expected"].as_array().map(Vec::len), Some(1), "{}", shown(&line));
+    // Another core property is a difference too, whatever the times.
+    let titled = dir.write("titled.vsdx", &with_core(&format!("<dc:title>Other</dc:title>{}", time("2026-12-09T10:00:01Z")), "8.5"));
+    let (line, _) = line_of(&["compare", "--content", s(&first), s(&titled)]);
+    assert_eq!(line["content"]["same"], false, "{}", shown(&line));
+    // The element changed beside its text (here its type), a time that the second file lacks, and a time that is no text are counted: only the time of the save is left out.
+    let plain = dir.write("plain.vsdx", &with_core(r#"<dcterms:modified>2026-12-09T10:00:01Z</dcterms:modified>"#, "8.5"));
+    let (line, _) = line_of(&["compare", "--content", s(&first), s(&plain)]);
+    assert_eq!(line["content"]["same"], false, "the time's own attribute is not the time: {}", shown(&line));
+    let none = dir.write("none.vsdx", &with_core("", "8.5"));
+    let (line, _) = line_of(&["compare", "--content", s(&first), s(&none)]);
+    assert_eq!(line["content"]["same"], false, "a time taken out is counted: {}", shown(&line));
+    assert_eq!(line["content"]["expected"], json!([]), "{}", shown(&line));
 }
 
 /// A part whose name a person chose is told by its role, and never by its name: a changed part of the file that holds a name.
@@ -679,14 +777,17 @@ fn export_reads_a_diacraft() {
 }
 
 /// `run --cmd file.open` and `file.save_as` work with `.diacraft` (the plan's `run_opens_and_saves_a_diacraft`): a VSDX file saved as `.diacraft`, the `.diacraft` opened in a run of its
-/// own, its status the format's, and saved again as another `.diacraft` that is the same bytes (a second save of what has not changed).
+/// own, its status the format's, and saved again as another `.diacraft` that is the same bytes (a second save of what has not changed). The clock is pinned by
+/// `SOURCE_DATE_EPOCH`, since every Save As writes its time.
 #[test]
 fn run_opens_and_saves_a_diacraft() {
+    const PINNED: &[(&str, &str)] = &[("SOURCE_DATE_EPOCH", "1900000000")];
     let dir = TempDir::new("run-native");
     let vsdx = dir.write("d.vsdx", &drawing());
     let (first, second) = (dir.path("one.diacraft"), dir.path("two.diacraft"));
     let (open, save) = (json!({ "path": s(&vsdx) }).to_string(), json!({ "path": s(&first) }).to_string());
-    let run = cli(&["run", "--cmd", "file.open", "--params", &open, "--cmd", "file.save_as", "--params", &save, "--cmd", "file.status"], None);
+    let run =
+        cli_env(&["run", "--cmd", "file.open", "--params", &open, "--cmd", "file.save_as", "--params", &save, "--cmd", "file.status"], None, PINNED);
     assert!(run.status.success(), "{}", text(&run.stderr));
     let lines = json_lines(&run.stdout);
     assert_eq!(lines[1]["result"]["variant"], "diacraft", "{lines:?}");
@@ -698,7 +799,8 @@ fn run_opens_and_saves_a_diacraft() {
     assert!(written.starts_with(b"PK") && written.windows(26).any(|w| w == b"application/vnd.diacraft.d"), "a `.diacraft` package");
     // Opened in a run of its own, and saved as another `.diacraft`.
     let (open, save) = (json!({ "path": s(&first) }).to_string(), json!({ "path": s(&second) }).to_string());
-    let run = cli(&["run", "--cmd", "file.open", "--params", &open, "--cmd", "file.status", "--cmd", "file.save_as", "--params", &save], None);
+    let run =
+        cli_env(&["run", "--cmd", "file.open", "--params", &open, "--cmd", "file.status", "--cmd", "file.save_as", "--params", &save], None, PINNED);
     assert!(run.status.success(), "{}", text(&run.stderr));
     let lines = json_lines(&run.stdout);
     assert_eq!(lines[1]["result"]["format"], "diacraft", "{lines:?}");
@@ -750,7 +852,7 @@ fn the_line_has_one_shape_whatever_ended_the_trip() {
         assert!(out.status.success(), "{}", text(&out.stderr));
         assert_eq!(keys(&report), top, "{}", shown(&report));
         assert_eq!(keys(&report["input"]), ["bytes", "sha256"], "{}", shown(&report));
-        assert_eq!(keys(&report["content"]), ["class", "compared", "count", "differences", "same"], "{}", shown(&report));
+        assert_eq!(keys(&report["content"]), ["class", "compared", "count", "differences", "expected", "same"], "{}", shown(&report));
         assert_eq!(report["via"], "diacraft");
         if report["content"]["compared"] == true {
             assert!(report["content"]["same"].is_boolean() && report["content"]["count"].is_u64(), "{}", shown(&report));

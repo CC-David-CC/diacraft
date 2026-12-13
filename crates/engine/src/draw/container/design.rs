@@ -360,6 +360,8 @@ pub(super) fn apply(doc: &mut Document, place: Place, design: &'static Design, i
     let index = u32::try_from(place.at).map_err(|_| Problem::failed("a shape's place is out of range"))?;
     let path = ShapeRef { owner: Owner::Page(place.page), path: vec![index] };
     let old = doc.shape(&path).ok_or_else(|| Problem::failed("a shape went away"))?;
+    // Whether the container reads the page's theme now: the members drawn again follow it only then.
+    let themed = crate::theme::reads_theme_style(doc, old);
     let old_design = design_of(old).filter(|_| old.kind == ShapeType::Group);
     let title = old_design.and(title_place(old)).and_then(|n| old.children.get(n));
     let holder = title.map_or(old, |t| t);
@@ -414,8 +416,9 @@ pub(super) fn apply(doc: &mut Document, place: Place, design: &'static Design, i
         counted.set_cell(&CellAddr::direct(name.as_str()), cell).map_err(|e| Problem::failed(e.to_string()))?;
     }
     set_rows(shape, design.id, place.side)?;
-    // The members drawn again follow the page's theme as new shapes do, as the container's own did when it was added (their inks are their own).
-    crate::theme::follow_page_theme(doc, place.page, place.id)
+    // The members drawn again follow the page's theme where the container did, as its own did when it was added (their inks are their own). A change of design is no new shape, so Apply
+    // Theme to New Shapes has no say.
+    if themed { crate::theme::follow_page_theme(doc, place.page, place.id) } else { Ok(()) }
 }
 
 /// Takes the design off the container at `place` and puts the older style `style` on it, one shape again. `band` is the older style's strip.
@@ -484,6 +487,7 @@ fn unglue_gone(doc: &mut Document, page: u32, gone: &BTreeSet<u32>) -> Result<()
     if !doc.comments.is_empty() {
         doc.comments.remove_shapes(page, gone);
     }
+    crate::draw::data_linking::forget_shapes(doc, page, gone);
     Ok(())
 }
 

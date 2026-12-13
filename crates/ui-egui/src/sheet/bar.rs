@@ -11,6 +11,7 @@ use egui::{Align2, CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, Widg
 use super::cell::{self, CELL_PAD, Ink};
 use super::edit::{self, EditState};
 use super::grid::Note;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, label_colour, text_width};
 
@@ -63,7 +64,7 @@ fn button(ui: &Ui, rect: Rect, name: &str, enabled: bool, t: &Tokens, draw: impl
     painter.rect(rect.shrink2(vec2(0.0, 2.0)), CornerRadius::same(3), fill, Stroke::new(1.0, t.input_border), StrokeKind::Inside);
     draw(painter, rect.shrink2(vec2(5.0, 7.0)), if enabled { t.text } else { t.text_disabled });
     let clicked = enabled && resp.clicked();
-    resp.on_hover_text(if enabled { name.to_owned() } else { format!("{name} (nothing is being edited)") });
+    resp.screen_tip(if enabled { name.to_owned() } else { format!("{name} (nothing is being edited)") });
     clicked
 }
 
@@ -197,7 +198,7 @@ pub fn paint(ui: &mut Ui, rect: Rect, t: &Tokens, input: BarIn<'_>) -> BarOut {
         if resp.clicked() && (editing || !text.reference.is_empty()) {
             out.press = Some(Press::Begin);
         }
-        resp.on_hover_ui(|ui| {
+        resp.screen_tip_ui(|ui| {
             ui.set_max_width(480.0);
             ui.add(egui::Label::new(if shown.is_empty() { "No cell is selected." } else { shown }).wrap());
         });
@@ -219,7 +220,7 @@ pub fn paint(ui: &mut Ui, rect: Rect, t: &Tokens, input: BarIn<'_>) -> BarOut {
     let resp = ui.interact(fx, ui.scope_id().with("sheet_bar_fx"), Sense::hover());
     widgets::name_button(&resp, false, "Insert function");
     painter.text(fx.center(), Align2::CENTER_CENTER, "fx", theme::font_strong(size::LABEL), label_colour(t, false));
-    resp.on_hover_text("Insert function (not available yet)");
+    resp.screen_tip("Insert function (not available yet)");
     out.notes.push(Note { name: "sheet.bar.fx".to_owned(), rect: fx, enabled: false });
     out
 }

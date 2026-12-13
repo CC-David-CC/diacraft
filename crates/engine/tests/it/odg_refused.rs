@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use diacraft_doc::{Cell, CellName, Shape, Text, TextPart, Value as CellValue};
+use diacraft_doc::{Cell, CellName, Text, TextPart, Value as CellValue};
 use diacraft_engine::{EngineError, Session};
 use serde_json::{Value, json};
 
@@ -54,22 +54,6 @@ fn inject_text(s: &mut Session, name: &str, text: &str) {
 #[test]
 fn each_change_the_writer_does_not_write_is_refused_in_its_words_and_nothing_changes() {
     type Setup = Box<dyn Fn(&mut Session)>;
-    let grouped = Drawing::new().page(&format!(
-        "<draw:g draw:name=\"G\">{}</draw:g>{}",
-        rect("M", (2.0, 3.0, 4.0, 2.0), ""),
-        rect("A", (12.0, 3.0, 4.0, 2.0), "hello")
-    ));
-    let into_the_group = |s: &mut Session| {
-        s.edit("Test edit", |doc| {
-            let page = Arc::make_mut(doc.pages.get_mut(0).unwrap());
-            let group = Arc::make_mut(page.shapes.get_mut(0).unwrap());
-            let mut copy = Shape::clone(group.children.get(0).unwrap());
-            copy.id = 99;
-            group.children.push(Arc::new(copy));
-            Ok(())
-        })
-        .unwrap();
-    };
     let cases: Vec<(&str, Drawing, Setup, &str)> = vec![
         ("an arc in an outline", four(), Box::new(|s| set_row_type(s, "A", 2, "ArcTo")), "an outline whose rows are not the plain lines and curves"),
         (
@@ -78,7 +62,6 @@ fn each_change_the_writer_does_not_write_is_refused_in_its_words_and_nothing_cha
             Box::new(|s| set_row_type(s, "A", 3, "NURBSTo")),
             "an outline whose rows are not the plain lines and curves",
         ),
-        ("a new shape in a group", grouped, Box::new(into_the_group), "a new shape put in a group"),
     ];
     for (case, drawing, setup, words) in cases {
         let dir = Dir::new();

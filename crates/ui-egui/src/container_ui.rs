@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::DiacraftApp;
 use crate::edit::Cx as Canvas;
+use crate::help::ScreenTips as _;
 use crate::ribbon::controls::{Cx, chosen};
 use crate::ribbon::spec::{CONTAINER_MARGIN_ITEMS_METRIC, CONTAINER_MARGIN_ITEMS_US, Ctl, Mark};
 use crate::theme::{self, Tokens, size};
@@ -511,7 +512,7 @@ pub(crate) fn style_menu(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, ctl: &Ctl) 
                 paint_style(ui.painter(), &cx.t, r, style, enabled);
                 rings(ui.painter(), &cx.t, r, marked || (resp.hovered() && enabled), false, resp.has_focus());
                 app.note(format!("menu.container.{}", style.id), r, enabled);
-                let resp = resp.on_hover_text(style.name);
+                let resp = resp.menu_tip(style.name);
                 if resp.clicked() && enabled {
                     choice.press(app, ui, style.id);
                 }
@@ -565,7 +566,7 @@ fn design_tile(
     rings(ui.painter(), t, r, current, resp.hovered() && enabled, resp.has_focus());
     app.note(format!("menu.container.{}", design.id), r, enabled);
     let words = if enabled { design.name.to_owned() } else { format!("{} (not for the shape selected)", design.name) };
-    let resp = resp.on_hover_text(words);
+    let resp = resp.menu_tip(words);
     if resp.clicked() && enabled {
         choice.press(app, ui, design.id);
     }

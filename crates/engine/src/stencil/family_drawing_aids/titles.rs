@@ -22,7 +22,8 @@ const fn one(formula: &'static str) -> [FieldText; 1] {
     [FieldText { formula, shown: "", char_row: 0, line_after: false }]
 }
 
-// A field that reads the clock or the file holds an empty text in the master, which no build can work out (there is no clock): the drop writes its formula ([`LIVE`]).
+// A field that reads the clock or the file holds an empty text in the master, which no build can work out (there is no clock): the drop writes its formula (
+// `hooks::fields`).
 const TITLE: [FieldText; 1] = one("TITLE()");
 const DESCRIPTION: [FieldText; 1] = one("DESCRIPTION()");
 const LATER: [FieldText; 1] = one("\"\"");
@@ -38,17 +39,6 @@ const FILENAME: [FieldText; 1] = LATER;
 const FILE_PATH: [FieldText; 2] = [
     FieldText { formula: "\"\"", shown: "", char_row: 0, line_after: false },
     FieldText { formula: "\"\"", shown: "", char_row: 0, line_after: false },
-];
-
-/// The fields a drop writes the formula of, on the master's last member: the master, the field's `IX`, and the formula.
-pub(super) const LIVE: [(&str, u32, &str); 7] = [
-    ("title-blocks.date", 0, "FORMAT(NOW(),\"d MMMM yyyy\")"),
-    ("title-blocks.revised", 0, "FORMAT(DOCLASTEDIT(),\"d MMMM yyyy\")"),
-    ("title-blocks.filename", 0, "FILENAME()"),
-    ("title-blocks.file-path", 0, "DIRECTORY()"),
-    ("title-blocks.file-path", 1, "FILENAME()"),
-    ("banners.date-block-1", 0, "FORMAT(NOW(),\"d MMMM yyyy\")"),
-    ("banners.date-block-2", 0, "FORMAT(NOW(),\"d MMMM yyyy\")"),
 ];
 
 /// The label and the fields of each field master.

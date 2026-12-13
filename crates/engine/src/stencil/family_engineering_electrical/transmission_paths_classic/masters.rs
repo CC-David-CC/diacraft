@@ -111,7 +111,7 @@ pub(in crate::stencil) static MASTERS: [MasterSpec; 25] = [
     MasterSpec {
         id: "ee-transmission-paths-classic.elbow-bus-1",
         name: names::in_table(&MASTER_NAMES, "ee-transmission-paths-classic.elbow-bus-1"),
-        width: 1.1135539861205475,
+        width: 0.7874015748031497,
         height: 0.0,
         identity: (937, 8),
         outline: Outline::Fixed1D {
@@ -124,7 +124,7 @@ pub(in crate::stencil) static MASTERS: [MasterSpec; 25] = [
     MasterSpec {
         id: "ee-transmission-paths-classic.elbow-bus-2",
         name: names::in_table(&MASTER_NAMES, "ee-transmission-paths-classic.elbow-bus-2"),
-        width: 1.1135539861205475,
+        width: 0.7874015748031497,
         height: 0.0,
         identity: (937, 9),
         outline: Outline::Fixed1D {
@@ -227,7 +227,7 @@ pub(in crate::stencil) static MASTERS: [MasterSpec; 25] = [
     MasterSpec {
         id: "ee-transmission-paths-classic.2-line-bus-elbow",
         name: names::in_table(&MASTER_NAMES, "ee-transmission-paths-classic.2-line-bus-elbow"),
-        width: 1.1135539861205475,
+        width: 0.7874015748031497,
         height: 0.0,
         identity: (937, 14),
         outline: Outline::Fixed1D {
@@ -277,7 +277,7 @@ pub(in crate::stencil) static MASTERS: [MasterSpec; 25] = [
     MasterSpec {
         id: "ee-transmission-paths-classic.4-line-bus-elbow",
         name: names::in_table(&MASTER_NAMES, "ee-transmission-paths-classic.4-line-bus-elbow"),
-        width: 1.1135539861205475,
+        width: 0.7874015748031497,
         height: 0.0,
         identity: (937, 16),
         outline: Outline::Fixed1D {

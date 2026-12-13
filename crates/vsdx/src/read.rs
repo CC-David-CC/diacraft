@@ -6,7 +6,7 @@
 //!    class. Both VSDX namespaces are read as one vocabulary (`ns.rs`).
 //! 3. The document part gives the colour and font tables, the style sheets and the document sheet; every other child (`DocumentSettings`,
 //!    `EventList`, ...) is kept in the document's passthrough. Then the masters (so that a shape can be checked against them), then the pages,
-//!    the themes, the properties, and the DiaCraft solution if there is one.
+//!    the themes, the properties, and the solutions that are read if there are any: the shape data sets (`shape_data_sets.rs`) and DiaCraft's.
 //! 4. **A part that is not XML this reader accepts refuses the file**, whichever part it is: not well-formed (`xml_malformed`), a DTD or an
 //!    entity (`xml_entity_refused`), or past an XML limit (`xml_too_complex`). A page that opened empty with a warning that no one reads
 //!    would look like a drawing with nothing on it. What opens and says so is a part that is *missing* (a dangling `Rel`, E1: a page with no
@@ -16,6 +16,8 @@
 //! style, master or page `ID` used twice keeps both and finds the first, with a warning; a link to a style or master that is not there is read as
 //! it is and warned of; a style link cycle is found once, in linear time, and warned of; the resolver walks at most 64 steps, so none of these loops.
 //! A master cannot name a master (`shape.rs`), so no master cycle exists.
+
+mod data_sets;
 
 use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
@@ -435,6 +437,9 @@ impl<'p> Reader<'p> {
         self.read_pages(&doc_rels, &mut doc)?;
         self.read_themes(&doc_name, &doc_rels, &mut doc);
         self.read_comments(&doc_rels, &mut doc)?;
+        self.read_validation(&doc_rels, &mut doc)?;
+        // After the pages: a link names a shape.
+        self.read_data_sets(&doc_rels, &mut doc)?;
         self.read_properties(&root_rels, &mut doc)?;
         self.read_windows(&doc_rels)?;
         self.read_diacraft(&doc_rels, &mut doc)?;
@@ -684,7 +689,7 @@ impl<'p> Reader<'p> {
         }
         order.note(style.passthrough.len(), sheet.passthrough.len());
         self.put_order(&mut style.ext, order)?;
-        self.note_sheet(&sheet);
+        self.note_sheet(&mut sheet, &tally)?;
         style.sheet = Arc::new(sheet);
         Ok(Some(style))
     }
@@ -821,7 +826,8 @@ impl<'p> Reader<'p> {
                 master.shapes = parsed.shapes.clone();
                 master.connects = parsed.connects.clone();
                 self.attach_rest(&mut master.ext, &parsed.ext)?;
-                self.notes.report.stats.max_shapes_in_a_master = self.notes.report.stats.max_shapes_in_a_master.max(parsed.shape_count);
+                self.notes.report.stats.max_shapes_in_a_master =
+                    self.notes.report.stats.max_shapes_in_a_master.max(parsed.shape_count.saturating_sub(parsed.markers));
             }
             self.masters_parsed.push(parsed);
             self.masters_read += 1;
@@ -980,7 +986,7 @@ impl<'p> Reader<'p> {
                     {
                         page.shapes = parsed.shapes.clone();
                         page.connects = parsed.connects.clone();
-                        count = parsed.shape_count;
+                        count = parsed.shape_count.saturating_sub(parsed.markers);
                         // The part was read as this page's: its name is the page's, and the row is the page's too when it says no more than the page's fields do.
                         self.take_bytes(arc_str(target.len()))?;
                         page.part_name = Some(Arc::from(target.as_str()));
@@ -1176,6 +1182,7 @@ impl<'p> Reader<'p> {
     fn charge_again(&mut self, parsed: &Parsed) -> Result<(), VsdxError> {
         self.shapes_left =
             self.shapes_left.checked_sub(parsed.shape_count).ok_or(VsdxError::Limit { kind: LimitKind::Shapes, max: self.caps.shapes as u64 })?;
+        self.markers = self.markers.saturating_add(parsed.markers);
         self.sheets.charge_cells_again(parsed.cells)?;
         self.take_items(parsed.items)
     }
@@ -1217,9 +1224,17 @@ impl<'p> Reader<'p> {
             }
             Err(e) => return Err(e),
         };
-        let mut ps = PartState { name, is_master, rels: &rels, shapes: 0, ids: std::collections::HashMap::new(), derived: Derived::default() };
-        let mut parsed =
-            Parsed { shapes: SharedVec::new(), connects: diacraft_doc::Connects::new(), ext: Vec::new(), shape_count: 0, items: 0, cells: 0 };
+        let mut ps =
+            PartState { name, is_master, rels: &rels, shapes: 0, markers: 0, ids: std::collections::HashSet::new(), derived: Derived::default() };
+        let mut parsed = Parsed {
+            shapes: SharedVec::new(),
+            connects: diacraft_doc::Connects::new(),
+            ext: Vec::new(),
+            shape_count: 0,
+            markers: 0,
+            items: 0,
+            cells: 0,
+        };
         let (mut shapes_seen, mut connects_seen) = (false, false);
         let (mut shapes_kept, mut connects_kept) = (Kept::default(), Kept::default());
         let mut typed = 0usize;
@@ -1246,6 +1261,7 @@ impl<'p> Reader<'p> {
             }
         }
         parsed.shape_count = ps.shapes;
+        parsed.markers = ps.markers;
         // What the part's root, its `Shapes` and its `Connects` hold that the model has no field for goes to the page or master that names the part.
         self.push_rest(&mut parsed.ext, expected, root_kept)?;
         self.push_rest(&mut parsed.ext, "Shapes", shapes_kept)?;
@@ -1381,6 +1397,15 @@ impl<'p> Reader<'p> {
                 )
             });
         }
+        if read.unknown_names > 0 {
+            self.notes.warn("theme_name_unknown", || {
+                format!(
+                    "{} 3-D effect names of the theme part {} are not in the DrawingML schema; they are kept as they are",
+                    read.unknown_names,
+                    target.escape_debug()
+                )
+            });
+        }
         if found != ThemeFound::Relationship {
             self.notes.warn("theme_without_relationship", || {
                 let how = if found == ThemeFound::Place { "the place themes have" } else { "its content type" };
@@ -1476,7 +1501,7 @@ impl<'p> Reader<'p> {
             self.notes.report.diacraft = Some(DiacraftPart::Absent);
             return Ok(());
         };
-        let state = self.diacraft_in(&index, doc);
+        let state = self.diacraft_in(&index, doc)?;
         self.notes.report.diacraft = Some(state);
         if let Some((index, part)) = self.held.solution.take() {
             self.rebuild(&index)?;
@@ -1498,26 +1523,36 @@ impl<'p> Reader<'p> {
     }
 
     /// The state of the DiaCraft part, and its `Data` element in the document (`Document::diacraft`) when it is read and the document can afford to hold it. The items of the other
-    /// format's data that it carries are judged and put in the model (`carry.rs`).
-    fn diacraft_in(&mut self, index: &str, doc: &mut Document) -> DiacraftPart {
-        let Some(bytes) = self.bytes_of(index) else { return DiacraftPart::Absent };
+    /// format's data that it carries are judged and put in the model (`carry.rs`). The shape data sets, which the same index names, are read first (`shape_data_sets.rs`).
+    fn diacraft_in(&mut self, index: &str, doc: &mut Document) -> Result<DiacraftPart, VsdxError> {
+        let Some(bytes) = self.bytes_of(index) else { return Ok(DiacraftPart::Absent) };
         if bytes.len() as u64 > self.limits.max_small_part_bytes {
-            return DiacraftPart::Unreadable("solutions index too large");
+            return Ok(DiacraftPart::Unreadable("solutions index too large"));
         }
-        let Ok(xml) = self.xml_limits(bytes) else { return DiacraftPart::Unreadable("solutions index not read: the memory is spent") };
-        let Ok(root) = crate::work::parse(bytes, &xml) else { return DiacraftPart::Unreadable("solutions index not XML") };
-        // The tree of the index is alive while the solution is read beside it: held in the pool until it is let go.
+        let Ok(xml) = self.xml_limits(bytes) else { return Ok(DiacraftPart::Unreadable("solutions index not read: the memory is spent")) };
+        let Ok(root) = crate::work::parse(bytes, &xml) else { return Ok(DiacraftPart::Unreadable("solutions index not XML")) };
+        // The tree of the index is alive while the solutions are read beside it: held in the pool until it is let go.
         let index_tree = crate::unheld::tree_bytes(&root);
         if self.take_exact(index_tree).is_err() {
-            return DiacraftPart::Unreadable("solutions index not read: the memory is spent");
+            return Ok(DiacraftPart::Unreadable("solutions index not read: the memory is spent"));
         }
-        let state = self.diacraft_solution(index, &root, doc);
+        let sets = self.read_shape_data_sets(index, &root, doc)?;
+        let state = self.diacraft_solution(index, &root, sets, doc);
+        // An index with no solution of DiaCraft's that holds nothing but the row of the shape data sets, whose part the model writes, is the model's too.
+        if let Some(sets) = sets
+            && matches!(state, DiacraftPart::Absent)
+            && crate::shape_data_sets::index_is_the_models(&root, &[sets.row], sets.relationships)
+        {
+            self.rebuild(index)?;
+            self.rows_taken(index)?;
+        }
         self.give_bytes(index_tree);
-        state
+        Ok(state)
     }
 
-    /// The DiaCraft solution named by the row of `root`, the tree of the solutions index, and its `Data` in `kept` ([`Reader::diacraft_in`]).
-    fn diacraft_solution(&mut self, index: &str, root: &El, doc: &mut Document) -> DiacraftPart {
+    /// The DiaCraft solution named by the row of `root`, the tree of the solutions index, and its `Data` in `kept` ([`Reader::diacraft_in`]). `sets` is the row of the shape data sets
+    /// when the model writes their part.
+    fn diacraft_solution(&mut self, index: &str, root: &El, sets: Option<crate::shape_data_sets::ModelRow<'_>>, doc: &mut Document) -> DiacraftPart {
         let sc = Scope::empty().enter(root);
         let Some(row) = root.elements().find(|e| sc.enter(e).is(e, "Solution") && e.attr("Name") == Some("DiaCraft")) else {
             return DiacraftPart::Absent;
@@ -1542,9 +1577,7 @@ impl<'p> Reader<'p> {
             return DiacraftPart::Unreadable("solution part is not SolutionXML named DiaCraft");
         }
         let ssc = Scope::empty().enter(&solution);
-        let Some(data) =
-            solution.elements().find(|e| e.is("Data") && uri_of(&ssc.enter(e), e).is_some_and(|uri| diacraft_doc::is_diacraft_urn(&uri)))
-        else {
+        let Some(data) = solution.elements().find(|e| e.is("Data") && uri_of(&ssc.enter(e), e).as_deref() == Some(diacraft_doc::DIACRAFT_URN)) else {
             return DiacraftPart::Unreadable("no Data in the DiaCraft namespace");
         };
         // `dc:version`: an attribute named `version` whose prefix is bound to DiaCraft's namespace, not any other vocabulary's `version`.
@@ -1552,9 +1585,7 @@ impl<'p> Reader<'p> {
         let version = data
             .attrs
             .iter()
-            .find(|(k, _)| {
-                dsc.is_attr_in(k, "version", diacraft_doc::DIACRAFT_URN) || dsc.is_attr_in(k, "version", diacraft_doc::DIACRAFT_URN_LEGACY)
-            })
+            .find(|(k, _)| dsc.is_attr_in(k, "version", diacraft_doc::DIACRAFT_URN))
             .map(|(_, v)| v.chars().take(32).collect::<String>());
         let Some(version) = version else {
             self.notes.warn("diacraft_not_kept", || {
@@ -1563,20 +1594,10 @@ impl<'p> Reader<'p> {
             return DiacraftPart::Unreadable("no version");
         };
         let children = data.elements().count();
-        // Both are the model's when nothing in them is anything but what the model writes back: the index is a `Solutions` of that one row, the row has that one
-        // relationship, the part has no relationships but those to the parts of DiaCraft's own that it carries (`carry.rs`) and is a `SolutionXML` of that one `Data`.
-        let only_row = root.elements().count() == 1
-            && row.attrs.len() == 1
-            && row.children.iter().all(|n| match n {
-                Node::El(e) => e.is("Rel"),
-                Node::Text(t) | Node::CData(t) => crate::passthrough::is_blank(t),
-                _ => false,
-            })
-            && root.attrs.iter().all(|(k, v)| crate::unheld::is_standard_declaration(k, v))
-            && root
-                .children
-                .iter()
-                .all(|n| matches!(n, Node::El(_)) || matches!(n, Node::Text(t) | Node::CData(t) if crate::passthrough::is_blank(t)));
+        // Both are the model's when nothing in them is anything but what the model writes back: the index is a `Solutions` of that row, and of the row of the shape data sets when the model writes
+        // theirs, each with its one relationship; the part has no relationships but those to the parts of DiaCraft's own that it carries (`carry.rs`) and is a `SolutionXML` of that one `Data`.
+        let model_rows: Vec<&El> = std::iter::once(row).chain(sets.map(|s| s.row)).collect();
+        let only_rows = crate::shape_data_sets::index_is_the_models(root, &model_rows, rels.items.len());
         let only_data = solution.elements().count() == 1
             && solution.attrs.iter().all(|(k, v)| (k == "Name" && v == "DiaCraft") || crate::unheld::is_standard_declaration(k, v))
             && solution
@@ -1587,7 +1608,7 @@ impl<'p> Reader<'p> {
         // **The relationships of the part are those of parts of DiaCraft's own**: each of the type, internal, to a part under `/diacraft/`, and that no other relationship of the package names
         // (a relationship of that type to a page, a master or the document is not DiaCraft's: its target is read as nothing and is never taken for bytes the data names).
         let well_formed =
-            part_rels.items.iter().all(|r| crate::carry::is_blob_rel_type(&r.ty) && r.target.as_deref().is_some_and(crate::carry::is_blob_target));
+            part_rels.items.iter().all(|r| r.ty == crate::carry::BLOB_REL_TYPE && r.target.as_deref().is_some_and(crate::carry::is_blob_target));
         let carried_rels = well_formed && (part_rels.items.is_empty() || !self.named_elsewhere(&part, &part_rels));
         let ours = only_data && carried_rels;
         // The items of the other format's data, in data of the version this build reads, in a part that holds nothing else: they are the carrier's and not DiaCraft's settings.
@@ -1620,9 +1641,7 @@ impl<'p> Reader<'p> {
         }
         // The data without its items: DiaCraft's own settings and what else it holds. Data that holds nothing besides (no child but blanks, no attribute but the declaration of
         // its namespace and its version) is none, as a document that has no settings has none.
-        let mut own = crate::carry::raw_without(data, &skipped);
-        // Data a build made before the id moved to `diacraft.app` wrote is held as the data this build writes (APPID): the namespace it declares is the current one.
-        diacraft_doc::use_current_namespace(&mut own);
+        let own = crate::carry::raw_without(data, &skipped);
         let empty =
             !skipped.is_empty() && own.children.iter().all(|c| matches!(c, diacraft_doc::RawNode::Text(t) if crate::passthrough::is_blank(t)));
         doc.diacraft = if empty { None } else { Some(Arc::new(own)) };
@@ -1630,7 +1649,7 @@ impl<'p> Reader<'p> {
         self.carry_items(doc, &items, &part_rels);
         self.give_bytes(tree);
         let no_rels = self.pkg.part(&diacraft_opc::name::rels_part_name(&part)).is_none() || carried_rels;
-        if only_row && only_data && no_rels && rels.items.len() == 1 {
+        if only_rows && only_data && no_rels {
             self.held.solution = Some((index.to_owned(), part));
         } else if only_data && no_rels {
             // The index is held (another program has a solution in it, or the index says more), and the part holds nothing but the `Data`: the model writes the part, and is not held beside it.
@@ -1645,7 +1664,19 @@ impl<'p> Reader<'p> {
     /// Whether a relationship of another part names one of the parts the relationships `rels` of the DiaCraft solution part `part` name: a part under `/diacraft/` that a page, the
     /// document or any other part also names is that part's too, and is not DiaCraft's to take. A relationships part that cannot be read is taken to name it.
     fn named_elsewhere(&mut self, part: &str, rels: &diacraft_opc::Rels) -> bool {
-        let ours: std::collections::HashSet<String> = rels.items.iter().filter_map(|r| r.target.as_deref()).map(diacraft_opc::name::fold).collect();
+        let targets: Vec<&str> = rels.items.iter().filter_map(|r| r.target.as_deref()).collect();
+        self.any_named_elsewhere(part, &targets)
+    }
+
+    /// Whether one of `parts`, which the part `source` names, is a part of something else of the package: another part names it too, or it is a relationships part.
+    pub(crate) fn is_of_something_else(&mut self, source: &str, parts: &[String]) -> bool {
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        parts.iter().any(|part| diacraft_opc::name::is_rels_part(part)) || self.any_named_elsewhere(source, &parts)
+    }
+
+    /// Whether a relationship of a part other than `part` names one of `targets`.
+    fn any_named_elsewhere(&mut self, part: &str, targets: &[&str]) -> bool {
+        let ours: std::collections::HashSet<String> = targets.iter().map(|target| diacraft_opc::name::fold(target)).collect();
         let pkg: &'p Package = self.pkg;
         let own = diacraft_opc::name::fold(part);
         for name in pkg.parts() {
@@ -1684,7 +1715,7 @@ impl<'p> Reader<'p> {
         stats.styles = doc.map_or(self.styles_read, |d| d.styles.len());
         stats.masters = doc.map_or(self.masters_read, |d| d.masters.len());
         stats.pages = doc.map_or(self.pages_read, |d| d.pages.len());
-        stats.shapes = self.caps.shapes.saturating_sub(self.shapes_left);
+        stats.shapes = self.caps.shapes.saturating_sub(self.shapes_left).saturating_sub(self.markers);
         stats.max_shape_depth = self.max_shape_depth;
         let sheets = self.sheets.stats();
         stats.cells = sheets.cells;

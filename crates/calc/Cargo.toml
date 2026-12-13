@@ -22,8 +22,11 @@ no-overflow-checks = true
 # Counts of the recalculation the commits make (`work`), for the tests that hold what an edit costs to a count and not to a time. Never part of
 # the app.
 test-support = []
+# The maths functions that give the same digits on every machine (`maths.rs`), for the code that makes the stencil files. Never part of a shipped program.
+portable-maths = ["dep:libm"]
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-color = { workspace = true }
 diacraft-doc = { workspace = true }
 diacraft-fonts = { workspace = true }
@@ -32,6 +35,7 @@ diacraft-geom = { workspace = true }
 diacraft-text = { workspace = true }
 diacraft-units = { workspace = true }
 jiff = { workspace = true }
+libm = { workspace = true, optional = true }
 
 [dev-dependencies]
 # This crate's own tests may read the counts of its work, so they turn its `test-support` feature on, whichever package is tested.

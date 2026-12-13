@@ -2,7 +2,7 @@
 //! first bytes of a Linux or a Windows one, which is all the script reads to say what CPU they are for.
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::TempDir;
@@ -48,16 +48,64 @@ pub(crate) fn program(machine: u8) -> Vec<u8> {
     elf(machine)
 }
 
+/// The stencil files of a test's build, as the generator names them: `<id>.<the first 16 digits of the SHA-256 of the bytes>.diacraft-stencil`. Two are enough: one of a stencil
+/// that is a file and one of a bundled stencil.
+pub(crate) fn stencil_files() -> Vec<(String, Vec<u8>)> {
+    ["arrows", "crops-flowers"]
+        .iter()
+        .map(|id| {
+            let bytes = format!("the stencil file of {id}").into_bytes();
+            (format!("{id}.{}.diacraft-stencil", &xtask::sha256(&bytes)[..16]), bytes)
+        })
+        .collect()
+}
+
+/// The folder of the stencil index a test hands the scripts (`DIACRAFT_STENCIL_INDEX`), beside the folder of the programs `bin`: `programs` writes it.
+pub(crate) fn index_of(bin: &Path) -> PathBuf {
+    bin.with_file_name("index")
+}
+
+/// Writes the build's stencil index (`index/`) and the files it names, beside the programs (`bin/stencils/`), as `cargo xtask stencils` leaves them.
+pub(crate) fn stencils(dir: &TempDir) {
+    for (name, bytes) in stencil_files() {
+        dir.write_bytes(&format!("bin/stencils/{name}"), &bytes);
+        let id = name.split('.').next().unwrap();
+        dir.write(
+            &format!("index/{id}.tsv"),
+            &format!("# a test index\nstencil\t{id}\ttitle=A stencil\nfile\t{name}\t{}\t{}\n", bytes.len(), xtask::sha256(&bytes)),
+        );
+    }
+    dir.write("index/_catalogue.tsv", "# a test index\narrows\ncrops-flowers\n");
+}
+
+/// The answer of a stand-in command line to `run ... shape.drop ...` (put it in a `case "$1" in` of a shell script): it drops when the folder `stencils` beside the program holds a stencil
+/// file, as the real one reads its folder by its own place, and says `stencil_unavailable` and fails where there is none, as a build without the tables does.
+pub(crate) const STAND_IN_RUN: &str = r#"run)
+    case "$*" in
+    *shape.drop*)
+        if ls "$(dirname "$0")"/stencils/*.diacraft-stencil >/dev/null 2>&1; then
+            echo '{"command":"shape.drop","result":{"id":1,"master":1,"name":"Simple Arrow","page":1},"step":1}'
+            echo '{"command":"stencil.open","result":{"bundled":true,"id":"crops-flowers"},"step":2}'
+        else
+            echo "shape.drop failed (stencil_unavailable): Arrow Shapes could not be opened: the stencil files are not installed" >&2
+            exit 1
+        fi
+        ;;
+    esac
+    ;;
+"#;
+
 /// Runs `packaging/package.sh PLATFORM dev-test OUT BIN` and gives what it printed. A plain `PATH`: a machine's own `od` or `tar` ahead of the system's is not what
 /// the runners have.
-fn package(platform: &str, out: &Path, bin: &Path) -> Output {
+pub(crate) fn package(platform: &str, out: &Path, bin: &Path) -> Output {
     package_named(platform, "dev-test", out, bin)
 }
 
 /// The same for the name `name`.
-fn package_named(platform: &str, name: &str, out: &Path, bin: &Path) -> Output {
+pub(crate) fn package_named(platform: &str, name: &str, out: &Path, bin: &Path) -> Output {
     Command::new("bash")
         .env("PATH", "/usr/bin:/bin")
+        .env("DIACRAFT_STENCIL_INDEX", index_of(bin))
         .args([xtask::root().join("packaging/package.sh").to_str().unwrap(), platform, name])
         .arg(out)
         .arg(bin)
@@ -76,9 +124,11 @@ pub(crate) fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// The two programs in `bin/`, and the stencil files of the build beside them (`stencils`).
 pub(crate) fn programs(dir: &TempDir, program: &[u8], cli: &[u8], exe: &str) {
     dir.write_bytes(&format!("bin/diacraft{exe}"), program);
     dir.write_bytes(&format!("bin/diacraft-cli{exe}"), cli);
+    stencils(dir);
 }
 
 /// Writes the script `text` to `rel` under the directory and makes it a program.

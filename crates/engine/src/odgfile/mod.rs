@@ -26,6 +26,8 @@
 //! hands its new ones ([`flatten::flatten_model`]), and the thumbnail and the generator follow the content stamp, never the dirty flag. The file written is then the drawing's own
 //! file, the `.odg` its later saves splice into, with the index the writer gave.
 
+#[cfg(test)]
+mod effects_cost;
 pub(crate) mod flatten;
 pub(crate) mod hold;
 #[cfg(test)]
@@ -175,6 +177,7 @@ pub(crate) struct ThemeNote {
     problem: Option<&'static str>,
     unread: usize,
     capped: usize,
+    unknown_names: usize,
 }
 
 /// Reads the themes the document file carries. The `odg` crate keeps a theme as its part name and its bytes and reads nothing of DrawingML, so a theme
@@ -197,13 +200,20 @@ pub(crate) fn read_themes(doc: &mut diacraft_doc::Document) -> Vec<ThemeNote> {
         .map(|(at, theme)| {
             let len = theme.bytes.len() as u64;
             if at >= diacraft_vsdx::MAX_THEMES || len > room {
-                notes.push(ThemeNote { part: theme.part.to_string(), problem: Some("past_the_most_themes_or_bytes"), unread: 0, capped: 0 });
+                notes.push(ThemeNote {
+                    part: theme.part.to_string(),
+                    problem: Some("past_the_most_themes_or_bytes"),
+                    unread: 0,
+                    capped: 0,
+                    unknown_names: 0,
+                });
                 return Arc::clone(theme);
             }
             room -= len;
             let done = diacraft_vsdx::read_theme_part_reported(&theme.part, &theme.bytes);
-            if done.problem.is_some() || done.unread > 0 || done.capped > 0 {
-                notes.push(ThemeNote { part: theme.part.to_string(), problem: done.problem, unread: done.unread, capped: done.capped });
+            if done.problem.is_some() || done.unread > 0 || done.capped > 0 || done.unknown_names > 0 {
+                let (problem, unread, capped, unknown_names) = (done.problem, done.unread, done.capped, done.unknown_names);
+                notes.push(ThemeNote { part: theme.part.to_string(), problem, unread, capped, unknown_names });
             }
             // The theme keeps the very allocation of its bytes: the derived data is read from them and they are not changed, and a `.diacraft` save copies a blob as it is only when the model still
             // holds the allocation it was read as (`diacraft_native::write`: blobs are numbered by first use, and a part is never copied on the word of a hash).
@@ -237,7 +247,7 @@ pub fn read_odg(bytes: &[u8], limits: &diacraft_odg::Limits) -> Result<(diacraft
 }
 
 /// What a person is told of a theme that could not be read whole, each with its class word, **worded as the VSDX reader words them** (`theme_unreadable`,
-/// `theme_entry_unreadable`, `theme_list_capped`): the `.odg` open and the `.diacraft` open say the same of a theme.
+/// `theme_entry_unreadable`, `theme_list_capped`, `theme_name_unknown`): the `.odg` open and the `.diacraft` open say the same of a theme.
 pub(crate) fn theme_note_words(note: &ThemeNote) -> Vec<(&'static str, String)> {
     let part = note.part.escape_debug().to_string();
     let mut said: Vec<(&'static str, String)> = Vec::new();
@@ -254,6 +264,12 @@ pub(crate) fn theme_note_words(note: &ThemeNote) -> Vec<(&'static str, String)> 
         said.push((
             "theme_list_capped",
             format!("{} lists of the theme part {part} are longer than the reader keeps; the rest are left unread", note.capped),
+        ));
+    }
+    if note.unknown_names > 0 {
+        said.push((
+            "theme_name_unknown",
+            format!("{} 3-D effect names of the theme part {part} are not in the DrawingML schema; they are kept as they are", note.unknown_names),
         ));
     }
     said

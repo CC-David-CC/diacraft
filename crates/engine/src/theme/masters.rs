@@ -13,13 +13,14 @@
 //! **What would change a shape the pass does not theme** keeps the master as it is: a shape that reads the family through the master's shape (it has no link of its own for it)
 //! and is not one the pass themes, on a page that selects a theme or under a sheet that selects one of its own (a shape on a locked layer; a shape of
 //! another page that does not follow its page's theme, a paste from a page with none, say). The shapes the pass themes then link the style themselves, as before, so nothing
-//! draws otherwise than it did. [`can_follow`] finds those shapes in one walk of the drawing, made only when a master's shape is still to be linked.
+//! draws otherwise than it did. A shape that holds a plain 0 as its own colour scheme reads no theme (one made while Apply Theme to New Shapes was off), so the link
+//! changes nothing of it and it keeps no master from following. [`can_follow`] finds those shapes in one walk of the drawing, made only when a master's shape is still to be linked.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_doc::{
-    CellAddr, Document, FormulaSlot, Links, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, Owner, RawAttrs, Shape, ShapeList, ShapeRef, Sheet, SheetRef,
+    CellAddr, Document, FormulaSlot, Links, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, Owner, RawAttrs, Shape, ShapeList, ShapeRef, Sheet, SheetRef, Value,
 };
 
 use crate::draw::Problem;
@@ -152,6 +153,11 @@ fn selects(sheet: &Sheet, page: bool, worked: &Worked<'_>, at: impl Fn() -> Shee
     })
 }
 
+/// Whether the shape holds a plain 0 as its own colour scheme: whatever it inherits, `THEMEVAL` finds no theme on it.
+fn reads_no_theme(sheet: &Sheet) -> bool {
+    sheet.cell("ColorSchemeIndex").is_some_and(|cell| cell.formula == FormulaSlot::Absent && cell.value.as_ref().and_then(Value::number) == Some(0.0))
+}
+
 /// What a look at the other shapes of the masters is given: the master's shapes and families a pass would have follow the `Theme` style (`wanted`), the pages whose every shape the
 /// pass planned (`covered`: their shapes that read through a master and are not themed are the pass's `held`, the shapes on locked layers), and the shapes the pass themes on the
 /// other pages (`themed`, by page and place).
@@ -205,6 +211,7 @@ pub(super) fn can_follow(doc: &Document, census: Census<'_>) -> Families {
                 || selects(&shape.sheet, false, &worked, || SheetRef::Shape(ShapeRef { owner: Owner::Page(page.id), path: path.clone() }));
             let master = shape.master.or(above);
             if themed_here
+                && !reads_no_theme(&shape.sheet)
                 && master.is_some_and(|m| masters.contains(&m))
                 && !themed.contains(&(page.id, path.clone()))
                 && let Some((ms, _)) = index.stands_for(doc, shape, above)
@@ -223,6 +230,16 @@ pub(super) fn can_follow(doc: &Document, census: Census<'_>) -> Families {
     }
     wanted.retain(|_, families| families.iter().any(|f| *f));
     wanted
+}
+
+/// The shape of a master at a place.
+pub(super) fn master_shape<'d>(doc: &'d Document, at: &MasterShape) -> Option<&'d Shape> {
+    let (first, rest) = at.path.split_first()?;
+    let mut shape = doc.master(at.master)?.shapes.get(usize::try_from(*first).ok()?)?;
+    for step in rest {
+        shape = shape.children.get(usize::try_from(*step).ok()?)?;
+    }
+    Some(shape)
 }
 
 /// The shape of a master at a place, to write.

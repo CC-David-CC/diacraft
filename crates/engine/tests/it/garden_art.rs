@@ -39,12 +39,12 @@ const TOTAL_LIMIT: u64 = 1_885_000;
 
 /// The SHA-256 of each file of `assets/stencils/`: a change of a file is seen, and the clipart is the file made, byte for byte.
 const DIGESTS: [(&str, &str); 6] = [
-    ("crops-flowers", "f2f32200884d73904a7613b518b1afaebd0491d098d7d5f3e0cf26a4da47d0b7"),
-    ("crops-field-fibre", "8449d2c97e1b89704272da9d60b9f7242ebdfda2b06a63b7de8bdbfbeb7d5a24"),
-    ("crops-kitchen-garden", "c155bd410266a7e7de39d2957ee8ffc3353c9e345f9f5a26ceb5e22f3e0484f1"),
-    ("crops-vegetables", "1bf2ce3aa54561b002e59ccc5fc24bca2aefff02db5a86d934d4c3e5abd9f9b9"),
-    ("crops-fruit", "2d1800c4f7bb023223373f0fca59fd634e9ee325873928c835382a43be97f2e1"),
-    ("residential-electrical-clipart", "c04ca53237bd2c4ec8450c91986e48d53929cd32a1d7798a3ef8ee3070a22676"),
+    ("crops-flowers", "75bd705b48457530e81f67ad73890602070dcd824eea4c4f9500a19d5cbe985b"),
+    ("crops-field-fibre", "9d12083ca1279809019d218632a04e5b4a3bf0c8b455c1bae1d2414dd098fbaa"),
+    ("crops-kitchen-garden", "6818cc20b9fe8ea2cb58e02ef56f2119af8b6f4b6cb3ee78d2d2bfb262238f04"),
+    ("crops-vegetables", "a2f72abdaf8e6ab59ac201ae1f96dbed3e90cf478cb6de500b4d771ab07d8525"),
+    ("crops-fruit", "916e29b178121dacfcb8698610dfdd68989a6bd115586dfb03f39b022e7fb7be"),
+    ("residential-electrical-clipart", "4ac11c086638bc8965d7291e7525d0ac1f07f049a0de315b32e949e38093ea3c"),
 ];
 
 /// The names of the six files.

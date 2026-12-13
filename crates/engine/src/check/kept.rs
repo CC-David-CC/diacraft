@@ -182,6 +182,31 @@ pub(crate) fn without_flip_attributes(kept: &Kept, meter: &Meter) -> Kept {
     Kept { raw: kept.raw.clone(), kept: Passthrough::from_nodes(nodes) }
 }
 
+/// `kept` with a custom shape's geometry element holding none of the attributes an extrusion's cells make, nor the declaration of their second namespace: the effect cells say them, and
+/// are compared.
+pub(crate) fn without_extrusion_attributes(kept: &Kept, meter: &Meter) -> Kept {
+    let made = |name: &str| diacraft_odg::write::is_extrusion_attribute(name) || name == "xmlns:dr3d";
+    let geometry = |node: &RawNode| matches!(node, RawNode::Element(el) if el.name.as_ref() == "draw:enhanced-geometry" && el.attrs.iter().any(|(name, _)| made(name)));
+    if !meter.charge(kept.kept.len()) || !kept.kept.iter().any(|placed| geometry(&placed.node)) {
+        return kept.clone();
+    }
+    let nodes = kept
+        .kept
+        .iter()
+        .map(|placed| {
+            let mut placed = placed.clone();
+            if geometry(&placed.node)
+                && let RawNode::Element(el) = &mut placed.node
+                && meter.charge(el.attrs.len())
+            {
+                el.attrs = RawAttrs::from_pairs(el.attrs.iter().filter(|(name, _)| !made(name)));
+            }
+            placed
+        })
+        .collect();
+    Kept { raw: kept.raw.clone(), kept: Passthrough::from_nodes(nodes) }
+}
+
 /// A plain rectangle or ellipse can come back as a custom shape. Its reader records the new element name in this held value.
 /// Match just that record, including its optional empty paragraph, once the file's actual mirrored path has answered for the outline.
 pub(crate) fn held_lost_with_outline(before: &[Held], after: &[Held], meter: &Meter, outline_matches: impl FnOnce() -> bool) -> u32 {

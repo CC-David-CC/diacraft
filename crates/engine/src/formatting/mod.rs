@@ -20,6 +20,8 @@
 //! (ours): a colour, a pattern, a gradient or a Quick Style put on a group does not make solid the pattern of a member reached through it that reads 0 (the box of a
 //! name, the frame of a text), where the same put on the member by its `ID` does. **A member filled with its own line colour** (the formula `LineColor`: the dark markers
 //! of the notation stencils) **is left by the fill settings** (ours), and follows the line colour the group is given. Both are [`targets_reached`]'s `through_group`.
+//! **A data graphic's members are not the shape's**: a format given to a shape that holds them passes them over, and a shape whose members all draw its data graphic is formatted
+//! itself, as the shape it was. A member is formatted when it is named itself.
 //! **A group one of whose members to be formatted is
 //! on a locked layer is refused in words** (a shape on a locked layer is not edited, and the specifications say nothing of a group whose
 //! member is on one), each member judged by its own list. **A member whose `LockFromGroupFormat` is on is passed over by a format given to a group it is in**, with
@@ -28,18 +30,23 @@
 //! **Tab stops are the exception** (census answer): a whole list of them goes to the group named **and to every shape inside it,
 //! at every depth**, the groups and the shapes with no words included ([`tab_targets`]), and `text.settings` answers a group's stops from the group itself.
 
+mod copy;
 mod editor;
 mod effects;
 mod face;
+mod fx;
+mod fx_read;
 mod look;
 mod next;
 mod quick;
 mod runs;
 mod settings;
 mod shape_cells;
+mod sketch;
 #[cfg(test)]
 mod tests;
 mod text;
+mod theme_link;
 #[cfg(test)]
 mod unsaved_tests;
 
@@ -52,32 +59,46 @@ use diacraft_doc::{
 };
 
 use crate::calc_index::commit_changed;
+use crate::draw::data_graphic::is_member;
 use crate::draw::{Problem, require_shape, shape_mut, write_cells};
 
+pub use copy::{MAX_COPY_ROWS, MAX_RICH_BYTES, TextOffers, copy_offers, copy_offers_in};
 pub use editor::{EditorParagraph, MAX_EDITOR_PARAGRAPHS, editor_paragraphs};
 pub use effects::{
-    GradientFormat, GradientKind, GradientLook, GradientTarget, MAX_GRADIENT_STOPS, SHADOW_MAX_POINTS, SHADOW_PRESETS, SHADOW_SIZE_RANGE,
-    ShadowFormat, ShadowLook, StopFormat, StopLook, format_gradient, format_shadow, shadow_preset,
+    GradientFormat, GradientKind, GradientLook, GradientTarget, MAX_GRADIENT_STOPS, SHADOW_MAX_BLUR_POINTS, SHADOW_MAX_POINTS, SHADOW_PRESETS,
+    SHADOW_SIZE_RANGE, ShadowFormat, ShadowLook, StopFormat, StopLook, format_gradient, format_shadow, shadow_preset,
 };
-pub use look::{Align, Case, Direction, FxLook, Indent, Mixed, RangeLook, ShapeLook, VAlign, look_of, look_of_in, look_of_range, look_of_range_in};
+pub use fx::{
+    ANGLE_MAX_DEGREES, BEVEL_MAX_POINTS, BEVEL_TILES, BevelFormat, BevelTile, GLOW_MAX_POINTS, GLOW_TILES, GROUND_MAX_POINTS, GlowFormat,
+    PERSPECTIVE_MAX_DEGREES, REFLECTION_MAX_POINTS, REFLECTION_TILES, ROTATION_3D_TILES, ReflectionFormat, Rotation3dFormat, SOFT_EDGES_MAX_POINTS,
+    SOFT_EDGES_TILES, SoftEdgesFormat, bevel_tile, bevel_type, bevel_word, bevel_words, format_bevel, format_glow, format_reflection,
+    format_rotation_3d, format_soft_edges, glow_preset, lighting_type, lighting_word, lighting_words, material_type, material_word, material_words,
+    reflection_preset, rotation_3d_preset, soft_edges_preset,
+};
 /// The resolved reading of cells the window's controls use, for the `.odg` save to flatten a new shape by (`odgfile/flatten.rs`).
+pub(crate) use fx_read::lighting_angle;
+pub use fx_read::{BevelLook, EffectFields, EffectLooks, GlowLook, ReflectionLook, Rotation3dLook};
+pub use look::{Align, Case, Direction, FxLook, Indent, Mixed, RangeLook, ShapeLook, VAlign, look_of, look_of_in, look_of_range, look_of_range_in};
 pub(crate) use look::{Reader as LookReader, Val as LookVal, eval_ctx as look_eval_ctx};
 pub(crate) use next::take_next_format;
 pub use next::{MAX_NEXT_CELLS, NEXT_SHAPE_CHILD, format_next_shape, next_cells, next_shape_look};
-pub use quick::{MAX_QUICK_SHAPES, QuickLook, QuickStyle, QuickTile, format_quick_style, quick_tiles};
+pub use quick::{MAX_QUICK_SHAPES, QuickLook, QuickStyle, QuickTile, SHADOW_CELLS, format_quick_style, quick_tiles};
 pub use settings::{
     BulletSize, LineSpacing, MARGIN_CELLS, MAX_BULLET_CHARS, MAX_SCALE_PERCENT, MAX_SHARE_PERCENT, MAX_SPACING_POINTS, MAX_TAB_STOPS,
     MAX_TEXT_INCHES, MIN_SCALE_PERCENT, Position, TabAlign, TabSlots, TabStop, TextSettings, text_settings,
 };
-pub(crate) use shape_cells::paint_first_ink;
 pub use shape_cells::{Paint, ShapeFormat, format_shapes, parse_paint};
+pub(crate) use shape_cells::{paint_first_ink, share};
+pub use sketch::{
+    SKETCH_MAX_AMOUNT, SKETCH_MAX_SEED, SKETCH_MAX_WEIGHT_POINTS, SketchFormat, SketchFromStyle, SketchHeld, SketchLook, format_sketch,
+};
 pub use text::{MAX_BULLET, MAX_SIZE_POINTS, TextFormat, TextPaint, format_text};
+pub use theme_link::{THEME_NUMBER_CELLS, THEME_NUMBER_MAX, ThemeLink, ThemedEffect};
 /// For the Kani harnesses of the crate (`crate::kani_proofs`).
 #[cfg(kani)]
 pub(crate) use {
     effects::radians_within_turn,
     look::SMALL_CAPS_BIT,
-    shape_cells::share,
     text::{INDENT_STEP, MAX_INDENT, indent_to},
 };
 
@@ -131,6 +152,8 @@ pub(crate) enum New {
     Theme { formula: String, value: String },
     /// A formula of its own and the value it holds until it is worked out: the `USE` of a line end's master.
     Formula { formula: String, value: String },
+    /// A value of its own, no formula and **no unit**: for a cell whose number means something else with the unit it may hold (`BevelLightingAngle`).
+    Unitless(String),
 }
 
 impl New {
@@ -142,6 +165,11 @@ impl New {
         New::Value(n.to_string())
     }
 
+    /// [`New::number`] that takes the cell's unit away ([`New::Unitless`]).
+    pub(crate) fn unitless(n: f64) -> New {
+        New::Unitless(Value::from_number(n).map_or_else(|| "0".to_owned(), |v| v.text().to_owned()))
+    }
+
     /// `old` (the cell as the sheet holds it, or nothing) with this written into it: the unit, the other attributes and the text it had are kept.
     pub(crate) fn written_over(&self, old: Option<&Cell>) -> Cell {
         let mut cell = old.cloned().unwrap_or_default();
@@ -149,6 +177,11 @@ impl New {
             New::Value(text) => {
                 cell.formula = FormulaSlot::Absent;
                 cell.value = Some(Value::from_text(text));
+            }
+            New::Unitless(text) => {
+                cell.formula = FormulaSlot::Absent;
+                cell.value = Some(Value::from_text(text));
+                cell.unit = None;
             }
             New::Colour(rgb) => {
                 let fresh = Cell::with_formula(&rgb.formula(), Some(Value::from_text(&rgb.hex())));
@@ -209,6 +242,8 @@ pub(crate) struct Edits {
     index: HashMap<(SheetRef, CellAddr), usize>,
     rows: Vec<RowSet>,
     gone: Vec<RowGone>,
+    /// The cells a shape holds that are taken out, so that the shape reads the one its master or style gives ([`Edits::remove`]).
+    removed: Vec<(SheetRef, CellAddr)>,
 }
 
 impl Edits {
@@ -218,18 +253,42 @@ impl Edits {
         self.index.clear();
     }
 
-    /// Takes the writes, rows and rows taken out of another set of edits, which are for another shape: what is planned next is planned afresh.
+    /// Takes the writes, rows, rows taken out and cells taken out of another set of edits, which are for another shape: what is planned next is planned afresh.
     pub(crate) fn append(&mut self, other: Edits) {
         self.writes.extend(other.writes);
         self.rows.extend(other.rows);
         self.gone.extend(other.gone);
+        self.removed.extend(other.removed);
         self.begin();
+    }
+
+    /// Plans the cell at `addr` of `sheet`, which the sheet holds itself, to be **taken out**, so that the sheet reads what its master or a style gives there
+    /// A cell planned before for this shape is no write now (the later wish wins); a sheet that holds no cell there plans nothing. → whether a cell is planned
+    /// to be taken out now.
+    pub(crate) fn remove(&mut self, doc: &Document, sheet: &SheetRef, addr: CellAddr) -> bool {
+        let key = (sheet.clone(), addr);
+        if let Some(at) = self.index.remove(&key) {
+            // The last write takes its place, so the others keep theirs; its entry follows it.
+            self.writes.swap_remove(at);
+            if let Some((s, a, _)) = self.writes.get(at) {
+                self.index.insert((s.clone(), a.clone()), at);
+            }
+        }
+        if local_cell(doc, &key.0, &key.1).is_none() || self.removed.contains(&key) {
+            return false;
+        }
+        self.removed.push(key);
+        true
     }
 
     /// Plans `new` for the cell at `addr` of `sheet`. Nothing is planned when the cell holds that already, and a cell planned before for this
     /// shape is planned again instead (the later wish wins, and is dropped if it is what the cell holds). → whether a write is planned for the
     /// cell now.
     pub(crate) fn put(&mut self, doc: &Document, sheet: &SheetRef, addr: CellAddr, new: &New) -> bool {
+        if !self.removed.is_empty() {
+            // A cell planned to be taken out and then written is written: the later wish wins.
+            self.removed.retain(|(s, a)| !(s == sheet && *a == addr));
+        }
         let old = local_cell(doc, sheet, &addr);
         let cell = new.written_over(old);
         let same = old == Some(&cell);
@@ -284,16 +343,17 @@ impl Edits {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.writes.is_empty() && self.rows.is_empty() && self.gone.is_empty()
+        self.writes.is_empty() && self.rows.is_empty() && self.gone.is_empty() && self.removed.is_empty()
     }
 
+    /// The cells planned: written, and taken out.
     pub(crate) fn len(&self) -> usize {
-        self.writes.len()
+        self.writes.len().saturating_add(self.removed.len())
     }
 
     /// What is planned: the cells, the rows made and the rows taken out.
     pub(crate) fn planned(&self) -> usize {
-        self.writes.len().saturating_add(self.rows.len()).saturating_add(self.gone.len())
+        self.len().saturating_add(self.rows.len()).saturating_add(self.gone.len())
     }
 
     /// Makes the writes (all or nothing, a `GUARD` cell an error) and works out what they changed and what reads it, **and routes again the connectors glued to the shapes that
@@ -301,8 +361,14 @@ impl Edits {
     /// text is sized to, and with it the shape's connection points).
     pub(crate) fn apply(self, doc: &mut Document, page: u32) -> Result<(), Problem> {
         let was = doc.clone();
+        let removed = self.removed.clone();
         let changed = self.write(doc, page)?;
         recalculate(doc, page, changed)?;
+        // The recalculation works out a cell taken out as the shape reads it, and adds it again as `F="Inh"` with that result where it differs from the master's saved value:
+        // a cell that holds nothing of its own, which the shape must not keep.
+        for (sheet, addr) in &removed {
+            drop_inherit_cache(doc, page, sheet, addr)?;
+        }
         crate::draw::route_recalculated(doc, &was, page)
     }
 
@@ -314,8 +380,16 @@ impl Edits {
 
     /// The writes, the rows made and the rows taken out. → the cells that changed.
     fn write(self, doc: &mut Document, page: u32) -> Result<Vec<(SheetRef, CellAddr)>, Problem> {
+        // A cell that is guarded is not taken out (a refusal, before any cell is written).
+        if self.removed.iter().any(|(sheet, addr)| local_cell(doc, sheet, addr).is_some_and(Cell::is_guarded)) {
+            return Err(Problem::failed("a cell of the shape is protected by GUARD and cannot be changed by formatting"));
+        }
         let mut changed: Vec<(SheetRef, CellAddr)> = self.writes.iter().map(|(sheet, addr, _)| (sheet.clone(), addr.clone())).collect();
         write_cells(doc, self.writes)?;
+        for (sheet, addr) in self.removed {
+            take_out(doc, page, &sheet, &addr)?;
+            changed.push((sheet, addr));
+        }
         for set in self.rows {
             changed.extend(set.cells.keys().map(|name| (set.sheet.clone(), CellAddr::in_row(set.section, None, RowKey::Ix(set.ix), name.as_str()))));
             replace_row(doc, page, set)?;
@@ -331,6 +405,25 @@ impl Edits {
         }
         Ok(changed)
     }
+}
+
+/// Takes the cell at `addr` out of the sheet of a shape, which then reads what its master or a style gives. A sheet that is not a shape's, or holds no such cell, is left as it is.
+fn take_out(doc: &mut Document, page: u32, sheet: &SheetRef, addr: &CellAddr) -> Result<(), Problem> {
+    let SheetRef::Shape(at) = sheet else { return Ok(()) };
+    if local_cell(doc, sheet, addr).is_none() {
+        return Ok(());
+    }
+    let shape = shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed("the shape went away"))?;
+    shape.counted_sheet().remove_cell(addr);
+    Ok(())
+}
+
+/// Takes the cell at `addr` out of the sheet of a shape again when all it holds is `F="Inh"` and a cached result: what a recalculation adds for a cell that was taken out.
+fn drop_inherit_cache(doc: &mut Document, page: u32, sheet: &SheetRef, addr: &CellAddr) -> Result<(), Problem> {
+    if local_cell(doc, sheet, addr).is_some_and(|cell| matches!(cell.formula, FormulaSlot::Inherit)) {
+        take_out(doc, page, sheet, addr)?;
+    }
+    Ok(())
 }
 
 /// The row of a section a shape holds itself, if it holds one that is in force: not deleted, in a section that is not deleted.
@@ -382,7 +475,7 @@ fn replace_row(doc: &mut Document, page: u32, set: RowSet) -> Result<(), Problem
         counted.section_mut(&key)?.del = false;
     }
     let row = counted.row_mut(&key, &RowKey::Ix(set.ix))?;
-    row.replace_cells(set.cells);
+    row.replace_cells(set.cells.into());
     row.del = set.state == RowState::Deleted;
     Ok(())
 }
@@ -429,8 +522,8 @@ pub(crate) fn local_cell<'a>(doc: &'a Document, sheet: &SheetRef, addr: &CellAdd
 }
 
 /// Works out the cells written and every cell that reads one.
-fn recalculate(doc: &mut Document, page: u32, cells: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
-    let changes = Changes { cells, ..Changes::default() };
+fn recalculate(doc: &mut Document, page: u32, changed: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
+    let changes = Changes { cells: changed, ..Changes::default() };
     let report = commit_changed(doc, &Budget::default(), crate::measure::eval_options(), page, &changes);
     if report.budget_exhausted || report.memory_exhausted {
         return Err(Problem::failed("the page is too large to recalculate"));
@@ -536,11 +629,16 @@ fn walk_targets(doc: &Document, page: u32, ids: &[u32], reach: Reach) -> Result<
         let mut stack = vec![top];
         visited = visited.saturating_add(1);
         while let Some(at) = stack.pop() {
-            let Some(shape) = doc.shape(&at) else { continue };
+            // A deleted-member marker is no shape of the group: nothing is formatted through it.
+            let Some(shape) = doc.shape(&at).filter(|shape| !shape.del) else { continue };
             if at.path.len() > depth && !places.contains_key(&shape.id) && from_group.on(&at, crate::draw::protect::Lock::FromGroupFormat) {
                 continue;
             }
-            let leaf = shape.children.is_empty() || at.path.len() >= MAX_SHAPE_DEPTH;
+            // A member of a data graphic is formatted when it is named, not through the shape that holds it.
+            if at.path.len() > depth && !places.contains_key(&shape.id) && is_member(doc, shape) {
+                continue;
+            }
+            let leaf = shape.children.iter().all(|member| member.del || is_member(doc, member)) || at.path.len() >= MAX_SHAPE_DEPTH;
             if leaf || reach == Reach::Every || words.as_ref().is_some_and(|res| holds_words_with(res, &at)) {
                 if at.path.len() > depth
                     && let Some(layer) = locks.of(&worked, page, shape, || SheetRef::Shape(at.clone()))?
@@ -583,8 +681,12 @@ pub(crate) fn first_leaf(doc: &Document, page: u32, id: u32) -> Result<ShapeRef,
 
 /// [`first_leaf`] of the shape at `at`, for a caller that has found it (`look_of_in`, which finds the shapes it names in one walk of the page).
 pub(crate) fn leaf_below(doc: &Document, mut at: ShapeRef) -> ShapeRef {
-    while at.path.len() < MAX_SHAPE_DEPTH && doc.shape(&at).is_some_and(|shape| !shape.children.is_empty()) {
-        at = at.child(0);
+    // The first member, a deleted-member marker apart (it is no member) and a member of a data graphic.
+    while at.path.len() < MAX_SHAPE_DEPTH
+        && let Some(first) = doc.shape(&at).and_then(|shape| shape.children.iter().position(|member| !member.del && !is_member(doc, member)))
+        && let Ok(first) = u32::try_from(first)
+    {
+        at = at.child(first);
     }
     at
 }

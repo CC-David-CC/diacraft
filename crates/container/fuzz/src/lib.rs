@@ -103,7 +103,6 @@ pub const RULES: Rules = Rules {
         always: &["Geometry"],
         never: &["User"],
     }],
-    aliases: &[],
     // The attributes that say which thing an element is (`id` of no namespace, and `k` of `urn:a`), so that the fuzzer reaches the alignment of children by their
     // identity, and a part that may begin with a DOCTYPE that holds only an external id, so that it reaches that reading of a part.
     identified_by: &[Name { ns: "", local: "id" }, Name { ns: "urn:a", local: "k" }],

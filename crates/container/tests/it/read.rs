@@ -528,3 +528,25 @@ fn directory_rows_is_the_count_the_read_makes_and_a_second_end_record_in_the_com
     lying[at..at + 2].copy_from_slice(&50_000u16.to_le_bytes());
     assert_eq!(directory_rows(&lying).unwrap_err().class(), "zip_corrupt");
 }
+
+#[test]
+fn an_archive_detached_from_its_bytes_is_the_same_archive_over_them_again_and_counts_each_entry_once() {
+    let bytes = build(&[Item::stored("a.xml", b"one"), Item::deflated("b.xml", &[b'x'; 4096])]);
+    let limits = Limits { max_package_bytes: 4096 + 3, ..Limits::default() };
+    let mut work = Work::default();
+    let mut archive = Archive::read(&bytes, &limits).unwrap();
+    assert_eq!(archive.inflate(0, &mut work).unwrap(), b"one");
+    let detached = archive.detach();
+    // Bytes of another length are not the ones the directory was judged against.
+    assert_eq!(detached.attach(&bytes[1..]).err().map(|e| e.class()), Some("zip_corrupt"));
+
+    let mut archive = Archive::read(&bytes, &limits).unwrap();
+    assert_eq!(archive.inflate(0, &mut work).unwrap(), b"one");
+    let mut archive = archive.detach().attach(&bytes).unwrap();
+    assert_eq!(archive.entries().iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["a.xml", "b.xml"]);
+    // The package total holds across the detach: the second entry is within it once, and a repeat read of either is not counted again.
+    assert_eq!(archive.inflate(1, &mut work).unwrap().len(), 4096);
+    let mut archive = archive.detach().attach(&bytes).unwrap();
+    assert_eq!(archive.inflate(1, &mut work).unwrap().len(), 4096);
+    assert_eq!(archive.inflate(0, &mut work).unwrap(), b"one");
+}

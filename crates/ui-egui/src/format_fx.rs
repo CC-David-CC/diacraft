@@ -1,5 +1,5 @@
 //! Transparency, gradients, patterns, shadows and Quick Styles in the window: what the controls read of the selection, and the window's commands
-//! `format.gradient`, `format.shadow` and `format.quickStyle`.
+//! `format.gradient`, `format.shadow`, `format.quickStyle`, `format.allowThemes` and `format.removeTheme`.
 //!
 //! **What the controls show** is what `shape.formatting` says of each shape selected (`FxLook`, in the window's `FormatView`), under the rule: a control shows
 //! a value when every shape has it, and nothing when they differ. **The window commands** are the engine's `shape.gradient`, `shape.shadow` and `shape.quick_style` with
@@ -14,6 +14,7 @@
 
 use diacraft_engine::formatting::{GradientLook, GradientTarget, QuickLook, ShadowLook, StopLook};
 use diacraft_engine::{EngineError, Result};
+use diacraft_sort::SharedSort as _;
 use serde_json::{Map, Value, json};
 
 use crate::app::DiacraftApp;
@@ -185,9 +186,68 @@ impl DiacraftApp {
         self.selection_command("format.shadow", "shape.shadow", params)
     }
 
+    /// `format.reflection`, `format.glow`, `format.softEdges`, `format.bevel` and `format.rotation3d`: the engine's command of that effect for the selection. The engine
+    /// checks the keys, holds the numbers to their ranges and passes over shapes locked against formatting (`shape-effects.md`).
+    /// `format.glow` also takes `glow_colour` for the engine's `colour` (the palette of the pane names the colour it sends by what it is for).
+    pub(crate) fn format_effect(&mut self, id: &str, p: &Map<String, Value>) -> Result<()> {
+        let engine = match id {
+            "format.reflection" => "shape.reflection",
+            "format.glow" => "shape.glow",
+            "format.softEdges" => "shape.soft_edges",
+            "format.bevel" => "shape.bevel",
+            "format.rotation3d" => "shape.rotation_3d",
+            _ => return Err(EngineError::BadParams { cmd: id.to_owned(), msg: "no effect command".to_owned() }),
+        };
+        let mut params = p.clone();
+        if id == "format.glow"
+            && let Some(colour) = params.remove("glow_colour")
+        {
+            params.insert("colour".to_owned(), colour);
+        }
+        self.selection_command(id, engine, params)
+    }
+
     /// `format.quickStyle`: `shape.quick_style` of the selection.
     pub(crate) fn format_quick_style(&mut self, p: &Map<String, Value>) -> Result<()> {
         self.selection_command("format.quickStyle", "shape.quick_style", p.clone())
+    }
+
+    /// `format.allowThemes`: `shape.allow_themes` of the selection. Without `allow` it is the check item's press, which sends the state the box is not in.
+    pub(crate) fn format_allow_themes(&mut self, p: &Map<String, Value>) -> Result<()> {
+        let mut params = p.clone();
+        if !params.contains_key("allow") {
+            params.insert("allow".to_owned(), json!(!self.themes_allowed()));
+        }
+        self.selection_command("format.allowThemes", "shape.allow_themes", params)
+    }
+
+    /// `format.removeTheme`: `shape.remove_theme` of the selection.
+    pub(crate) fn format_remove_theme(&mut self) -> Result<()> {
+        self.selection_command("format.removeTheme", "shape.remove_theme", Map::new())
+    }
+
+    /// Whether Remove Theme can be used, and in words why not: a shape is selected and one of the shapes selected, or a shape inside one, has a theme it can lose. At most `MOST_READ`
+    /// shapes of a selection are read, as for Allow Themes.
+    pub(crate) fn remove_theme_verdict(&self) -> std::result::Result<(), String> {
+        const MOST_READ: usize = 4096;
+        let Some(doc) = self.session.document() else { return Err("no document open".to_owned()) };
+        let ids: Vec<u32> = self.ui.edit.selection().iter().copied().take(MOST_READ).collect();
+        if ids.is_empty() {
+            return Err("nothing is selected".to_owned());
+        }
+        match self.ui.edit.selection_page() {
+            Some(page) if diacraft_engine::theme::can_remove_theme(doc, page, &ids) => Ok(()),
+            _ => Err("the shapes selected have no theme to remove".to_owned()),
+        }
+    }
+
+    /// Whether the Allow Themes box reads ticked: no shape selected on the page the selection is on holds one of the six theme locks. With nothing selected it reads ticked, as it
+    /// does for a shape that follows the theme. At most `MOST_READ` shapes of a selection are read, as the Protection dialog's are.
+    pub(crate) fn themes_allowed(&self) -> bool {
+        const MOST_READ: usize = 4096;
+        let (Some(doc), Some(page)) = (self.session.document(), self.ui.edit.selection_page()) else { return true };
+        let ids: Vec<u32> = self.ui.edit.selection().iter().copied().take(MOST_READ).collect();
+        ids.is_empty() || diacraft_engine::theme::themes_allowed(doc, page, &ids)
     }
 
     /// The engine command `engine` with `params` and the shapes selected on the page on view, as `format.shape` sends `shape.format`: what was typed in a label is sent first
@@ -215,8 +275,13 @@ impl DiacraftApp {
             self.ui.panes.format.fx.live = None;
             return;
         }
+        let before = self.session.revision();
         match self.execute(command, params) {
-            Ok(_) => self.ui.panes.format.fx.live = Some((key.to_owned(), self.session.revision())),
+            // A call that changed nothing made no step (the drag is back where it began): the next frame has none of this drag's to take back.
+            Ok(_) => {
+                let after = self.session.revision();
+                self.ui.panes.format.fx.live = (after != before).then(|| (key.to_owned(), after));
+            }
             Err(e) => {
                 self.set_notice(&e.to_string());
                 self.ui.panes.format.fx.live = None;
@@ -351,7 +416,7 @@ fn edit_stops(held: &[StopLook], at: usize, params: &Map<String, Value>) -> std:
         }
         entry.1 = true;
     }
-    list.sort_by(|a, b| a.0.position.total_cmp(&b.0.position));
+    list.shared_sort_by(|a, b| a.0.position.total_cmp(&b.0.position));
     let selected = list.iter().position(|(_, mark)| *mark).unwrap_or(0);
     Ok((list.into_iter().map(|(s, _)| s).collect(), selected))
 }

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::params::optional_whole;
 use super::{CommandSpec, from_doc, has_document, optional_text, required_text, required_u32};
 use crate::error::{bad, internal};
+use crate::undo_label;
 use crate::{Result, Session};
 
 pub(super) fn specs() -> Vec<CommandSpec> {
@@ -16,7 +17,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             ["Page"],
             None,
             "name: text, the new page's name (optional, at most 31 characters, not \"page\" and digits in any case, and not the name of another page, compared without regard to case, and without it the page is called \"Page-N\" for its id N, or for the next N no page is called by, and a background page \"VBackground-N\" for the first N no page is called by); \
-             like: whole number, optional, the id of a page whose setup (size, orientation, scale, units, shadow, ruler and grid) the new page copies; \
+             like: whole number, optional, the id of a page whose setup (size, orientation, scale, units, shadow, ruler and grid) the new page copies, and, when that page is a foreground page, whose background page the new page takes; \
+             after: whole number, optional, the id of a page that is not a background, which the new page is put right after (default: after the last page that is not a background), and a background page has no place among them, so `after` with `background` is refused; \
              background: true or false, optional (default false), the new page is a background page, kept with the background pages before the pages that are not backgrounds, and the pages that are not backgrounds name it in Page Setup",
             has_document,
             add
@@ -35,7 +37,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Duplicate Page",
             ["Page"],
             None,
-            "id: whole number, optional, the id of the page to copy (default: the first page that is not a background): the copy has its shapes, connections, layers and page cells, is named for the page and a number (\"Page-1-2\", the page's name cut short where the whole would pass 31 characters), is put right after it, and is a background page when it is",
+            "id: whole number, optional, the id of the page to copy (default: the first page that is not a background): the copy has its shapes, connections, layers and page cells, is named as a new page is (\"Page-N\" for a page that is not a background, \"VBackground-N\" for a background page, as `page.add` names one), is put right after it, and is a background page when it is",
             has_document,
             duplicate
         ),
@@ -43,8 +45,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 }
 
 /// Adds a page after the others → `{id, name}` of the new page. With `like` the page has the page setup of that page,
-/// "Add a page from the page tabs" has it (the new page copies size, orientation, scale, units, shadow offset, ruler and grid from the page on view). With `background` it is
-/// a background page (`draw/pages.rs`), put before the pages that are not backgrounds.
+/// "Add a page from the page tabs" has it (the new page copies size, orientation, scale, units, shadow offset, ruler and grid from the page on view), and,
+/// when that page is a foreground page, its background page. With `after` it is put right after that page, a page that is not a background
+/// (a page tab's Insert), and not after the last one. With `background` it is a background page (`draw/pages.rs`), put
+/// before the pages that are not backgrounds, and it takes no background of its own. The step is "New Page" (census), and a background
+/// page's stays "Add background page" (not read).
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "page.add";
     let name = optional_text(p, "name", ID)?;
@@ -53,17 +58,30 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
         check_given_page_name(name).map_err(|e| from_doc(ID, e))?;
     }
     let like = optional_whole(p, "like", ID)?;
+    let after = optional_whole(p, "after", ID)?;
     let background = match p.get("background") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(on)) => *on,
         Some(_) => return Err(bad(ID, "`background` must be true or false")),
     };
-    s.edit(if background { "Add background page" } else { "Add page" }, |doc| {
+    if after.is_some() && background {
+        return Err(bad(ID, "`after` names a place among the pages that are not backgrounds, and a background page has none"));
+    }
+    s.edit(if background { "Add background page" } else { undo_label::NEW_PAGE }, |doc| {
         let before = doc.clone();
         if let Some(like) = like
             && doc.page(like).is_none()
         {
             return Err(bad(ID, format!("there is no page {like} to copy the setup of")));
+        }
+        if let Some(after) = after {
+            match doc.page(after) {
+                None => return Err(bad(ID, format!("there is no page {after} to put the new page after"))),
+                Some(page) if page.background => {
+                    return Err(bad(ID, format!("page {after} is a background page, and a new page is put after a page that is not one")));
+                }
+                Some(_) => {}
+            }
         }
         // **No two pages have one name**, compared without regard to case: the page is refused a name another has, before anything is changed.
         if let Some(name) = name {
@@ -76,8 +94,16 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
             // numbers its pages from 0, so the second page's `ID` 1 would name it `Page-1` beside the first, and two pages of one name cannot be saved in an `.odg` (`draw:name` is unique among pages).
             doc.add_page(name).map_err(|e| from_doc(ID, e))?
         };
+        if let Some(after) = after {
+            crate::draw::put_page_after(doc, id, after).map_err(|e| e.into_engine(ID))?;
+        }
         if let Some(like) = like {
             crate::draw::copy_setup(doc, like, id).map_err(|e| e.into_engine(ID))?;
+            // A new foreground page takes the background page of the foreground page it is made like: a page on view with none gives none, and
+            // a background page takes none of its own.
+            if !background && let Some(back) = doc.page(like).filter(|page| !page.background).and_then(|page| page.back_page) {
+                crate::draw::set_background(doc, id, Some(back)).map_err(|e| e.into_engine(ID))?;
+            }
         }
         // The cells that name the new page, or read the list of pages, are worked out, and a field that shows a page's name, its number or the count of pages is
         // worked out again.
@@ -88,7 +114,8 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// Puts a copy of a page right after it → `{id, name, from}`: the new page's `ID` and name, and the `ID` of the page it is a copy of. One undo step.
+/// Puts a copy of a page right after it → `{id, name, from}`: the new page's `ID` and name (the name a new page would take), and the `ID` of the page it is a copy of.
+/// One undo step, "Duplicate Page" (census).
 fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "page.duplicate";
     let named = optional_whole(p, "id", ID)?;
@@ -99,7 +126,7 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
             doc.first_foreground_page().map(|page| page.id).ok_or_else(|| bad(ID, "the document has no pages"))?
         }
     };
-    s.edit("Duplicate page", |doc| {
+    s.edit(undo_label::DUPLICATE_PAGE, |doc| {
         let before = doc.clone();
         let made = crate::draw::duplicate_page(doc, from).map_err(|e| e.into_engine(ID))?;
         crate::draw::settle_pages(doc, &before).map_err(|e| e.into_engine(ID))?;

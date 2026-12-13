@@ -52,7 +52,7 @@ fn the_release_workflow_installs_the_binaryen_that_trunk_toml_names() {
 fn the_release_workflow_has_a_site_job_that_makes_the_two_sites_and_keeps_each_as_an_artifact() {
     let workflow = read(".github/workflows/release.yml");
     for needed in [
-        "cargo xtask site --web --out site-dist --app-out app-dist",
+        "cargo xtask site --web --stencils stencil-files --out site-dist --app-out app-dist",
         "actions/upload-artifact@",
         "path: site-dist",
         "path: app-dist",
@@ -83,7 +83,7 @@ fn the_pages_and_the_app_have_a_headers_file_each_and_only_the_apps_has_the_wasm
     assert!(app_rules.contains("script-src 'self' 'wasm-unsafe-eval'") && app_rules.contains("connect-src 'self'"), "{app_rules}");
     assert!(!app_rules.to_ascii_lowercase().contains("cross-origin"), "the app uses no threads and no shared memory");
     assert!(!app_rules.contains("! "), "nothing of the pages' policy is there to take away");
-    for route in ["/parts/*", "/assets/*", "/diacraft-web-*.js", "/page-*.css", "/diacraft-icon-256-*.png"] {
+    for route in ["/parts/*", "/assets/*", "/stencils/*", "/diacraft-web-*.js", "/page-*.css", "/diacraft-icon-256-*.png"] {
         assert!(app_rules.contains(&format!("\n{route}\n  Cache-Control: public, max-age=31536000, immutable")), "{route}");
     }
     // The pages' own settings: the two addresses are two sites.
@@ -205,6 +205,8 @@ fn open_diacraft_in_your_browser_goes_straight_to_the_app_and_the_details_page_i
         "Add to Dock",
         "Firefox has no windows of their own for web apps on Linux or macOS",
         "Full Screen",
+        // Stencils on demand.
+        "Stencils other than the basic ones are downloaded the first time they are opened, and without a connection they cannot be opened.",
     ] {
         assert!(page.contains(word), "browser.html does not say `{word}`");
     }
@@ -213,6 +215,16 @@ fn open_diacraft_in_your_browser_goes_straight_to_the_app_and_the_details_page_i
         assert!(!read(rel).contains("data-app"), "{rel} links the app directly");
     }
     assert!(read("site/privacy.html").contains("When you use DiaCraft in your browser"));
+    // What the browser version fetches when a stencil is opened: the three sentences of the design, in the part about the browser.
+    let privacy = read("site/privacy.html");
+    let browser_part = privacy.split("<section id=\"browser\">").nth(1).and_then(|rest| rest.split("</section>").next()).expect("the browser part");
+    for sentence in [
+        "The app fetches its own stencil files from the same site the first time a stencil outside the basic ones is opened.",
+        "It sends nothing with the request.",
+        "It fetches nothing from any other site.",
+    ] {
+        assert!(browser_part.contains(sentence), "privacy.html's browser part does not say `{sentence}`");
+    }
 }
 
 /// The owner's request (2026-11-25): the trademark paragraph of the footer runs the full width of the rule above it, on every page that has the footer, and not in a narrow column. Its small type

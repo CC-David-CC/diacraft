@@ -144,11 +144,13 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     let above = s.id_floor(page);
     let k = s.document().map_or(1.0, |doc| units_per_inch(doc, page));
     let at = x.zip(y).map(|(x, y)| (x * k, y * k));
+    let follow = s.apply_theme_to_new_shapes();
     let (added, passed) = s.edit("Add callout", |doc| {
         let before = doc.clone();
         let added = callouts::add_callouts(doc, page, style, &ids, at, text, above).map_err(|problem| problem.into_engine(ID))?;
         let made: Vec<u32> = added.iter().map(|a| a.id).collect();
-        // A page that has a theme gives it to the basic callouts (`theme/apply.rs`), and the callouts join the active layers: all of them in one pass over their places, found
+        // A page that has a theme gives it to the basic callouts (`theme/apply.rs`) unless Apply Theme to New Shapes is off (a callout has no master, so without a link the theme
+        // does not reach it), and the callouts join the active layers: all of them in one pass over their places, found
         // in one walk of the page, where a pass for each walked the page twice for each to find it. A design of several paints is a group, and its members join with it.
         let named = draw::Named::of(doc, page, made.iter().copied()).map_err(|problem| problem.into_engine(ID))?;
         let mut refs = Vec::with_capacity(made.len());
@@ -158,7 +160,9 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
         // A decorative design keeps its own inks.
         let mut passed = Vec::new();
         if style.collection() == "basic" {
-            crate::theme::follow_page_theme_refs(doc, page, &refs).map_err(|problem| problem.into_engine(ID))?;
+            if follow {
+                crate::theme::follow_page_theme_refs(doc, page, &refs).map_err(|problem| problem.into_engine(ID))?;
+            }
             // A basic tile's callout goes on the layer Callout, as the reference's does, before the active layers.
             for id in &made {
                 let said = crate::draw::layers::join_named(doc, page, *id, &[CALLOUT_LAYER]).map_err(|problem| problem.into_engine(ID))?;

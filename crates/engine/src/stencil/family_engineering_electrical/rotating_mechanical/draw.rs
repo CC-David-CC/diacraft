@@ -3,6 +3,7 @@
 
 use super::super::kit::{Cv, P, polar};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 /// The circle filling the box, each point outside it led to it; gives its middle and radius.
 fn machine(c: &mut Cv, share: f64) -> (P, f64) {
@@ -16,10 +17,10 @@ fn machine(c: &mut Cv, share: f64) -> (P, f64) {
             continue;
         }
         seen.push(p);
-        let d = (p.0 - o.0).hypot(p.1 - o.1);
+        let d = (p.0 - o.0).same_hypot(p.1 - o.1);
         if d > r + 1e-6 {
-            let a = (p.1 - o.1).atan2(p.0 - o.0);
-            c.line(&[p, (o.0 + r * a.cos(), o.1 + r * a.sin())]);
+            let a = (p.1 - o.1).same_atan2(p.0 - o.0);
+            c.line(&[p, (o.0 + r * a.same_cos(), o.1 + r * a.same_sin())]);
         }
     }
     (o, r)
@@ -41,11 +42,11 @@ pub(in crate::stencil) fn armature(c: &mut Cv) {
     c.circle(o.0, o.1, r);
     for k in [0, 1] {
         let p = c.pt(k);
-        let a = (p.1 - o.1).atan2(p.0 - o.0);
-        let near = (o.0 + r * a.cos(), o.1 + r * a.sin());
-        let far = (o.0 + r * 1.35 * a.cos(), o.1 + r * 1.35 * a.sin());
+        let a = (p.1 - o.1).same_atan2(p.0 - o.0);
+        let near = (o.0 + r * a.same_cos(), o.1 + r * a.same_sin());
+        let far = (o.0 + r * 1.35 * a.same_cos(), o.1 + r * 1.35 * a.same_sin());
         let k2 = r * 0.25;
-        let (nx, ny) = (-a.sin() * k2, a.cos() * k2);
+        let (nx, ny) = (-a.same_sin() * k2, a.same_cos() * k2);
         c.solid(&[(near.0 + nx, near.1 + ny), (far.0 + nx, far.1 + ny), (far.0 - nx, far.1 - ny), (near.0 - nx, near.1 - ny)]);
         c.line(&[far, p]);
     }
@@ -104,7 +105,7 @@ pub(in crate::stencil) fn gearing(c: &mut Cv) {
     let (a, b) = (c.pt(0), c.pt(1));
     let r1 = h * 0.28;
     let c1 = (w * 0.35, a.1 + r1 * 0.2);
-    let r2 = (w * 0.65 - c1.0).hypot(0.0) - r1;
+    let r2 = (w * 0.65 - c1.0).same_hypot(0.0) - r1;
     let c2 = (c1.0 + r1 + r2.max(h * 0.15), b.1 - r2.max(h * 0.15) * 0.2);
     c.circle(c1.0, c1.1, r1);
     c.circle(c2.0, c2.1, r2.max(h * 0.15));

@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use diacraft_doc::{Document, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, Owner, ShapeList, ShapeRef};
+use diacraft_sort::SharedSort as _;
 
 use super::Problem;
 
@@ -84,6 +85,8 @@ pub(crate) fn scan_every(doc: &Document, page: u32) -> Result<HashMap<u32, Shape
 fn scan_where(doc: &Document, page: u32, wanted: impl Fn(u32) -> bool, stop_at: Option<usize>) -> Result<Scan, Problem> {
     let top = &doc.page(page).ok_or_else(|| Problem::bad(format!("there is no page {page}")))?.shapes;
     let mut out = Scan::default();
+    // The nodes walked, markers with the shapes: what the walk is bounded by.
+    let mut walked = 0_usize;
     // The list being walked and the place of the next shape in it, one frame for each level.
     let mut stack: Vec<(&ShapeList, usize)> = vec![(top, 0)];
     let mut path: Vec<u32> = Vec::new();
@@ -94,17 +97,21 @@ fn scan_where(doc: &Document, page: u32, wanted: impl Fn(u32) -> bool, stop_at: 
             continue;
         };
         frame.1 = at.saturating_add(1);
-        out.count = out.count.saturating_add(1);
+        walked = walked.saturating_add(1);
         #[cfg(test)]
         NODES_WALKED.with(|c| c.set(c.get() + 1));
-        if out.count > MAX_SHAPES_PER_PAGE {
+        if walked > MAX_SHAPES_PER_PAGE {
             return Err(Problem::failed(format!("a page holds at most {MAX_SHAPES_PER_PAGE} shapes")));
         }
-        out.highest = out.highest.max(shape.id);
+        // A deleted-member marker is no shape: not counted, not found, and its `ID` keeps none from a new shape.
+        if !shape.del {
+            out.count = out.count.saturating_add(1);
+            out.highest = out.highest.max(shape.id);
+        }
         let depth = stack.len();
         path.truncate(depth.saturating_sub(1));
         path.push(u32::try_from(at).unwrap_or(u32::MAX));
-        if wanted(shape.id) && !out.found.contains_key(&shape.id) {
+        if !shape.del && wanted(shape.id) && !out.found.contains_key(&shape.id) {
             out.found.insert(shape.id, ShapeRef { owner: Owner::Page(page), path: path.clone() });
             if stop_at.is_some_and(|n| out.found.len() >= n) {
                 return Ok(out);
@@ -181,7 +188,7 @@ pub(crate) fn named(doc: &Document, page: u32, ids: &[u32]) -> Result<(Scan, Vec
         let at = scan.found.get(&id).ok_or_else(|| Problem::bad(format!("page {page} has no shape {id}")))?;
         shapes.push((id, at.clone()));
     }
-    shapes.sort_by(|a, b| a.1.path.cmp(&b.1.path));
+    shapes.shared_sort_by(|a, b| a.1.path.cmp(&b.1.path));
     Ok((scan, shapes))
 }
 

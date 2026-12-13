@@ -12,13 +12,21 @@
 //! asked. **A lookup is in this order**: the ids and names of the shown masters (the first in the catalogue's order), then the aliases, then the ids and names of the hidden
 //! masters. **A stencil's listing** is its own masters, or the [`Member`]s it names (a master another stencil defines among them), resolved once by one walk of the catalogue, with no lookup
 //! and no index ([`Catalogue::listed`]).
+//!
+//! **The stencil index** (`index.rs`): the shipped catalogue is the index's: its stencils are the basic set's tables and, for every other, descriptors made of the records
+//! (`records.rs`), and it answers its lookups, its masters in order, its listings, its former titles, its identities and its search words from the records. A catalogue a test makes,
+//! and the one the generator reads ([`with_tables`]), read the tables alone. (The unit tests of this crate read the tables for the shipped catalogue too, so that they see a family's
+//! own figures; the integration tests and every other crate read what a program reads.)
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
 
 use super::family::{Alias, BuiltGroup, Context, FAMILIES, Family, ShapeChange};
-use super::meta::Catalog;
-use super::{MasterSpec, StencilSpec, keywords, line_ends, work};
+use super::index::{self, Indexed};
+#[cfg(feature = "stencil-tables")]
+use super::keywords;
+use super::meta::{Catalog, Sizes};
+use super::{MasterSpec, StencilSpec, line_ends, records, work};
 
 /// The most masters the index holds, the hidden line ends included: a catalogue past it is walked. The 0.2.6 catalogue is planned at about six thousand.
 pub(super) const MAX_INDEXED_MASTERS: usize = 65_536;
@@ -65,23 +73,29 @@ struct Index {
 }
 
 impl Index {
-    /// The index of `stencils` and the hidden line ends; `None` when they hold more than `cap` masters.
-    fn new(stencils: &'static [StencilSpec], families: &'static [&'static Family], cap: usize) -> Option<Index> {
-        let count = stencils.iter().map(|s| s.masters().len()).fold(line_ends::MASTERS.len(), usize::saturating_add);
+    /// The index of the `count` masters `masters`, given as (id, name, hidden, master), of the hidden line ends and of the aliases held everywhere, `everywhere` as (key, id of the master);
+    /// `None` when the masters are more than `cap`.
+    fn new(
+        count: usize,
+        cap: usize,
+        masters: impl Iterator<Item = (&'static str, &'static str, bool, &'static MasterSpec)>,
+        everywhere: impl Iterator<Item = (&'static str, &'static str)>,
+    ) -> Option<Index> {
+        let count = count.saturating_add(line_ends::MASTERS.len());
         if count > cap {
             return None;
         }
         let mut ids: HashMap<&'static str, &'static MasterSpec> = HashMap::with_capacity(count);
         let mut keys: HashMap<Box<str>, &'static MasterSpec> = HashMap::with_capacity(count.saturating_mul(2));
-        let mut hidden: Vec<&'static MasterSpec> = Vec::new();
-        for master in stencils.iter().flat_map(|s| s.masters()) {
+        let mut hidden: Vec<(&'static str, &'static str, &'static MasterSpec)> = Vec::new();
+        for (id, name, is_hidden, master) in masters {
             work::indexed();
-            ids.entry(master.id).or_insert(master);
-            if master.is_hidden() {
-                hidden.push(master);
+            ids.entry(id).or_insert(master);
+            if is_hidden {
+                hidden.push((id, name, master));
                 continue;
             }
-            for key in [simple(master.id), simple(master.name)] {
+            for key in [simple(id), simple(name)] {
                 keys.entry(key.into_boxed_str()).or_insert(master);
             }
         }
@@ -89,17 +103,31 @@ impl Index {
             work::indexed();
             ids.entry(master.id).or_insert(master);
         }
-        for alias in aliases(families).filter(|a| a.stencil.is_none()) {
-            if let Some(target) = ids.get(alias.master).copied() {
-                keys.entry(simple(alias.key).into_boxed_str()).or_insert(target);
+        for (key, of) in everywhere {
+            if let Some(target) = ids.get(of).copied() {
+                keys.entry(simple(key).into_boxed_str()).or_insert(target);
             }
         }
-        for master in hidden {
-            for key in [simple(master.id), simple(master.name)] {
+        for (id, name, master) in hidden {
+            for key in [simple(id), simple(name)] {
                 keys.entry(key.into_boxed_str()).or_insert(master);
             }
         }
         Some(Index { ids, keys })
+    }
+
+    /// The index of `stencils` as their tables give them.
+    fn of_tables(stencils: &'static [StencilSpec], families: &'static [&'static Family], cap: usize) -> Option<Index> {
+        let count = stencils.iter().map(|s| s.masters().len()).fold(0, usize::saturating_add);
+        let masters = stencils.iter().flat_map(|s| s.masters()).map(|m| (m.id, m.name, m.is_hidden(), m));
+        Index::new(count, cap, masters, aliases(families).filter(|a| a.stencil.is_none()).map(|a| (a.key, a.master)))
+    }
+
+    /// The index of the records of the stencil index.
+    fn of_records(indexed: &Indexed, cap: usize) -> Option<Index> {
+        let masters = indexed.rows.iter().map(|(_, record, spec)| (spec.id, record.name.as_str(), record.hidden, *spec));
+        let everywhere = indexed.aliases.iter().filter(|named| named.alias.scope.is_none()).map(|named| (named.alias.key.as_str(), named.master.id));
+        Index::new(indexed.rows.len(), cap, masters, everywhere)
     }
 
     /// About how many bytes the two tables and their keys take: a table holds its entries and a byte of control for each, in room for eight sevenths of its capacity (the standard
@@ -146,11 +174,25 @@ impl Known {
 /// The words a search reads of a master besides its name, and the aliases of the families, by master id.
 type Words = HashMap<&'static str, Vec<(Option<&'static str>, &'static str)>>;
 
+/// What differs for a master in a stencil that lists it with something of its own, as a listing and a drop read it.
+pub(super) struct Membership {
+    /// The layers a drop from the stencil puts the shape on, where they differ.
+    pub layers: Option<Vec<&'static str>>,
+    /// The sizes the stencil's sources give, where they differ.
+    pub sizes: Option<Sizes>,
+}
+
 /// A catalogue: its stencils in order, the families that say what is known of them, and the tables made when first asked.
 pub(super) struct Catalogue {
     stencils: &'static [StencilSpec],
+    /// Whether the stencils outside the basic set are descriptors of the index's records.
+    from_records: bool,
     families: &'static [&'static Family],
     cap: usize,
+    /// The records of the stencil index the catalogue answers from, if it does: the shipped one.
+    records: Option<&'static [index::Stencil]>,
+    /// The records resolved against the tables, made once.
+    indexed: OnceLock<Indexed>,
     index: OnceLock<Option<Index>>,
     known: OnceLock<Known>,
     /// The listings of the stencils that name their members, resolved.
@@ -159,8 +201,8 @@ pub(super) struct Catalogue {
     words: OnceLock<Words>,
     /// The contexts of the memberships, by stencil and master id.
     contexts: OnceLock<HashMap<(&'static str, &'static str), &'static Context>>,
-    /// The id of the stencil that holds the master of a GUID, made when a drawing first asks (`stencil_of_guid`).
-    guids: OnceLock<HashMap<String, &'static str>>,
+    /// The stencil that holds the master of a GUID and the master, made when a drawing first asks (`stencil_of_guid`).
+    guids: OnceLock<HashMap<String, (&'static str, &'static MasterSpec)>>,
 }
 
 /// The masters a stencil lists, in order ([`Catalogue::listed`]).
@@ -211,8 +253,11 @@ impl Catalogue {
     fn of(stencils: &'static [StencilSpec], families: &'static [&'static Family], cap: usize) -> Catalogue {
         Catalogue {
             stencils,
+            from_records: false,
             families,
             cap,
+            records: None,
+            indexed: OnceLock::new(),
             index: OnceLock::new(),
             known: OnceLock::new(),
             listed: OnceLock::new(),
@@ -222,18 +267,44 @@ impl Catalogue {
         }
     }
 
+    /// The records of the index the catalogue answers from, if it does; nothing is made of them.
+    pub(super) fn records(&self) -> Option<&'static [index::Stencil]> {
+        self.records
+    }
+
+    /// What the catalogue reads of the stencil index; `None` for a catalogue that reads its tables.
+    pub(super) fn indexed(&self) -> Option<&Indexed> {
+        let records = self.records?;
+        Some(self.indexed.get_or_init(|| Indexed::new(records, self.stencils)))
+    }
+
     /// The shipped stencils, in the order the Shapes window lists them.
     pub(super) fn stencils(&self) -> &'static [StencilSpec] {
         self.stencils
     }
 
+    /// The shipped stencil with this exact id.
+    pub(super) fn stencil(&self, id: &str) -> Option<&'static StencilSpec> {
+        match self.indexed() {
+            Some(indexed) => indexed.tables.get(id).copied(),
+            None => self.stencils.iter().find(|s| s.id == id),
+        }
+    }
+
     /// Every master of every shipped stencil, in the catalogue's order: the definitions, each once.
     pub(super) fn masters(&self) -> impl Iterator<Item = &'static MasterSpec> {
-        self.stencils.iter().flat_map(|s| s.masters())
+        let indexed = self.indexed();
+        let by_record = indexed.map(|indexed| indexed.masters.iter().copied()).into_iter().flatten();
+        let by_table = indexed.is_none().then(|| self.stencils.iter().flat_map(|s| s.masters())).into_iter().flatten();
+        by_record.chain(by_table)
     }
 
     fn index(&self) -> Option<&Index> {
-        self.index.get_or_init(|| Index::new(self.stencils, self.families, self.cap)).as_ref()
+        let made = || match self.indexed() {
+            Some(indexed) => Index::of_records(indexed, self.cap),
+            None => Index::of_tables(self.stencils, self.families, self.cap),
+        };
+        self.index.get_or_init(made).as_ref()
     }
 
     fn known(&self) -> &Known {
@@ -273,19 +344,36 @@ impl Catalogue {
         work::lookup();
         let (shown, hidden) = first_of(self.listed(stencil).inspect(|_| work::examined()), wanted);
         shown
+            .or_else(|| self.scoped_alias(stencil.id, wanted))
             .or_else(|| {
-                let scoped = aliases(self.families).find(|a| a.stencil == Some(stencil.id) && is_simple(a.key, wanted));
-                scoped.and_then(|a| self.find_exact(a.master))
-            })
-            .or_else(|| {
-                let mut everywhere = aliases(self.families).filter(|a| a.stencil.is_none() && is_simple(a.key, wanted));
-                everywhere.find_map(|a| self.listed(stencil).inspect(|_| work::examined()).find(|m| m.id == a.master))
+                let listed = |of: &str| self.listed(stencil).inspect(|_| work::examined()).find(|m| m.id == of);
+                match self.indexed() {
+                    Some(indexed) => {
+                        let everywhere = indexed.aliases.iter().filter(|n| n.alias.scope.is_none() && is_simple(&n.alias.key, wanted));
+                        everywhere.map(|n| n.master.id).find_map(listed)
+                    }
+                    None => aliases(self.families).filter(|a| a.stencil.is_none() && is_simple(a.key, wanted)).map(|a| a.master).find_map(listed),
+                }
             })
             .or(hidden)
     }
 
+    /// The master of the first alias held in the stencil `stencil` only whose key compares as `wanted`.
+    fn scoped_alias(&self, stencil: &str, wanted: &str) -> Option<&'static MasterSpec> {
+        match self.indexed() {
+            Some(indexed) => {
+                let held = indexed.aliases.iter().find(|n| n.alias.scope.as_deref() == Some(stencil) && is_simple(&n.alias.key, wanted));
+                held.map(|n| n.master)
+            }
+            None => aliases(self.families).find(|a| a.stencil == Some(stencil) && is_simple(a.key, wanted)).and_then(|a| self.find_exact(a.master)),
+        }
+    }
+
     /// The masters `stencil` lists, in order: its own, or the members it names that a stencil of the catalogue defines.
     pub(super) fn listed(&'static self, stencil: &StencilSpec) -> Listed {
+        if let Some(masters) = self.indexed().and_then(|indexed| indexed.listed.get(stencil.id)) {
+            return Listed::Members(masters.iter());
+        }
         if stencil.members.is_empty() {
             return Listed::Own(stencil.masters().iter());
         }
@@ -335,28 +423,58 @@ impl Catalogue {
         self.families.iter().flat_map(|f| f.built.iter()).find(|(id, _)| *id == master).map(|(_, group)| *group)
     }
 
-    /// What a family knows of the master of this identity.
+    /// What differs for `master` in the stencil `stencil`, where it lists it with something of its own: what the records say of it, or the family's context.
+    pub(super) fn membership(&self, stencil: &str, master: &str) -> Option<Membership> {
+        if self.from_records {
+            let record = self.records?.iter().find(|record| !record.bundled && record.id == stencil)?;
+            let member = record.members.iter().find(|member| member.id == master && member.context)?;
+            let layers = member.layers.as_ref().map(|layers| layers.iter().map(String::as_str).collect());
+            return Some(Membership { layers, sizes: records::observed(member.observed_us, member.observed_metric) });
+        }
+        let context = self.context_of(stencil, master)?;
+        Some(Membership { layers: context.layers.map(<[_]>::to_vec), sizes: context.sizes })
+    }
+
+    /// What a family knows of the master of this identity; a descriptor of the index has none of it.
     pub(super) fn catalog_of(&self, spec: &MasterSpec) -> Option<&'static Catalog> {
+        if spec.record().is_some() {
+            return None;
+        }
         self.known().catalog.get(&spec.identity).copied()
     }
 
-    /// The finisher of the family that owns the master of this identity.
+    /// The finisher of the family that owns the master of this identity; a descriptor of the index has none.
     pub(super) fn finisher_of(&self, spec: &MasterSpec) -> Option<ShapeChange> {
+        if spec.record().is_some() {
+            return None;
+        }
         self.known().finishers.get(&spec.identity).copied()
     }
 
     /// The search words of a master by its id: the family's, else the words of `keywords.rs`.
     pub(super) fn keywords(&self, master: &str) -> &'static str {
+        if let Some(words) = self.indexed().and_then(|indexed| indexed.words.get(master)) {
+            return words;
+        }
         let family = self.families.iter().map(|f| (f.keywords)(master)).find(|words| !words.is_empty());
-        family.unwrap_or_else(|| keywords::of(master))
+        family.unwrap_or_else(|| first_batch_words(master))
     }
 
     /// The aliases a search reads as words of the master `master` in the stencil `stencil`: the names held everywhere and in that stencil.
     pub(super) fn alias_words<'a>(&'static self, stencil: &'a str, master: &str) -> impl Iterator<Item = &'static str> + use<'a> {
         let words = self.words.get_or_init(|| {
             let mut words: Words = HashMap::new();
-            for alias in aliases(self.families).filter(|a| a.searched) {
-                words.entry(alias.master).or_default().push((alias.stencil, alias.key));
+            match self.indexed() {
+                Some(indexed) => {
+                    for named in indexed.aliases.iter().filter(|n| n.alias.searched) {
+                        words.entry(named.master.id).or_default().push((named.alias.scope.as_deref(), named.alias.key.as_str()));
+                    }
+                }
+                None => {
+                    for alias in aliases(self.families).filter(|a| a.searched) {
+                        words.entry(alias.master).or_default().push((alias.stencil, alias.key));
+                    }
+                }
             }
             words
         });
@@ -367,12 +485,18 @@ impl Catalogue {
     /// The one shipped stencil a family's title alias `key` names, compared as a master's name is; none for a title no family has or two stencils are given.
     pub(super) fn titled(&self, key: &str) -> Option<&'static StencilSpec> {
         let wanted = simple(key);
-        let mut named = self.families.iter().flat_map(|f| f.stencil_aliases).filter(|(title, _)| is_simple(title, &wanted)).map(|(_, id)| *id);
-        let first = named.next()?;
-        if named.any(|other| other != first) {
+        let named: Vec<&str> = match self.indexed() {
+            Some(indexed) => {
+                let held = indexed.stencils.iter().filter(|s| s.former_titles.iter().any(|title| is_simple(title, &wanted)));
+                held.map(|s| s.id.as_str()).collect()
+            }
+            None => self.families.iter().flat_map(|f| f.stencil_aliases).filter(|(title, _)| is_simple(title, &wanted)).map(|(_, id)| *id).collect(),
+        };
+        let first = *named.first()?;
+        if named.iter().any(|other| *other != first) {
             return None;
         }
-        self.stencils.iter().find(|s| s.id == first)
+        self.stencil(first)
     }
 
     /// The families of the catalogue.
@@ -381,23 +505,52 @@ impl Catalogue {
         self.families
     }
 
-    /// The id of the shipped stencil that holds the master of this `BaseID` or `UniqueID` ([`super::MasterSpec`]'s identities, compared whole, in upper case): the stencil that defines it.
-    /// One table, made once.
-    pub(super) fn stencil_of_identity(&self, guid: &str) -> Option<&'static str> {
-        let table = self.guids.get_or_init(|| {
-            let mut table = HashMap::new();
-            for stencil in self.stencils {
-                for master in stencil.masters() {
-                    // The first stencil that holds a master names it, which is the stencil it is in when it is in one only.
-                    for guid in master.identities() {
-                        table.entry(guid.to_ascii_uppercase()).or_insert(stencil.id);
+    /// Calls `found` with each identity of each master a shipped stencil defines (upper case), the stencil's id and the master, in the catalogue's order.
+    pub(super) fn each_identity(&self, mut found: impl FnMut(String, &'static str, &'static MasterSpec)) {
+        match self.indexed() {
+            Some(indexed) => {
+                for (stencil, record, spec) in &indexed.rows {
+                    for guid in index::identities(record) {
+                        found(guid.to_ascii_uppercase(), stencil, spec);
                     }
                 }
             }
+            None => {
+                for stencil in self.stencils {
+                    for master in stencil.masters() {
+                        for guid in master.identities() {
+                            found(guid.to_ascii_uppercase(), stencil.id, master);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The shipped stencil and the master of this `BaseID` or `UniqueID` ([`super::MasterSpec`]'s identities, compared whole, in upper case): the stencil that defines it. One table, made
+    /// once.
+    pub(super) fn by_identity(&self, guid: &str) -> Option<(&'static str, &'static MasterSpec)> {
+        let table = self.guids.get_or_init(|| {
+            let mut table = HashMap::new();
+            // The first stencil that holds a master names it, which is the stencil it is in when it is in one only.
+            self.each_identity(|guid, stencil, master| {
+                table.entry(guid).or_insert((stencil, master));
+            });
             table
         });
         table.get(guid).copied()
     }
+}
+
+/// The search words of a master of the first batches, as the tables give them.
+#[cfg(feature = "stencil-tables")]
+fn first_batch_words(master: &str) -> &'static str {
+    keywords::of(master)
+}
+
+#[cfg(not(feature = "stencil-tables"))]
+fn first_batch_words(_: &str) -> &'static str {
+    ""
 }
 
 /// The catalogue the calling thread's commands read.
@@ -407,13 +560,80 @@ pub(super) fn current() -> &'static Catalogue {
     if let Some(installed) = super::synthetic::installed() {
         return installed;
     }
+    #[cfg(feature = "stencil-tables")]
+    if TABLES_ONLY.get() {
+        return tables();
+    }
     shipped()
 }
 
-/// The catalogue of the stencils DiaCraft ships.
-fn shipped() -> &'static Catalogue {
-    static SHIPPED: LazyLock<Catalogue> = LazyLock::new(|| Catalogue::with_families(super::shipped_stencils(), FAMILIES));
-    &SHIPPED
+/// The catalogue of the stencils DiaCraft ships, which answers from the stencil index.
+pub(super) fn shipped() -> &'static Catalogue {
+    #[cfg(not(test))]
+    {
+        from_records()
+    }
+    #[cfg(test)]
+    {
+        static SHIPPED: LazyLock<Catalogue> = LazyLock::new(|| {
+            let mut catalogue = Catalogue::with_families(super::shipped_stencils(), FAMILIES);
+            catalogue.records = index::records();
+            catalogue
+        });
+        &SHIPPED
+    }
+}
+
+/// The shipped catalogue as every program builds it: the stencils of the index, the basic set from its tables. Where the index cannot be read (the generator's build, after a
+/// conflict), the tables.
+pub(super) fn from_records() -> &'static Catalogue {
+    static FROM_RECORDS: LazyLock<Catalogue> = LazyLock::new(|| {
+        let (stencils, from_records) = records::stencils().map_or_else(|| (super::shipped_stencils(), false), |made| (made, true));
+        let mut catalogue = Catalogue::with_families(stencils, FAMILIES);
+        catalogue.records = index::records();
+        catalogue.from_records = from_records;
+        catalogue
+    });
+    &FROM_RECORDS
+}
+
+/// The master `id` as the tables define it, with no count of the work of finding it: what a descriptor of the index is built from.
+#[cfg(feature = "stencil-tables")]
+pub(super) fn table_spec(id: &str) -> Option<&'static MasterSpec> {
+    static BY_ID: LazyLock<HashMap<&'static str, &'static MasterSpec>> = LazyLock::new(|| {
+        let mut by_id = HashMap::new();
+        for spec in super::shipped_stencils().iter().flat_map(|stencil| stencil.masters()).chain(line_ends::MASTERS.iter()) {
+            by_id.entry(spec.id).or_insert(spec);
+        }
+        by_id
+    });
+    BY_ID.get(id).copied()
+}
+
+/// The shipped stencils as the tables give them, with no index: what the generator reads to write the index and the stencil files, so that a stale index never writes itself again.
+#[cfg(feature = "stencil-tables")]
+fn tables() -> &'static Catalogue {
+    static TABLES: LazyLock<Catalogue> = LazyLock::new(|| Catalogue::with_families(super::shipped_stencils(), FAMILIES));
+    &TABLES
+}
+
+#[cfg(feature = "stencil-tables")]
+thread_local! {
+    static TABLES_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `read` with the calling thread's catalogue reading its tables alone, not the stencil index ([`tables`]).
+#[cfg(feature = "stencil-tables")]
+pub(super) fn with_tables<T>(read: impl FnOnce() -> T) -> T {
+    /// Puts the thread back as it was, a panic included.
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            TABLES_ONLY.set(self.0);
+        }
+    }
+    let _back = Back(TABLES_ONLY.replace(true));
+    read()
 }
 
 #[cfg(test)]

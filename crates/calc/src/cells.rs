@@ -204,10 +204,12 @@ impl Evaluator<'_, '_> {
         if !self.steps(1) {
             return Arc::new(CellEval::looped(LOOP_ERROR));
         }
-        match self.ctx.opts.operands {
-            OperandMode::Cached => Arc::new(self.compute_cell(sheet, addr, false)),
-            OperandMode::Live => self.live_cell(sheet, addr),
-        }
+        // A reader's working out reads a cell as the reader would read it: as saved, unless the cell is worked out on its shape (`Evaluator::read_as_worked`).
+        let as_saved = match self.ctx.opts.operands {
+            OperandMode::Cached => true,
+            OperandMode::Live => self.ctx.held_reads && !self.read_as_worked(sheet, addr),
+        };
+        if as_saved { Arc::new(self.compute_cell(sheet, addr, false)) } else { self.live_cell(sheet, addr) }
     }
 
     /// A cell worked out once and remembered, a cycle being an error.
@@ -331,7 +333,10 @@ impl Evaluator<'_, '_> {
         let outer_calls = crate::setf::open_calls(&mut self.ctx);
         // Reading a cell in place weighs [`CELL_HOP_DEPTH`] levels of the native depth.
         let raw = if self.enter_n(CELL_HOP_DEPTH) {
-            let raw = self.eval(expr, &env);
+            let raw = match crate::fn_color::custom_scheme_value(addr, expr) {
+                Some(custom) => custom,
+                None => self.eval(expr, &env),
+            };
             self.leave_n(CELL_HOP_DEPTH);
             raw
         } else {
@@ -452,11 +457,47 @@ impl Evaluator<'_, '_> {
     ///
     /// `None` when the formula did not run: a formula that does not parse, a cell with no formula to run. What is then in the cell's place is a stand-in (the default of
     /// its kind) and no result, and a caller that drew it would draw a value nobody wrote.
+    ///
+    /// **A cell whose value is another sheet's** ([`diacraft_doc::Resolved::inherits_instance_cache`]: a master's or a style's, beside a call that answers for the shape)
+    /// is `None` too where this shape has no answer, so that its reader keeps the value saved: the call gives an error other than `#N/A` or a function this evaluator
+    /// lacks, and, for `THEMEVAL` alone, the shape selects no theme.
     pub fn evaluate_worked_out(&mut self, at: &CellAddress) -> Option<Value> {
         let operands = std::mem::replace(&mut self.ctx.opts.operands, OperandMode::Live);
-        let worked = self.evaluate_cell(at);
+        // **The cells the formula reads are read as the reader reads them** ([`Evaluator::read_as_worked`]): as saved, unless they are worked out on their shape. A cell a reader
+        // reads as saved is not worked out for the cell that reads it, so that what the cell shows follows what the reader shows for the cells it reads.
+        // The cells so worked out have a memo of their own, which a commit's does not share.
+        let nested = std::mem::replace(&mut self.ctx.held_reads, true);
+        if !nested {
+            self.swap_memos();
+        }
+        let value = self.worked_value(at);
+        if !nested {
+            self.swap_memos();
+        }
+        self.ctx.held_reads = nested;
         self.ctx.opts.operands = operands;
-        (worked.kind == CellKind::Formula).then(|| worked.raw.clone())
+        value
+    }
+
+    /// Puts the memo of the cells worked out for a reader in the memo's place, and the memo in its own, or back. The context's fields are borrowed through one reference: it may be
+    /// the evaluator's own, reached by a dereference that the borrow checker does not split by field.
+    fn swap_memos(&mut self) {
+        let ctx: &mut EvalCtx = &mut self.ctx;
+        std::mem::swap(&mut ctx.memo, &mut ctx.held_memo);
+    }
+
+    /// What [`Evaluator::evaluate_worked_out`] gives, with the operands read as the caller set them.
+    fn worked_value(&mut self, at: &CellAddress) -> Option<Value> {
+        let found = self.res.resolve(&at.sheet, &at.addr);
+        let direct = found.as_ref().is_some_and(diacraft_doc::Resolved::inherits_instance_cache);
+        if direct && found.as_ref().is_some_and(diacraft_doc::Resolved::cache_waits_for_a_theme) && !self.selects_theme(&at.sheet) {
+            return None;
+        }
+        // A value another sheet saved: for a call that answers for the shape, or for a formula that reads such a cell (`chain.rs`).
+        let cache = direct || (found.as_ref().is_some_and(diacraft_doc::Resolved::inherits_formula_cache) && self.reads_answered_cell(at));
+        let worked = self.evaluate_cell(at);
+        let no_answer = matches!(worked.raw, Value::Unsupported(_)) || matches!(worked.raw, Value::Error(e) if e != CellError::Na);
+        (worked.kind == CellKind::Formula && !(cache && no_answer)).then(|| worked.raw.clone())
     }
 
     /// As [`Evaluator::evaluate_worked_out`], **worked out in `own`**, a context that is not the evaluator's: for the time of the call `own` is the evaluator's context, so

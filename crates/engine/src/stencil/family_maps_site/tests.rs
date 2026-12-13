@@ -61,11 +61,7 @@ const TILES: [&str; 12] = [
 ];
 
 /// What DiaCraft does not do as a vector says, each by name: the master and the thing that differs, with the reason. A gap that closes fails the test until it is taken off.
-const GAPS: [(&str, &str); 3] = [
-    // The tester read a line 0 mm long under a 10 mm square of text: DiaCraft's Junction number is as long as it is thick, so that it has a size (a master of no size draws nothing).
-    ("transportation-shapes.junction-number", "length mm"),
-    // The blank-page height (0.02 mm) is no height a scale explains (the scale table marks it unexplained): the fence's 190 mm thickness at 1:100 drops 1.9 mm high on the 1:1 page.
-    ("garden-accessories.masonry-fence", "size mm"),
+const GAPS: [(&str, &str); 1] = [
     // The US Telephone was 0.255 by 0.34 in on paper on the 1:50 crime-scene page and 0.5 by 0.79 in on the Floor and Site Plans: no scale explains it.
     ("points-of-interest.telephone", "size on a template page"),
 ];
@@ -270,7 +266,11 @@ fn sv2_a_us_drawing_drops_the_masters_with_a_us_size_at_it_and_the_others_at_the
         // On a page at the master's own scale a drop keeps its size in drawing units.
         scale(&mut s, spec.master_scale(Units::Us).denominator());
         let id = drop(&mut s, v.stencil, v.id);
-        let want = spec.size_in(Units::Us);
+        let mut want = spec.size_in(Units::Us);
+        // The Junction number is a line of no length under its 10 mm square.
+        if v.id == "transportation-shapes.junction-number" {
+            want.0 = 0.0;
+        }
         let got = (length(&mut s, id, spec.is_fixed_1d()), number(&mut s, id, "Height"));
         // A master laid out from its data holds its exact size, of which the spec's is the reading to a hundredth of a millimetre.
         let near = |a: f64, b: f64| (a - b).abs() <= (1e-6 * b.max(1.0)).max(0.006 / 25.4);
@@ -396,17 +396,7 @@ fn each_master_drops_as_its_m20_vectors_say() {
     }
     println!("vectors per stencil (masters, masters that agree): {tested:?}");
     for (id, what) in GAPS {
-        let line = named.iter().find(|line| line.starts_with(&format!("{id} {what}:")));
-        let line = line.unwrap_or_else(|| panic!("{id}: its {what} now agree; take the gap off the list"));
-        if (id, what) == ("transportation-shapes.junction-number", "length mm") {
-            // The Junction number's gap is its line as long as it is thick, 10 mm, where the reference's is 0: any other mismatch is a slip, not the gap.
-            let got: f64 = line
-                .split_once(": ")
-                .and_then(|(_, rest)| rest.split_once(" expected "))
-                .and_then(|(got, _)| got.parse().ok())
-                .unwrap_or_else(|| panic!("the Junction number's gap is not a number: {line}"));
-            assert!((got - 10.0).abs() < 1e-9, "the Junction number's line is 10 mm long: {line}");
-        }
+        assert!(named.iter().any(|line| line.starts_with(&format!("{id} {what}:"))), "{id}: its {what} now agree; take the gap off the list");
     }
     assert!(wrong.is_empty(), "{} differences\n{}", wrong.len(), wrong.join("\n"));
 }

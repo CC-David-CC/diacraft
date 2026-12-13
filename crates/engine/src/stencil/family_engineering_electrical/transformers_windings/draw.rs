@@ -3,6 +3,7 @@
 
 use super::super::kit::{Cv, P, polar};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 /// A winding of `n` half-loops from `a` to `b`, bulging to `side` (1 left of the way, -1 right).
 fn winding(c: &mut Cv, a: P, b: P, n: usize, side: f64) {
@@ -119,7 +120,7 @@ pub(in crate::stencil) fn potential_transformer_3_windings(c: &mut Cv) {
     for (k, cc) in centres.iter().enumerate() {
         c.circle(cc.0, cc.1, r);
         let p = c.pt(k);
-        let d = (p.0 - cc.0).hypot(p.1 - cc.1);
+        let d = (p.0 - cc.0).same_hypot(p.1 - cc.1);
         c.line(&[p, (cc.0 + (p.0 - cc.0) / d * r, cc.1 + (p.1 - cc.1) / d * r)]);
     }
 }
@@ -218,7 +219,7 @@ fn regulator(c: &mut Cv, windings: usize, turning: bool) {
     c.circle(o.0, o.1, r);
     for k in 0..c.ee.facts.points.len() {
         let p = c.pt(k);
-        let d = (p.0 - o.0).hypot(p.1 - o.1);
+        let d = (p.0 - o.0).same_hypot(p.1 - o.1);
         if d > r + 1e-6 {
             c.line(&[p, (o.0 + (p.0 - o.0) / d * r, o.1 + (p.1 - o.1) / d * r)]);
         }

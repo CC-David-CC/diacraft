@@ -8,8 +8,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::json_object;
 use diacraft_doc::{Comment, CommentError, Comments, Document, NewComment, Owner};
-use serde_json::{Map, Value, json};
+use diacraft_sort::SharedSort as _;
+use serde_json::{Value, json};
 
 use super::params::{optional_whole, page_for};
 use super::{CommandSpec, has_document, optional_text, required_text, required_u32};
@@ -390,7 +392,7 @@ fn stops(doc: &Document) -> Vec<&Arc<Comment>> {
     }
     let mut roots: Vec<&Arc<Comment>> = doc.comments.iter().filter(|c| c.parent.is_none()).collect();
     // A comment on a page the drawing no longer has stands after the pages that are there.
-    roots.sort_by_key(|c| (place.get(&c.page).copied().unwrap_or(usize::MAX), c.id));
+    roots.shared_sort_by_key(|c| (place.get(&c.page).copied().unwrap_or(usize::MAX), c.id));
     roots
 }
 
@@ -470,5 +472,5 @@ fn author(s: &mut Session, p: &Value) -> Result<Value> {
         s.set_comment_author(new_name, new_initials);
     }
     let (name, initials) = s.comment_author();
-    Ok(Value::Object(Map::from_iter([("name".to_owned(), json!(name)), ("initials".to_owned(), json!(initials))])))
+    Ok(Value::Object(json_object([("name".to_owned(), json!(name)), ("initials".to_owned(), json!(initials))])))
 }

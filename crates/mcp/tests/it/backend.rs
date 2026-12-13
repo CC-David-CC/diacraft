@@ -20,6 +20,8 @@ enum Act {
     Error(String),
     /// These bytes, as they are (no newline added).
     Raw(Vec<u8>),
+    /// These bytes, as they are, and then the connection is closed.
+    RawThenClose(Vec<u8>),
     /// Reads the request and never answers.
     Silent,
     /// Answers, then closes the connection, as the app does after its idle time.
@@ -137,6 +139,7 @@ fn serve_connection(stream: TcpStream, seen: &Mutex<Vec<String>>, app: &Mutex<St
             Act::Result(result) => (reply(json!({"id": id, "ok": true, "result": result})), false),
             Act::Error(error) => (reply(json!({"id": id, "ok": false, "error": error})), false),
             Act::Raw(bytes) => (bytes, false),
+            Act::RawThenClose(bytes) => (bytes, true),
             Act::Silent => continue,
             Act::Trickle => {
                 for _ in 0..200 {
@@ -337,6 +340,36 @@ fn the_tools_reach_the_app_by_the_methods_of_the_control_protocol() {
 }
 
 // ---------- when the other end is wrong ----------
+
+#[test]
+fn a_reply_at_the_byte_limit_accepts_either_line_ending() {
+    let result = json!("a".repeat(128));
+    let reply = json!({"id": 2, "ok": true, "result": result}).to_string();
+    for ending in ["\n", "\r\n"] {
+        let bytes = format!("{reply}{ending}").into_bytes();
+        let app = FakeApp::with("diacraft", move |method, _| (method == "document.inspect").then(|| Act::Raw(bytes.clone())));
+        let mut client = ControlClient::connect_with(&app.addr, ClientConfig { max_reply: reply.len(), ..quick() }).unwrap();
+        assert_eq!(client.call("document.inspect", &json!({})).unwrap(), result);
+    }
+}
+
+#[test]
+fn a_reply_one_byte_over_the_limit_is_refused_with_either_line_ending_and_with_none() {
+    let reply = json!({"id": 2, "ok": true, "result": "a".repeat(128)}).to_string();
+    for ending in ["\n", "\r\n", "", "\r"] {
+        let bytes = format!("{reply}{ending}").into_bytes();
+        let app = FakeApp::with("diacraft", move |method, _| (method == "document.inspect").then(|| Act::RawThenClose(bytes.clone())));
+        let mut client = ControlClient::connect_with(&app.addr, ClientConfig { max_reply: reply.len() - 1, ..quick() }).unwrap();
+        let error = client.call("document.inspect", &json!({})).unwrap_err();
+        assert!(error.contains("longer than"), "{ending:?}: {error}");
+    }
+    // Within the limit and cut off before its line ending, it is no reply: the connection closed in the middle of it.
+    let bytes = reply.clone().into_bytes();
+    let app = FakeApp::with("diacraft", move |method, _| (method == "document.inspect").then(|| Act::RawThenClose(bytes.clone())));
+    let mut client = ControlClient::connect_with(&app.addr, ClientConfig { max_reply: reply.len(), ..quick() }).unwrap();
+    let error = client.call("document.inspect", &json!({})).unwrap_err();
+    assert!(error.contains("in the middle of a reply"), "{error}");
+}
 
 #[test]
 fn connect_to_nothing_is_refused() {

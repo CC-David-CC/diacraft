@@ -21,6 +21,7 @@ use super::spec::{Def, Kind, Mark, MenuRow};
 use super::{pictures, relief};
 use crate::stencil::group_master::Factor;
 use crate::stencil::look::Flag;
+use crate::stencil::maths::SameMaths;
 use crate::stencil::{Co, MASTER_SHAPE_ID, Seg, Units, fh, fk, flagged_section, fw, length, number_text, path_sections, plain, put, row};
 
 const MM_PER_INCH: f64 = 25.4;
@@ -176,8 +177,8 @@ fn flattened(steps: &[Step]) -> Vec<At> {
                     let square = |p: At| p.0 * p.0 + p.1 * p.1;
                     let ux = (square(a) * (b.1 - c.1) + square(b) * (c.1 - a.1) + square(c) * (a.1 - b.1)) / twice;
                     let uy = (square(a) * (c.0 - b.0) + square(b) * (a.0 - c.0) + square(c) * (b.0 - a.0)) / twice;
-                    let radius = (a.0 - ux).hypot(a.1 - uy);
-                    let angle = |p: At| (p.1 - uy).atan2(p.0 - ux);
+                    let radius = (a.0 - ux).same_hypot(a.1 - uy);
+                    let angle = |p: At| (p.1 - uy).same_atan2(p.0 - ux);
                     let (from, through, end) = (angle(a), angle(b), angle(c));
                     let turn = std::f64::consts::TAU;
                     let forward = |x: f64| (x - from).rem_euclid(turn);
@@ -185,7 +186,7 @@ fn flattened(steps: &[Step]) -> Vec<At> {
                     let sweep = if forward(through) <= forward(end) { forward(end) } else { forward(end) - turn };
                     for n in 1..=PIECES {
                         let t = from + sweep * f64::from(n) / f64::from(PIECES);
-                        out.push(((ux + radius * t.cos()) * sx, (uy + radius * t.sin()) * sy));
+                        out.push(((ux + radius * t.same_cos()) * sx, (uy + radius * t.same_sin()) * sy));
                     }
                 }
                 here = *to;

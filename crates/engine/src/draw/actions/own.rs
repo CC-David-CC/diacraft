@@ -5,7 +5,7 @@ use diacraft_doc::{CellAddr, Document, Resolver, RowKey, SheetRef};
 
 use crate::draw::worked::Worked;
 use crate::draw::{Problem, require_shape};
-use crate::stencil::{ActionRow, MasterSpec, all_masters, builtin_stencil, stencil_of_guid};
+use crate::stencil::{MasterSpec, all_masters, builtin_stencil, stencil_of_guid};
 
 /// A cell of the shape's own `User` or `Property` section: its `Value` cell is what an effect reads and writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub enum Dialog {
 /// A family's own handler for a row that changes more than one cell (a vertex added, a figure turned): application code that edits the shape in one undo step, all or nothing.
 #[derive(Clone, Copy, Debug)]
 pub struct Handler {
+    /// The name the hooks registry and the stencil index know the handler by: its own, where two share a word.
+    pub key: &'static str,
     /// The word `shape.actions` and `shape.run_action` answer for the effect.
     pub word: &'static str,
     /// Edits the shape `id` of `page` of a copy of the document: an error leaves the drawing as it was.
@@ -57,6 +59,8 @@ pub struct Handler {
 /// A [`Handler`] whose edit makes shapes (a change of master): it is given the floor the new `ID`s must be above.
 #[derive(Clone, Copy, Debug)]
 pub struct Maker {
+    /// The name the hooks registry and the stencil index know the handler by.
+    pub key: &'static str,
     /// The word `shape.actions` and `shape.run_action` answer for the effect.
     pub word: &'static str,
     /// Edits the shape `id` of `page` of a copy of the document, any shape it makes taking an `ID` above the last argument (`Session::id_floor`): an error leaves the drawing as it was.
@@ -165,16 +169,14 @@ fn builtin_of(doc: &Document, page: u32, id: u32) -> Option<&'static MasterSpec>
     stencil.masters().iter().find(|spec| spec.identities().iter().any(|own| own.eq_ignore_ascii_case(guid.trim())))
 }
 
-/// What the master `spec` declares in its family's metadata: the rows of its menu that have an effect (`ActionRow::does`, each with the `Action` formula the master writes in the row) and
-/// the dialog of its drop (`Catalog::on_drop`).
+/// What the master `spec` declares: the rows of its menu that have an effect (each with the `Action` formula the master writes in the row) and the dialog of its drop. The stencil hooks
+/// hold them (`stencil::hooks::declaration`).
 fn declaration(spec: &MasterSpec) -> (Vec<RowBehaviour>, Option<Dialog>) {
     #[cfg(any(test, feature = "test-support"))]
     if let Some((rows, on_drop)) = testing::of(spec.id) {
         return (rows.to_vec(), on_drop);
     }
-    let Some(catalog) = spec.catalog() else { return (Vec::new(), None) };
-    let declared = |row: &'static ActionRow| row.does.map(|behaviour| RowBehaviour { row: row.row, behaviour, formula: row.action });
-    (catalog.actions.iter().filter_map(declared).collect(), catalog.on_drop)
+    crate::stencil::hooks::declaration(spec)
 }
 
 /// The rows a part's marker binds (ours): a shape that holds the word in its `User.DiaCraftPart` row runs these rows, whatever master it has (a plant copied to

@@ -10,14 +10,14 @@
 //! **Two ways, one result.** A sheet drawn as pixels ([`crate::Renderer::render_sheet`], the preview) is drawn in colour and each pixel is
 //! turned after: the luma is a weighted mean, so it gives the same as turning each colour before they are blended, premultiplied alpha
 //! included, and a shadow keeps its blur. A sheet drawn onto a target ([`crate::print::draw_sheet`], the PDF a printer is given) has its colours
-//! turned as they are handed over, by [`Grayed`].
+//! turned as they are handed over, by [`Grayed`]; a blur or a layer is then made of grey paints, so its pictures are grey too.
 
 use std::sync::Arc;
 
 use kurbo::{Affine, BezPath, Rect, Stroke};
 use vello_cpu::Pixmap;
 
-use crate::target::{Gradient, GradientStop, Paint, Refused, Target, TextRun};
+use crate::target::{Gradient, GradientStop, Layer, Paint, Refused, Target, TextRun};
 
 /// `paint` in greys: a colour, or every stop of a gradient.
 pub(crate) fn gray_paint(paint: &Paint) -> Paint {
@@ -39,8 +39,9 @@ pub(crate) fn gray_pixmap(image: &Pixmap) -> Pixmap {
 
 /// A target that hands every colour on to `inner` as its grey: what a sheet in black and white is drawn onto when it is not drawn as pixels.
 ///
-/// **It draws no blur** ([`Target::can_blur`] is false): the walk then draws a blurred shadow hard-edged and says so, as it does for a PDF,
-/// the one target a print is written to, which cannot blur either. Everything else is `inner`'s: its units, its size, its clips, its text.
+/// Everything else is `inner`'s: its units, its size, its clips, its layers and blurs, its text. **It blurs only where `inner` also draws
+/// masked layers** (as a PDF, the one target a print is written to, does): its blurs are opened and closed ([`Target::push_blur`]), since a
+/// closure of its own drawing cannot be handed to `inner`'s [`Target::blurred`].
 pub(crate) struct Grayed<'t, T: Target> {
     inner: &'t mut T,
 }
@@ -76,13 +77,54 @@ impl<T: Target> Target for Grayed<'_, T> {
         self.inner.min_stroke()
     }
 
-    fn blurred<F: FnOnce(&mut Self)>(&mut self, _sigma: f64, draw: F) {
-        // Not called: `can_blur` is false, and the walk asks it first. If it is, the shadow is drawn sharp.
+    fn blurred<F: FnOnce(&mut Self)>(&mut self, sigma: f64, draw: F) {
+        self.inner.push_blur(sigma);
         draw(self);
+        self.inner.pop_blur();
+    }
+
+    fn push_blur(&mut self, sigma: f64) {
+        self.inner.push_blur(sigma);
+    }
+
+    fn pop_blur(&mut self) {
+        self.inner.pop_blur();
     }
 
     fn can_blur(&self) -> bool {
-        false
+        self.inner.can_blur() && self.inner.can_mask()
+    }
+
+    fn blur_pixels_per_unit(&self) -> f64 {
+        self.inner.blur_pixels_per_unit()
+    }
+
+    fn can_mask(&self) -> bool {
+        self.inner.can_mask()
+    }
+
+    fn push_mask(&mut self, layer: &Layer) {
+        self.inner.push_mask(layer);
+    }
+
+    fn mask_content(&mut self) {
+        self.inner.mask_content();
+    }
+
+    fn pop_mask(&mut self) {
+        self.inner.pop_mask();
+    }
+
+    fn push_transform(&mut self, transform: Affine) {
+        self.inner.push_transform(transform);
+    }
+
+    fn pop_transform(&mut self) {
+        self.inner.pop_transform();
+    }
+
+    fn layer_pixels(&self, layer: &Layer) -> Option<u64> {
+        self.inner.layer_pixels(layer)
     }
 
     fn push_clip(&mut self, path: &BezPath) {

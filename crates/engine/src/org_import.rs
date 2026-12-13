@@ -464,6 +464,7 @@ mod tests {
         Table {
             headers: vec!["Employee".into(), "Supervisor".into(), "Role".into()],
             rows: vec![vec![Cell::Text(name.into()), Cell::Blank, Cell::Text("Chief Engineer".into())]],
+            blank_formulas: 0,
         }
     }
 
@@ -572,6 +573,7 @@ mod tests {
                     let supervisor = if p == 0 { Cell::Blank } else { Cell::Number(f64::from(p)) };
                     vec![Cell::Number((i+1) as f64),supervisor]
                 }).collect(),
+                blank_formulas: 0,
             };
             let map = Mapping { identifier:0, reports_to:1, name:0, title:None, properties:vec![] };
             let plan = forest(&table,&map).map_err(|e|TestCaseError::fail(e.to_string()))?;

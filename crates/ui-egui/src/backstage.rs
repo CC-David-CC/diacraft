@@ -3,7 +3,8 @@
 //! after Save As and opens the Print page (`print_view.rs`).
 //!
 //! **About** stands under Account: the specification puts the About box on the Account page, a page this window does not have yet,
-//! so the entry is in the rail itself, and runs `app.about` (the octopus cover with the version, the git release, the year and the licence; `splash.rs`).
+//! so the entry is in the rail itself, and runs `app.about` (the octopus cover with the version, the git release, the year and the licence; `splash.rs`). **Feedback** is
+//! below it, before Options: it runs `app.feedback`, as the Help tab's button does.
 //!
 //! What works: Back, Home, New (its gallery of templates is `new_page.rs`) and the Blank drawing tile, which makes a new drawing (`file.new`), and Open, which shows the
 //! native file dialog and opens what is chosen (`file_open.rs`; disabled where the app has no dialog, as on the web). Options opens the Options
@@ -13,13 +14,16 @@
 //! The rail and the tile gallery follow the sibling craft apps' File views (`docs/provenance.md`); the code is written for
 //! this window.
 
+use diacraft_help::tables::Place;
 use egui::{Align2, CornerRadius, Frame, Key, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::icons::{self, Badge, Base, Icon};
+use crate::ribbon::keytips::Target;
 use crate::state::BackstagePage;
 use crate::theme::{self, Tokens, size};
-use crate::widgets::{self, tip};
+use crate::widgets;
 
 /// The rail's width.
 const RAIL_W: f32 = 92.0;
@@ -43,53 +47,96 @@ enum Act {
     SaveAs,
     /// The Export dialog and `file.export`: the page on view as a PNG, an SVG or a PDF, or the drawing as a diagram.
     Export,
+    #[cfg(not(target_arch = "wasm32"))]
+    Recover,
     /// The Options dialog (`window.options`), where the Developer tab is turned on: the File view closes behind it.
     Options,
     /// `app.about`: the About panel over the File view, which stays.
     About,
+    /// `app.feedback`: a report in the browser; the File view stays.
+    Feedback,
 }
 
 /// An entry of the rail.
 #[derive(Clone, Copy)]
 struct Entry {
     label: &'static str,
+    /// Its KeyTip in the File view (`""`: none).
+    key: &'static str,
     icon: Icon,
     /// The page it opens; `None`: it opens none.
     page: Option<BackstagePage>,
     act: Act,
 }
 
-const TOP: [Entry; 7] = [
-    Entry { label: "Home", icon: Icon::of(Base::Page), page: Some(BackstagePage::Home), act: Act::Nothing },
-    Entry { label: "New", icon: Icon::of(Base::Page).with(Badge::Plus), page: Some(BackstagePage::New), act: Act::Nothing },
-    Entry { label: "Open", icon: Icon::of(Base::FolderOpen), page: Some(BackstagePage::Open), act: Act::Open },
-    Entry { label: "Save", icon: Icon::of(Base::Save), page: None, act: Act::Save },
-    Entry { label: "Save As", icon: Icon::of(Base::Save).with(Badge::Plus), page: None, act: Act::SaveAs },
-    Entry { label: "Print", icon: Icon::of(Base::Printer), page: Some(BackstagePage::Print), act: Act::Nothing },
-    Entry { label: "Export", icon: Icon::of(Base::Picture).with(Badge::Arrow), page: None, act: Act::Export },
+const TOP: &[Entry] = &[
+    Entry { label: "Home", key: "H", icon: Icon::of(Base::Page), page: Some(BackstagePage::Home), act: Act::Nothing },
+    Entry { label: "New", key: "N", icon: Icon::of(Base::Page).with(Badge::Plus), page: Some(BackstagePage::New), act: Act::Nothing },
+    Entry { label: "Open", key: "O", icon: Icon::of(Base::FolderOpen), page: Some(BackstagePage::Open), act: Act::Open },
+    // The drawing's properties, after Open and before Save, with the reference's key I.
+    Entry { label: "Info", key: "I", icon: Icon::of(Base::Table), page: Some(BackstagePage::Info), act: Act::Nothing },
+    Entry { label: "Save", key: "S", icon: Icon::of(Base::Save), page: None, act: Act::Save },
+    Entry { label: "Save As", key: "A", icon: Icon::of(Base::Save).with(Badge::Plus), page: None, act: Act::SaveAs },
+    Entry { label: "Print", key: "P", icon: Icon::of(Base::Printer), page: Some(BackstagePage::Print), act: Act::Nothing },
+    Entry { label: "Export", key: "E", icon: Icon::of(Base::Picture).with(Badge::Arrow), page: None, act: Act::Export },
+    // No KeyTip: the entry is DiaCraft's own, and no spec row gives it a letter.
+    #[cfg(not(target_arch = "wasm32"))]
+    Entry { label: "Recover", key: "", icon: Icon::of(Base::Page), page: None, act: Act::Recover },
 ];
 
-const BOTTOM: [Entry; 3] = [
-    Entry { label: "Account", icon: Icon::of(Base::Person), page: None, act: Act::Nothing },
-    Entry { label: "About", icon: Icon::of(Base::Help), page: None, act: Act::About },
-    Entry { label: "Options", icon: Icon::of(Base::Gear), page: None, act: Act::Options },
+const BOTTOM: [Entry; 4] = [
+    Entry { label: "Account", key: "D", icon: Icon::of(Base::Person), page: None, act: Act::Nothing },
+    Entry { label: "About", key: "B", icon: Icon::of(Base::Help), page: None, act: Act::About },
+    // No KeyTip: the reference's File view has such an entry and the letter it takes there is not known.
+    Entry { label: "Feedback", key: "", icon: Icon::of(Base::Bubble), page: None, act: Act::Feedback },
+    Entry { label: "Options", key: "T", icon: Icon::of(Base::Gear), page: None, act: Act::Options },
 ];
+
+/// The command an entry of the rail runs, which its tip describes and whose key its title says.
+fn command_of(entry: Entry) -> Option<&'static str> {
+    match (entry.act, entry.page) {
+        (Act::Open, _) => Some("window.openView"),
+        (_, Some(BackstagePage::New)) => Some("file.new"),
+        (_, Some(BackstagePage::Print)) => Some("print.start"),
+        (_, Some(BackstagePage::Info)) => Some("document.properties"),
+        (Act::Save, _) => Some("file.save"),
+        (Act::SaveAs, _) => Some("file.save_as"),
+        (Act::Export, _) => Some("file.export"),
+        (Act::About, _) => Some("app.about"),
+        (Act::Options, _) => Some("window.options"),
+        #[cfg(not(target_arch = "wasm32"))]
+        (Act::Recover, _) => Some("window.recover"),
+        _ => None,
+    }
+}
+
+/// The rail's entries and the KeyTip of each, in the rail's order.
+pub(crate) fn rail_keys() -> Vec<(&'static str, &'static str)> {
+    TOP.iter().chain(BOTTOM.iter()).map(|entry| (entry.label, entry.key)).collect()
+}
 
 impl DiacraftApp {
     pub(crate) fn backstage(&mut self, ui: &mut Ui, t: Tokens, open: BackstagePage) {
         let frame = Frame::new().fill(t.backstage_fill);
         // Escape closes an open drop-down box and not the File view under it: whether one is open is asked before the page draws, which closes it.
         let box_open = egui::Popup::is_any_open(ui.ctx());
+        // A dialog over the view, such as Page Setup or Edit Header & Footer from the Print page, reads its keys later in the frame: its Escape closes
+        // the dialog and not the view.
+        let dialog_up = self.modal_besides_splash();
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let area = ui.max_rect();
             let rail = Rect::from_min_size(area.min, vec2(RAIL_W, area.height()));
             ui.painter().rect_filled(rail, 0.0, t.rail_fill);
             self.rail(ui, &t, rail, open);
             let body = Rect::from_min_max(pos2(rail.right() + 32.0, area.top() + 28.0), pos2(area.right() - 24.0, area.bottom()));
+            if open != BackstagePage::Info {
+                self.leave_info();
+            }
             match open {
                 BackstagePage::Home => self.home_page(ui, &t, body),
                 BackstagePage::New => self.new_page(ui, &t, body),
                 BackstagePage::Open => self.open_page(ui, &t, body),
+                BackstagePage::Info => self.info_page(ui, &t, body),
                 BackstagePage::Print => self.print_page(ui, &t, body),
             }
             // A save, an export or a print that did not work is told where the person is, over this view, and not only on the drawing behind it.
@@ -100,9 +147,15 @@ impl DiacraftApp {
                 let main = Rect::from_min_max(pos2(rail.right(), area.top()), area.max);
                 self.banner_overlay(&ui.ctx().clone(), t, main, &message);
             }
-            if !box_open && ui.input(|i| i.key_pressed(Key::Escape)) {
-                // The detail of a template is the innermost thing on the New page: Escape closes it before it leaves the File view.
-                if open == BackstagePage::New && self.ui.new_page.detail.take().is_some() {
+            // The Escape that ends the edit of a field of the Info page, or closes the dialog over it, is theirs and not the File view's.
+            let taken = std::mem::take(&mut self.ui.info.escaped) || self.ui.doc_properties.is_some();
+            if !box_open && !dialog_up && !taken && ui.input(|i| i.key_pressed(Key::Escape)) {
+                // The detail of a template, or the information pane of a sample, is the innermost thing on the New page: Escape closes it before it leaves the File view.
+                if open == BackstagePage::New && self.ui.new_page.close_detail() {
+                    return;
+                }
+                if open == BackstagePage::New && self.ui.new_page.clear_search() {
+                    ui.ctx().request_repaint();
                     return;
                 }
                 self.ui.backstage = None;
@@ -124,7 +177,8 @@ impl DiacraftApp {
         ui.painter().line_segment([c + vec2(-7.0, 0.0), c + vec2(-1.5, -5.5)], ink);
         ui.painter().line_segment([c + vec2(-7.0, 0.0), c + vec2(-1.5, 5.5)], ink);
         self.note("backstage.back", back, true);
-        if resp.on_hover_text("Back").clicked() {
+        if resp.menu_tip("Back").clicked() {
+            self.commit_info_edits();
             self.ui.backstage = None;
         }
         // The entries share the rail's height: the least keeps an icon over its label. A rail too short even for that scrolls, with the
@@ -132,7 +186,7 @@ impl DiacraftApp {
         let h = ((rail.height() - 88.0) / (TOP.len() + BOTTOM.len()) as f32).clamp(MIN_ENTRY_H, ENTRY_H);
         if rail.height() - 88.0 >= h * (TOP.len() + BOTTOM.len()) as f32 {
             let mut y = rail.top() + 80.0;
-            for entry in TOP {
+            for entry in TOP.iter().copied() {
                 self.rail_entry(ui, t, Rect::from_min_size(pos2(rail.left(), y), vec2(RAIL_W, h)), entry, open);
                 y += h;
             }
@@ -150,7 +204,7 @@ impl DiacraftApp {
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
-                    for entry in TOP.into_iter().chain(BOTTOM) {
+                    for entry in TOP.iter().copied().chain(BOTTOM) {
                         let (r, _) = ui.allocate_exact_size(vec2(RAIL_W, h), Sense::hover());
                         self.rail_entry(ui, t, r, entry, open);
                     }
@@ -158,25 +212,38 @@ impl DiacraftApp {
         });
     }
 
-    fn rail_entry(&mut self, ui: &mut Ui, t: &Tokens, r: Rect, entry: Entry, open: BackstagePage) {
+    /// Whether the rail's entry with this label can be used now.
+    pub(crate) fn rail_entry_enabled(&self, label: &str) -> bool {
+        TOP.iter().chain(BOTTOM.iter()).find(|entry| entry.label == label).is_some_and(|entry| self.entry_enabled(*entry))
+    }
+
+    fn entry_enabled(&self, entry: Entry) -> bool {
         // Open works when the app has a file dialog and nothing is being opened.
-        let enabled = match (entry.act, entry.page) {
+        match (entry.act, entry.page) {
             // The browser version has no Open page: its Open is the chooser, which waits for any other file dialog.
             (Act::Open, _) if self.browser_files() => self.can_pick_file(),
             (Act::Open, _) => true,
-            (_, Some(page)) => page != BackstagePage::Print || self.can_open_print(),
+            (_, Some(BackstagePage::Print)) => self.can_open_print(),
+            (_, Some(BackstagePage::Info)) => self.session().document().is_some(),
+            (_, Some(_)) => true,
             (_, None) => match entry.act {
                 Act::Open => self.can_pick_file(),
                 Act::Save => self.can_save(),
                 Act::SaveAs => self.can_save_as(),
                 Act::Export => self.can_export(),
+                #[cfg(not(target_arch = "wasm32"))]
+                Act::Recover => self.recovery_available(),
                 // The dialog works on a window setting and needs no drawing.
                 Act::Options => true,
-                // The panel needs nothing: no drawing, no dialog.
-                Act::About => true,
+                // The panel needs nothing: no drawing, no dialog. So does a report in the browser.
+                Act::About | Act::Feedback => true,
                 Act::Nothing => false,
             },
-        };
+        }
+    }
+
+    fn rail_entry(&mut self, ui: &mut Ui, t: &Tokens, r: Rect, entry: Entry, open: BackstagePage) {
+        let enabled = self.entry_enabled(entry);
         let active = entry.page == Some(open);
         let resp = ui.interact(r, ui.scope_id().with(("rail", entry.label)), if enabled { Sense::click() } else { Sense::hover() });
         widgets::name_button(&resp, enabled, entry.label);
@@ -201,12 +268,20 @@ impl DiacraftApp {
         let colour = if enabled { t.rail_text } else { t.rail_text_disabled };
         painter.text(pos2(r.center().x, label_y), Align2::CENTER_CENTER, entry.label, theme::font(size::LABEL + 0.5), colour);
         self.note(format!("backstage.{}", entry.label), r, enabled);
-        // An entry says its name, and that it is not available yet when it cannot be used.
-        let clicked = resp.on_hover_text(tip(entry.label, enabled)).clicked();
+        // The entry's KeyTip does what a click does.
+        let keyed = self.keytips_take(Target::Rail(entry.label)) && enabled;
+        // An entry says its name, what it does, and why it cannot be used when it cannot.
+        let places = [Some(Place::Backstage(entry.label.to_owned())), command_of(entry).map(|c| Place::Command(c.to_owned()))];
+        let places: Vec<Place> = places.into_iter().flatten().collect();
+        let clicked = resp.clicked() || keyed;
+        if clicked {
+            self.commit_info_edits();
+        }
+        self.command_tip(&resp, entry.label, command_of(entry), &places, enabled);
         if clicked && entry.act == Act::Open && self.browser_files() {
             self.pick_and_open(ui.ctx());
         } else if clicked && let Some(page) = entry.page {
-            self.ui.new_page.detail = None;
+            self.ui.new_page.close_detail();
             self.ui.backstage = Some(page);
         } else if clicked {
             match entry.act {
@@ -214,9 +289,20 @@ impl DiacraftApp {
                 Act::Save => self.save(ui.ctx()),
                 Act::SaveAs => self.save_as(ui.ctx()),
                 Act::Export => self.export_dialog(ui.ctx()),
+                #[cfg(not(target_arch = "wasm32"))]
+                Act::Recover => {
+                    if let Err(error) = self.execute("window.recover", &serde_json::json!({})) {
+                        self.set_notice(&error.to_string());
+                    }
+                }
                 Act::Options => self.open_options_dialog(crate::options_dialog::OptionsTab::CustomizeRibbon),
                 Act::About => {
                     if let Err(e) = self.execute("app.about", &serde_json::json!({})) {
+                        self.set_notice(&e.to_string());
+                    }
+                }
+                Act::Feedback => {
+                    if let Err(e) = self.execute("app.feedback", &serde_json::json!({})) {
                         self.set_notice(&e.to_string());
                     }
                 }
@@ -268,7 +354,7 @@ impl DiacraftApp {
         self.note("backstage.tile.blank", r, enabled);
         // In a browser the tooltip names the key the tile's command has (Ctrl+N), or says the browser keeps it in a tab.
         let tooltip = self.tip_with_key(ui.ctx(), BLANK_TILE, enabled, "file.new");
-        let clicked = resp.on_hover_text(tooltip).clicked() && enabled;
+        let clicked = resp.menu_tip(tooltip).clicked() && enabled;
         if clicked {
             // Asks first if the drawing has changes that are not saved.
             self.ask_then(ui.ctx(), crate::save::Then::New);
@@ -311,7 +397,7 @@ impl DiacraftApp {
                     let resp = ui.add_sized(vec2(190.0, 34.0), button);
                     widgets::name_button(&resp, true, label);
                     self.note("backstage.ownWindow", resp.rect, true);
-                    if resp.on_hover_text(label).clicked()
+                    if resp.menu_tip(label).clicked()
                         && let Err(e) = self.execute("app.ownWindow", &serde_json::json!({}))
                     {
                         self.set_notice(&e.to_string());

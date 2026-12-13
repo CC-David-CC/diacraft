@@ -397,6 +397,20 @@ fn git_page_dates(dir: &Path, root: &Path, pages: &[(String, String)]) -> BTreeM
     }
 }
 
+/// The path of the address of the page file `name` (`guides/agents.html` is `/guides/agents`, and an `index` is its folder).
+fn route(name: &str) -> Option<String> {
+    let stem = name.strip_suffix(".html")?;
+    let route = format!("/{stem}");
+    Some(route.strip_suffix("index").filter(|prefix| prefix.ends_with('/')).unwrap_or(&route).to_owned())
+}
+
+/// `source`, the page `name` of the site, as `--write` keeps it: its canonical address, social tags, structured data and links. The pages made from the help tree
+/// (`cargo xtask help --write`) are made by this very code, so that `--write` finds nothing to change in them.
+pub(super) fn finish_page(source: &str, settings: &Settings, name: &str) -> Result<String, String> {
+    let route = route(name).ok_or_else(|| format!("{name}: expected a page filename"))?;
+    render_page(source.to_owned(), settings, name, &format!("{}{route}", settings.domain))
+}
+
 pub(super) fn apply(dir: &Path, settings: &Settings, write: bool) -> Result<(), String> {
     apply_with(dir, settings, write, &DateSource::Keep)
 }
@@ -412,8 +426,7 @@ pub(super) fn apply_with(dir: &Path, settings: &Settings, write: bool, dates: &D
             return Err(format!("{name}: expected a URL-safe page filename"));
         }
         let path = dir.join(&name);
-        let route = format!("/{stem}");
-        let route = route.strip_suffix("index").filter(|prefix| prefix.ends_with('/')).unwrap_or(&route).to_owned();
+        let route = route(&name).ok_or_else(|| format!("{name}: expected a page filename"))?;
         let url = format!("{}{route}", settings.domain);
         let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let page = render_page(source, settings, &name, &url).map_err(|e| format!("{}: {e}", path.display()))?;

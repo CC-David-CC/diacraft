@@ -3,6 +3,7 @@
 //! circle, as the set's swipe icons draw it. None traces any other drawing.
 
 use crate::stencil::family_icons::art::Pen;
+use crate::stencil::maths::SameMaths;
 
 /// The length of an arrowhead's two strokes, and the angle each makes with the shaft, in degrees.
 const HEAD: f64 = 3.0;
@@ -11,7 +12,7 @@ const HEAD_ANGLE: f64 = 40.0;
 /// The point `length` from (x, y) at `deg` degrees (0 to the right, 90 down).
 fn toward(x: f64, y: f64, deg: f64, length: f64) -> (f64, f64) {
     let r = deg.to_radians();
-    (x + length * r.cos(), y + length * r.sin())
+    (x + length * r.same_cos(), y + length * r.same_sin())
 }
 
 /// An arrowhead with its tip at (x, y), pointing at `deg` degrees: two strokes back from the tip, a run of its own.
@@ -32,7 +33,7 @@ fn arc(pen: &mut Pen, cx: f64, cy: f64, r: f64, from: f64, to: f64) {
 /// A straight arrow from (x1, y1) to its tip at (x2, y2).
 fn arrow(pen: &mut Pen, x1: f64, y1: f64, x2: f64, y2: f64) {
     pen.line(x1, y1, x2, y2);
-    head(pen, x2, y2, (y2 - y1).atan2(x2 - x1).to_degrees());
+    head(pen, x2, y2, (y2 - y1).same_atan2(x2 - x1).to_degrees());
 }
 
 /// Tooltip: "a small rectangle of text under a pointer" — a pointer above a small box with two lines of text.

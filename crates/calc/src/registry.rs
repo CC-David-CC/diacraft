@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 
 use crate::eval::{Evaluator, Site};
 use crate::value::Value;
+use diacraft_sort::SharedSort as _;
 
 /// An eager function: its arguments in slots, an empty one `None`.
 pub(crate) type EagerFn = fn(&mut Evaluator<'_, '_>, &Site<'_>, &[Option<Value>]) -> Value;
@@ -73,6 +74,7 @@ fn all() -> Vec<&'static FnDef> {
         crate::fn_geom::DEFS,
         crate::fn_path::DEFS,
         crate::fn_text::DEFS,
+        crate::fn_validation::DEFS,
     ] {
         v.extend(batch.iter());
     }
@@ -100,7 +102,7 @@ fn table() -> &'static [&'static FnDef] {
     static TABLE: OnceLock<Vec<&'static FnDef>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut v = all();
-        v.sort_by(|a, b| a.name.cmp(b.name));
+        v.shared_sort_by(|a, b| a.name.cmp(b.name));
         v
     })
 }

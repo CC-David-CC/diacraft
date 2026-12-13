@@ -1,5 +1,5 @@
 //! File > New and command clients share the same inventory and default units.
-use super::{CommandSpec, always};
+use super::{CommandSpec, always, optional_text};
 use crate::draw::paper::{Orientation, size_preset};
 use crate::error::Result;
 use crate::template::{self, PageSpec, Start, TemplateSpec};
@@ -7,7 +7,9 @@ use crate::{Session, stencil, theme};
 use serde_json::{Value, json};
 
 pub(super) fn specs() -> Vec<CommandSpec> {
-    vec![cmd!(query "template.list", "Templates", ["File", "New"], None, "none", always, list)]
+    vec![cmd!(query "template.list", "Templates", ["File", "New"], None,
+        "query: text, optional, at most 128 characters. Each word must start a word of the template's name, category, ID, description or keywords, ignoring case and accents. Omit it or use empty text for the full catalogue.",
+        always, list)]
 }
 
 fn page_json(page: &PageSpec) -> Value {
@@ -30,7 +32,7 @@ fn start_json(start: &Start) -> Value {
         .iter()
         .filter_map(|id| match stencil::builtin_stencil(id) {
             Some(s) => Some(json!({"id":s.id,"name":s.name})),
-            None => stencil::bundled::find(id).map(|row| json!({"id":row.id,"name":row.title})),
+            None => stencil::bundled_rows::find(id).map(|row| json!({"id":row.id,"name":row.title})),
         })
         .collect();
     json!({ "units":start.units.word(), "page":page_json(&start.page), "pages":start.pages().map(page_json).collect::<Vec<_>>(), "theme":theme, "stencils":stencils })
@@ -44,14 +46,22 @@ fn template_json(t: &TemplateSpec, units: stencil::Units) -> Value {
     entry["description"] = json!(t.description);
     entry["variants"] = json!(t.variants().map(|v| v.units.word()).collect::<Vec<_>>());
     entry["starts"] = json!(t.variants().map(start_json).collect::<Vec<_>>());
+    // The kinds of the template that File > New lists, the first its own drawing (`file.new {variant}`): only where there are some.
+    let choices = template::variants_of(t.id);
+    if !choices.is_empty() {
+        entry["variant_choices"] = json!(choices.iter().map(|v| json!({"id": v.id, "name": v.name})).collect::<Vec<_>>());
+    }
     entry
 }
 
-fn list(_: &mut Session, _: &Value) -> Result<Value> {
-    let templates = template::templates();
+fn list(_: &mut Session, params: &Value) -> Result<Value> {
+    const ID: &str = "template.list";
+    let query = optional_text(params, "query", ID)?.unwrap_or_default();
+    let templates = template::search(query)
+        .ok_or_else(|| crate::error::bad(ID, format!("`query` must hold at most {} characters", template::MAX_SEARCH_CHARS)))?;
     let units = template::system_units();
     let mut categories = Vec::new();
-    for t in templates {
+    for t in &templates {
         if !categories.contains(&t.category) {
             categories.push(t.category);
         }

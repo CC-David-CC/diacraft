@@ -27,6 +27,11 @@ pub struct PlacedGlyph {
     /// The characters of the source text (counted as the `Run`s' characters in order, line feeds included) it draws. Glyphs of
     /// one cluster share a range.
     pub chars: std::ops::Range<usize>,
+    /// The one letter the glyph draws, after `Case` and small capitals, when its cluster is one character and
+    /// this is that cluster's only glyph: `Some` exactly when the glyphs pair one for one with the drawn letters, so a writer of
+    /// text can name them. `None` for a cluster of several characters drawn by one glyph (a ligature) or several glyphs for one
+    /// character, where the drawn letters do not pair with the glyphs and a text writer falls back to outlines.
+    pub drawn: Option<char>,
 }
 
 /// Glyphs in one face, size and colour, in visual order, left to right.

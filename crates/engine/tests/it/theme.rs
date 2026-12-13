@@ -108,6 +108,28 @@ impl Drop for Dir {
 
 // ---- the catalogue ----------------------------------------------------------------------------------------------------------------------
 
+/// FNV-1a 64 of the bytes: a pin of a part's content that needs no hashing crate.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+#[test]
+fn the_parts_of_the_five_themes_are_the_bytes_they_were() {
+    // A drawing saved with a catalogue theme must read the same part after the model of an effect entry grows: nothing is added to an entry that
+    // holds none of the new elements. The pins were taken from the build before the change.
+    let got: Vec<(&str, usize, u64)> = theme::catalogue().iter().map(|t| (t.id, t.bytes.len(), fnv(&t.bytes))).collect();
+    assert_eq!(got, PINNED_PARTS.to_vec());
+}
+
+/// Id, length and FNV-1a 64 of each catalogue part.
+const PINNED_PARTS: [(&str, usize, u64); 5] = [
+    ("tidepool", 12_930, 4_413_476_521_249_403_051),
+    ("fernwood", 12_881, 2_658_207_113_389_765_937),
+    ("cinderglow", 12_899, 16_632_947_856_847_429_426),
+    ("inkstone", 12_369, 9_705_122_065_794_906_715),
+    ("plumline", 12_943, 12_021_026_767_050_560_431),
+];
+
 #[test]
 fn the_catalogue_is_five_original_themes_with_four_variants_each() {
     let themes = theme::catalogue();
@@ -502,11 +524,16 @@ fn bad_parameters_are_refused_and_change_nothing() {
 #[test]
 fn the_commands_are_in_the_registry_and_need_a_document_but_the_list() {
     let mut s = Session::isolated();
-    for id in ["theme.apply", "theme.variant", "theme.color_set"] {
+    let custom = ["theme.colors_new", "theme.colors_edit", "theme.colors_duplicate", "theme.colors_delete"];
+    for id in
+        ["theme.apply", "theme.variant", "theme.color_set", "theme.effects", "theme.connectors", "theme.embellishment"].into_iter().chain(custom)
+    {
         let info = s.commands().into_iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{id}"));
         assert!(!info.enabled, "{id} needs a drawing");
     }
-    assert!(s.commands().into_iter().find(|c| c.id == "theme.list").unwrap().enabled);
+    for id in ["theme.list", "theme.apply_to_new_shapes"] {
+        assert!(s.commands().into_iter().find(|c| c.id == id).unwrap().enabled, "{id} needs no drawing");
+    }
     let e = s.execute("theme.apply", &json!({"theme": "tidepool"})).unwrap_err();
     assert!(matches!(e, EngineError::Disabled { .. }), "{e:?}");
     let info: Vec<_> = diacraft_engine::command_specs().iter().filter(|c| c.id.starts_with("theme.")).map(|c| (c.id, c.menu.to_vec())).collect();
@@ -517,8 +544,16 @@ fn the_commands_are_in_the_registry_and_need_a_document_but_the_list() {
             ("theme.apply", vec!["Design", "Themes"]),
             ("theme.variant", vec!["Design", "Variants"]),
             ("theme.color_set", vec!["Design", "Variants"]),
+            ("theme.effects", vec!["Design", "Variants"]),
+            ("theme.connectors", vec!["Design", "Variants"]),
+            ("theme.embellishment", vec!["Design", "Variants"]),
+            ("theme.apply_to_new_shapes", vec!["Design", "Themes"]),
             ("theme.colors", vec!["Home", "Shape Styles"]),
             ("theme.preview", vec!["Design", "Themes"]),
+            ("theme.colors_new", vec!["Design", "Variants"]),
+            ("theme.colors_edit", vec!["Design", "Variants"]),
+            ("theme.colors_duplicate", vec!["Design", "Variants"]),
+            ("theme.colors_delete", vec!["Design", "Variants"]),
         ]
     );
 }

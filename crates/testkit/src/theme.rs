@@ -289,6 +289,21 @@ impl ThemeXml {
         )
     }
 
+    /// The part as a custom colour set's is: its colour scheme numbered 65535, with `guid`, the `UniqueID` of the set's master
+    /// The other four numbers stay.
+    pub fn custom_part(&self, guid: &str) -> Arc<Theme> {
+        let mine = format!("<vt:schemeID schemeEnum=\"65535\" schemeGUID=\"{guid}\"/>");
+        let xml = self.xml().replacen(&scheme_id(self.scheme), &mine, 1);
+        Arc::new(diacraft_vsdx::read_theme_part("custom.xml", xml.as_bytes()))
+    }
+
+    /// The part as a colour set's copy of a theme is: its colour scheme numbered `colours`, the other
+    /// four numbers as they are.
+    pub fn colour_copy_part(&self, colours: u32) -> Arc<Theme> {
+        let xml = self.xml().replacen(&scheme_id(self.scheme), &scheme_id(colours), 1);
+        Arc::new(diacraft_vsdx::read_theme_part("copy.xml", xml.as_bytes()))
+    }
+
     /// The part read as the reader reads a theme part of a package, named the first theme part of a package.
     pub fn part(&self) -> Arc<Theme> {
         Arc::new(diacraft_vsdx::read_theme_part("/visio/theme/theme1.xml", self.xml().as_bytes())) // brand-ok: the part name a package gives a theme

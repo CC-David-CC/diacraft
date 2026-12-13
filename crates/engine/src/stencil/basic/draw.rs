@@ -6,6 +6,7 @@
 use std::f64::consts::PI;
 
 use super::super::family_general::figure::{E, Path, Pen, UserValue, Z, f, h, mm, w};
+use crate::stencil::maths::SameMaths;
 
 /// The corner radius and the cut a rounded or cut rectangle starts with, in millimetres (M12: 4 mm).
 const CORNER_MM: f64 = 4.0;
@@ -133,7 +134,7 @@ fn donut(p: &mut Pen) {
 /// A circle about the begin point whose radius is the distance to the end point.
 fn center_drag_circle(p: &mut Pen) {
     p.path(Path::ellipse((Z, Z), w(1.0), w(1.0)));
-    let radius = p.facts.vector_mm.map_or(0.0, |(x, y)| x.hypot(y) / 25.4);
+    let radius = p.facts.vector_mm.map_or(0.0, |(x, y)| x.same_hypot(y) / 25.4);
     for (i, mark) in p.facts.points.iter().enumerate() {
         if radius > 0.0 {
             p.point_at(i, w(mark.x / radius), w(mark.y / radius));
@@ -189,7 +190,7 @@ fn trapezoid(p: &mut Pen) {
 /// The corners of a regular polygon of `n` sides whose first is at `start` radians, as shares of a box that its height fills. `width_fills` stretches the width too (the figures that fill
 /// their box on both sides).
 fn corners(n: u32, start: f64, fill_width: bool) -> Vec<(f64, f64)> {
-    let unit: Vec<(f64, f64)> = (0..n).map(|k| start + 2.0 * PI * f64::from(k) / f64::from(n)).map(|a| (a.cos(), a.sin())).collect();
+    let unit: Vec<(f64, f64)> = (0..n).map(|k| start + 2.0 * PI * f64::from(k) / f64::from(n)).map(|a| (a.same_cos(), a.same_sin())).collect();
     let span = |of: fn(&(f64, f64)) -> f64| {
         let low = unit.iter().map(of).fold(f64::INFINITY, f64::min);
         let high = unit.iter().map(of).fold(f64::NEG_INFINITY, f64::max);
@@ -217,19 +218,19 @@ fn star(p: &mut Pen, n: u32) {
     let first = PI / 2.0 - step;
     // The inner radius the master starts with: its first inner corner is at the height the tester read, 0.65 for few points and 0.9 for many.
     let start_height = p.facts.handles.first().map_or(0.65, |handle| handle.y);
-    let inner = (start_height - 0.5) / first.sin();
-    let most = 0.5 * step.cos();
-    p.handle_at(0, w(0.5 + inner * first.cos()), h(start_height));
+    let inner = (start_height - 0.5) / first.same_sin();
+    let most = 0.5 * step.same_cos();
+    p.handle_at(0, w(0.5 + inner * first.same_cos()), h(start_height));
     // The inner radius as a share of the box, from the handle's height.
-    p.user("Inner", UserValue::Number(f(held(&format!("({}-Height*0.5)/Height/{}", p.hy(0), n9(first.sin())), "0.01", &n9(most)))));
+    p.user("Inner", UserValue::Number(f(held(&format!("({}-Height*0.5)/Height/{}", p.hy(0), n9(first.same_sin())), "0.01", &n9(most)))));
     let mut ring = Vec::new();
     for k in 0..n {
         let outer = PI / 2.0 - 2.0 * step * f64::from(k);
         let round = |v: f64| (v * 1.0e4).round() / 1.0e4;
-        ring.push((w(round(0.5 + 0.5 * outer.cos())), h(round(0.5 + 0.5 * outer.sin()))));
+        ring.push((w(round(0.5 + 0.5 * outer.same_cos())), h(round(0.5 + 0.5 * outer.same_sin()))));
         let angle = outer - step;
-        let x = f(format!("Width*0.5+Width*User.Inner*{}", n9(angle.cos())));
-        let y = f(format!("Height*0.5+Height*User.Inner*{}", n9(angle.sin())));
+        let x = f(format!("Width*0.5+Width*User.Inner*{}", n9(angle.same_cos())));
+        let y = f(format!("Height*0.5+Height*User.Inner*{}", n9(angle.same_sin())));
         // The connection points are the outer and the inner corners in turn.
         p.point_at(2 * k as usize + 1, x.clone(), y.clone());
         ring.push((x, y));
@@ -515,7 +516,7 @@ fn plaque(p: &mut Pen) {
     p.user("Scoop", UserValue::Length(f(held(&p.hx(0), "0", "MIN(Width,Height)*0.45"))));
     let r = "User.Scoop";
     // The middle of a scoop is the point of a quarter circle about the corner.
-    let mid = format!("{r}*{}", n9((PI / 4.0).cos()));
+    let mid = format!("{r}*{}", n9((PI / 4.0).same_cos()));
     let ratio = E::N(1.0);
     let path = Path::from(f(r), Z)
         .line(f(format!("Width-{r}")), Z)
@@ -583,15 +584,15 @@ fn gear(p: &mut Pen) {
     let half_root = 17.0_f64.to_radians();
     let root = 0.38;
     let round = |v: f64| (v * 1.0e6).round() / 1.0e6;
-    let at = |angle: f64, radius: f64| (w(round(0.5 + radius * angle.cos())), h(round(0.5 + radius * angle.sin())));
+    let at = |angle: f64, radius: f64| (w(round(0.5 + radius * angle.same_cos())), h(round(0.5 + radius * angle.same_sin())));
     let mut outline = Vec::new();
     for tooth in 0..8_u32 {
         let middle = PI / 4.0 * f64::from(tooth);
         // The tip stands at 0.5 on an axis and 0.495 on a diagonal, which are the places of the spec's connection points.
         let tip = if tooth % 2 == 0 { 0.5 } else { 0.4950 };
         outline.push(at(middle - half_root, root));
-        outline.push(at(middle - half_tip, tip / half_tip.cos()));
-        outline.push(at(middle + half_tip, tip / half_tip.cos()));
+        outline.push(at(middle - half_tip, tip / half_tip.same_cos()));
+        outline.push(at(middle + half_tip, tip / half_tip.same_cos()));
         outline.push(at(middle + half_root, root));
     }
     let teeth = Path::polygon(outline);

@@ -11,8 +11,8 @@
 //! margin on each side, in whole pixels at 96 to the inch, transparent around them. A picture of a page is the page on white paper, as `file.export` writes it.
 //! The PNG, SVG, PDF and EMF of one copy are of the same box: the EMF's frame is the PNG's pixels at 96 to the inch.
 //!
-//! **Bounds.** A bitmap is refused past 16,384 pixels a side or 16,000,000 pixels, before it is made; a PDF or an EMF past 200 inches (an EMF also past the caps
-//!In their words); a picture of shapes farther than
+//! **Bounds.** A bitmap is refused past 16,384 pixels a side or 16,000,000 pixels, before it is made; a PDF or an EMF past 200 inches
+//! (an EMF also past the caps, in their words); a picture of shapes farther than
 //! 40,000 inches from the page's corner; any picture past the bytes its budget names (a bitmap's pixels only where they are given as they are,
 //! [`ClipboardPicture::raster`], not where a PNG or a TIFF is made from them), and a drawing the renderer cannot finish within its time and counts
 //! (the format is refused, never given in part). The pictures of one write of the clipboard take at most [`PICTURE_TIME`] in all, so that a copy, and a cut
@@ -393,6 +393,10 @@ impl Shared {
         let layout = area.layout(PICTURE_PPI);
         let view_px = View { to_px: layout.to_px, width: width as u32, height: height as u32 };
         let (mut renderer, _) = self.renderer(made, self.paper(), until);
+        // The picture of a whole page is the PNG `file.export` writes of it: thin outlines at the drawing's own coordinates, not snapped to pixels.
+        if matches!(self.taken.scope, Scope::Page) {
+            renderer.set_snap_strokes(false);
+        }
         let rendered = renderer.render(&view, self.taken.page, &view_px);
         complete(&rendered.skipped)?;
         let rgba = unpremultiply(&rendered.rgba_premul);
@@ -427,7 +431,18 @@ fn reach(bounds: &Rect, k: f64) -> Result<(), PictureError> {
 impl ClipboardPicture {
     pub(super) fn of(clipboard: &Clipboard) -> Option<ClipboardPicture> {
         let taken = Arc::clone(clipboard.contents.taken.as_ref()?);
-        Some(ClipboardPicture(Arc::new(Shared { taken, made: Mutex::new(Made::default()), logical_dpi: AtomicU32::new(96) })))
+        Some(ClipboardPicture::from_taken(taken))
+    }
+
+    fn from_taken(taken: Arc<Taken>) -> ClipboardPicture {
+        ClipboardPicture(Arc::new(Shared { taken, made: Mutex::new(Made::default()), logical_dpi: AtomicU32::new(96) }))
+    }
+
+    /// The pictures of the whole page `page` of `doc` (Copy Page as Picture): the page on its paper with the backgrounds behind it, as a copy of the
+    /// whole page makes them, for **any** page: a page with no shape, a background page, a page that is not on view. No copy is made and nothing
+    /// of the drawing changes; the pictures are of the page as it is now, and a later change to the drawing does not reach them. `None` when no page has the id.
+    pub fn of_page(doc: &Document, page: u32) -> Option<ClipboardPicture> {
+        Taken::of_page(doc, page).map(|taken| ClipboardPicture::from_taken(Arc::new(taken)))
     }
 
     /// Whether the pictures are of a whole page, on its paper.

@@ -18,6 +18,7 @@ mod on {
         static OVERRIDES_VISITED: Cell<u64> = const { Cell::new(0) };
         static PARTS_VISITED: Cell<u64> = const { Cell::new(0) };
         static NAME_PROBES: Cell<u64> = const { Cell::new(0) };
+        static DECLARATIONS_READ: Cell<u64> = const { Cell::new(0) };
         static ID_SCANS: Cell<u64> = const { Cell::new(0) };
         static THEME_BYTES: Cell<u64> = const { Cell::new(0) };
         static COMMENT_ENTRIES: Cell<u64> = const { Cell::new(0) };
@@ -55,6 +56,7 @@ mod on {
         OVERRIDES_VISITED.with(|c| c.set(0));
         PARTS_VISITED.with(|c| c.set(0));
         NAME_PROBES.with(|c| c.set(0));
+        DECLARATIONS_READ.with(|c| c.set(0));
         ID_SCANS.with(|c| c.set(0));
         THEME_BYTES.with(|c| c.set(0));
         COMMENT_ENTRIES.with(|c| c.set(0));
@@ -333,6 +335,12 @@ mod on {
         NAME_PROBES.with(Cell::get)
     }
 
+    /// The declarations of a property part's root read to tell which namespace a field's element is in.
+    #[must_use]
+    pub fn declarations_read() -> u64 {
+        DECLARATIONS_READ.with(Cell::get)
+    }
+
     /// The rows of a relationships part looked at to find the first free `rId`.
     #[must_use]
     pub fn id_scans() -> u64 {
@@ -435,6 +443,10 @@ mod on {
         NAME_PROBES.with(|c| c.set(c.get().saturating_add(1)));
     }
 
+    pub(crate) fn declaration_reads(n: usize) {
+        DECLARATIONS_READ.with(|c| c.set(c.get().saturating_add(n as u64)));
+    }
+
     pub(crate) fn id_scan(n: usize) {
         ID_SCANS.with(|c| c.set(c.get().saturating_add(n as u64)));
     }
@@ -447,17 +459,18 @@ mod on {
 #[cfg(feature = "test-support")]
 pub(crate) use on::{
     ahead_abandoned, ahead_stopped, ahead_used, carry_blob_bytes, carry_copied, carry_judged, carry_part_read, carry_png_checked, carry_png_stamped,
-    carry_stamped, carry_walked, comment_entry, held_bytes, held_part, held_rows, id_scan, lookahead_violation, model_bytes, model_part, model_row,
-    model_type, name_probe, object_bytes_copied, object_bytes_read, object_frames, object_parts, overrides, parts, rels, rels_parse, theme_bytes,
-    type_rows, type_scan, waits_for_the_work_ahead, xml_events,
+    carry_stamped, carry_walked, comment_entry, declaration_reads, held_bytes, held_part, held_rows, id_scan, lookahead_violation, model_bytes,
+    model_part, model_row, model_type, name_probe, object_bytes_copied, object_bytes_read, object_frames, object_parts, overrides, parts, rels,
+    rels_parse, theme_bytes, type_rows, type_scan, waits_for_the_work_ahead, xml_events,
 };
 #[cfg(feature = "test-support")]
 pub use on::{
     carry_bytes_copied, carry_items_judged, carry_items_stamped, carry_nodes_copied, carry_objects_walked, carry_parts_read, carry_png_bytes_checked,
-    carry_png_bytes_stamped, comment_entries_read, held_bytes_copied, held_parts_walked, held_rows_walked, id_scans, lookahead_violations,
-    model_bytes_written, model_parts_planned, model_rows_walked, model_types_decided, name_probes, object_bytes_checked, object_bytes_decoded,
-    object_frames_walked, object_parts_indexed, overrides_visited, parts_visited, rels_parsed, rels_visited, reset, theme_bytes_hashed,
-    trees_abandoned, trees_taken_ahead, type_rows_walked, type_scans, wait_for_the_work_ahead, works_ended_for_memory, xml_events_read,
+    carry_png_bytes_stamped, comment_entries_read, declarations_read, held_bytes_copied, held_parts_walked, held_rows_walked, id_scans,
+    lookahead_violations, model_bytes_written, model_parts_planned, model_rows_walked, model_types_decided, name_probes, object_bytes_checked,
+    object_bytes_decoded, object_frames_walked, object_parts_indexed, overrides_visited, parts_visited, rels_parsed, rels_visited, reset,
+    theme_bytes_hashed, trees_abandoned, trees_taken_ahead, type_rows_walked, type_scans, wait_for_the_work_ahead, works_ended_for_memory,
+    xml_events_read,
 };
 
 /// Shipped code never waits for the work ahead: a part no thread has begun is parsed by the read.
@@ -479,6 +492,8 @@ pub(crate) fn overrides(_: usize) {}
 pub(crate) fn parts(_: usize) {}
 #[cfg(not(feature = "test-support"))]
 pub(crate) fn name_probe() {}
+#[cfg(not(feature = "test-support"))]
+pub(crate) fn declaration_reads(_: usize) {}
 #[cfg(not(feature = "test-support"))]
 pub(crate) fn id_scan(_: usize) {}
 #[cfg(not(feature = "test-support"))]

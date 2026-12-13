@@ -68,6 +68,80 @@ pub(crate) fn two_in_a_container() -> (Session, u32, u32, u32) {
     (s, a, b, c)
 }
 
+/// The container among the shapes `ids` of page `page`, and its members, by what `container.info` says.
+fn container_among(s: &mut Session, page: u32, ids: &[u32]) -> (u32, Vec<u32>) {
+    let said = run(s, "container.info", json!({"ids": ids, "page": page}));
+    let found = said["containers"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "one container among {ids:?}: {said}");
+    let mut members: Vec<u32> = found[0]["members"].as_array().unwrap().iter().map(|m| u32::try_from(m.as_u64().unwrap()).unwrap()).collect();
+    members.sort_unstable();
+    (u32::try_from(found[0]["id"].as_u64().unwrap()).unwrap(), members)
+}
+
+fn transferred_ids(said: &Json) -> Vec<u32> {
+    said["ids"].as_array().unwrap().iter().map(|v| u32::try_from(v.as_u64().unwrap()).unwrap()).collect()
+}
+
+#[test]
+fn a_move_to_another_page_takes_a_container_with_its_members_and_it_holds_them_there() {
+    // A container goes with what it holds, as it is copied and cut with it.
+    let (mut s, _a, _b, c) = two_in_a_container();
+    let page = u32::try_from(run(&mut s, "page.add", json!({"name": "Other"}))["id"].as_u64().unwrap()).unwrap();
+    let moved = transferred_ids(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [c]})));
+    assert_eq!(moved.len(), 3, "the container and its two members");
+    assert!(doc(&s).page(1).unwrap().shapes.is_empty(), "all three left the page");
+    let (held_by, members) = container_among(&mut s, page, &moved);
+    assert_eq!(members.len(), 2);
+    assert!(!members.contains(&held_by) && members.iter().all(|m| moved.contains(m)), "{held_by} holds {members:?}");
+    check_session(&s).unwrap();
+}
+
+/// Between pages of two drawing scales the container and its members go as one (the owner's ruling of 2026-12-13; for a paste): each member is as far from the
+/// container's middle as it was. Wrong result caught: each shape put at its own place on paper, the members of a 1:1 page outside their container on a 1:10 page.
+#[test]
+fn a_container_moved_to_a_page_of_another_scale_has_its_members_inside_and_comes_back_to_its_place() {
+    let (mut s, a, b, c) = two_in_a_container();
+    let frame = |s: &Session, page: u32, id: u32| diacraft_engine::draw::shape_frame(doc(s), page, id).unwrap();
+    let was = [c, a, b].map(|id| frame(&s, 1, id));
+    let page = u32::try_from(run(&mut s, "page.add", json!({"name": "Scaled"}))["id"].as_u64().unwrap()).unwrap();
+    run(&mut s, "page.scale", json!({"page": page, "preset": "metric_1_10"}));
+    let moved = transferred_ids(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [c]})));
+    let (held_by, members) = container_among(&mut s, page, &moved);
+    let outer = frame(&s, page, held_by);
+    for id in &members {
+        let inner = frame(&s, page, *id);
+        let inside = inner.x > outer.x
+            && inner.y > outer.y
+            && inner.x + inner.width < outer.x + outer.width
+            && inner.y + inner.height < outer.y + outer.height;
+        assert!(inside, "member {id} is inside its container");
+    }
+    assert!((outer.width - was[0].width).abs() < 1.0e-6, "the container keeps its size");
+    let back = transferred_ids(&run(&mut s, "shape.transfer_page", json!({"page": page, "to": 1, "ids": [held_by]})));
+    let (container, mut members) = container_among(&mut s, 1, &back);
+    members.sort_by(|x, y| frame(&s, 1, *x).x.total_cmp(&frame(&s, 1, *y).x));
+    for (id, then) in [container, members[0], members[1]].into_iter().zip(&was) {
+        let now = frame(&s, 1, id);
+        assert!((now.x - then.x).abs() < 1.0e-6 && (now.y - then.y).abs() < 1.0e-6, "shape {id} is where it was");
+    }
+    check_session(&s).unwrap();
+}
+
+#[test]
+fn a_copy_to_another_page_takes_a_container_with_its_members_and_the_originals_keep_holding_theirs() {
+    let (mut s, a, b, c) = two_in_a_container();
+    let page = u32::try_from(run(&mut s, "page.add", json!({"name": "Other"}))["id"].as_u64().unwrap()).unwrap();
+    let copied = transferred_ids(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [c], "copy": true})));
+    assert_eq!(copied.len(), 3, "the container and its two members");
+    let (copy, members) = container_among(&mut s, page, &copied);
+    assert_eq!(members.len(), 2);
+    assert!(!members.contains(&copy) && members.iter().all(|m| copied.contains(m)));
+    let mut originals = vec![a, b];
+    originals.sort_unstable();
+    assert_eq!(container_among(&mut s, 1, &[a, b, c]), (c, originals), "the originals still hold each other");
+    check_session(&s).unwrap();
+}
+
 // ---- adding a container ------------------------------------------------------------------------------------------------------------------------------------------
 
 #[test]

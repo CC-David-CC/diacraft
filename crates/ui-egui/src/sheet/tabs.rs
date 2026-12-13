@@ -9,6 +9,7 @@ use egui::{Align, Align2, CornerRadius, Rect, Role, Sense, Stroke, Ui, UiBuilder
 use super::Dock;
 use super::cell;
 use super::grid::Note;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, paint_button_bg, text_width};
 
@@ -73,7 +74,7 @@ pub fn paint(ui: &mut Ui, strip: Rect, t: &Tokens, input: &TabsIn<'_>) -> (Vec<T
     }
     notes.push(Note { name: "sheet.dock".to_owned(), rect: menu, enabled: true });
     let current = input.dock;
-    egui::Popup::menu(&resp.on_hover_text("ShapeSheet window position")).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+    egui::Popup::menu(&resp.screen_tip("ShapeSheet window position")).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(120.0);
         for (dock, label) in [(Dock::Below, "Below"), (Dock::Beside, "Beside"), (Dock::Fill, "Fill")] {
             let row = ui.selectable_label(current == dock, label);
@@ -141,8 +142,8 @@ pub fn paint(ui: &mut Ui, strip: Rect, t: &Tokens, input: &TabsIn<'_>) -> (Vec<T
                     ui.scroll_to_rect(rect, Some(Align::Center));
                 }
                 let (closed, pressed) = (cresp.clicked(), resp.clicked());
-                cresp.on_hover_text(words);
-                resp.on_hover_text(title);
+                cresp.screen_tip(words);
+                resp.screen_tip(title);
                 if closed {
                     acts.push(TabAct::Close(i));
                 } else if pressed && !active {

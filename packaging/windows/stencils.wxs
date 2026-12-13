@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The stencil files of the Windows installer, as a fragment of diacraft.wxs: the files `cargo xtask stencils` writes beside the built programs, installed in `stencils`
+  beside diacraft.exe and diacraft-cli.exe, where the programs look for them (the folder `stencils` of the program's own).
+
+  packaging/windows/make-msi.sh makes the fragment WiX is given from this file: the one line below that holds only the word FILES between two at-signs is replaced by one <File> for each stencil file of the build, in the order of their names
+  (the names change with every build, because each holds the digest of the file's bytes, so no list is written here), after it has held the folder to the stencil index (packaging/stencils.sh).
+  The command line gives WiX the folder: -d StencilDir=<the folder of the files>.
+
+  The files are one component, as the installer's other files are, with a value of its own under the person's registry for its key (a file in a person's own folders cannot be a component's key,
+  ICE38) and a GUID that never changes. A newer version replaces this one whole (MajorUpgrade in diacraft.wxs), so the files of an older build go with it.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Fragment>
+    <ComponentGroup Id="StencilFiles" Directory="StencilsFolder">
+      <Component Id="StencilFileComponent" Guid="C5C4A1AC-BA79-4533-B604-EF998DEC84DC">
+@FILES@
+        <RegistryValue Root="HKCU" Key="Software\DiaCraft\Setup" Name="Stencils" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

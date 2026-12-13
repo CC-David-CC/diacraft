@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![forbid(unsafe_code)]
 
+mod book_funcs;
 mod cells_sheets;
 mod colour;
 mod colour_exhaustive;
@@ -57,10 +58,13 @@ mod text_measure;
 mod text_measure_language;
 mod theme;
 mod theme_book;
+mod theme_custom;
+mod theme_effects;
 mod theme_root;
 mod trig;
 mod unit_divide;
 mod unpaged_sheets;
+mod validation_functions;
 mod vectors_unnamed;
 mod whole_page;
 mod worked_out;

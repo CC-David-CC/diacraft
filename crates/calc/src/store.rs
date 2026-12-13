@@ -115,7 +115,7 @@ pub fn encode(value: &Value) -> Option<Encoded> {
             let numbers: Vec<String> = c.numbers.iter().map(|n| number_text(*n)).collect();
             Encoded { v: format!("{name}({})", numbers.join(", ")), u: Some(u.to_owned()) }
         }
-        Value::Sheet(_) | Value::Error(_) | Value::Unsupported(_) => return None,
+        Value::Sheet(_) | Value::Set(_) | Value::Error(_) | Value::Unsupported(_) => return None,
     })
 }
 

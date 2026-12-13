@@ -3,8 +3,13 @@
 //! and the width of a strength's slider (`snap_dialog::slider_width`); and, where an arrow key takes the AutoConnect flyout
 //! (`edit::autoconnect::tile_after`), the start splash's timer and size (`splash::Splash::tick`, `ended`, `panel_size`), and the macro-enabled twin of a
 //! VSDX type (`save_kinds::macro_twin`); and, a gradient stop's opacity and a percent's hundredths (`format_fx::alpha_of`, `hundredths`);
-//! and, the splash's size in points at every density and the picture it is drawn from on a dense screen (`panel_size`, `drawn_from_cover`). Run with
-//! `cargo xtask kani` (`docs/development.md`, Proofs).
+//! and, the splash's size in points at every density and the picture it is drawn from on a dense screen (`panel_size`, `drawn_from_cover`); and,
+//! what a start does about an update (`help::update::start_step`); and, where the rows of a template's small picture are read
+//! (`template_previews::decode`). Run with `cargo xtask kani` (`docs/development.md`, Proofs).
+//!
+//! **Not proved:** `help::update::version_of` (which texts are a version). Every text of four to seven characters drawn from two digits, the dot, `-`, `+`,
+//! a letter and a blank, against a rule read off the bytes one by one, ran CBMC out of 20 GB at four, five and seven characters and past 300 s at six: the function splits the
+//! text on a character twice (the memchr trap) and parses each part. Its unit test `a_version_is_three_numbers` holds it, and it reads no more than 32 bytes.
 //!
 //! **Not proved:** that the splash panel lies inside the window with its margin (`panel_size`: a division and a product taken back to the window, 102 s and 192 s in
 //! two forms, where its laws here take half a second; the unit and window tests of `splash.rs` hold it).
@@ -347,4 +352,59 @@ fn hundredths_of_a_percent_have_its_sign_and_none_for_no_number() {
     assert!(hundredths(35.0) == 3500);
     kani::cover!((h > 0) & (h < 100), "under one percent");
     kani::cover!(h == i64::MIN, "the least");
+}
+
+// ----: the notice after an update (the owner's ruling (a)) ----
+
+/// `help::update::start_step` (what a start does about an update) for **every** version the settings record and version of the build (each none, or any three numbers) and
+/// either answer to whether settings were stored: a first start, with no settings stored, says nothing and keeps its version unsaved; settings stored with no version, or none
+/// that reads, are an update from an older DiaCraft, said and written ((a)); a build newer than the one recorded, the first part that differs deciding, says so and
+/// writes its version; one that is the same or older, or whose own version does not read, says nothing and leaves the record as it is.
+#[kani::proof]
+fn a_start_says_an_update_and_records_its_version_as_the_rule_and_the_owners_ruling_say() {
+    use crate::help::update::{Record, start_step};
+    let recorded: Option<(u32, u32, u32)> = kani::any();
+    let running: Option<(u32, u32, u32)> = kani::any();
+    let stored: bool = kani::any();
+    let (says, record) = start_step(recorded, running, stored);
+    let newer = |a: (u32, u32, u32), b: (u32, u32, u32)| a.0 > b.0 || (a.0 == b.0 && (a.1 > b.1 || (a.1 == b.1 && a.2 > b.2)));
+    let (mut by_last_part, mut older) = (false, false);
+    match (recorded, running) {
+        (None, _) => {
+            assert!(says == stored);
+            assert!(record == if stored { Record::Saved } else { Record::Unsaved });
+        }
+        (Some(r), Some(n)) => {
+            assert!(says == newer(n, r));
+            assert!(record == if says { Record::Saved } else { Record::Nothing });
+            by_last_part = (n.0 == r.0) & (n.1 == r.1) & (n.2 == r.2.wrapping_add(1));
+            older = newer(r, n);
+        }
+        (Some(_), None) => {
+            assert!(!says);
+            assert!(record == Record::Nothing);
+        }
+    }
+    kani::cover!(recorded.is_none() & !stored, "a first start");
+    kani::cover!(recorded.is_none() & stored, "settings with no version");
+    kani::cover!(by_last_part & says, "a build newer by its last part");
+    kani::cover!(recorded.is_some() & (recorded == running) & !says, "the same build again");
+    kani::cover!(older & !says, "an older build");
+    kani::cover!(recorded.is_some() & running.is_none(), "a build whose version does not read");
+}
+
+/// The rows `template_previews::decode` reads of the small picture, for **every** row of it: each starts under the large picture, at the left of a
+/// row of the file, and ends within the row and within the file's pixels, with no overflow.
+#[kani::proof]
+fn each_row_of_a_templates_small_picture_is_read_within_its_row_of_the_file() {
+    use crate::template_previews::{FILE, ONCE, TWICE};
+    let row: usize = kani::any();
+    kani::assume(row < ONCE[1]);
+    let start = ((TWICE[1] + row) * FILE[0]) * 3;
+    let end = start + ONCE[0] * 3;
+    assert!(start >= TWICE[0] * TWICE[1] * 3);
+    assert!(start % (FILE[0] * 3) == 0 && end - start <= FILE[0] * 3);
+    assert!(end <= FILE[0] * FILE[1] * 3);
+    kani::cover!(row == 0, "the first row");
+    kani::cover!(row == ONCE[1] - 1, "the last row");
 }

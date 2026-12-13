@@ -17,6 +17,7 @@ workspace = true
 unstable = ["stubbing"]
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-container = { workspace = true }
 diacraft-doc = { workspace = true }
 # The writer of files deflates a compressed page and a stencil (`write_file.rs`), with the pure-Rust backend the container inflates with.

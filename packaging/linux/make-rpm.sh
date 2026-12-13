@@ -6,7 +6,7 @@
 #   NAME     what goes in the file name: the release's version (0.2.4), or a label for a test build. Letters, digits, `.`, `_` and `-` only. A tag (v0.2.4) is named
 #            as its version, with no `v` in the file name.
 #   OUT_DIR  where the package is written; created when it is not there.
-#   BIN_DIR  a folder holding the release programs `diacraft` and `diacraft-cli`.
+#   BIN_DIR  a folder holding the release programs `diacraft` and `diacraft-cli`, and `stencils/` beside them.
 #
 # Writes OUT_DIR/diacraft-NAME-linux-CPU.rpm (CPU is x86_64 or aarch64, read from the programs, which is also the package's own architecture) and prints its path. The name follows
 # the downloads' (diacraft-<version>-linux-<cpu>), and not Fedora's own (diacraft-<version>-<release>.<arch>.rpm): dnf and rpm read the fields inside, never the file name.
@@ -15,6 +15,9 @@
 #   /usr/bin/diacraft, /usr/bin/diacraft-cli
 #   /usr/share/applications/app.diacraft.desktop, /usr/share/icons/hicolor/256x256/apps/app.diacraft.png
 #   /usr/share/licenses/diacraft/   the five licence files (`%license`, where Fedora keeps them; the licence field says MIT OR Apache-2.0)
+#   /usr/share/diacraft/stencils/   the stencil files of the build, where the programs of /usr/bin read them (`../share/diacraft/stencils` beside their own
+#                              folder); the package owns the two folders. They come from `stencils/` beside the programs in BIN_DIR, which `cargo xtask stencils` writes, and the script stops
+#                              when that folder is not there or holds files that are not the build's (packaging/stencils.sh)
 #   the shell completions of both programs for bash, zsh and fish (/usr/share/bash-completion/completions, /usr/share/zsh/site-functions, /usr/share/fish/vendor_completions.d)
 #   and the manual pages (/usr/share/man/man1/diacraft*.1.gz). The command line writes them (`diacraft-cli completions SHELL --program NAME`, `diacraft-cli man PAGE`), so
 #   they list what the build does. That needs a program that runs here and has those commands: a package for the other CPU than the machine's, and one of a build that has no
@@ -158,6 +161,8 @@ fi
 # The launcher entry as it is in the download: it starts `diacraft` by name, which is on the PATH of a system install.
 install -m 644 "$root/packaging/linux/app.diacraft.desktop" "$share/applications/app.diacraft.desktop"
 stage_documents "$share"
+install -d -m 755 "$share/diacraft"
+add_stencils "$bin/stencils" "$share/diacraft/stencils"
 install -m 644 "$root/assets/branding/diacraft-icon-256.png" "$share/icons/hicolor/256x256/apps/app.diacraft.png"
 add_licences "$build"
 chmod 644 "$build"/LICENSE-MIT "$build"/LICENSE-APACHE "$build"/NOTICE "$build"/ATTRIBUTION.md "$build"/THIRD-PARTY-LICENSES.txt

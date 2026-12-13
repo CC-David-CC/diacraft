@@ -50,7 +50,7 @@ Some containers have no Container Format tab. These are the parts of a cross-fun
 
 ## UML classes {#classifier-lists}
 
-A UML Class, Interface and Enumeration are lists. Their attributes and operations are separate Member and Separator shapes that the list holds in order, under its header.
+A UML Class, Interface and Enumeration are lists. Their attributes and operations are separate Member and Separator shapes that the list holds in order, under its header. A Crow's Foot Entity and Entity With Attributes are lists in the same way: their Attribute, Primary Key Attribute and Primary Key Separator shapes join and leave them as the members of a class do ([Build a Crow's Foot entity](topic:uml-and-database#entity)).
 
 - Drop or move a Member or a Separator so that its middle is inside the class, and it joins at that place. Let its middle go just under the class (within 10 mm, between its sides), and it joins at the end. The others make room, and the class grows.
 - While you drag a Member or a Separator over a class, a bar across the class shows where it would join. A shape that cannot join shows no bar: a connector, a callout, a shape a lock holds where it is, or an item of a class with Lock Container on. A shape that a lock holds where it is does not join when you move it together with other shapes.
@@ -61,6 +61,8 @@ A UML Class, Interface and Enumeration are lists. Their attributes and operation
 - Type more lines into a Member, and it grows. The items below move down and the class grows with them.
 
 A class has no Container Format tab: its header items are on its right-click menu, and its Resize List handle sets its width. Items always take the width of the class. A script reads the list with [list.info](cmd:list.info), puts shapes in it with [list.insert](cmd:list.insert), and changes the order with [list.reorder](cmd:list.reorder).
+
+A shape pasted just under a UML class, interface or enumeration, rather than inside it, does not join the list; one you drag or duplicate there does. A duplicate of a member or separator of the list goes into the list right after the one you duplicated.
 
 ## Swimlane styles {#swimlane-styles}
 

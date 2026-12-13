@@ -100,7 +100,7 @@ fn page_add_names_the_page_and_says_which() {
     assert_eq!(run(&mut s, "page.add", json!({"name": null})), json!({"id": 5, "name": "Page-5"}));
     assert_eq!(page_names(&s), ["Page-1", "Page-2", "  Spaced  ", "Page-4", "Page-5"]);
     assert_eq!(s.revision(), revision + 4);
-    assert_eq!(s.history().unwrap().next_undo_label(), Some("Add page"));
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("New Page"));
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn the_params_of_stencil_open_send_a_program_to_stencil_list_whose_ids_all_open(
     let mut said: Vec<&str> = shown.iter().chain(&available).map(String::as_str).collect();
     let mut offered: Vec<&str> = diacraft_engine::stencil::stencils().iter().filter(|st| st.offered()).map(|st| st.id).collect();
     // The bundled stencils are listed as built in too, and open by their ids.
-    offered.extend(diacraft_engine::stencil::bundled::BUNDLED.iter().map(|row| row.id));
+    offered.extend(diacraft_engine::stencil::bundled_rows::rows().iter().map(|row| row.id));
     said.sort_unstable();
     offered.sort_unstable();
     assert_eq!(said, offered, "stencil.list gives each offered built-in stencil once");

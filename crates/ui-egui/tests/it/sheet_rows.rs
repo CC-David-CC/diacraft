@@ -689,7 +689,7 @@ fn ctrl_e_in_an_open_edit_takes_the_text_to_the_card_and_cancel_gives_it_back() 
 #[test]
 fn shape_data_link_and_shape_action_add_rows_to_the_sheet() {
     let mut w = sheet_of(ShapeBuilder::new(10).cell("Width", "2").cell("Height", "1"), [1400.0, 900.0]);
-    for id in ["ShapeData", "HyperlinkInsert"] {
+    for id in ["ShapeData", "SheetHyperlinkAdd"] {
         assert!(enabled(&w, &control(id)), "{id} works on a shape's sheet");
     }
     assert!(!enabled(&w, &control("ShapeSheetShapeAction")), "Shape Action waits for an Actions section to be selected (dimmed in the image)");
@@ -711,7 +711,7 @@ fn shape_data_link_and_shape_action_add_rows_to_the_sheet() {
     assert_eq!(row_keys_named(&mut w, "Prop"), ["Row_1", "Row_2"]);
     assert_eq!(selected(&w)["row"], json!("Row_2"), "the new row is selected: {}", selected(&w));
 
-    press(&mut w, &control("HyperlinkInsert"));
+    press(&mut w, &control("SheetHyperlinkAdd"));
     w.rest();
     assert_eq!(sent(&w, "sheet.add_section")[1].1, json!({"id": 10, "page": 1, "section": "Hyperlink"}));
     assert!(labels(&w).iter().any(|l| l == "Hyperlinks"));
@@ -865,7 +865,7 @@ fn the_sections_rows_and_editing_groups_are_drawn_and_named() {
         "ShapeSheetDeleteRow",
         "ShapeSheetEditFormula",
         "ShapeData",
-        "HyperlinkInsert",
+        "SheetHyperlinkAdd",
         "ShapeSheetShapeAction",
     ] {
         assert!(is_drawn(&w, &control(id)), "{id} is on the tab");
@@ -877,7 +877,7 @@ fn the_sections_rows_and_editing_groups_are_drawn_and_named() {
         "ShapeSheetDeleteRow",
         "ShapeSheetEditFormula",
         "ShapeData",
-        "HyperlinkInsert",
+        "SheetHyperlinkAdd",
         "ShapeSheetShapeAction",
     ]
     .into_iter()
@@ -892,7 +892,7 @@ fn the_sections_rows_and_editing_groups_are_drawn_and_named() {
             ("ShapeSheetDeleteRow", true),
             ("ShapeSheetEditFormula", false),
             ("ShapeData", true),
-            ("HyperlinkInsert", true),
+            ("SheetHyperlinkAdd", true),
             ("ShapeSheetShapeAction", false),
         ],
         "a Scratch row selected: a row, not a cell"

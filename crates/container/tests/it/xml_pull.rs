@@ -198,6 +198,46 @@ fn a_writer_refuses_what_the_tree_writer_refuses() {
 }
 
 #[test]
+fn a_refused_element_leaves_no_bytes_in_the_stream() {
+    let root = El { name: "root".to_owned(), ..El::default() };
+    let element = El {
+        name: "child".to_owned(),
+        children: vec![Node::Text("some text".to_owned()), Node::El(El { name: "not a name".to_owned(), ..El::default() })],
+        ..El::default()
+    };
+    let mut writer = RootWriter::begin(&root, false).unwrap();
+    let error = writer.child(&Node::El(element)).unwrap_err();
+    assert_eq!(error.to_string(), "\"not a name\" is not an XML name");
+    writer.child(&Node::Text("replacement".to_owned())).unwrap();
+    assert_eq!(writer.finish(), b"<root>replacement</root>");
+}
+
+#[test]
+fn a_refused_child_of_any_kind_leaves_the_children_before_it_and_the_next_ones_whole() {
+    let part = El {
+        name: "good".to_owned(),
+        children: vec![Node::El(El { name: "a".to_owned(), attrs: vec![("k".to_owned(), "\u{0}".to_owned())], ..El::default() })],
+        ..El::default()
+    };
+    let refused = [
+        Node::El(part),
+        Node::Text("ab\u{0}".to_owned()),
+        Node::CData("ab\u{0}".to_owned()),
+        Node::Comment("a--b".to_owned()),
+        Node::Pi { target: "t".to_owned(), data: "a?>b".to_owned() },
+    ];
+    let mut writer = RootWriter::begin(&El { name: "root".to_owned(), ..El::default() }, false).unwrap();
+    let mut want = "<root>".to_owned();
+    for (n, node) in refused.iter().enumerate() {
+        writer.child(&Node::Text(n.to_string())).unwrap();
+        want.push_str(&n.to_string());
+        assert!(writer.child(node).is_err(), "{node:?}");
+        assert_eq!(writer.len(), want.len(), "{node:?} left bytes in the stream");
+    }
+    assert_eq!(String::from_utf8(writer.finish()).unwrap(), format!("{want}</root>"));
+}
+
+#[test]
 fn what_a_stream_costs_in_events_is_what_a_tree_costs_and_a_refused_stream_has_counted_what_it_read() {
     let doc = DOCS[3];
     let mut work = diacraft_container::Work::default();

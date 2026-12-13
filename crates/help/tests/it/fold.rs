@@ -10,6 +10,8 @@ fn text_is_lowercased_decomposed_and_stripped_of_its_marks() {
     assert_eq!(fold("Fett", Casing::Standard), "fett");
     assert_eq!(fold("ＡＢＣ １２", Casing::Standard), "abc 12", "full-width letters and digits fold to plain ones");
     assert_eq!(fold("ﬁle", Casing::Standard), "file");
+    assert_eq!(fold("\u{915}\u{93E} a\u{20DD}", Casing::Standard), "\u{915} a", "spacing and enclosing marks are marks too");
+    assert_eq!(fold("\u{D55C}", Casing::Standard), "\u{1112}\u{1161}\u{11AB}", "a syllable is its jamo");
 }
 
 #[test]

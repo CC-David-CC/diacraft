@@ -8,10 +8,9 @@ use serde_json::{Value, json};
 use super::{FAMILIES, mine};
 use crate::Session;
 use crate::draw::actions::{Behaviour, Dialog, Literal, Local};
-use crate::stencil::family_extras::connectors::SHARED_WITH_BLOCKS;
-use crate::stencil::family_general::blocks::shared::FILLED;
 use crate::stencil::family_general::figure::{Facts, Kind};
 use crate::stencil::flowchart_tests::{ink_near, render};
+use crate::stencil::hooks::blocks::{FILLED, SHARED_WITH_BLOCKS};
 use crate::stencil::look::Flag;
 use crate::stencil::{Units, catalogue, find_master, find_master_in, find_stencil};
 

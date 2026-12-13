@@ -1,16 +1,20 @@
-//! The title bar: the Quick Access Toolbar, the drawing's name followed by the application's, a search box,
+//! The title bar: the Quick Access Toolbar, the drawing's name followed by the application's, the search box,
 //! the account, and the window buttons when the app draws its own frame.
 //!
 //! The order is (2024 to 2026) and R5 (the Quick Access Toolbar holds Save, Undo and Redo by
-//! default). The search box and the account do nothing yet, so they are drawn quiet.
+//! default). The account does nothing yet, so it is drawn quiet. The search box and its list are `help/search.rs`; a box
+//! collapsed to a magnifier, or a window too narrow for the box, shows the magnifier at the right end.
 
-use egui::{Align, Align2, Frame, Layout, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
+use diacraft_help::tables::Place;
+use egui::{Align, Align2, CornerRadius, Frame, Layout, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
 use serde_json::json;
 
 use crate::app::{DiacraftApp, TOP_BAR_MARGIN, TOP_BAR_ROW_HEIGHT, handed_to_os, window_button};
+use crate::help::ScreenTips as _;
 use crate::icons::{self, Base, Icon};
+use crate::ribbon::keytips::Target;
 use crate::theme::{self, Tokens, size};
-use crate::widgets::{self, paint_input, text_width, tip};
+use crate::widgets::{self, text_width, tip};
 
 /// The application name, as the bar shows it after the drawing's.
 pub const APP_NAME: &str = "DiaCraft";
@@ -22,9 +26,13 @@ pub const QAT: [(&str, Base, Option<&str>); 3] =
 const QAT_BUTTON: f32 = 28.0;
 const SEARCH_MAX: f32 = 300.0;
 const SEARCH_MIN: f32 = 110.0;
+const SEARCH_H: f32 = 26.0;
+const MAGNIFIER: f32 = 28.0;
 
 impl DiacraftApp {
     pub(crate) fn title_bar(&mut self, ui: &mut Ui, t: Tokens) {
+        // A gallery the search box dropped is pressed once the ribbon has drawn its tab, which comes after this bar.
+        self.search_advance_drop(ui.ctx());
         let frame = Frame::new().fill(t.top_bar_fill).inner_margin(TOP_BAR_MARGIN);
         let panel = egui::Panel::top("top_bar").show_separator_line(false).frame(frame).show(ui, |ui| {
             self.run_probe(crate::Stage::Panel("top_bar"));
@@ -95,7 +103,7 @@ impl DiacraftApp {
 
     fn quick_access(&mut self, ui: &mut Ui, t: &Tokens, mut x: f32, bar: Rect) -> f32 {
         for (label, base, command) in QAT {
-            let enabled = command.is_some_and(|c| self.command_enabled(c).is_ok()) && (label != "Save" || self.can_save());
+            let enabled = self.toolbar_enabled(label);
             // Undo and Redo name the step they would take; the element's id stays the button's own word.
             let name = self.step_name(label);
             let r = Rect::from_min_size(pos2(x, bar.center().y - QAT_BUTTON / 2.0), Vec2::splat(QAT_BUTTON));
@@ -104,7 +112,12 @@ impl DiacraftApp {
             widgets::paint_button_bg(ui, r, &resp, enabled, false, t, 4);
             icons::paint(ui.painter(), r.shrink(5.0), Icon::of(base), t, enabled);
             self.note(format!("qat.{label}"), r, enabled);
-            if resp.on_hover_text(tip(&name, enabled)).clicked()
+            // A click, or the button's KeyTip (`ribbon/keytips.rs`).
+            let keyed = self.keytips_take(Target::Toolbar(label)) && enabled;
+            let places: Vec<Place> = command.map(|c| Place::Command(c.to_owned())).into_iter().collect();
+            let clicked = resp.clicked();
+            self.command_tip(&resp, &name, command, &places, enabled);
+            if (clicked || keyed)
                 && let Some(c) = command
             {
                 if c == "file.save" {
@@ -122,8 +135,14 @@ impl DiacraftApp {
         widgets::name_button(&resp, false, "Customize Quick Access Toolbar");
         icons::chevron(ui.painter(), r.center(), 2.5, t.text_disabled);
         self.note("qat.customize", r, false);
-        resp.on_hover_text(tip("Customize Quick Access Toolbar", false));
+        resp.menu_tip(tip("Customize Quick Access Toolbar", false));
         r.right() + 4.0
+    }
+
+    /// Whether the Quick Access Toolbar's button `button` can be used now.
+    pub(crate) fn toolbar_enabled(&self, button: &str) -> bool {
+        let command = QAT.iter().find(|(label, ..)| *label == button).and_then(|(.., command)| *command);
+        command.is_some_and(|c| self.command_enabled(c).is_ok()) && (button != "Save" || self.can_save())
     }
 
     /// What the Quick Access Toolbar's button `button` is called: "Undo <label>" and "Redo <label>" with the name of the step the history would take back or put again (`History::next_undo_label`,
@@ -145,21 +164,22 @@ impl DiacraftApp {
         ui.painter().circle(r.center(), 12.0, t.icon_fill_disabled, Stroke::new(1.0, t.input_border));
         icons::paint(ui.painter(), r.shrink(6.0), Icon::of(Base::Person), t, false);
         self.note("titlebar.account", r, false);
-        resp.on_hover_text(tip("Account", false));
+        resp.screen_tip(tip("Account", false));
         r.left() - 8.0
     }
 
-    /// The drawing's name and the application's, and the search box after them, in the room between `from` and `to`.
+    /// The drawing's name and the application's, and the search box after them, in the room between `from` and `to`. A box collapsed to a magnifier, or a window with
+    /// no room for it, has the magnifier at the right end instead: search is never missing.
     fn name_and_search(&mut self, ui: &mut Ui, t: &Tokens, from: f32, to: f32, bar: Rect) {
         let title = self.window_title();
         let font = theme::font(size::BAR + 0.5);
         let want = text_width(ui, &title, &font);
         let room = (to - from).max(0.0);
-        // The name keeps what it needs while the search box is given the rest, but never less than its minimum, and the box
-        // goes altogether when the window is too narrow for it.
+        // The name keeps what it needs while the search box is given the rest, but never less than its minimum.
         let search_w = (room - want - 24.0).clamp(0.0, SEARCH_MAX);
-        let show_search = search_w >= SEARCH_MIN;
-        let name_w = if show_search { want.min(room - search_w - 24.0) } else { want.min(room) }.max(0.0);
+        let compact = self.search_collapsed() || search_w < SEARCH_MIN;
+        let end = if compact { to - MAGNIFIER - 4.0 } else { to };
+        let name_w = if compact { want.min(end - from) } else { want.min(room - search_w - 24.0) }.max(0.0);
         let name_rect = Rect::from_min_size(pos2(from, bar.top()), vec2(name_w, bar.height()));
         let painter = ui.painter().with_clip_rect(name_rect);
         painter.text(pos2(name_rect.left(), bar.center().y), Align2::LEFT_CENTER, &title, font, t.top_bar_text);
@@ -167,15 +187,31 @@ impl DiacraftApp {
         let resp = ui.interact(name_rect, ui.scope_id().with("window_title"), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &title));
         self.note("titlebar.name", name_rect, true);
-        if show_search {
+        if compact {
+            let magnifier = Rect::from_center_size(pos2(to - MAGNIFIER / 2.0, bar.center().y), Vec2::splat(MAGNIFIER));
+            self.search_compact(true, magnifier);
+            if self.search_expanded() {
+                self.search_over_bar(ui, t, magnifier.right(), bar);
+            } else {
+                self.search_magnifier(ui, t, magnifier);
+            }
+        } else {
             let free = Rect::from_min_max(pos2(name_rect.right() + 24.0, bar.top()), pos2(to, bar.bottom()));
             let w = search_w.min(free.width());
-            let r = Rect::from_center_size(pos2(free.center().x, bar.center().y), vec2(w, 26.0));
-            let resp = ui.interact(r, ui.scope_id().with("title_search"), Sense::hover());
-            widgets::name_button(&resp, false, "Search");
-            paint_input(ui, r, "Search", true, t, false);
-            self.note("titlebar.search", r, false);
-            resp.on_hover_text(tip("Search", false));
+            let r = Rect::from_center_size(pos2(free.center().x, bar.center().y), vec2(w, SEARCH_H));
+            self.search_compact(false, r);
+            self.search_box(ui, t, r);
         }
+    }
+
+    /// The whole box over the title bar, ending where its magnifier does: what a collapsed or narrow bar opens.
+    fn search_over_bar(&mut self, ui: &mut Ui, t: &Tokens, right: f32, bar: Rect) {
+        let width = SEARCH_MAX.min(bar.width() - 8.0).max(0.0);
+        let left = (right - width).max(bar.left() + 4.0);
+        let r = Rect::from_min_size(pos2(left, bar.center().y - SEARCH_H / 2.0), vec2(width, SEARCH_H));
+        // What lies under the box (the name) is covered; the box is drawn after it, so it takes the pointer and the keyboard before it. It is no area of its own,
+        // which would be a sizing pass in which a box cannot take the keyboard.
+        ui.painter().rect_filled(r.expand(3.0), CornerRadius::ZERO, t.top_bar_fill);
+        self.search_box(ui, t, r);
     }
 }

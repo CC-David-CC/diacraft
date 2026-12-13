@@ -27,13 +27,35 @@ pub const PROGRAM: &str = "diacraft-cli";
 pub const APP: &str = "diacraft";
 
 /// The commands, in the order the help lists them.
-pub const COMMANDS: [&str; 10] = ["mcp", "run", "commands", "oracle", "export", "convert", "roundtrip", "compare", "completions", "man"];
+pub const COMMANDS: [&str; 11] = ["mcp", "run", "commands", "oracle", "export", "report", "convert", "roundtrip", "compare", "completions", "man"];
 
 /// The shells the completions are written for, in the order the help names them.
 pub const SHELLS: [&str; 5] = ["bash", "zsh", "fish", "powershell", "elvish"];
 
 /// The types of drawing, stencil and template that `file.open` reads.
-pub const DRAWINGS: [&str; 16] = [
+pub const DRAWINGS: [&str; 18] = [
+    "diacraft",
+    "diacraft-stencil",
+    "diacraft-template",
+    "vsdx",
+    "vsdm",
+    "vssx",
+    "vssm",
+    "vstx",
+    "vstm",
+    "odg",
+    "otg",
+    "fodg",
+    "drawio",
+    "dio",
+    "svg",
+    "svgz",
+    "excalidraw",
+    "json",
+];
+
+/// Input formats supported by the round-trip reader (scene import is not part of that command).
+pub const ROUNDTRIP_DRAWINGS: [&str; 16] = [
     "diacraft",
     "diacraft-stencil",
     "diacraft-template",
@@ -52,14 +74,16 @@ pub const DRAWINGS: [&str; 16] = [
     "svgz",
 ];
 
-/// The types of picture `export` writes.
-pub const PICTURES: [&str; 3] = ["png", "svg", "pdf"];
+/// The types `export` writes: the three pictures `convert` writes too (the first three), and a web page (`.html` or `.htm`), which `convert` does not write.
+pub const EXPORT_TYPES: [&str; 5] = ["png", "svg", "pdf", "html", "htm"];
 
 /// What a completion script offers where a command takes a file, by the type of file, as (command, argument, extensions in lower case without the dot). The arguments of no row
 /// complete every file: a script of steps, which can be called anything. A drawing is any type [`DRAWINGS`] names; `oracle` and `compare` read the types their help says.
 pub const FILE_TYPES: &[(&str, &str, &[&str])] = &[
     ("export", "file", &DRAWINGS),
-    ("export", "out", &PICTURES),
+    ("export", "out", &EXPORT_TYPES),
+    ("report", "file", &DRAWINGS),
+    ("report", "out", &["csv"]),
     ("convert", "file", &DRAWINGS),
     (
         "convert",
@@ -82,7 +106,7 @@ pub const FILE_TYPES: &[(&str, &str, &[&str])] = &[
             "pdf",
         ],
     ),
-    ("roundtrip", "file", &DRAWINGS),
+    ("roundtrip", "file", &ROUNDTRIP_DRAWINGS),
     ("roundtrip", "out", &["vsdx", "vsdm", "vssx", "vssm", "vstx", "vstm", "odg", "otg", "fodg"]),
     ("oracle", "file", &["vsdx", "vsdm", "vssx", "vssm", "vstx", "vstm", "jsonl", "json"]),
     ("compare", "file", &["vsdx", "vsdm", "vssx", "vssm", "vstx", "vstm", "odg", "otg", "fodg"]),
@@ -183,6 +207,11 @@ fn file_arg(arg: Arg) -> Arg {
     arg.value_hint(ValueHint::FilePath)
 }
 
+/// The ids of the reports `report --report` takes, for a completion script.
+fn report_ids() -> Vec<&'static str> {
+    diacraft_engine::report::REPORTS.iter().map(|r| r.id).collect()
+}
+
 /// The whole command line. With `registry`, `run --cmd` suggests each command id of the registry (what `commands` lists, with its label); without, it suggests none: the parser has
 /// no use for them and a run of the program need not build a session to list them.
 pub fn command(registry: Option<&[CommandId]>) -> Command {
@@ -253,6 +282,16 @@ pub fn command(registry: Option<&[CommandId]>) -> Command {
                 .arg(bundled_fonts("export")),
         )
         .subcommand(
+            sub("report", "Write a shape report of a drawing as a CSV file, or list the reports")
+                .arg(file_arg(words("file", "FILE", "the drawing to read")))
+                .arg(flag("report", "list"))
+                .arg(option("report", "report", "ID").value_parser(Suggest::words(&report_ids())).hide_possible_values(false))
+                .arg(option("report", "out", "PATH").value_hint(ValueHint::FilePath))
+                .arg(flag("report", "all-pages"))
+                .arg(option("report", "page", "N"))
+                .arg(option("report", "separator", "WORD").value_parser(Suggest::words(&["comma", "semicolon", "tab"]))),
+        )
+        .subcommand(
             sub("convert", "Write a drawing as another type, or as a picture")
                 .arg(file_arg(words("file", "FILE", "the drawing, stencil or template to read")))
                 .arg(option("convert", "out", "PATH").value_hint(ValueHint::FilePath))
@@ -277,7 +316,9 @@ pub fn command(registry: Option<&[CommandId]>) -> Command {
         .subcommand(
             sub("compare", "Compare two drawings")
                 .arg(file_arg(words("file", "FILE", "the two drawings, first and second")))
-                .arg(flag("compare", "content").help("check the two files for the same content: two VSDX packages, or two OpenDocument drawings")),
+                .arg(flag("compare", "content").help("check the two files for the same content: two VSDX packages, or two OpenDocument drawings"))
+                .arg(flag("compare", "changes").help("list the changes between two drawings of any type: the older one first, the newer one second"))
+                .arg(option("compare", "results", "FILE.csv").value_hint(ValueHint::FilePath).help("with --changes, also write the changes to this CSV file")),
         )
         .subcommand(
             sub("completions", "Print the completion script of a shell")

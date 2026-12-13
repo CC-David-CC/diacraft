@@ -31,6 +31,7 @@ use super::rows::Op;
 use super::view::Sel;
 use super::{bad, flag, place_params};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::ribbon::controls::submenu_height;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, paint_button_bg};
@@ -372,6 +373,7 @@ impl DiacraftApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "sheet_insert_section", None);
                 let button = ui.add_enabled(any, egui::Button::new(RichText::new("OK").font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                 seen.push(("sheet.card.insert.ok".to_owned(), button.rect, any));
                 ok |= button.clicked();
@@ -415,7 +417,7 @@ fn item_row(ui: &mut Ui, t: &Tokens, item: &mut Item, width: f32, seen: &mut Vec
         item.ticked = !item.ticked;
     }
     if !on {
-        resp.on_hover_text(item.offer.why());
+        resp.screen_tip(item.offer.why());
     }
 }
 
@@ -579,6 +581,7 @@ impl DiacraftApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "sheet_formula_card", None);
                 let button = ui.add(egui::Button::new(RichText::new("OK").font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                 seen.push(("sheet.card.formula.ok".to_owned(), button.rect, true));
                 ok |= button.clicked();

@@ -11,7 +11,7 @@ use diacraft_metafile::{Drawn, Paint as MPaint, Picture, Seg};
 use diacraft_render::{Gradient, GradientKind, GradientStop, Paint, Pixmap, Target};
 use kurbo::{Affine, BezPath, Cap, Join, Point};
 
-use crate::support::{body, line, poly, read, records, target};
+use crate::support::{body, check_the_text_bounds, line, poly, read, records, target};
 
 const ORANGE: Rgba = Rgba { r: 255, g: 145, b: 0, a: 255 };
 /// The WINTEST fixture's C: green at alpha 128.
@@ -280,6 +280,8 @@ fn text_under_a_see_through_fill_is_drawn_again_over_it() {
     // The order: the text, the fill, the text again.
     let kinds: Vec<u8> = pic.items.iter().map(|i| if matches!(i.drawn, Drawn::Text(_)) { b't' } else { b'f' }).collect();
     assert_eq!(kinds, b"tft");
+    // The run and the run drawn again have the run's cell in device pixels.
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 60, 28]; 2]);
 }
 
 /// A picture cannot be mixed over in vector: the piece of a see-through fill over a picture keeps the clip and blended pixel, and
@@ -402,6 +404,7 @@ fn a_run_under_an_opaque_shape_is_not_drawn_again() {
         solid(t, &rect(0.2, 0.1, 1.0, 0.45), GREEN);
     });
     hidden(&bytes);
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 60, 28]]);
     let pic = read(&bytes);
     assert_eq!(kinds(&pic), "tfff");
     assert!(pic.items.iter().all(|i| i.clip == 0));
@@ -421,6 +424,7 @@ fn a_run_partly_under_a_shape_is_drawn_again() {
         solid(t, &rect(0.1, 0.05, 0.5, 0.45), ORANGE);
         solid(t, &rect(0.2, 0.1, 1.0, 0.45), GREEN);
     });
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 60, 28]; 2]);
     let pic = read(&bytes);
     assert_eq!(kinds(&pic), "tffft");
     let t = texts(&pic);
@@ -459,6 +463,7 @@ fn two_shapes_side_by_side_hide_the_run_together() {
         solid(t, &rect(0.2, 0.1, 1.0, 0.45), GREEN);
     });
     hidden(&bytes);
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 60, 28]]);
     let pic = read(&bytes);
     assert_eq!(kinds(&pic), "tfffff");
     let f = filled(&pic);
@@ -478,6 +483,7 @@ fn a_see_through_fill_is_no_cover() {
         solid(t, &rect(0.1, 0.05, 0.75, 0.45), GREEN);
         solid(t, &rect(0.2, 0.1, 1.0, 0.45), BLUE);
     });
+    assert_eq!(check_the_text_bounds(&bytes), vec![[24, 11, 60, 28]; 3]);
     let pic = read(&bytes);
     assert_eq!(kinds(&pic), "tftfft");
     let t = texts(&pic);
@@ -493,6 +499,25 @@ fn a_see_through_fill_is_no_cover() {
     assert!(near_box(f[1].bbox, [72.0, 4.8, 96.0, 38.4]), "{:?}", f[1].bbox);
     assert_eq!(f[2].color, BLUE_OVER_GREEN_ON_WHITE);
     assert!(near_box(f[2].bbox, [19.2, 4.8, 72.0, 38.4]), "{:?}", f[2].bbox);
+}
+
+/// The band a cover must hold is in twips, whatever the run's units: a 28 pt run (units of four twips) from (4320, 2160)
+/// twips under a shape that holds its band in twips is hidden, and one under a shape that holds only where a band left in units would lie is
+/// drawn again.
+#[test]
+fn the_band_of_a_run_above_12_pt_is_in_twips() {
+    let (face, laid) = crate::text::v5();
+    let drawn = |cover: BezPath| -> usize {
+        let mut t = target(4.0, 2.0);
+        assert!(t.text_run(&crate::text::run_at(&face, &laid, Affine::translate((3.0, 0.5)), 28.0)));
+        solid(&mut t, &cover, ORANGE);
+        solid(&mut t, &rect(2.4, 0.1, 3.9, 1.3), GREEN);
+        texts(&read(&t.finish().unwrap())).len()
+    };
+    // The band in twips: x 4040 to 5132, y 1600 to 2720; the shape holds x 3600 to 5760 and y 1152 to 2880.
+    assert_eq!(drawn(rect(2.5, 0.0, 4.0, 1.2)), 1, "hidden");
+    // Where the band would lie in units of four twips, x 1010 to 1283 and y 400 to 680 twips: no cover of the run.
+    assert_eq!(drawn(rect(0.5, 1.4, 1.0, 1.8)), 2, "drawn again");
 }
 
 /// A writer of 2 in square with the four letters turned a quarter counterclockwise from (1.0, 0.5), then `O` on `cover` and the see-through
@@ -512,7 +537,10 @@ fn after_a_turned_run(cover: BezPath) -> Vec<u8> {
 #[test]
 fn a_turned_run_is_covered_along_its_own_baseline() {
     hidden(&after_a_turned_run(rect(0.75, 0.35, 1.25, 1.05)));
-    let pic = read(&after_a_turned_run(rect(0.75, 0.0, 1.25, 0.9)));
+    let bytes = after_a_turned_run(rect(0.75, 0.0, 1.25, 0.9));
+    // The turned run and its redraw have the cell up the page from (1440, 2160) twips.
+    assert_eq!(check_the_text_bounds(&bytes), vec![[83, 108, 100, 144]; 2]);
+    let pic = read(&bytes);
     let t = texts(&pic);
     assert_eq!(t.len(), 2, "{}", kinds(&pic));
     assert_ne!(t[1].0, 0);

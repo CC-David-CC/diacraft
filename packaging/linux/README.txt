@@ -10,6 +10,9 @@ What is in this folder
   install.sh                    installs both for your user (see below)
   app.diacraft.desktop the launcher entry that install.sh puts in your application menu
   documents/          document types and their file-manager icons, installed under share/
+  stencils/                     the stencils (sets of shapes) that are not built into the program, one file each: the program reads a
+                                file the first time you use a shape of it. Keep the folder beside diacraft (a program that is
+                                moved alone cannot draw those shapes)
   app.diacraft.png     the icon
   LICENSE-MIT, LICENSE-APACHE   the two licences DiaCraft is offered under; you may choose either
   NOTICE, ATTRIBUTION.md        credits, and where the pictures and fonts come from
@@ -35,7 +38,8 @@ Shell completions
 Other forms of this download, on the same release page: a .deb for Debian and Ubuntu (sudo apt install ./the-file.deb), an .rpm for Fedora (sudo dnf install ./the-file.rpm) and an AppImage (make it executable and run it).
 
 Install it
-  ./install.sh            copies the programs to ~/.local/bin, the entry and the icon to ~/.local/share
+  ./install.sh            copies the programs to ~/.local/bin, the entry and the icon to ~/.local/share, and the stencils to
+                          ~/.local/share/diacraft/stencils (where a program in ~/.local/bin looks for them)
   ./install.sh --uninstall
 
 What it needs

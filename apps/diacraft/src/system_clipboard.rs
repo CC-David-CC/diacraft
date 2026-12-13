@@ -4,7 +4,8 @@
 //! and the window hears how it ended ([`Put::Running`]). A system with no clipboard client (a compositor without data-control, GNOME's) refuses at once, and the
 //! window gives the labels to egui's clipboard instead. A read is never waited for: it runs on the service's thread after every write made before it
 //! (`diacraft_ui_egui::system_clipboard::read_offer`). Paste Special's list of the formats held and its read of one format run there the same way
-//! (`list_formats`, `read_format`). Text fields keep egui's own clipboard (eframe's `clipboard` feature).
+//! (`list_formats`, `read_format`). Text fields keep egui's own clipboard (eframe's `clipboard` feature), but for
+//! Copy and Cut of selected characters in a shape's text box, whose rich form comes here as an item.
 
 use std::time::{Duration, Instant};
 

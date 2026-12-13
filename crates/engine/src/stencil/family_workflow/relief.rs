@@ -8,6 +8,7 @@
 //! a vanishing point, which is the family's own to choose. Which edges are seen is decided at the figure's nominal size: an edge is seen when its outward normal points the way the depth goes.
 
 use crate::stencil::Co;
+use crate::stencil::maths::SameMaths;
 
 /// The side a face looks to: the side of its edges' outward normals that is the larger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +59,7 @@ pub(in crate::stencil) fn faces_with(front: &[(Co, Co)], back: impl Fn((Co, Co))
             let normal = (turn * (b.1 - a.1), -turn * (b.0 - a.0));
             let push = ((c.0 - a.0 + d.0 - b.0) / 2.0, (c.1 - a.1 + d.1 - b.1) / 2.0);
             let facing = normal.0 * push.0 + normal.1 * push.1;
-            let long = normal.0.hypot(normal.1) * push.0.hypot(push.1);
+            let long = normal.0.same_hypot(normal.1) * push.0.same_hypot(push.1);
             (long > 0.0 && facing / long > 1e-6).then_some(if normal.1.abs() >= normal.0.abs() { Face::Top } else { Face::Side })
         })
         .collect();

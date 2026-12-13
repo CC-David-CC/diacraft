@@ -1,6 +1,7 @@
 //! The Data tab's side of the engine: the Shape Data of a shape (`shapedata.list`, `shapedata.set`, `shapedata.define`, `shapedata.types`). The rules are named in `draw/shapedata.rs`
 //! and in `docs/editing-commands.md`, "Shape Data".
 
+use diacraft_units::Unit;
 use serde_json::{Map, Value, json};
 
 use super::params::{optional_whole, page_for};
@@ -71,7 +72,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Shape Data Types",
             ["Data", "Show/Hide"],
             None,
-            "none",
+            "page: whole number, optional, the id of the page whose drawing unit the examples of a number are in (default: the first page that is not a background); \
+             calendar: whole number, optional, the calendar a date field holds, which date_calendars lists after Gregorian when it is one of 1 to 13. \
+             Answers {types, calendars, date_calendars}: the eight types as {code, id, label, list, formats, live}, where formats is the menu of the List formats button as {picture, label} \
+             (the picture a pick writes into Format and the words the menu shows, a date's an example, none for a list and a truth value) and live is {language, calendar, list_formats}, \
+             which of those three controls apply to the type, the fourteen calendars as {code, name} and date_calendars, the calendars a date field's Calendar box offers",
             has_document,
             types
         ),
@@ -85,7 +90,7 @@ fn target_page(s: &Session, p: &Value, id: u32, cmd: &str) -> Result<u32> {
     page_for(doc, named, &[id], cmd)
 }
 
-fn field_json(f: &Field) -> Value {
+pub(super) fn field_json(f: &Field) -> Value {
     let mut out = json!({
         "row": f.row,
         "label": f.label,
@@ -168,7 +173,7 @@ fn flag_of(map: &Map<String, Value>, key: &str, cmd: &str, n: usize) -> Result<O
 }
 
 /// The fields a `fields` param gives, each key checked.
-fn specs_of(p: &Value, cmd: &str) -> Result<Vec<FieldSpec>> {
+pub(super) fn specs_of(p: &Value, cmd: &str) -> Result<Vec<FieldSpec>> {
     let Some(Value::Array(items)) = p.get("fields") else {
         return Err(bad(cmd, "`fields` must be an array of fields"));
     };
@@ -317,8 +322,22 @@ fn define(s: &mut Session, p: &Value) -> Result<Value> {
     answer(s, page, id, &applied, ID)
 }
 
-/// The eight types with the formats each offers, and the fourteen calendars → `{types, calendars}`.
-fn types(_s: &mut Session, _p: &Value) -> Result<Value> {
+/// The unit the page measures in (its `DrawingScale`'s), the inch for a drawing with no page. A page named that is not there is refused.
+fn drawing_unit(s: &Session, named: Option<u32>, cmd: &str) -> Result<Unit> {
+    let doc = s.document().ok_or_else(|| failed(cmd, "no document open"))?;
+    let page = match named {
+        Some(id) => Some(doc.page(id).ok_or_else(|| bad(cmd, format!("there is no page {id}")))?),
+        None => doc.first_foreground_page().map(AsRef::as_ref),
+    };
+    let code = page.and_then(|p| p.sheet.cell("DrawingScale")).and_then(|c| c.unit.as_deref()).unwrap_or("");
+    Ok(crate::lengths::page_unit(code))
+}
+
+/// The eight types with the format menu of each and the controls each leaves live, the fourteen calendars and the ones a date field's box offers → `{types, calendars, date_calendars}`.
+fn types(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "shapedata.types";
+    let held = optional_whole(p, "calendar", ID)?;
+    let unit = drawing_unit(s, optional_whole(p, "page", ID)?, ID)?;
     let types: Vec<Value> = Kind::ALL
         .iter()
         .map(|k| {
@@ -327,10 +346,13 @@ fn types(_s: &mut Session, _p: &Value) -> Result<Value> {
                 "id": k.word(),
                 "label": k.label(),
                 "list": k.is_list(),
-                "formats": k.formats().into_iter().map(|(picture, label)| json!({"picture": picture, "label": label})).collect::<Vec<_>>(),
+                "formats": k.formats(unit).into_iter().map(|(picture, label)| json!({"picture": picture, "label": label})).collect::<Vec<_>>(),
+                "live": {"language": k.has_language(), "calendar": k.has_calendar(), "list_formats": k.has_format_menu()},
             })
         })
         .collect();
-    let calendars: Vec<Value> = shapedata::CALENDARS.iter().enumerate().map(|(code, name)| json!({"code": code, "name": name})).collect();
-    Ok(json!({ "types": types, "calendars": calendars }))
+    let calendar = |(code, name): (u32, &str)| json!({"code": code, "name": name});
+    let calendars: Vec<Value> = (0..).zip(shapedata::CALENDARS).map(calendar).collect();
+    let offered: Vec<Value> = shapedata::offered_calendars(held).into_iter().map(calendar).collect();
+    Ok(json!({ "types": types, "calendars": calendars, "date_calendars": offered }))
 }

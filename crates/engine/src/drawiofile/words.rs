@@ -10,49 +10,18 @@
 //! in brackets are the file's own (a shape's name, a style key), escaped and cut by the reader and cut again here.
 
 use diacraft_mxfile::Report;
-use serde_json::{Value, json};
+use diacraft_sort::SharedSort as _;
 
 use super::finish::Finished;
 use crate::shown;
 
-/// The cases of a class that the `imported` field keeps, and the most a sentence names.
-pub const CASES_KEPT: usize = 5;
+pub use crate::import::{CASES_KEPT, Imported, MAX_NOTES, MOST_LIBRARIES, Note, what_changed, words};
 
-/// The most notes the field holds, whatever a result it is read from claims: the reader has fewer than sixty classes.
-pub const MAX_NOTES: usize = 128;
-
-/// The longest the file's name is, in characters, in a sentence.
+/// The class of the stand-ins, whose sentence names their libraries.
+const STAND_INS: &str = "drawio_shape_approximated";
 const NAME_CHARS: usize = 64;
-
-/// The longest a case is, in characters, in a sentence.
 const CASE_CHARS: usize = 120;
-
-/// The longest a class's word is, in characters, read back from a result.
 const CLASS_CHARS: usize = 64;
-
-/// What the open of a file did beside the drawing: the classes the reader noted, with the finish's, and the connectors the engine routed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Imported {
-    /// The file's name as the person knows it (`flow.drawio`), escaped and cut; empty when it has none.
-    pub name: String,
-    /// The classes that applied, each once, in the order of the sentences.
-    pub notes: Vec<Note>,
-    /// The right-angle connectors the engine routed again, so that their bends may differ from the file's.
-    pub routed: u64,
-    /// The right-angle connectors the engine could not route (past the most one open routes, or a route it would not make): they keep the route the reader gave them.
-    pub left_unrouted: u64,
-}
-
-/// One class that applied: how many times, and the first cases.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Note {
-    /// The class's word (`drawio_shape_approximated`).
-    pub class: String,
-    /// How many times it happened.
-    pub count: u64,
-    /// The first [`CASES_KEPT`] cases the reader named, escaped and cut.
-    pub cases: Vec<String>,
-}
 
 /// A class's sentence: `text` for any count, with `{n}` the count and `{s}`, `{is}`, `{was}`, `{has}`, `{does}`, `{its}` and `{keeps_s}` (the ending of a verb: "loses" for one, "lose" for more)
 /// the word the count asks for ([`fill`]). `named` is for the classes whose cases are names and counts (`rounded 40`), which the sentence gives in brackets.
@@ -73,7 +42,8 @@ const fn say_named(class: &'static str, text: &'static str) -> Say {
 /// The sentences, in M-WARN's order. Each ends with no full stop: [`sentence`] adds the names, then it.
 const SAYS: &[Say] = &[
     // The mapping's (M-WARN).
-    say_named("drawio_shape_approximated", "{n} shape{s} from shape libraries DiaCraft does not have {is} shown as rectangles"),
+    say("drawio_library_shape_drawn", "{n} shape{s} from draw.io's shape libraries {is} drawn with DiaCraft's shapes of the same kind"),
+    say(STAND_INS, "{n} shape{s} from shape libraries DiaCraft does not draw {is} shown as rectangles"),
     say_named("drawio_style_keys_ignored", "{n} style setting{s} that DiaCraft does not use {was} ignored"),
     say(
         "drawio_page_colour_dropped",
@@ -146,6 +116,8 @@ const SAYS: &[Say] = &[
     say("drawio_too_deep_tree", "{n} cell{s} nested too deeply {was} moved to the first layer"),
     say("drawio_unknown_attribute", "In {n} page{s}, attributes that DiaCraft does not know were skipped"),
     say("drawio_attribute_unreadable", "{n} stored setting{s} could not be read and {is} left out"),
+    // The import's own, for a draw.io file and an Excalidraw file alike: the words of an open's note (`pictures::no_visible_pixels_words`).
+    say(crate::import::NO_VISIBLE_PIXELS, "{n} picture{s} {has} no visible pixels and show{keeps_s} nothing: every pixel is see-through"),
 ];
 
 /// Where a class stands in the order of the sentences: its place in the table, and after every class of it a class the table does not have.
@@ -180,12 +152,36 @@ fn sentence(note: &Note) -> String {
         );
     };
     let mut out = fill(say.text, note.count);
+    if note.class == STAND_INS {
+        out.push_str(&libraries_part(note));
+    }
     if say.named && !note.cases.is_empty() {
         let names: Vec<String> = note.cases.iter().take(CASES_KEPT).map(|c| shown(c, CASE_CHARS)).collect();
         out.push_str(&format!(" ({})", names.join(", ")));
     }
     out.push('.');
     out
+}
+
+/// What the stand-ins' sentence says of their libraries (S-R54): `: 7 of mxgraph.cisco19, 3 of mxgraph.office, 1 of mxgraph.mockup, and 1 more`, the most the note names and then the
+/// shapes of the others; nothing for a note that names no library (a name with none is counted in the sentence's number and named in the details only).
+fn libraries_part(note: &Note) -> String {
+    let mut parts: Vec<String> = note.libraries.iter().take(MOST_LIBRARIES).map(|(name, n)| format!("{n} of {}", shown(name, CASE_CHARS))).collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let named = note.libraries.iter().take(MOST_LIBRARIES).fold(0u64, |sum, (_, n)| sum.saturating_add(*n));
+    let others = note.count.saturating_sub(named);
+    if others > 0 {
+        parts.push(format!("{others} more"));
+    }
+    let list = match parts.as_slice() {
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [init @ .., last] => format!("{}, and {last}", init.join(", ")),
+        [] => String::new(),
+    };
+    format!(": {list}")
 }
 
 impl Imported {
@@ -200,44 +196,27 @@ impl Imported {
                 class: (*class).to_owned(),
                 count: noted.count,
                 cases: noted.cases.iter().take(CASES_KEPT).cloned().collect(),
+                libraries: noted.parts.iter().take(MOST_LIBRARIES).cloned().collect(),
             })
             .collect();
         if finished.values_left > 0 {
-            notes.push(Note { class: "drawio_values_not_worked_out".to_owned(), count: u64::from(finished.values_left), cases: Vec::new() });
+            notes.push(Note {
+                class: "drawio_values_not_worked_out".to_owned(),
+                count: u64::from(finished.values_left),
+                cases: Vec::new(),
+                libraries: Vec::new(),
+            });
         }
         // The order of the sentences, and of the classes the table has none for, by name.
-        notes.sort_by(|a, b| rank(&a.class).cmp(&rank(&b.class)).then_with(|| a.class.cmp(&b.class)));
+        notes.shared_sort_by(|a, b| rank(&a.class).cmp(&rank(&b.class)).then_with(|| a.class.cmp(&b.class)));
         Imported { name: shown(name, NAME_CHARS), notes, routed: finished.routed, left_unrouted: finished.left_unrouted }
-    }
-
-    /// How many times the reader and the finish noted something: the open's `warning_count`.
-    pub fn warning_count(&self) -> u64 {
-        self.notes.iter().fold(0u64, |sum, n| sum.saturating_add(n.count))
-    }
-
-    /// The result's `imported` field: `{name, notes: [{class, count, cases}], routed, left_unrouted}`.
-    pub fn to_json(&self) -> Value {
-        let notes: Vec<Value> = self.notes.iter().map(|n| json!({ "class": n.class, "count": n.count, "cases": n.cases })).collect();
-        json!({ "name": self.name, "notes": notes, "routed": self.routed, "left_unrouted": self.left_unrouted })
-    }
-
-    /// The `imported` field of a result, or `None` for a value that is not one. Bounded whatever it holds: at most [`MAX_NOTES`] notes, and at most
-    /// [`CASES_KEPT`] entries of each note's cases examined, of which the texts are kept, each cut.
-    pub fn from_json(value: &Value) -> Option<Imported> {
-        let name = shown(value.get("name")?.as_str()?, NAME_CHARS);
-        let mut notes = Vec::new();
-        for entry in value.get("notes")?.as_array()?.iter().take(MAX_NOTES) {
-            let class = shown(entry.get("class")?.as_str()?, CLASS_CHARS);
-            let cases = entry.get("cases")?.as_array()?.iter().take(CASES_KEPT).filter_map(Value::as_str).map(|c| shown(c, CASE_CHARS)).collect();
-            notes.push(Note { class, count: entry.get("count")?.as_u64()?, cases });
-        }
-        Some(Imported { name, notes, routed: value.get("routed")?.as_u64()?, left_unrouted: value.get("left_unrouted")?.as_u64()? })
     }
 }
 
 /// What the import left out, drawn plainly or could not do, one sentence for each class that applies and for the routing, in order: the lines of the result's `warnings`.
-pub fn what_changed(imported: &Imported) -> Vec<String> {
-    let mut out: Vec<String> = imported.notes.iter().map(sentence).collect();
+pub(crate) fn legacy_changes(imported: &Imported) -> Vec<String> {
+    let mut out: Vec<String> =
+        imported.notes.iter().map(|note| crate::scenejsonfile::words::sentence(note).unwrap_or_else(|| sentence(note))).collect();
     if imported.routed > 0 {
         out.push(fill("{n} right-angle connector{s} {was} routed by DiaCraft, so the bends may differ from the file's.", imported.routed));
     }
@@ -251,10 +230,10 @@ pub fn what_changed(imported: &Imported) -> Vec<String> {
 }
 
 /// The card's sentences, in order: that the file was opened as a new drawing and what saving does, then what changed ([`what_changed`]).
-pub fn words(imported: &Imported) -> Vec<String> {
+pub(crate) fn legacy_words(imported: &Imported) -> Vec<String> {
     let name = if imported.name.is_empty() { "The file".to_owned() } else { imported.name.clone() };
     let kept = if imported.name.is_empty() { "the file".to_owned() } else { imported.name.clone() };
     let mut out = vec![format!("{name} was opened as a new drawing. Save asks before it replaces {kept}.")];
-    out.extend(what_changed(imported));
+    out.extend(legacy_changes(imported));
     out
 }

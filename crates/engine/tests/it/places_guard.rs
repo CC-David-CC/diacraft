@@ -176,11 +176,17 @@ const HELD: &[(&str, usize)] = &[
     ("draw/relayout/org_hostile.rs", 5),
     ("draw/route_cost.rs", 7),
     ("odgfile/preview_cost.rs", 1),
-    // A field of another name that the count takes for a list (`layer.shapes`, `Remap::rows`, a builder's `rows`, `Spent::Rows`, the budget of a scene).
+    // A field of another name that the count takes for a list (`layer.shapes`, `Remap::rows`, a builder's `rows`, `Spent::Rows`, the budget of a scene, the number of shapes a set command
+    // says it changed).
+    ("draw/shapedata_sets.rs", 2),
+    // The top shapes a sheet of a print of a selection draws (`Sheet::shapes`), a print plan's list and no model's.
+    ("print.rs", 1),
     ("draw/conn_points/edges.rs", 2),
     ("draw/conn_refs.rs", 1),
     ("draw/find/replace.rs", 1),
     ("draw/layers.rs", 1),
+    // The rows of a section the points editor reads into its own model (`vertices::read`), which it builds one by one and never gives back as a list.
+    ("draw/pen/vertices/read.rs", 4),
     ("draw/route_scene/put.rs", 8),
     ("draw/shapeops/operand.rs", 4),
     ("draw/sheet_rows.rs", 4),
@@ -254,6 +260,13 @@ fn cell_writes_in(line: &str) -> usize {
     n + line.matches(".cells = ").count()
 }
 
+#[test]
+fn a_write_to_a_list_of_cells_is_counted_and_a_list_of_changed_cells_is_not() {
+    assert_eq!(cell_writes_in("section.cells.insert(CellName::new(name), cell);"), 1);
+    assert_eq!(cell_writes_in("row.cells = kept;"), 1);
+    assert_eq!(cell_writes_in("changed.extend(names.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));"), 0);
+}
+
 /// The count of writes of lists of cells of each production file of every crate's `src`, by its path below `crates/` (`engine/src/draw/rows.rs`).
 fn cell_counts() -> BTreeMap<String, usize> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the engine is in the crates folder").to_path_buf();
@@ -298,7 +311,7 @@ const HELD_CELLS: &[(&str, usize)] = &[
     ("engine/src/draw/data_graphic/build.rs", 5),
     ("engine/src/draw/container/swimlane.rs", 1),
     ("engine/src/draw/drop_scale.rs", 2),
-    ("engine/src/draw/group.rs", 6),
+    ("engine/src/draw/group.rs", 1),
     ("engine/src/draw/rows.rs", 1),
     ("engine/src/draw/conn_points/edit.rs", 1),
     ("engine/src/draw/shapeops/apply.rs", 3),
@@ -327,7 +340,7 @@ const HELD_CELLS: &[(&str, usize)] = &[
     // given them by `Row::put_cell` (`complete_row_with`).
     ("doc/src/root_text.rs", 1),
     // The merge of the rows a copy into an instance puts in, which keeps the count right by hand (`cell_names` and `cells_changed`, `put_in_order`).
-    ("engine/src/draw/sheet_copy.rs", 4),
+    ("engine/src/draw/sheet_copy.rs", 3),
     // A cell **put under the name it holds** replaces it and makes none: no node moves (the colours of a stencil's style a bring maps to the drawing's palette).
     ("engine/src/stencil/bring.rs", 3),
     // The copy an `.odg` save is given (`flatten.rs`): a sheet, a section or a row it makes new, whose nodes are put on it when it is complete (`Sheet::take_places_of`, `Section::take_places_of` and
@@ -339,11 +352,8 @@ const HELD_CELLS: &[(&str, usize)] = &[
     ("calc/src/changes.rs", 1),
     ("doc/src/resolve.rs", 1),
     ("engine/src/cmd/relayout.rs", 3),
-    ("engine/src/draw/clipboard.rs", 3),
     ("engine/src/draw/conn_refs.rs", 1),
-    ("engine/src/draw/page_fit.rs", 2),
     ("engine/src/draw/page_setup.rs", 1),
-    ("engine/src/draw/refit.rs", 5),
     ("engine/src/draw/relayout/mod.rs", 1),
     ("engine/src/draw/route_scene/put.rs", 1),
     ("engine/src/draw/shapeops/snap.rs", 1),
@@ -367,10 +377,12 @@ const HELD_CELLS: &[(&str, usize)] = &[
     ("testkit/src/model.rs", 1),
     // A file being read: a reader makes a sheet from the file's elements, and **the nodes of the file are put on it as it is made** (the count of the children seen so far), or, for an `.odg`, after
     // the cells (`shell::apply`), so no node is held while a cell goes in.
-    ("sheetxml/src/read.rs", 2),
+    ("sheetxml/src/read.rs", 1),
     ("odg/src/read/connectors.rs", 1),
     ("odg/src/read/keep.rs", 1),
     ("odg/src/read/custom.rs", 3),
+    // The fingerprints of the effect cells a read took from the markup, kept for the writer (`judge_data`): `Natives::cells`, a map of another name.
+    ("odg/src/read/extrude.rs", 1),
     ("odg/src/read/layers.rs", 1),
     ("odg/src/read/outputs.rs", 1),
     ("odg/src/read/pages.rs", 1),
@@ -380,6 +392,8 @@ const HELD_CELLS: &[(&str, usize)] = &[
     ("odg/src/ext/payload.rs", 3),
     // The draw.io reader (`put`) makes every sheet new: the model it builds holds no node of the file.
     ("mxfile/src/model/kit.rs", 1),
+    // The scene reader constructs new sheets and keeps no unknown source nodes beside their cells.
+    ("scenejson/src/model/cells.rs", 3),
     // The draw.io reader's counting read (`Builder::let_go`) drops the cells of a sheet it made new, in a drawing that is thrown away: it holds no node of a file.
     ("mxfile/src/model/mod.rs", 2),
     // The reader of pasted SVG (`put`) makes every sheet new: the model it builds holds no node of the file.
@@ -395,6 +409,10 @@ const HELD_CELLS: &[(&str, usize)] = &[
     ("odg/src/write/own.rs", 4),
     ("odg/src/write/plan.rs", 2),
     ("odg/src/write/runs/model.rs", 2),
+    // The shadow cells of the data a style carries, taken out and put again after an edit of the shadow (`restate`): `Cells` of a payload, which hold no node.
+    ("odg/src/write/shadow.rs", 2),
+    // The effect cells put in the data a style carries, once that data speaks of an extrusion (`restate`): `Cells` of a payload, which hold no node.
+    ("odg/src/write/extrude.rs", 1),
     // The cells a text face's style says (`text_face_ops`, ORG.GROUPS.ODG): a sheet made new that the style is made from, and no model's.
     ("odg/src/write/shapes.rs", 1),
     // The tier 2 a style carries, made from the held data and the edit's (`merged_dia` and its helpers): a list of the extension's own, which holds no node of the file. The sixth

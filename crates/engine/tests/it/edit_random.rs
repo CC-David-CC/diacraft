@@ -420,13 +420,7 @@ fn the_same_with_the_shape_operations_among_them() {
         0xBB67_AE85_84CA_A73B,
         0x3C6E_F372_FE94_F82B,
     ];
-    for seed in seeds {
-        for (kind, n) in run_sequence_with(seed, 1_200, true, true, false, true) {
-            *ran.entry(kind).or_default() += n;
-        }
-    }
-    // Each operation really made or changed shapes, over the seeds, whatever else it was refused for.
-    for kind in [
+    let operations = [
         "shape.union",
         "shape.combine",
         "shape.fragment",
@@ -436,7 +430,20 @@ fn the_same_with_the_shape_operations_among_them() {
         "shape.trim",
         "shape.offset",
         "shape.fit_curve",
-    ] {
+    ];
+    // The seeds above all run. Group takes one shape, so a draw that was refused may now run, and every draw after it is another one: Intersect, which
+    // needs shapes that all overlap, is then reached once only. Further seeds run, forty at the most, until each operation has done its work twice.
+    let further = (1..=40_u64).map(|n| n.wrapping_mul(0xA54F_F53A_5F1D_36F1));
+    for (at, seed) in seeds.into_iter().chain(further).enumerate() {
+        if at >= seeds.len() && operations.iter().all(|kind| ran.get(kind).copied().unwrap_or(0) >= 2) {
+            break;
+        }
+        for (kind, n) in run_sequence_with(seed, 1_200, true, true, false, true) {
+            *ran.entry(kind).or_default() += n;
+        }
+    }
+    // Each operation really made or changed shapes, over the seeds, whatever else it was refused for.
+    for kind in operations {
         assert!(ran.get(kind).copied().unwrap_or(0) >= 2, "{kind} ran {:?} times: {ran:?}", ran.get(kind));
     }
 }

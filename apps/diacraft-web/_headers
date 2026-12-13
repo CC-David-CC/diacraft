@@ -21,6 +21,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# The stencil files the page fetches the first time a stencil outside the basic set is opened: each is named by its stencil and the first 16 digits of the SHA-256 of its bytes.
+/stencils/*
+  Cache-Control: public, max-age=31536000, immutable
+
 # The three files Trunk makes at the app's root (the glue, the page's style and its icon): `site --web` names them by the SHA-256 of their bytes, as the parts and the data are named.
 /diacraft-web-*.js
   Cache-Control: public, max-age=31536000, immutable

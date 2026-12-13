@@ -111,10 +111,15 @@ pub fn gzip(input: &[u8], limits: &Limits, work: &mut Work) -> Result<Vec<u8>, I
 /// The first `want` bytes (or fewer, when the stream holds fewer) a gzip stream inflates to, whether or not the rest of it can be read: what tells a compressed file's kind. The checksum is
 /// not looked at, and a stream damaged or cut short after its first bytes gives them. [`InflateError::Damaged`] when not a byte of it can be read, and a stream of nothing is no bytes.
 pub fn gzip_head(input: &[u8], want: usize) -> Result<Vec<u8>, InflateError> {
+    head_of(flate2::read::GzDecoder::new(input), want)
+}
+
+/// The body of [`gzip_head`] for any reader: the first `want` bytes it gives, read until it ends, faults after a byte or gives `want` of them. Apart from the
+/// decoder so that a proof can give the loop a reader of its own (the decoder is out of a proof's reach).
+fn head_of(mut source: impl Read, want: usize) -> Result<Vec<u8>, InflateError> {
     let mut out: Vec<u8> = Vec::new();
     out.try_reserve_exact(want).map_err(|_| InflateError::OutOfMemory)?;
     out.resize(want, 0);
-    let mut source = flate2::read::GzDecoder::new(input);
     let mut length = 0;
     while let Some(rest) = out.get_mut(length..).filter(|rest| !rest.is_empty()) {
         match source.read(rest) {
@@ -238,3 +243,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+mod kani_k2;

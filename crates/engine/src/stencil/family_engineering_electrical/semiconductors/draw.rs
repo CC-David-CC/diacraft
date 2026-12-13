@@ -4,6 +4,7 @@
 
 use super::super::kit::{Cv, F, P};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 /// The diode's sizes on its line: its half length along and its half height across.
 fn sizes(c: &Cv, f: &F) -> (f64, f64) {
@@ -116,7 +117,7 @@ fn bipolar_at(c: &mut Cv, base: usize, col: usize, emi: usize, x: f64) -> (P, P)
 
 /// The emitter's arrow on the line from the bar to the emitter's bend: out (NPN) or in (PNP), each shown while the Type row reads it.
 fn emitter_arrow(c: &mut Cv, from: P, to: P, row: &str, npn: &str, pnp: &str) {
-    let l = (to.0 - from.0).hypot(to.1 - from.1);
+    let l = (to.0 - from.0).same_hypot(to.1 - from.1);
     let len = l * 0.35;
     let f = c.line_frame(from, to);
     let half = len * 0.45;

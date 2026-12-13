@@ -14,13 +14,16 @@
 //! `theme.apply` and a shape put on a themed page do), and every cell of the line, fill and shadow families (and the stops of the fill's
 //! gradient, and the scheme cells that send a shape to its page) that still does not read the theme's marker is written as the call `THEMEVAL()` with the marker
 //! as its value, as the shapes of files the reference application saved hold them (the formulas replace the colours and weights a person set, which is
-//! what choosing a style does). Cells a shape that follows the `Theme` style already reads from it are not written. **A page with no theme** has none to answer: the
+//! what choosing a style does). Cells a shape that follows the `Theme` style already reads from it are not written. **The 21 effect cells a theme answers**
+//! (glow, reflection, soft edges, top bevel and sketch) go back to the theme the same way (`shape-effects.md`,
+//! `hand-drawn.md`), but **only those some sheet of the shape holds**: a cell held nowhere is not added, so a drawing whose styles hold no effect cell
+//! gains none. **A page with no theme** has none to answer: the
 //! command fails in words, and so does a drawing with no `Theme` style (a page that selects a theme and a drawing that holds none).
 //!
 //! **A member reached through a group** keeps the line or the fill it does not draw (its `LinePattern` or `FillPattern` is not written as `THEMEVAL()`), and one filled with
 //! its own line colour keeps its fill cells (`formatting/mod.rs`).
 //!
-//! **Bounded.** At most [`MAX_QUICK_SHAPES`] shapes in one command, each with at most about forty cells; the gallery makes one copy of the document and one reading
+//! **Bounded.** At most [`MAX_QUICK_SHAPES`] shapes in one command, each with at most about sixty cells; the gallery makes one copy of the document and one reading
 //! for each of its 46 tiles (a copy of a document is a handful of pointers) and reads one shape.
 
 use std::collections::BTreeMap;
@@ -34,10 +37,10 @@ use super::{Edits, New, Rgb, fill_is_line, first_leaf, keeps_none, targets_reach
 use crate::draw::Problem;
 use crate::theme::{follow_page_theme_refs, selection_of, theme_style_id};
 
-/// The most shapes one `shape.quick_style` works on: a style is thirty or forty cells for a shape that does not follow the `Theme` style.
+/// The most shapes one `shape.quick_style` works on: a style is at most about sixty cells for a shape that does not follow the `Theme` style.
 pub const MAX_QUICK_SHAPES: usize = 4_096;
 
-/// The cells of the line, fill and shadow families the theme answers for a Quick Style.
+/// The cells of the line and fill families the theme answers for a Quick Style.
 const LINE_CELLS: [&str; 5] = ["LineColor", "LineWeight", "LinePattern", "LineCap", "LineColorTrans"];
 const FILL_CELLS: [&str; 8] = [
     "FillForegnd",
@@ -49,7 +52,8 @@ const FILL_CELLS: [&str; 8] = [
     "FillGradientAngle",
     "RotateGradientWithShape",
 ];
-const SHADOW_CELLS: [&str; 8] = [
+/// The cells of the shadow family the theme answers for a Quick Style, in the order a shadow's link names them.
+pub const SHADOW_CELLS: [&str; 8] = [
     "ShdwForegnd",
     "ShdwForegndTrans",
     "ShdwPattern",
@@ -59,8 +63,32 @@ const SHADOW_CELLS: [&str; 8] = [
     "ShapeShdwScaleFactor",
     "ShapeShdwBlur",
 ];
+/// The effect cells the theme answers.
+const EFFECT_CELLS: [&str; 21] = [
+    "GlowColor",
+    "GlowColorTrans",
+    "GlowSize",
+    "ReflectionBlur",
+    "ReflectionDist",
+    "ReflectionSize",
+    "ReflectionTrans",
+    "SoftEdgesSize",
+    "SketchAmount",
+    "SketchEnabled",
+    "SketchFillChange",
+    "SketchLineChange",
+    "SketchLineWeight",
+    "BevelTopType",
+    "BevelTopWidth",
+    "BevelTopHeight",
+    "BevelContourColor",
+    "BevelContourSize",
+    "BevelMaterialType",
+    "BevelLightingType",
+    "BevelLightingAngle",
+];
 /// The cells that send a shape to its page's theme: 65534.
-const SCHEME_CELLS: [&str; 8] = [
+pub(super) const SCHEME_CELLS: [&str; 8] = [
     "ThemeIndex",
     "ColorSchemeIndex",
     "EffectSchemeIndex",
@@ -184,6 +212,14 @@ fn plan(doc: &Document, reader: &Reader<'_, '_>, sheet: &SheetRef, style: QuickS
         let kept = (no_line && *name == "LinePattern") || (no_fill && *name == "FillPattern") || (fill_follows_line && FILL_CELLS.contains(name));
         let addr = direct(name);
         if !kept && !reads_theme(reader, sheet, &addr) {
+            edits.put(doc, sheet, addr, &New::Themed);
+        }
+    }
+    // The effects some sheet holds, put back on the theme.
+    for name in EFFECT_CELLS {
+        let addr = direct(name);
+        let held = reader.res.resolve(sheet, &addr).is_some_and(|found| found.formula.cell.is_some() || found.value.cell.is_some());
+        if held && !reads_theme(reader, sheet, &addr) {
             edits.put(doc, sheet, addr, &New::Themed);
         }
     }

@@ -82,6 +82,16 @@ pub(crate) fn run(
     Ok(Vec::new())
 }
 
+/// Writes each value to its cell of the shape `id` of `page`, all or nothing, leaving a cell that holds its value already: what a [`Behaviour::Run`] handler does that sets more than one cell.
+pub(crate) fn set(doc: &mut Document, page: u32, id: u32, values: &[(Local, Literal)]) -> Result<(), Problem> {
+    let on = On { page, id };
+    let mut writes = Vec::new();
+    for &(cell, value) in values {
+        put(doc, on, cell, value, &mut writes)?;
+    }
+    write(doc, writes)
+}
+
 /// Refuses a shape on a locked layer, and a group that holds a member on one.
 fn refuse_locked(doc: &Document, on: On) -> Result<(), Problem> {
     if let Some((id, layer)) = crate::draw::layers::first_locked(doc, on.page, &[on.id])? {

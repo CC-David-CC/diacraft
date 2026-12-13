@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 
 use diacraft_doc::{CellAddr, Document, Resolver, RowKey, SectionKey, ShapeRef, SheetRef, TextPart, lang};
+use diacraft_sort::SharedSort as _;
 
 use super::leaf_below;
 use super::look::{Reader, Val, eval_ctx, row_addr, text_of};
@@ -167,7 +168,7 @@ pub(crate) fn apply_slots(own: &[TabStop], slots: &TabSlots) -> Vec<TabStop> {
     kept.retain(|stop| !written.iter().any(|new| same_place(new.position, stop.position)));
     let mut out = written;
     out.extend(kept);
-    out.sort_by(|a, b| a.position.total_cmp(&b.position));
+    out.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
     // A file's row may hold two stops at one place: the first stays.
     out.dedup_by(|later, earlier| same_place(earlier.position, later.position));
     out
@@ -286,7 +287,7 @@ pub(crate) fn sorted_stops(name: &str, stops: &[TabStop]) -> Result<Vec<TabStop>
             return Err(Problem::bad(format!("a stop's `position` must be from 0 to {MAX_TEXT_INCHES} inches")));
         }
     }
-    out.sort_by(|a, b| a.position.total_cmp(&b.position));
+    out.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
     for pair in out.windows(2) {
         if let [a, b] = pair
             && same_place(a.position, b.position)
@@ -322,7 +323,7 @@ pub(crate) fn read_row_stops(r: &Reader<'_, '_>, sheet: &SheetRef, ix: u32) -> (
         let align = TabAlign::from_cell(r.num(sheet, &row_addr("Tabs", ix, &format!("Alignment{j}")), 0.0));
         out.push(TabStop { position, align });
     }
-    out.sort_by(|a, b| a.position.total_cmp(&b.position));
+    out.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
     (out, more)
 }
 

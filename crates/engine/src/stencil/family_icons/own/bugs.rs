@@ -2,6 +2,7 @@
 //! style. Each is drawn new from the subject the spec names; nothing is traced.
 
 use crate::stencil::family_icons::art::Pen;
+use crate::stencil::maths::SameMaths;
 
 /// Six legs, three on each side of the middle line x = 12: each a bent line from the body, given for the left side and mirrored.
 fn legs(p: &mut Pen, left: &[[(f64, f64); 3]; 3]) {
@@ -117,7 +118,7 @@ pub(in crate::stencil::family_icons) fn mosquito(p: &mut Pen) {
 pub(in crate::stencil::family_icons) fn spider_web(p: &mut Pen) {
     let at = |r: f64, k: usize| {
         let a = (k as f64 * 45.0).to_radians();
-        (12.0 + r * a.cos(), 12.0 + r * a.sin())
+        (12.0 + r * a.same_cos(), 12.0 + r * a.same_sin())
     };
     for k in 0..4 {
         let ((x0, y0), (x1, y1)) = (at(10.0, k), at(10.0, k + 4));

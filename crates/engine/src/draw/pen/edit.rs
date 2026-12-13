@@ -12,10 +12,11 @@ use diacraft_doc::{Cell, CellName, Document, MAX_SHAPES_PER_PAGE, Row, Rows, She
 use kurbo::{Affine, Point};
 
 use super::bounds::bounds;
+use super::oned::{self, OneD};
 use super::{Drawn, P, Tool};
 use crate::draw::shapeops::{CRow, Frame, carry, flagged, row_of};
 use crate::draw::{Pose, Problem, Reader, checked, page_mut, page_stats, require_page, require_shape, settle, shape_mut, write_length};
-use crate::stencil::{self, DrawnFrame, drawn_shape};
+use crate::stencil::{self, DrawnFrame, drawn_line_shape, drawn_shape};
 
 /// The most rows of an existing path that a path is carried on from.
 pub(crate) const MAX_CONTINUED_ROWS: usize = 4_096;
@@ -75,8 +76,18 @@ impl Drawn {
     }
 }
 
-/// Adds the shape `drawn` to a page, drawn by `tool`: a shape with no master (`stencil/drawn.rs`) whose path is the rows, as the shares of the box round them. Its `ID` is above
-/// `above` as well as above every `ID` on the page (the session's high-water mark, as a dropped shape's is). A coordinate past the page's reach and a full page are refused.
+/// The 1-D frame a drawn path takes, when it takes one: an open path of one segment, which the Line, Arc, Pencil and Freeform tools draw. A closed path (every
+/// Rectangle and Ellipse among them) and a path of two or more segments are shapes with a box.
+pub(crate) fn one_d_of(drawn: &Drawn) -> Option<OneD> {
+    if drawn.closed {
+        return None;
+    }
+    OneD::of(&drawn.rows, &Pose { pin: (0.0, 0.0), loc: (0.0, 0.0), angle: 0.0, flip_x: false, flip_y: false })
+}
+
+/// Adds the shape `drawn` to a page, drawn by `tool`: a shape with no master (`stencil/drawn.rs`), a 1-D shape for one open segment (
+/// [`super::oned`]), else one whose path is the rows, as the shares of the box round them. Its `ID` is above `above` as well as above every `ID` on the page (the
+/// session's high-water mark, as a dropped shape's is). A coordinate past the page's reach and a full page are refused.
 pub(crate) fn add_drawn_shape_above(doc: &mut Document, page: u32, tool: Tool, drawn: &Drawn, above: u32) -> Result<Made, Problem> {
     let r = drawn.rect;
     for (name, value) in [("x", r.x0), ("y", r.y0), ("x", r.x1), ("y", r.y1)] {
@@ -88,24 +99,36 @@ pub(crate) fn add_drawn_shape_above(doc: &mut Document, page: u32, tool: Tool, d
         return Err(Problem::failed(format!("a page holds at most {MAX_SHAPES_PER_PAGE} shapes")));
     }
     let id = highest.max(above).checked_add(1).ok_or_else(|| Problem::failed("no shape ids are left on the page"))?;
-    let frame = Frame::of(r);
-    let mut path = flagged(0, !drawn.closed);
-    for (i, row) in drawn.rows.iter().enumerate() {
-        path.rows.push(row_of(row, u32::try_from(i + 1).unwrap_or(u32::MAX), &frame));
-    }
-    let spec = DrawnFrame {
-        pin: (frame.min.x + frame.width / 2.0, frame.min.y + frame.height / 2.0),
-        width: frame.width,
-        height: frame.height,
-        sides: matches!(tool, Tool::Rectangle | Tool::Ellipse),
+    let (shape, width, height) = match one_d_of(drawn) {
+        Some(line) => {
+            let mut path = flagged(0, true);
+            for n in 0..line.rows.len() {
+                let ix = u32::try_from(n + 1).unwrap_or(u32::MAX);
+                path.append_row(line.row(n, ix, false).ok_or_else(|| Problem::failed("the path could not be drawn"))?);
+            }
+            (drawn_line_shape(id, line.cells(), path), line.length, line.height)
+        }
+        None => {
+            let frame = Frame::of(r);
+            let mut path = flagged(0, !drawn.closed);
+            for (i, row) in drawn.rows.iter().enumerate() {
+                path.rows.push(row_of(row, u32::try_from(i + 1).unwrap_or(u32::MAX), &frame));
+            }
+            let spec = DrawnFrame {
+                pin: (frame.min.x + frame.width / 2.0, frame.min.y + frame.height / 2.0),
+                width: frame.width,
+                height: frame.height,
+                sides: matches!(tool, Tool::Rectangle | Tool::Ellipse),
+            };
+            (drawn_shape(id, &spec, path), frame.width, frame.height)
+        }
     };
-    let shape = drawn_shape(id, &spec, path);
     page_mut(doc, page).ok_or_else(|| Problem::failed("the page went away"))?.push_shape(Arc::new(shape));
-    Ok(Made { id, width: frame.width, height: frame.height, rows: drawn.rows.len(), closed: drawn.closed })
+    Ok(Made { id, width, height, rows: drawn.rows.len(), closed: drawn.closed })
 }
 
 /// The point a row ends at, the pen after it; `None` for the row that is a whole path (`Ellipse`).
-fn end_of(row: &CRow) -> Option<Point> {
+pub(super) fn end_of(row: &CRow) -> Option<Point> {
     match row {
         CRow::Move(p) | CRow::Line(p) => Some(*p),
         CRow::Arc { to, .. }
@@ -219,7 +242,8 @@ pub fn continuable(doc: &Document, page: u32, id: u32) -> Option<Vertices> {
 
 /// Carries on the path of shape `id` (a shape with one open path, `read_existing`): `build` is given where the path ends and began, on the page, and gives the rows to add, on the page,
 /// not counting the move to their start (the path is already there). With `close` the path is closed: `build` is to end the rows on the start, and the path takes the fill (`NoFill`
-/// 0). The shape's box grows to the new path and its pin moves so that what was drawn stays where it was.
+/// 0). The shape's box grows to the new path and its pin moves so that what was drawn stays where it was. **A drawn line (1-D) becomes 2-D with this second segment**
+/// ([`oned::make_two_d`]): its ends and their glue go, and the new box keeps the angle it had.
 pub(crate) fn continue_shape(
     doc: &mut Document,
     page: u32,
@@ -259,6 +283,9 @@ pub(crate) fn continue_shape(
     let at_shape = require_shape(doc, page, id)?;
     let sheet = SheetRef::Shape(at_shape.clone());
     let before = doc.clone();
+    if oned::is_drawn_line_at(&Reader::new(doc), &at_shape) {
+        oned::make_two_d(doc, page, &at_shape)?;
+    }
     {
         let shape = shape_mut(doc, page, &at_shape.path).ok_or_else(|| Problem::failed("the shape went away"))?;
         let cells = Arc::make_mut(&mut shape.sheet);

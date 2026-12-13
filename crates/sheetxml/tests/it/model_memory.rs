@@ -38,7 +38,9 @@ fn vary(element: &str, attr: &str, i: usize) -> Option<String> {
         ("part", "name") => text("/p"),
         ("rel", "id") | ("rel", "source") => text("r"),
         ("custom", "name") => text("n"),
-        ("comment-author" | "comment-entry", "id") => Some(i.to_string()),
+        ("comment-author" | "comment-entry" | "rule-set" | "rule" | "issue" | "data-row", "id") => Some(i.to_string()),
+        // A shape links to a row of a data set once.
+        ("data-link", "shape") => Some(i.to_string()),
         ("rest", "key") => text("k"),
         ("root", "name") | ("manifest-row", "name") | ("definition", "name") | ("kept-style", "name") => text("m"),
         ("content-type", "extension") => text("e"),
@@ -536,6 +538,13 @@ kinds! {
     a_custom_property_is_charged_what_it_costs: "custom", 16_385, ["custom"];
     a_comment_is_charged_what_it_costs: "comment-entry", 16_385, ["comment-entry"];
     a_comment_author_is_charged_what_it_costs: "comment-author", 8_193, ["comment-author"];
+    a_rule_set_is_charged_what_it_costs: "rule-set", 513, ["rule-set"];
+    a_rule_is_charged_what_it_costs: "rule", 16_385, ["rule"];
+    an_issue_is_charged_what_it_costs: "issue", 16_385, ["issue"];
+    a_data_row_is_charged_what_it_costs: "data-row", 8_193, ["data-row"];
+    a_data_link_is_charged_what_it_costs: "data-link", 2_049, ["data-link"];
+    a_data_conflict_is_charged_what_it_costs: "data-conflict", 16_385, ["data-conflict"];
+    a_row_left_out_is_charged_what_it_costs: "data-left-out", 8_193, ["data-left-out"];
     a_rest_entry_is_charged_what_it_costs: "rest", 16_385, ["rest"];
     an_odf_root_is_charged_what_it_costs: "root", 16_385, ["root"];
     a_manifest_row_is_charged_what_it_costs: "manifest-row", 16_385, ["manifest-row"];
@@ -595,8 +604,20 @@ const NOT_REPEATED: &[(&str, &str)] = &[
     ("document", "one in a part"),
     ("props", "one in a document"),
     ("comment-list", "one in a document"),
+    ("validation", "one in a document"),
+    ("data-recordsets", "one in a document"),
+    ("data-connections", "one in the data sets"),
+    ("data-connection", "at most one in a data set, and 64 beside them"),
+    ("data-sort", "at most 64 in a document"),
+    ("data-set", "at most 64 in a document"),
+    ("data-source", "one in a data set"),
+    ("data-kept", "at most 256 in a data source"),
+    ("data-columns", "one in a data set"),
+    ("data-column", "at most 256 in a data set"),
+    ("data-rule", "at most 8 in a data set"),
     ("same", "a reference: charged by the bytes of the name and a pointer, and the model of the unit is the first one's"),
     ("solution", "one in a document"),
+    ("shape-data-sets", "one in a document"),
     ("s", "a field of text, charged by its length"),
     ("vsdx", "one in a slot"),
     ("manifest", "one in a part"),

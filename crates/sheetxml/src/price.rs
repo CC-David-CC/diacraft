@@ -28,7 +28,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use diacraft_container::xml::{El, Node};
-use diacraft_doc::{CellExtra, Placed, Row, Section, Sheet};
+use diacraft_doc::{CellExtra, CellName, Placed, Row, Section, Sheet};
 
 use crate::model::cost::{MODEL_CELLS_INNER_BYTES, MODEL_CELLS_LEAF_BYTES, chunk, element_bytes, push_bytes, vec_bytes};
 use crate::model::vocab::el;
@@ -73,10 +73,11 @@ pub const fn with_margin(n: u64) -> u64 {
 }
 
 /// The price whose charge, with the margin ([`with_margin`]), is at least `count`: what a reader prices a thing at when its charge must not be under what the engine's count
-/// ([`crate::model::held_bytes_of`]) gives it. `count` over nine eighths, rounded up, for a margin of an eighth.
+/// ([`crate::model::held_bytes_of`]) gives it. `count` over nine eighths, rounded up, for a margin of an eighth: the count less its whole
+/// ninths, which multiplies nothing, so that no count is too large for it (eight times a count past `u64::MAX / 8` is no number).
 #[must_use]
 pub const fn priced_for(count: u64) -> u64 {
-    count.saturating_mul(8).div_ceil(8 + MODEL_MARGIN_EIGHTHS)
+    count - count / (8 + MODEL_MARGIN_EIGHTHS)
 }
 
 /// What a node of a parsed formula is charged, with the margin: the most nodes a byte budget can pay for is its bytes over this.
@@ -118,6 +119,17 @@ pub const INTERN_ENTRY_BYTES: u64 = 160;
 
 /// What a name noted in a set costs while a sheet or a section is read: the bucket at its least full, the `String`, and the text beside it ([`heap`]).
 pub const SEEN_ENTRY_BYTES: u64 = 64;
+
+/// What a list of `n` names, the order one place's cells were read in, costs when the reader makes it (a place that shares one costs nothing): the list behind its two counts, and its
+/// names' slots. A name the catalogue does not list is a pointer to the same string the map holds.
+#[must_use]
+pub fn order_list_bytes(n: usize) -> u64 {
+    block(16usize.saturating_add(size_of::<Vec<CellName>>())).saturating_add(block(n.saturating_mul(size_of::<CellName>())))
+}
+
+/// The entry an order has in the table of the orders a reader has met: the bucket at its least full, and the pointer it holds. At most 4,096 are made, and each is charged with its
+/// list.
+pub const ORDER_ENTRY_BYTES: u64 = 64;
 
 /// A leaf of the map of cells as it is priced: **the law's figure for it** ([`MODEL_CELLS_LEAF_BYTES`], 1,344 bytes), so that its charge with the margin is that, and not glibc's chunk of
 /// it with the margin (1,314), which is under the figure the engine's count gives a leaf.
@@ -338,6 +350,23 @@ mod tests {
     }
 
     #[test]
+    fn a_count_past_an_eighth_of_the_largest_number_is_priced_so_that_its_charge_covers_it() {
+        // Kani's counterexample, 2^61 + 2: eight times the count was no number, the product saturated before it was divided, and the charge was one byte short.
+        for count in [(1u64 << 61) + 2, u64::MAX / 8 + 1, u64::MAX / 9 * 8 + 7, u64::MAX - 1, u64::MAX] {
+            let price = priced_for(count);
+            assert!(with_margin(price) >= count, "{count}");
+            assert!(price <= count, "{count}");
+            // Eight ninths of the count rounded up, exactly: 9 p - 8 c is from 0 to 8.
+            let (p, c) = (u128::from(price), u128::from(count));
+            assert!(9 * p >= 8 * c && 9 * p < 8 * c + 9, "{count}");
+        }
+        // Up to an eighth of the largest number, the price is eight times the count over nine, rounded up, as before.
+        for count in [u64::MAX / 8, u64::MAX / 8 - 1, 1 << 40, 9_000_000_001] {
+            assert_eq!(priced_for(count), (count * 8).div_ceil(9), "{count}");
+        }
+    }
+
+    #[test]
     fn a_cell_of_the_first_leaf_is_priced_at_least_what_the_engines_count_gives_it() {
         // The element of a cell (80 bytes) and its characters, with the margin: the charge is not under it.
         for chars in [0usize, 1, 5, 40, 1_000] {
@@ -357,3 +386,6 @@ mod tests {
         assert!(children_bytes(usize::MAX) > 0, "a count that cannot be held does not wrap");
     }
 }
+
+#[cfg(kani)]
+mod kani_k8;

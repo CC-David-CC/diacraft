@@ -9,8 +9,9 @@
 //! **Project rules** (ours; no specification settles them, and the check list lists them):
 //!
 //! * A named size is portrait here (width at most height); choosing one gives the page that size **in the orientation it has**
-//!   (a landscape page becomes the size turned). A custom size is taken as given. No shape moves when the size changes
-//!   (the page grows from its lower-left corner).
+//!   (a landscape page becomes the size turned). A custom size is taken as given. By default no shape moves when the size changes
+//!   (the page grows from its lower-left corner). A custom size with an explicit new origin
+//!   carries the page's contents, so that they stay in place on paper.
 //! * A named size that is a paper of the table (`paper::PAPERS`) also sets `PaperKind` and `PrintPageOrientation`, so that the
 //!   page is one sheet. A custom size, and a named size with no paper (A0, the ARCH sizes), leave the paper alone.
 //! * A page whose sheet names no paper, or a paper the table has no size for, prints on US Letter. A page whose
@@ -33,7 +34,7 @@ use std::sync::Arc;
 
 use diacraft_calc::Changes;
 use diacraft_doc::{Cell, CellAddr, CellEdit, Document, SheetRef, Value};
-use diacraft_units::Unit;
+use diacraft_units::{Measure, Unit};
 
 use super::paper::{self, DEFAULT_PAPER, Orientation, Paper, SCALES, ScalePreset, SizePreset};
 use super::read::{Reader, units_per_inch};
@@ -100,7 +101,7 @@ pub struct PageSetup {
     /// `PageWidth` and `PageHeight`.
     pub drawing_width: f64,
     pub drawing_height: f64,
-    /// Drawing units to a paper inch: `DrawingScale` over `PageScale` (1 for a scale that cannot be read).
+    /// Drawing units to a paper inch: `DrawingScale` over `PageScale` (each counts as 1 when it cannot be read, `units_per_inch`).
     pub units_per_inch: f64,
     pub orientation: Orientation,
     /// The named size the page is, in either orientation.
@@ -230,6 +231,13 @@ pub(crate) fn measurement_units(reader: &Reader<'_>, page: u32) -> Unit {
     crate::lengths::page_unit(&unit_of(reader, &SheetRef::Page(page), "DrawingScale"))
 }
 
+/// The code of the unit of length the drawing measures in, which a print header's margin names as its `Unit`: the first
+/// foreground page's measurement unit when it is a length, and the inch otherwise (a unit of time, or a drawing with no page).
+pub fn drawing_length_code(doc: &Document) -> &'static str {
+    let unit = doc.first_foreground_page().map_or(Unit::Inch, |page| measurement_units(&Reader::new(doc), page.id));
+    if unit.measure() == Measure::Length { unit.code() } else { Unit::Inch.code() }
+}
+
 fn scale_of(reader: &Reader<'_>, sheet: &SheetRef, k: f64) -> ScaleSetup {
     let kind = number_if_set(reader, sheet, "DrawingScaleType").and_then(whole).and_then(|v| u8::try_from(v).ok()).unwrap_or(0);
     let ratio = |p: &ScalePreset| p.drawing.1.to_internal(p.drawing.0) / p.paper.1.to_internal(p.paper.0);
@@ -345,6 +353,11 @@ pub enum SizeChoice {
 
 /// Gives the page a size. → whether the document changed.
 pub fn set_size(doc: &mut Document, page: u32, choice: SizeChoice) -> Result<bool, Problem> {
+    set_size_with_origin(doc, page, choice, (0.0, 0.0))
+}
+
+/// Also changes the origin, given in paper inches from its old place.
+pub(crate) fn set_size_with_origin(doc: &mut Document, page: u32, choice: SizeChoice, origin: (f64, f64)) -> Result<bool, Problem> {
     let g = geometry(doc, &Reader::new(doc), page)?;
     let landscape = Orientation::of(g.width, g.height) == Orientation::Landscape;
     let (width, height) = match choice {
@@ -358,6 +371,10 @@ pub fn set_size(doc: &mut Document, page: u32, choice: SizeChoice) -> Result<boo
     if drawing_width > MAX_COORD || drawing_height > MAX_COORD {
         return Err(Problem::failed(format!("that size is more than {MAX_COORD} drawing units on this page's drawing scale")));
     }
+    let carry = origin_carry(origin, g.k).map_err(|refused| match refused {
+        OriginRefused::OutOfReach => Problem::bad(format!("the new origin must lie within {MAX_PAGE_INCHES} paper inches of the old one")),
+        OriginRefused::TooFar => Problem::bad(format!("the origin moves more than {MAX_COORD} drawing units at this page's scale")),
+    })?;
     let mut cells = vec![Put::plain("PageWidth", drawing_width), Put::plain("PageHeight", drawing_height)];
     let label = match choice {
         SizeChoice::Preset(p) => {
@@ -372,7 +389,37 @@ pub fn set_size(doc: &mut Document, page: u32, choice: SizeChoice) -> Result<boo
     };
     cells.extend(keep_auto_size(doc, page));
     cells.push(Put::plain("DrawingSizeType", label));
-    apply(doc, page, &cells)
+    let resized = apply(doc, page, &cells)?;
+    if carry.0.abs() < SAME && carry.1.abs() < SAME {
+        return Ok(resized);
+    }
+    // Size-dependent shapes have already recalculated. Changing the origin carries all of them together,
+    // guides and glued ends included, without routing that move twice.
+    let cells = super::page_fit::shift_contents(doc, page, carry)?;
+    let carried = !cells.is_empty();
+    if carried {
+        settle_kept(doc, page, &Changes { cells, ..Changes::default() })?;
+    }
+    Ok(resized || carried)
+}
+
+/// Why a new origin is refused ([`origin_carry`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OriginRefused {
+    /// The origin is no number, or lies more than [`MAX_PAGE_INCHES`] paper inches from the old one.
+    OutOfReach,
+    /// The carry it makes passes [`MAX_COORD`] drawing units, or is no number.
+    TooFar,
+}
+
+/// How far a new origin, `origin` paper inches from the old one, carries the page's contents at `k` drawing units to a paper inch: the opposite way, in drawing
+/// units. A carry that is no number is refused too, whatever `k` is.
+fn origin_carry(origin: (f64, f64), k: f64) -> Result<(f64, f64), OriginRefused> {
+    if ![origin.0, origin.1].into_iter().all(|inch| inch.is_finite() && inch.abs() <= MAX_PAGE_INCHES) {
+        return Err(OriginRefused::OutOfReach);
+    }
+    let carry = (-origin.0 * k, -origin.1 * k);
+    if carry.0.abs() <= MAX_COORD && carry.1.abs() <= MAX_COORD { Ok(carry) } else { Err(OriginRefused::TooFar) }
 }
 
 /// Turns the page and its paper. → whether the document changed.
@@ -645,4 +692,22 @@ mod tests {
             assert!(length_unit(bad).is_none(), "{bad}");
         }
     }
+
+    /// A new origin carries the contents the opposite way at the page's scale; one out of reach, or a carry past the drawing's reach or of no number, is refused.
+    #[test]
+    fn a_new_origin_carries_the_contents_the_other_way_or_is_refused() {
+        assert_eq!(origin_carry((-1.0, 1.0), 2.0), Ok((2.0, -2.0)));
+        assert_eq!(origin_carry((MAX_PAGE_INCHES, -MAX_PAGE_INCHES), 1.0), Ok((-MAX_PAGE_INCHES, MAX_PAGE_INCHES)));
+        for origin in [(f64::NAN, 0.0), (0.0, f64::INFINITY), (MAX_PAGE_INCHES * 1.001, 0.0), (0.0, -1.0e300)] {
+            assert_eq!(origin_carry(origin, 1.0), Err(OriginRefused::OutOfReach), "{origin:?}");
+        }
+        assert_eq!(origin_carry((MAX_PAGE_INCHES, 0.0), MAX_COORD), Err(OriginRefused::TooFar));
+        // The page's scale is never anything but a positive number (`read::scale_ratio`); a carry that is no number is refused all the same.
+        for k in [f64::NAN, f64::INFINITY] {
+            assert_eq!(origin_carry((0.0, 1.0), k), Err(OriginRefused::TooFar), "{k}");
+        }
+    }
 }
+
+#[cfg(kani)]
+mod kani_proofs;

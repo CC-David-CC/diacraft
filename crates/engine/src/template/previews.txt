@@ -1,0 +1,1148 @@
+# The recipes of the templates' pictures on the New screen.
+#
+# `cargo xtask previews` makes each recipe a drawing of its template (`file.new`, the units the template lists first) with the template's own masters,
+# draws it with DiaCraft's renderer and no words, and writes the picture to crates/ui-egui/previews/<template>.png; `cargo xtask previews --check`
+# holds the pictures to these recipes. Change a recipe, then run `cargo xtask previews` and commit the pictures and the table with it.
+#
+# A recipe starts with `template <id>` and lists its steps, one a line (apps/diacraft-stencil-gen/src/previews/recipe.rs says each in full):
+#   drop <name> <master> <x> <y>               a master of the template's stencils, its centre at x, y inches from the page's lower left corner
+#   size <name> <width> <height>               the shape's size in inches (- keeps a side)
+#   link <from> <to> [<master>]                a connector glued to both shapes: the page's own, or the one-dimensional master named
+#   line <name> <master> <x1> <y1> <x2> <y2>   a one-dimensional master from one place to the other
+#   cell <name> <cell> <formula>               a cell of the shape written
+#   name <name> <id>                           a shape the template's drawing already holds, by its ID
+#   run <command> <params>                     an engine command; "@name" in its JSON is that shape's ID
+# A line whose first word starts with # is a comment. Places are paper inches, whatever the page's drawing scale.
+#
+# Every picture shows a diagram of the template's kind in a few of its own masters: what the template is for, at a glance, and no words.
+
+template basic_flowchart
+drop start terminator 2.0 6.6
+drop work process 3.7 6.6
+drop check decision 5.4 6.6
+drop save document 7.1 6.6
+drop fix process 5.4 5.0
+drop data data 3.7 5.0
+drop stop terminator 7.1 5.0
+link start work
+link work check
+link check save
+link check fix
+link fix data
+link save stop
+
+template cross_functional_flowchart
+drop start terminator 2.6 6.4
+drop ask process 5.0 6.4
+drop check decision 5.0 4.3
+drop make process 7.6 4.3
+drop send process 7.6 2.2
+drop stop terminator 9.8 2.2
+link start ask
+link ask check
+link check make
+link make send
+link send stop
+
+template uml_class
+drop base uml-class.class 2.8 6.0
+drop face uml-class.interface 6.2 6.0
+drop left uml-class.class 2.8 3.4
+drop right uml-class.class 6.2 3.4
+link left base uml-class.generalization
+link right base uml-class.generalization
+link base face uml-class.realization
+
+template crows_foot
+drop customer crows-foot.entity 1.6 5.6
+drop order crows-foot.entity-with-attributes 5.0 5.6
+drop product crows-foot.entity 1.6 3.2
+drop line crows-foot.entity 5.0 3.2
+link customer order crows-foot.one-to-many
+link order line crows-foot.one-to-many
+link product line crows-foot.one-to-many
+
+template basic_network
+drop bus network.ethernet 5.8 4.2
+size bus 8.5 -
+drop pc computers.pc 2.2 6.2
+drop laptop computers.laptop 4.6 6.2
+drop server network.server 7.0 6.2
+drop printer network.printer 9.4 6.2
+drop router network.router 3.4 2.2
+drop firewall network.firewall 5.8 2.2
+drop cloud network.cloud 8.4 2.2
+link pc bus
+link laptop bus
+link server bus
+link printer bus
+link router bus
+link firewall bus
+link firewall cloud
+
+template organization_chart
+name ceo 1
+drop m1 orgchart.manager 1.5 1.0
+drop m2 orgchart.manager 3.5 1.0
+drop m3 orgchart.manager 5.5 1.0
+run orgchart.link {"id": "@m1", "manager": "@ceo"}
+run orgchart.link {"id": "@m2", "manager": "@ceo"}
+run orgchart.link {"id": "@m3", "manager": "@ceo"}
+drop p1 orgchart.position 7.5 1.0
+drop p2 orgchart.position 9.5 1.0
+drop p3 orgchart.position 1.5 3.0
+run orgchart.link {"id": "@p1", "manager": "@m1"}
+run orgchart.link {"id": "@p2", "manager": "@m1"}
+run orgchart.link {"id": "@p3", "manager": "@m3"}
+
+template floor_plan
+drop office walls-shell-structure.room 5.0 6.0
+size office 3.9 3.1
+drop meeting walls-shell-structure.room 8.9 6.0
+size meeting 3.9 3.1
+drop hall walls-shell-structure.room 6.95 3.45
+size hall 7.8 2.0
+drop door1 walls-shell-structure.door 5.0 4.45
+drop door2 walls-shell-structure.door 8.9 4.45
+drop win1 walls-shell-structure.window 5.0 7.55
+drop win2 walls-shell-structure.window 8.9 7.55
+
+template raised_bed_garden
+# Crops by their ids: 228 Tomato, 195 Romaine Lettuce, 39 Carrot, 213 Spinach (crops-vegetables), 220 Sunflower (crops-flowers).
+drop bed1 garden-planning.raised-bed 3.2 5.6
+cell bed1 Prop.BedLength 1.15 m
+cell bed1 Prop.BedWidth 0.75 m
+drop bed2 garden-planning.raised-bed 8.4 5.6
+cell bed2 Prop.BedLength 1.15 m
+cell bed2 Prop.BedWidth 0.75 m
+drop bed3 garden-planning.raised-bed 5.8 2.3
+cell bed3 Prop.BedLength 2.45 m
+cell bed3 Prop.BedWidth 0.6 m
+drop t1 228 2.0 6.25
+drop t2 228 3.2 6.25
+drop t3 228 4.4 6.25
+drop l1 195 2.0 4.95
+drop l2 195 3.2 4.95
+drop l3 195 4.4 4.95
+drop c1 39 7.2 6.25
+drop c2 39 8.4 6.25
+drop c3 39 9.6 6.25
+drop p1 213 7.2 4.95
+drop p2 213 8.4 4.95
+drop p3 213 9.6 4.95
+drop f1 220 2.0 2.3
+drop f2 220 3.25 2.3
+drop f3 220 4.5 2.3
+drop f4 220 5.75 2.3
+drop f5 220 7.0 2.3
+drop f6 220 8.25 2.3
+drop f7 220 9.5 2.3
+
+template calendar
+# A month of its own, so that the picture is the same whatever today is.
+drop month calendar.month 4.5 4.0
+run calendar.configure {"id": "@month", "month": 3, "year": 2027}
+# Days of the month, which the page shows from 11 to 21.4 inches across once the month is built: a column is 1.5 inches, a row 1.3.
+drop pin calendar.pushpin 13.25 6.3
+drop meet calendar.meeting 16.25 5.0
+drop air calendar.travel-air 11.75 3.7
+drop work calendar.appointment 14.75 2.4
+drop cake calendar.birthday 19.25 2.4
+
+template gantt_chart
+# The frame builds five tasks on the drawing's day (the generator's pinned day); their bars are shapes 104 to 120 of the chart.
+drop chart gantt.gantt-chart-frame 5.5 4.0
+run gantt.chart {"id": "@chart", "tasks": 5, "start": "2027-03-01", "finish": "2027-03-15"}
+name t1 104
+name t2 108
+name t3 112
+name t4 116
+name t5 120
+cell t1 Prop.Duration 3d
+cell t2 Prop.Duration 2d
+cell t3 Prop.Duration 4d
+cell t4 Prop.Duration 2d
+cell t5 Prop.Duration 0d
+run gantt.task {"action": "link", "ids": ["@t1", "@t2", "@t3", "@t4", "@t5"]}
+run gantt.chart {"id": "@chart"}
+
+template pert_chart
+drop a pert.pert-1 1.5 4.0
+drop b pert.pert-1 4.0 5.4
+drop c pert.pert-1 4.0 2.6
+drop d pert.pert-2 6.5 4.0
+link a b
+link a c
+link b d
+link c d
+
+template timeline
+# Dates of their own, so that the picture is the same whatever today is.
+drop line timeline.cylindrical-timeline 4.5 5.0
+run timeline.configure {"id": "@line", "start": "2027-01-01", "finish": "2027-12-31", "scale": "months"}
+drop m1 timeline.diamond-milestone 2.5 5.0
+run timeline.configure {"id": "@m1", "start": "2027-03-01"}
+drop m2 timeline.pin-milestone 4.5 5.0
+run timeline.configure {"id": "@m2", "start": "2027-06-15"}
+drop m3 timeline.circle-milestone 6.5 5.0
+run timeline.configure {"id": "@m3", "start": "2027-10-01"}
+drop span timeline.block-interval 3.5 5.0
+run timeline.configure {"id": "@span", "start": "2027-04-01", "finish": "2027-08-31"}
+drop near timeline.block-timeline 4.5 3.0
+run timeline.configure {"id": "@near", "start": "2027-04-01", "finish": "2027-08-31", "scale": "months"}
+drop m4 timeline.triangle-milestone 4.5 3.0
+run timeline.configure {"id": "@m4", "start": "2027-06-01"}
+
+template basic_diagram
+drop a rounded_rectangle 2.0 5.0
+drop b ellipse 4.5 5.0
+drop c hexagon 7.0 5.0
+drop d triangle 3.2 2.8
+drop e decorative.star-5 5.8 2.8
+link a b
+link b c
+
+template block_diagram
+drop a blocks.box 1.5 4.0
+drop b blocks.box 4.0 4.0
+drop c blocks.diamond 6.5 4.0
+drop d blocks.circle 4.0 2.0
+line r1 blocks.1d-single 2.1 4.0 3.4 4.0
+line r2 blocks.1d-single 4.6 4.0 5.9 4.0
+line r3 blocks.1d-single 4.0 3.4 4.0 2.6
+
+template block_diagram_perspective
+drop a blocks-perspective.block 2.0 4.0
+drop b blocks-perspective.shallow-block 4.5 4.0
+drop c blocks-perspective.circle 7.0 4.0
+drop d blocks-perspective.arrow-right 3.25 2.4
+drop e blocks-perspective.arrow-up 5.75 2.4
+
+template cycle_diagram
+drop loop cycle.6-step-arrow-circle 4.0 4.0
+drop arc cycle.circular-arrow 7.5 4.0
+drop target cycle.target 1.0 4.0
+template bpmn_diagram
+drop pool bpmn.pool 4.6 4.0
+drop start bpmn.start-event 1.6 4.0
+drop check bpmn.task 3.0 4.0
+drop choice bpmn.gateway 4.4 4.0
+drop make bpmn.task 5.8 4.6
+drop store bpmn.data-store 5.8 3.2
+drop end bpmn.end-event 7.2 4.0
+link start check bpmn.sequence-flow
+link check choice bpmn.sequence-flow
+link choice make bpmn.sequence-flow
+link make end bpmn.sequence-flow
+link choice store bpmn.data-association
+
+template idef0_diagram
+drop a idef0.activity-box 2.0 6.0
+drop b idef0.activity-box 4.4 4.6
+drop c idef0.activity-box 6.8 3.2
+link a b idef0.idef0-connector
+link b c idef0.idef0-connector
+line in idef0.boundary-arrow 0.2 6.0 1.2 6.0
+line out idef0.boundary-arrow 7.6 3.2 8.6 3.2
+line ctl idef0.solid-arrow 4.4 6.4 4.4 5.2
+
+template workflow_actions_conditions
+drop start workflow-terminators-classic.start 1.0 4.6
+drop mail workflow-actions-classic.send-an-email 2.6 4.6
+drop check workflow-conditions-classic.compare-data-source 4.2 4.6
+drop task workflow-actions-classic.assign-a-to-do-item 5.8 5.6
+drop item workflow-actions-classic.create-list-item 5.8 3.6
+drop stop workflow-terminators-classic.terminate 7.4 4.6
+link start mail
+link mail check
+link check task
+link check item
+link task stop
+link item stop
+
+template workflow_stages
+drop start workflow-stages-steps.start 1.0 4.6
+drop one workflow-stages-steps.simple-stage 2.6 4.6
+drop two workflow-stages-steps.simple-stage 4.2 4.6
+drop three workflow-stages-steps.simple-stage 5.8 4.6
+drop task workflow-actions.assign-a-task 2.6 2.8
+drop mail workflow-actions.send-an-email 5.0 2.8
+link start one
+link one two
+link two three
+link one task
+link three mail
+
+template pin_marking
+drop p1 pin-marking.pin-1 1.0 5.0
+drop p2 pin-marking.pin-3 2.6 4.2
+drop flag pin-marking.flag 4.2 5.2
+drop star pin-marking.star-1 5.6 4.0
+drop arrow pin-marking.arrow-2 3.4 3.0
+drop dot pin-marking.dot-2 6.8 5.0
+drop tick pin-marking.tick 1.8 3.0
+drop cross pin-marking.cross 6.2 2.8
+
+template process_steps
+drop s1 process-steps.chevron-step 1.5 5.0
+drop s2 process-steps.chevron-step 3.0 5.0
+drop s3 process-steps.chevron-step 4.5 5.0
+drop s4 process-steps.chevron-step 6.0 5.0
+drop arrow process-steps.3-step-arrow-process 3.75 3.0
+
+template sdl_diagram
+drop start sdl.start 2.0 6.4
+drop input sdl.input-from-user 2.0 5.2
+drop choice sdl.decision-1 2.0 4.0
+drop out sdl.output-to-user 4.2 4.0
+drop proc sdl.procedure 2.0 2.8
+drop end sdl.terminator 4.2 2.8
+link start input
+link input choice
+link choice out
+link choice proc
+link out end
+
+template work_flow_diagram
+drop person workflow-objects.person 1.0 5.0
+drop submit workflow-steps.submit 2.8 5.0
+drop review workflow-steps.review 4.6 5.0
+drop approve workflow-steps.approve 6.4 5.8
+drop reject workflow-steps.reject 6.4 4.2
+drop doc workflow-objects.document 2.8 3.4
+drop dept workflow-departments.accounting 8.2 5.8
+link person submit
+link submit review
+link review approve
+link review reject
+link doc submit
+link approve dept
+
+template work_flow_diagram_3d
+drop person workflow-objects-3d.person 1.0 5.0
+drop submit workflow-steps-3d.submit 2.8 5.0
+drop study workflow-steps-3d.analyze 4.6 5.0
+drop approve workflow-steps-3d.approve 6.4 5.8
+drop reject workflow-steps-3d.reject 6.4 4.2
+drop doc workflow-objects-3d.document 2.8 3.4
+drop dept workflow-departments-3d.accounting 8.2 5.8
+link person submit
+link submit study
+link study approve
+link study reject
+link doc submit
+link approve dept
+
+template cloud_architecture
+drop region cloud-groups.region 4.2 4.0
+drop users cloud.client 0.6 4.0
+drop gate cloud-networking.api-gateway 2.4 4.0
+drop app cloud-compute.compute 4.2 5.0
+drop jobs cloud-containers.container 4.2 3.0
+drop data cloud-databases.database 6.0 5.0
+drop files cloud-storage.bucket 6.0 3.0
+link users gate
+link gate app
+link gate jobs
+link app data
+link jobs files
+
+template basic_network_3d
+drop bus network-3d.ethernet 5.0 4.2
+size bus 7.5 -
+drop pc computers-3d.pc 1.8 6.0
+drop laptop computers-3d.laptop-computer 4.0 6.0
+drop server network-3d.server 6.2 6.0
+drop printer network-3d.printer 8.4 6.0
+drop router network-3d.router 3.0 2.4
+drop firewall network-3d.firewall 5.4 2.4
+link pc bus
+link laptop bus
+link server bus
+link printer bus
+link router bus
+link firewall bus
+
+template detailed_network
+drop net network-locations.cloud 4.5 7.0
+drop wall network.firewall 4.5 5.6
+drop router network.router 4.5 4.3
+drop switch network.switch 4.5 3.0
+drop web servers.web-server 1.8 1.4
+drop data servers.database-server 3.6 1.4
+drop mail servers.mail-server 5.4 1.4
+drop pc computers.pc 7.2 1.4
+link net wall
+link wall router
+link router switch
+link switch web
+link switch data
+link switch mail
+link switch pc
+
+template detailed_network_3d
+drop net network-locations-3d.cloud 4.5 7.0
+drop wall network-3d.firewall 4.5 5.6
+drop router network-3d.router 4.5 4.3
+drop switch network-3d.switch 4.5 3.0
+drop web servers-3d.web-server 1.8 1.4
+drop data servers-3d.database-server 3.6 1.4
+drop mail servers-3d.email-server 5.4 1.4
+drop pc computers-3d.pc 7.2 1.4
+link net wall
+link wall router
+link router switch
+link switch web
+link switch data
+link switch mail
+link switch pc
+
+template ldap_directory
+drop org ldap.organization 3.2 5.6
+drop unit1 ldap.organizational-unit 2.2 4.6
+drop unit2 ldap.organizational-unit 4.2 4.6
+drop p1 ldap.person 1.6 3.6
+drop p2 ldap.person 2.8 3.6
+drop dev ldap.device 3.6 3.6
+drop role ldap.organizational-role 4.8 3.6
+link org unit1
+link org unit2
+link unit1 p1
+link unit1 p2
+link unit2 dev
+link unit2 role
+
+template rack_diagram
+drop rack rack-equipment.rack 3.0 4.0
+drop server rack-equipment.server 3.0 5.6
+drop switch rack-equipment.switch 3.0 5.0
+drop panel rack-equipment.patch-panel 3.0 4.6
+drop disks rack-equipment.raid-array 3.0 3.8
+drop ups rack-equipment.power-supply-ups 3.0 2.6
+drop rack2 rack-equipment.rack 5.4 4.0
+drop server2 rack-equipment.server 5.4 5.6
+drop tape rack-equipment.tape-drive 5.4 4.8
+drop shelf rack-equipment.shelf 5.4 3.6
+drop power rack-equipment.power-strip 5.4 2.6
+
+template crime_scene
+# The evidence markers carry a leader to their label, which would cross the page: the scene is the room, its furniture and the body's outline.
+drop room crime-scene-indoor.room 5.0 5.0
+size room 6.0 4.0
+drop door crime-scene-indoor.door 3.0 3.0
+drop desk crime-scene-indoor.desk 3.0 6.4
+drop chair crime-scene-indoor.chair 3.2 5.5
+drop books crime-scene-indoor.bookcase 7.4 6.6
+drop table crime-scene-indoor.circular-table 6.8 4.0
+drop body crime-scene-evidence.body-outline 5.0 4.6
+
+template directional_map
+line east road-shapes.road-square 1.0 4.0 9.0 4.0
+line north road-shapes.road-square 4.0 1.2 4.0 7.2
+drop school landmark-shapes.school 2.2 5.8
+drop home landmark-shapes.suburban-home 6.4 5.8
+drop shop landmark-shapes.convenience-store 6.4 2.4
+drop park recreation-shapes.parking 2.4 2.4
+drop station metro-shapes.station 8.2 4.0
+
+template directional_map_3d
+drop cross directional-map-3d.crossroads 4.0 4.0
+drop road1 directional-map-3d.straight-road-1 3.2 4.0
+drop road2 directional-map-3d.straight-road-1 4.8 4.0
+drop block directional-map-3d.block-1 3.2 4.7
+drop store directional-map-3d.store-1 4.9 4.9
+drop tree directional-map-3d.tree 3.3 3.3
+drop car directional-map-3d.car-1 4.0 4.0
+drop station directional-map-3d.petrol-station-1 4.8 3.2
+
+template electrical_telecom_plan
+drop office walls-shell-structure.room 5.0 6.0
+size office 3.9 3.1
+drop meeting walls-shell-structure.room 8.9 6.0
+size meeting 3.9 3.1
+drop l1 electrical-telecom.batten-fluores 4.2 6.6
+drop l2 electrical-telecom.batten-fluores 5.8 6.6
+drop l3 electrical-telecom.down-lighter 8.2 6.8
+drop l4 electrical-telecom.down-lighter 9.6 6.8
+drop fan electrical-telecom.ceiling-fan 8.9 5.6
+drop sw electrical-telecom.dimmer-switch 3.3 4.8
+drop wall electrical-telecom.wall-light 10.6 5.0
+
+template home_plan
+drop living walls-shell-structure.room 5.0 6.0
+size living 3.9 3.1
+drop bedroom walls-shell-structure.room 8.9 6.0
+size bedroom 3.9 3.1
+drop kitchen walls-shell-structure.room 5.0 3.45
+size kitchen 3.9 2.0
+drop bath walls-shell-structure.room 8.9 3.45
+size bath 3.9 2.0
+drop sofa furniture.sofa 3.6 6.0
+drop table furniture.circular-table 5.6 6.0
+drop bed furniture.double-bed 8.9 6.2
+drop tub bath-kitchen.bathtub-1 9.9 3.45
+drop range appliances.range 4.0 3.0
+drop fridge appliances.refrigerator 5.4 3.0
+drop door walls-shell-structure.door 5.0 4.45
+
+template hvac_control_logic
+drop damper hvac-controls-equipment.damper 1.4 4.0
+drop filter hvac-controls-equipment.filter 3.0 4.0
+drop fan hvac-controls-equipment.centrifugal-fan 4.8 4.0
+drop box hvac-controls-equipment.dd-vav-box 6.6 4.0
+drop temp hvac-controls.temperature 3.0 5.8
+drop hum hvac-controls.humidity 4.8 5.8
+drop act hvac-controls.actuator 1.4 5.8
+link damper filter
+link filter fan
+link fan box
+link temp filter
+link hum fan
+link act damper
+
+template hvac_plan
+drop office walls-shell-structure.room 5.0 6.0
+size office 3.9 3.1
+drop meeting walls-shell-structure.room 8.9 6.0
+size meeting 3.9 3.1
+drop duct hvac-ductwork.straight-duct 6.95 5.2
+size duct 7.0 0.3
+drop d1 registers-grills-diffusers.supply-diffuser 4.2 6.6
+drop d2 registers-grills-diffusers.supply-diffuser 5.8 6.6
+drop d3 registers-grills-diffusers.supply-diffuser 8.2 6.6
+drop d4 registers-grills-diffusers.return-diffuser 9.6 6.6
+drop fan hvac-equipment.centrifugal-fan 2.2 5.2
+
+template office_layout
+# Cube workstations are about 4 inches on this page's scale: two of them, a meeting table and a plant in one room.
+drop room walls-doors-windows.room 6.2 4.9
+size room 10.6 5.2
+drop c1 cubicles.cube-workstation 3.0 4.9
+drop c2 cubicles.cube-workstation 7.0 4.9
+drop meet office-furniture.round-table 10.0 5.6
+drop plant office-accessories.large-palm-plant 10.6 3.2
+drop door walls-doors-windows.door 9.6 2.3
+
+template plant_layout
+drop hall walls-shell-structure.room 6.95 5.0
+size hall 7.8 5.0
+drop lathe shop-floor-machines.centre-lathe 4.4 6.4
+drop cnc shop-floor-machines.cnc-lathe 6.4 6.4
+drop mill shop-floor-machines.vert-milling-machine 8.6 6.4
+line belt shop-floor-storage.conveyor-belt 4.4 4.8 8.4 4.8
+drop lift shop-floor-storage.electric-forklift 4.4 3.4
+drop dock warehouse-shipping.loading-dock 8.9 1.3
+
+template plumbing_piping_plan
+drop bath walls-shell-structure.room 5.0 6.0
+size bath 3.9 3.1
+drop plant walls-shell-structure.room 8.9 6.0
+size plant 3.9 3.1
+drop tub plumbing.bath 4.0 6.8
+drop basin plumbing.basin 5.8 7.0
+drop wc plumbing.toilet-1 5.8 5.2
+drop boiler plumbing.boiler 8.4 6.6
+drop rad plumbing.radiator 9.8 5.0
+line pipe pipes-1.hydraulic-line 6.0 4.8 9.8 4.8
+
+template reflected_ceiling_plan
+drop office walls-shell-structure.room 5.0 6.0
+size office 3.9 3.1
+drop meeting walls-shell-structure.room 8.9 6.0
+size meeting 3.9 3.1
+drop l1 electrical-telecom.office-fluores 4.2 6.6
+drop l2 electrical-telecom.office-fluores 5.8 6.6
+drop l3 electrical-telecom.office-fluores 4.2 5.2
+drop l4 electrical-telecom.office-fluores 5.8 5.2
+drop s1 registers-grills-diffusers.supply-diffuser 8.2 6.6
+drop s2 registers-grills-diffusers.return-diffuser 9.6 5.2
+drop d1 electrical-telecom.down-lighter 9.6 6.6
+drop d2 electrical-telecom.down-lighter 8.2 5.2
+
+template security_access_plan
+drop office walls-shell-structure.room 5.0 6.0
+size office 3.9 3.1
+drop store walls-shell-structure.room 8.9 6.0
+size store 3.9 3.1
+drop cam1 video-surveillance.camera 3.4 7.2
+drop cam2 video-surveillance.camera-p-t-z 10.4 7.2
+drop motion video-surveillance.motion-detector 8.9 6.4
+drop card alarm-access-control.card-access 6.6 4.8
+drop lock alarm-access-control.electronic-lock 7.3 4.8
+drop panel initiation-annunciation.control-panel 4.0 5.0
+
+template site_plan
+drop lot parking-roads.parking-strip-1 4.0 5.6
+drop car1 vehicles.compact-car 3.0 5.6
+drop car2 vehicles.mid-size-car 5.0 5.6
+drop pool sport-fields-recreation.rectangular-pool 7.6 5.6
+drop t1 planting.decid-tree-a 2.2 3.0
+drop t2 planting.decid-tree-b 4.0 3.0
+drop t3 planting.conifer-tree-a 5.8 3.0
+drop lamp site-accessories.lamp-post 7.6 3.2
+drop bench site-accessories.bike-rack 9.0 3.2
+
+template social_distancing
+drop room walls-shell-structure.room 6.0 5.0
+size room 7.0 4.0
+drop c1 drawing-tools.circle-ellipse 4.2 6.0
+size c1 1.6 1.6
+drop c2 drawing-tools.circle-ellipse 6.0 6.0
+size c2 1.6 1.6
+drop c3 drawing-tools.circle-ellipse 7.8 6.0
+size c3 1.6 1.6
+drop c4 drawing-tools.circle-ellipse 5.1 4.2
+size c4 1.6 1.6
+drop c5 drawing-tools.circle-ellipse 6.9 4.2
+size c5 1.6 1.6
+drop exit points-of-interest.exit 9.0 3.4
+drop here points-of-interest.you-are-here 3.0 3.4
+
+template space_plan
+drop zone space-plan-resources.boundary 5.0 4.5
+size zone 7.0 4.6
+drop a space-plan-resources.space 3.2 5.6
+size a 2.6 1.8
+drop b space-plan-resources.space 6.4 5.6
+size b 3.2 1.8
+drop c space-plan-resources.space 4.8 3.3
+size c 5.8 1.6
+drop desk1 cubicles.straight-workstation 3.2 5.6
+drop desk2 cubicles.straight-workstation 6.4 5.6
+drop who space-plan-resources.person 4.0 3.3
+drop printer space-plan-resources.printer 6.0 3.3
+
+template audit_diagram
+drop start audit.terminator 1.2 5.6
+drop work audit.tagged-process 2.9 5.6
+drop check audit.decision 4.6 5.6
+drop doc audit.tagged-document 6.3 5.6
+drop data audit.database 4.6 3.8
+drop risk compliance.risk 2.9 3.8
+drop control compliance.control 6.3 3.8
+link start work
+link work check
+link check doc
+link check data
+link risk work
+link control doc
+
+template brainstorming_diagram
+# A topic is its words over a line, so each topic also carries one of the legend's marks.
+drop main brainstorming.main-topic 4.5 4.0
+drop t1 brainstorming.topic 2.2 5.4
+drop t2 brainstorming.topic 6.8 5.4
+drop t3 brainstorming.topic 2.2 2.6
+drop t4 brainstorming.topic 6.8 2.6
+link main t1 brainstorming.dynamic-connector
+link main t2 brainstorming.dynamic-connector
+link main t3 brainstorming.dynamic-connector
+link main t4 brainstorming.dynamic-connector
+drop i1 legend.idea 1.4 5.7
+drop i2 legend.star 7.6 5.7
+drop i3 legend.question 1.4 2.9
+drop i4 legend.priority-1 7.6 2.9
+
+template business_frameworks
+drop forces business-frameworks.porters-five-forces-one 2.6 4.0
+drop chain business-frameworks.value-chain 7.0 4.0
+
+template cause_and_effect_diagram
+drop frame cause-effect.fish-frame 4.0 4.0
+drop effect cause-effect.effect 7.6 4.0
+drop c1 cause-effect.category-1 2.0 6.0
+drop c2 cause-effect.category-1 4.4 6.0
+drop c3 cause-effect.category-2 2.0 2.0
+drop c4 cause-effect.category-2 4.4 2.0
+drop p1 cause-effect.primary-cause-1 2.8 5.0
+drop p2 cause-effect.primary-cause-2 5.2 3.0
+
+template charts_and_graphs
+drop bars charting.bar-graph-1 2.4 4.4
+drop pie charting.pie-chart 6.2 4.4
+drop line charting.line-graph 4.3 1.6
+
+template epc_diagram
+drop e1 epc.event 3.0 6.6
+drop f1 epc.function 3.0 5.4
+drop x epc.xor 3.0 4.3
+drop e2 epc.event 1.8 3.2
+drop e3 epc.event 4.2 3.2
+drop unit epc.organizational-unit 5.4 5.4
+drop info epc.information-material 0.8 5.4
+link e1 f1
+link f1 x
+link x e2
+link x e3
+link unit f1
+link info f1
+
+template fault_tree_analysis
+drop top fault-tree.event 4.5 6.4
+drop or fault-tree.or-gate 4.5 5.2
+drop a fault-tree.event 2.6 3.8
+drop and fault-tree.and-gate 6.4 3.8
+drop b1 fault-tree.basic-event 2.6 2.4
+drop b2 fault-tree.basic-event 5.6 2.4
+drop b3 fault-tree.undeveloped-event 7.2 2.4
+link top or
+link or a
+link or and
+link a b1
+link and b2
+link and b3
+
+template it_service_management
+drop user it-service.person 1.0 4.4
+drop desk it-service.service-desk 2.8 4.4
+drop incident it-service.incident 4.6 5.6
+drop change it-service.request-for-change 4.6 3.2
+drop cmdb it-service.configuration-management-database 6.6 4.4
+drop server servers-3d.server 8.4 4.4
+link user desk
+link desk incident
+link desk change
+link incident cmdb
+link change cmdb
+link cmdb server
+
+template marketing_charts
+drop swot marketing.swot 2.4 4.4
+drop pyramid marketing.3-d-pyramid 6.0 4.4
+drop bars charting.bar-graph-2 8.8 4.4
+
+template organization_chart_wizard
+drop ceo orgchart.executive 4.5 6.0
+drop m1 orgchart.manager 1.5 1.0
+drop m2 orgchart.manager 3.5 1.0
+drop m3 orgchart.manager 5.5 1.0
+run orgchart.link {"id": "@m1", "manager": "@ceo"}
+run orgchart.link {"id": "@m2", "manager": "@ceo"}
+run orgchart.link {"id": "@m3", "manager": "@ceo"}
+drop p1 orgchart.position 7.5 1.0
+drop p2 orgchart.position 9.5 1.0
+run orgchart.link {"id": "@p1", "manager": "@m2"}
+run orgchart.link {"id": "@p2", "manager": "@m2"}
+
+template drill_down_diagram
+drop top drill-down.pivot-node 4.5 6.0
+drop ceo workflow-objects-3d.chief-executive-officer 4.5 4.6
+drop fin workflow-departments-3d.finance 2.4 3.0
+drop acc workflow-departments-3d.accounting 4.5 3.0
+drop pay workflow-departments-3d.payroll 6.6 3.0
+link top ceo
+link ceo fin
+link ceo acc
+link ceo pay
+
+template remote_work
+drop n1 sticky-notes.yellow 1.4 5.4
+drop n2 sticky-notes.pink 3.0 5.6
+drop n3 sticky-notes.blue 4.6 5.4
+drop n4 sticky-notes.lime 1.6 3.8
+drop n5 sticky-notes.purple 3.2 3.6
+drop n6 sticky-notes.peach 4.8 3.8
+
+template process_improvement_diagram
+drop lane1 xfunc.swimlane 5.0 5.0
+drop lane2 xfunc.swimlane 5.0 3.8
+drop start process-improvement.start-end 2.4 5.0
+drop step process-improvement.process 4.4 5.0
+drop check process-improvement.decision 4.4 3.8
+drop sub process-improvement.subprocess 6.6 3.8
+drop data process-improvement.database 8.6 3.8
+link start step
+link step check
+link check sub
+link sub data
+
+template step_infographics
+drop s1 step-infographic.ribbon-step 1.6 4.0
+drop s2 step-infographic.ribbon-step 3.6 4.0
+drop s3 step-infographic.ribbon-step 5.6 4.0
+drop arrows step-infographic.3-set-arrow-card-step 3.6 1.8
+
+template to_do_list
+# A list's words are left out: lists of each look stand close together.
+drop one todo-list.task-list 1.6 4.0
+drop two todo-list.task-list-2 2.6 4.0
+drop three todo-list.task-list-3 3.6 4.0
+drop four todo-list.task-list-4 5.2 4.0
+
+template tqm_diagram
+drop in tqm.inbound-goods 1.0 4.4
+drop op tqm.operation 2.6 4.4
+drop check tqm.inspection-measurement 4.2 4.4
+drop move tqm.transportation 5.8 4.4
+drop store tqm.storage 7.4 4.4
+drop wait tqm.delay 4.2 2.8
+link in op
+link op check
+link check move
+link move store
+link check wait
+
+template value_stream_map
+drop supplier value-stream.customer-supplier 1.2 6.0
+drop control value-stream.production-control 4.6 6.0
+drop customer value-stream.customer-supplier 8.0 6.0
+drop p1 value-stream.process 2.4 3.4
+drop stock value-stream.inventory 4.0 3.4
+drop p2 value-stream.process 5.6 3.4
+drop truck value-stream.shipment-truck 8.0 3.4
+link supplier p1
+link p1 p2
+link p2 truck
+link control p1
+link control p2
+
+template chen_notation
+drop customer chen.entity 1.6 4.4
+drop buys chen.relationship 4.0 4.4
+drop product chen.entity 6.4 4.4
+drop id chen.key-attribute 1.0 6.0
+drop name chen.attribute 2.4 6.0
+drop price chen.attribute 6.4 6.0
+drop when chen.derived-attribute 4.0 2.8
+link customer buys chen.link
+link buys product chen.link
+link id customer chen.link
+link name customer chen.link
+link price product chen.link
+link when buys chen.link
+
+template com_and_ole
+drop app com-ole.ole-server-app 2.0 4.4
+drop obj com-ole.com-object 5.0 5.2
+drop face com-ole.interface 5.0 3.4
+drop doc com-ole.document-file 8.0 5.2
+drop store com-ole.data-store 8.0 3.4
+link app obj com-ole.connector
+link app face com-ole.connector
+link obj doc com-ole.connector
+link face store com-ole.connector
+
+template conceptual_web_site
+drop home conceptual-web-site.home-page 3.0 5.2
+drop p1 conceptual-web-site.web-page 1.6 4.0
+drop p2 conceptual-web-site.web-page 3.0 4.0
+drop group conceptual-web-site.page-group 4.4 4.0
+drop pop conceptual-web-site.pop-up 3.0 2.9
+drop more conceptual-web-site.web-page 4.4 2.9
+link home p1
+link home p2
+link home group
+link p2 pop
+link group more
+
+template data_flow_diagram
+drop user data-flow.external-interactor 1.2 4.4
+drop take data-flow.data-process 3.6 5.4
+drop check data-flow.data-process 3.6 3.2
+drop store data-flow.data-store 6.4 4.4
+drop report data-flow.external-interactor 8.6 4.4
+link user take data-flow.center-to-center-1
+link take check data-flow.center-to-center-1
+link take store data-flow.center-to-center-1
+link check store data-flow.center-to-center-1
+link store report data-flow.center-to-center-1
+
+template gane_sarson
+drop user gane-sarson.interface 1.2 4.4
+drop take gane-sarson.process 3.6 5.4
+drop check gane-sarson.process 3.6 3.2
+drop store gane-sarson.data-store 6.4 4.4
+drop report gane-sarson.interface 8.6 4.4
+link user take gane-sarson.data-flow
+link take check gane-sarson.data-flow
+link take store gane-sarson.data-flow
+link check store gane-sarson.data-flow
+link store report gane-sarson.data-flow
+
+template database_model_diagram
+drop customer entity-relationship.entity 1.6 5.6
+drop order entity-relationship.entity 5.0 5.6
+drop product entity-relationship.entity 1.6 3.2
+drop line entity-relationship.view 5.0 3.2
+link customer order entity-relationship.relationship
+link order line entity-relationship.relationship
+link product line entity-relationship.relationship
+
+template enterprise_application
+drop users enterprise-application.workstations 1.2 4.4
+drop web enterprise-application.server 3.4 5.4
+drop app enterprise-application.servers 3.4 3.4
+drop main enterprise-application.mainframe 6.0 4.4
+drop data enterprise-application.datastore 8.4 4.4
+link users web
+link users app
+link web main
+link app main
+link main data
+
+template idef1x_notation
+drop customer idef1x.entity 1.6 5.6
+drop order idef1x.entity 5.0 5.6
+drop product idef1x.entity 1.6 3.2
+drop line idef1x.entity 5.0 3.2
+link customer order idef1x.relationship
+link order line idef1x.relationship
+link product line idef1x.relationship
+
+template program_structure
+drop main language-level.function-subroutine 4.5 6.2
+drop read language-level.function-subroutine 2.2 4.2
+drop switch language-level.switch 4.5 4.2
+drop write language-level.function-subroutine 6.8 4.2
+drop list memory-objects.array 2.2 2.2
+drop store memory-objects.data-store 6.8 2.2
+link main read language-level.invocation
+link main switch language-level.invocation
+link main write language-level.invocation
+link read list language-level.data-flow
+link write store language-level.data-flow
+
+template uml_activity
+drop start uml-activity.initial-node 4.0 7.0
+drop a1 uml-activity.action 4.0 6.0
+drop choice uml-activity.decision 4.0 4.9
+drop a2 uml-activity.action 2.4 3.8
+drop a3 uml-activity.action 5.6 3.8
+drop merge uml-activity.merge-node 4.0 2.7
+drop end uml-activity.final-node 4.0 1.8
+link start a1
+link a1 choice
+link choice a2
+link choice a3
+link a2 merge
+link a3 merge
+link merge end
+
+template uml_communication
+drop actor uml-communication.actor 1.2 4.4
+drop a uml-communication.lifeline 3.6 5.6
+drop b uml-communication.lifeline 6.4 5.6
+drop c uml-communication.lifeline 5.0 3.0
+link actor a
+link a b
+link b c
+link c a
+
+template uml_component
+drop web uml-component.component 2.0 5.4
+drop core uml-component.component 5.6 5.4
+drop data uml-component.component 5.6 2.8
+drop give uml-component.provided-interface 3.8 5.4
+drop need uml-component.required-interface 5.6 4.1
+link web core uml-component.dependency
+link core data uml-component.dependency
+
+template uml_database_notation
+drop customer uml-database.entity 1.6 5.6
+drop order uml-database.entity 5.0 5.6
+drop product uml-database.entity 1.6 3.2
+drop line uml-database.entity 5.0 3.2
+link customer order uml-database.relationship
+link order line uml-database.relationship
+link product line uml-database.relationship
+
+template uml_deployment
+drop client uml-deployment.node 2.0 4.4
+drop server uml-deployment.node 5.6 4.4
+drop db uml-deployment.node 9.2 4.4
+drop app uml-deployment.artifact 5.6 4.2
+drop page uml-deployment.artifact 2.0 4.2
+link client server uml-deployment.association
+link server db uml-deployment.association
+
+template uml_sequence
+drop user uml-sequence.actor-lifeline 1.4 5.0
+drop a uml-sequence.lifeline 3.4 5.0
+drop b uml-sequence.lifeline 5.4 5.0
+drop c uml-sequence.lifeline 7.4 5.0
+line m1 uml-sequence.message 1.4 4.4 3.4 4.4
+line m2 uml-sequence.message 3.4 3.8 5.4 3.8
+line m3 uml-sequence.message 5.4 3.2 7.4 3.2
+line r1 uml-sequence.reply-message 7.4 2.6 3.4 2.6
+
+template uml_state_machine
+drop start uml-state.initial-state 1.0 4.4
+drop idle uml-state.state 2.8 4.4
+drop busy uml-state.state 5.4 5.6
+drop wait uml-state.state 5.4 3.2
+drop choice uml-state.choice 7.4 4.4
+drop end uml-state.final-state 8.8 4.4
+link start idle
+link idle busy
+link busy wait
+link wait idle
+link busy choice
+link choice end
+
+template uml_use_case
+drop system uml-usecase.subject 5.0 4.4
+size system 2.4 4.2
+drop user uml-usecase.actor 1.8 4.4
+drop admin uml-usecase.actor 8.2 4.4
+drop u1 uml-usecase.use-case 5.0 5.6
+drop u2 uml-usecase.use-case 5.0 4.4
+drop u3 uml-usecase.use-case 5.0 3.2
+link user u1 uml-usecase.association
+link user u2 uml-usecase.association
+link admin u2 uml-usecase.association
+link admin u3 uml-usecase.association
+
+template web_site_map
+drop home web-site-map.home 4.5 6.4
+drop a web-site-map.html 2.0 4.6
+drop b web-site-map.html 4.5 4.6
+drop c web-site-map.search 7.0 4.6
+drop d web-site-map.graphic-bitmap 1.2 2.8
+drop e web-site-map.video 2.8 2.8
+drop f web-site-map.rss 4.5 2.8
+link home a
+link home b
+link home c
+link a d
+link a e
+link b f
+
+template wireframe_mobile
+drop nav wireframe-mobile-navigation.horizontal-navigation-bar 3.0 7.0
+drop pic wireframe-mobile-media.image 3.0 5.6
+drop card1 wireframe-mobile-cards-and-containers.contact-list-item 3.0 4.0
+drop card2 wireframe-mobile-cards-and-containers.email-list-item 3.0 3.2
+drop button wireframe-mobile-controls.button 3.0 2.2
+drop bar wireframe-mobile-navigation.bottom-navigation-bar 3.0 1.2
+
+template wireframe_website
+# This page's controls are drawn large (a banner is 13 inches wide): the page is laid out at that size.
+drop nav wireframe-web-navigation.horizontal-navigation-bar 8.0 10.8
+drop banner wireframe-web-media.banner 8.0 9.0
+drop pic wireframe-web-media.image 2.6 6.4
+drop text wireframe-web-text-and-annotations.paragraph-text 9.8 6.9
+drop more wireframe-web-text-and-annotations.paragraph-text 9.8 6.2
+drop button wireframe-web-controls.button 9.8 5.2
+
+template wireframe_diagram
+drop form ui-dialogs.application-form 4.5 4.4
+drop menu ui-toolbars.menu-bar 3.0 5.55
+drop tabs ui-dialogs.tab-bar 3.4 5.2
+drop tree ui-controls.tree-control 3.0 4.1
+drop list ui-controls.list-box 5.6 4.3
+drop ok ui-dialogs.dialog-button 6.2 3.4
+drop bar ui-dialogs.status-bar 4.5 3.05
+
+template c4_diagram
+drop person c4.person 4.5 7.0
+drop system c4.software-system 4.5 4.6
+drop app c4.container 2.0 2.0
+drop db c4.database-container 4.5 2.0
+drop queue c4.queue-container 7.0 2.0
+link person system c4.relationship
+link system app c4.relationship
+link system db c4.relationship
+link system queue c4.relationship
+
+template basic_electrical
+drop source ee-fundamental-items.ac-source 3.1 4.22
+drop switch ee-switches-relays.spst 3.73 4.85
+drop r1 ee-fundamental-items.resistor 4.54 4.85
+drop d1 ee-semiconductors.diode 5.36 4.85
+drop c1 ee-fundamental-items.capacitor 5.36 3.77
+drop l1 ee-fundamental-items.inductor 4.18 3.59
+link source switch
+link switch r1
+link r1 d1
+link d1 c1
+link c1 l1
+link l1 source
+
+template circuits_and_logic
+drop a ee-analog-digital-logic.logic-gate-1 3.55 4.85
+drop b ee-analog-digital-logic.logic-gate-2 3.55 3.77
+drop not ee-analog-digital-logic.inverter 4.54 4.85
+drop ff ee-analog-digital-logic.flip-flop 5.45 4.31
+drop chip ee-ic-components.1x-building-block-complete 6.44 4.31
+drop in ee-terminals-connectors.circuit-terminal 2.83 4.31
+link in a
+link in b
+link a not
+link not ff
+link b ff
+link ff chip
+
+template fluid_power
+drop pump me-fluid-power-equipment.pump-motor-1 2.79 3.52
+drop valve me-fluid-power-valves.4-2-valve 4.22 4.4
+drop cyl me-fluid-power-equipment.single-acting 4.22 5.61
+drop check me-fluid-power-valves.restrictor-valve 2.79 4.62
+drop tank me-fluid-power-equipment.air-compressor 5.65 3.52
+link pump check connectors.line-connector
+link check valve connectors.line-connector
+link valve cyl connectors.line-connector
+link valve tank connectors.line-connector
+
+template industrial_control_systems
+drop motor ee-rotating-mechanical.rotating-machine 5.54 3.95
+drop relay ee-switches-relays.relay 4.46 3.95
+drop contact ee-switches-relays.make-contact 4.46 4.94
+drop xf ee-transformers-windings.transformer 3.2 4.4
+drop fuse ee-fundamental-items.resistor 3.73 4.94
+drop term ee-terminals-connectors.terminal-board 5.54 4.94
+link xf fuse
+link fuse contact
+link contact term
+link xf relay
+link relay motor
+
+template part_and_assembly_drawing
+# The parts are small at this page's scale: close together, so that the picture shows them large.
+drop bolt me-fasteners-1.hex-head 4.0 4.7
+drop top me-fasteners-1.hex-head-top 4.6 4.7
+drop screw me-fasteners-2.hex-head-set 5.2 4.7
+drop bearing me-springs-bearings.deep-groove 4.0 4.0
+drop roller me-springs-bearings.cylindrical-roller 4.6 4.0
+drop thrust me-springs-bearings.thrust 5.2 4.0
+drop flat me-gdt.flatness 4.6 3.4
+
+template piping_and_instrumentation
+drop tank pe-vessels.closed-tank 1.4 4.4
+drop pump pe-pumps.centrifugal-pump 3.6 3.0
+drop valve pe-valves-fittings.gate-valve 5.4 3.0
+drop hx pe-heat-exchangers.shell-and-tube 7.4 4.4
+drop gauge pe-instruments.indicator 5.4 5.4
+link tank pump pe-pipelines.major-pipeline
+link pump valve pe-pipelines.major-pipeline
+link valve hx pe-pipelines.major-pipeline
+link gauge valve pe-pipelines.minor-pipeline
+
+template process_flow_diagram
+drop feed pe-vessels.tank 1.2 4.0
+drop pump pe-pumps.centrifugal-pump 3.0 3.0
+drop hx pe-heat-exchangers.heat-exchanger-1 4.8 4.0
+drop column pe-vessels.tray-column 6.6 4.6
+drop store pe-vessels.storage-sphere 8.6 3.2
+link feed pump pe-pipelines.major-pipeline
+link pump hx pe-pipelines.major-pipeline
+link hx column pe-pipelines.major-pipeline
+link column store pe-pipelines.major-pipeline
+
+template residential_electrical_panel
+drop box residential-equipment.enclosure-12 4.0 4.4
+drop b1 residential-equipment.breaker 3.6 5.6
+drop b2 residential-equipment.breaker 4.4 5.6
+drop b3 residential-equipment.double-pole-breaker 3.6 4.8
+drop b4 residential-equipment.test-button-breaker 4.4 4.8
+drop b5 residential-equipment.breaker 3.6 4.0
+
+template electrical_systems
+drop station ee-maps-charts.radio-station-1 3.1 4.4
+drop amp ee-composite-assemblies.amplifier 4 4.4
+drop xf ee-transformers-windings.transformer 4.91 4.4
+drop relay ee-switches-relays.relay 5.8 4.94
+drop switch ee-telecom.switching-stage 5.8 3.86
+link station amp
+link amp xf
+link xf relay
+link xf switch

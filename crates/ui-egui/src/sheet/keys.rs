@@ -3,11 +3,11 @@
 //! **Browsing** (the sheet has the focus and no edit is open): the arrows move one cell, up and down in a column of pairs (a line that has no cell in the column is passed over, and the
 //! column's end is the next section's header) and left and right along a line; Tab and Shift+Tab go on in reading order, on to the next line; Home and End are the ends of the line,
 //! Ctrl+Home and Ctrl+End the corners of the sheet; Page Up and Page Down scroll a screen and the selection with it, and Ctrl with them a screen sideways; Enter goes down (a
-//! spreadsheet's way: ours, R44 leaves it `unknown`); **F2** edits the formula's text, a **printable key** starts an edit with its character, **Delete and Backspace** with none (Enter
-//! then clears the cell); Ctrl+C copies the formula and Ctrl+V commits the clipboard's text as one; **Space or Enter on a header** folds the section or opens it; **Shift+F10** or the
+//! spreadsheet's way: ours, R44 leaves it `unknown`); **F2** edits the formula's text, a **printable key** starts an edit with its character, **Delete and Backspace**
+//! clear the selected cell's own formula at once, with no editor opened; Ctrl+C copies the formula and Ctrl+V commits the clipboard's text as one; **Space or Enter on a header** folds the section or opens it; **Shift+F10** or the
 //! F10 opens the cell's right-click menu; **Ctrl+E opens the Edit Formula card**; **Escape gives the focus back to the drawing**.
 //!
-//! **Inside an edit**: Enter commits and goes down, Tab commits and goes right, Escape cancels, and in typing mode the arrows commit and move where in F2 mode they move the caret.
+//! **Inside an edit**: Delete and Backspace delete text as any field's do, Enter commits and goes down, Tab commits and goes right, Escape cancels, and in typing mode the arrows commit and move where in F2 mode they move the caret.
 //!
 //! While the sheet has the focus its keys are its own, so Delete does not delete the shape selected in the drawing, the arrows do not nudge it and Ctrl+C does not copy it
 //! (`DiacraftApp::sheet_keys_held`); Ctrl+Z and Ctrl+Y are the drawing's undo and redo, whatever made the step. Moving is by **visual lines** (`pairs.rs`) and by what names a cell, so a
@@ -480,7 +480,7 @@ impl DiacraftApp {
             self.sheet_try_begin(Begin::Text { in_bar: false });
         }
         if nav.delete {
-            self.sheet_try_begin(Begin::Typing(String::new()));
+            self.sheet_clear_cell();
         }
         if let Some(text) = nav.typed.filter(|_| !header) {
             self.sheet_try_begin(Begin::Typing(text));

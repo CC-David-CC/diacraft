@@ -33,7 +33,7 @@ use super::{org_group, org_picture, org_style};
 use crate::draw::change::{Replacement, change_shapes_keeping_ids};
 use crate::draw::change_ids::{Move, follow_names};
 use crate::draw::{Problem, Reader, shape_mut, write_cells, write_length};
-use crate::stencil::family_business_org::{self, Kind, Look};
+use crate::stencil::hooks::{self, Kind, Look};
 use crate::stencil::orgchart::MARKER_ROW;
 use crate::stencil::{self, MasterSpec};
 
@@ -86,7 +86,7 @@ pub(crate) fn chosen_family(doc: &Document, page: u32) -> Option<Look> {
 fn ten_family_of_master(doc: &Document, master: u32) -> Option<Look> {
     doc.master(master)
         .and_then(|own| stencil::builtin_of_master(own))
-        .and_then(family_business_org::family_of)
+        .and_then(hooks::family_of)
         .map(|(look, _)| look)
         .filter(|look| *look != Look::Compact)
 }
@@ -135,7 +135,7 @@ fn choose(doc: &mut Document, page: u32, look: Look) -> Result<bool, Problem> {
 /// The master of the same kind as `spec` in the family `look`, when `spec` is a position master of the ten families of another family: its Staff card where `look` has none of
 /// that kind. `None` for any other master (Compact's, and every master that is no position) and for one already of `look`.
 pub(crate) fn in_family(spec: &MasterSpec, look: Look) -> Option<&'static MasterSpec> {
-    let (own, kind) = family_business_org::family_of(spec).filter(|(own, kind)| *own != Look::Compact && kind.is_position())?;
+    let (own, kind) = hooks::family_of(spec).filter(|(own, kind)| *own != Look::Compact && kind.is_position())?;
     if own == look {
         return None;
     }
@@ -170,7 +170,7 @@ pub(crate) fn dropped_as(doc: &Document, page: u32, spec: &MasterSpec) -> Option
 
 /// The rule of [`drop_master`]: the master and the family a drop of `spec` takes when they are not `spec`'s, and the page's positions when they were read.
 fn family_rule(doc: &Document, page: u32, spec: &MasterSpec) -> (Option<(&'static MasterSpec, Look)>, Option<Vec<Position>>) {
-    if !family_business_org::family_of(spec).is_some_and(|(own, kind)| own != Look::Compact && kind.is_position()) {
+    if !hooks::family_of(spec).is_some_and(|(own, kind)| own != Look::Compact && kind.is_position()) {
         return (None, None);
     }
     let (look, positions) = match chosen_family(doc, page) {
@@ -185,12 +185,12 @@ fn family_rule(doc: &Document, page: u32, spec: &MasterSpec) -> (Option<(&'stati
 
 /// The family and the kind of the master the shape `id` of `page` is an instance of, if it is one of the eleven families'.
 fn master_family(doc: &Document, page: u32, id: u32) -> Option<(Look, Kind)> {
-    family_business_org::family_of(stencil::builtin_of_shape(doc, page, id)?)
+    hooks::family_of(stencil::builtin_of_shape(doc, page, id)?)
 }
 
 /// The master of `kind` in `look`, or the family's Staff card where it has none.
 fn target(look: Look, kind: Kind) -> Option<(&'static MasterSpec, bool)> {
-    family_business_org::master_of(look, kind).map(|m| (m, false)).or_else(|| family_business_org::master_of(look, Kind::Staff).map(|m| (m, true)))
+    hooks::master_of(look, kind).map(|m| (m, false)).or_else(|| hooks::master_of(look, Kind::Staff).map(|m| (m, true)))
 }
 
 fn marker() -> CellAddr {
@@ -309,7 +309,7 @@ fn swap(doc: &mut Document, page: u32, moves: &[(Position, &'static MasterSpec)]
         // The new family's fields on the group (the title, or the Staff's name), where its words were the old master's (Compact's hidden word too) or fields alone; the
         // `name` member, made again from the new master, shows its own field.
         if shape.text.as_deref().is_none_or(|now| fields_only(now) || old_text.as_ref().is_some_and(|old| same_form(old, now)))
-            && let Some((text, _)) = stencil::orgchart::dressing(spec)
+            && let Some((text, _)) = hooks::dressing(spec)
         {
             shape.text = Some(Arc::new(text));
         }
@@ -394,9 +394,9 @@ fn compact_words(doc: &mut Document, page: u32, at: &ShapeRef) -> Result<(), Pro
     Ok(())
 }
 
-/// The text a shape's master gives a shape dropped from it: what `orgchart::dressing` made for it.
+/// The text a shape's master gives a shape dropped from it: what `hooks::dressing` made for it.
 fn old_master_text(doc: &Document, page: u32, id: u32) -> Option<Text> {
-    stencil::orgchart::dressing(stencil::builtin_of_shape(doc, page, id)?).map(|(text, _)| text)
+    hooks::dressing(stencil::builtin_of_shape(doc, page, id)?).map(|(text, _)| text)
 }
 
 /// Lays the chart of the page out again when it has links between its positions (`orgchart.relayout`'s layout). → whether it moved a position.
@@ -529,7 +529,7 @@ pub fn sample(id: &str) -> Result<Document, Problem> {
     crate::draw::set_size(&mut doc, page, crate::draw::SizeChoice::Custom { width: org_style::SAMPLE_WIDTH, height: org_style::SAMPLE_HEIGHT })?;
     let mut cards = [0_u32; 3];
     for (card, (kind, x, y)) in cards.iter_mut().zip([(Kind::Executive, 2.6, 2.3), (Kind::Manager, 1.35, 0.8), (Kind::Manager, 3.85, 0.8)]) {
-        let spec = family_business_org::master_of(look, kind).ok_or_else(|| Problem::failed("a position master went away"))?;
+        let spec = hooks::master_of(look, kind).ok_or_else(|| Problem::failed("a position master went away"))?;
         *card = crate::draw::drop_shape(&mut doc, page, spec, x, y)?.id;
     }
     let before = doc.clone();
@@ -576,7 +576,7 @@ mod tests {
     fn outline_card() -> (Document, u32, u32) {
         let mut doc = Document::new_blank();
         let page = doc.first_foreground_page().map(|p| p.id).expect("a new drawing has a page");
-        let spec = family_business_org::master_of(Look::Outline, Kind::Executive).expect("an Outline Executive");
+        let spec = hooks::master_of(Look::Outline, Kind::Executive).expect("an Outline Executive");
         let id = crate::draw::drop_shape(&mut doc, page, spec, 4.0, 5.0).expect("the drop").id;
         (doc, page, id)
     }

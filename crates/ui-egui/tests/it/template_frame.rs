@@ -5,7 +5,7 @@
 //! and the colours the frame's triangles put at points of the design.
 
 use diacraft_engine::template;
-use diacraft_ui_egui::template_art;
+use diacraft_ui_egui::{template_art, template_previews};
 use egui::epaint::{ClippedPrimitive, ClippedShape, ColorMode, PathShape, Primitive, RectShape, Vertex};
 use egui::{Color32, Key, Modifiers, Pos2, Rect, Shape, StrokeKind, Vec2, pos2, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -152,6 +152,41 @@ fn design(frame: Rect, x: f32, y: f32) -> Pos2 {
     frame.min + vec2(x, y) * (frame.width() / 400.0)
 }
 
+/// The pictures (meshes with a texture of their own, as `Painter::image` paints one) painted inside `area`, each with the name of its texture.
+fn pictures_in(w: &Window, area: Rect) -> Vec<(Rect, String)> {
+    fn walk(shape: &Shape, out: &mut Vec<(Rect, egui::TextureId)>) {
+        match shape {
+            Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => out.push((mesh.calc_bounds(), mesh.texture_id)),
+            Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in &w.output().shapes {
+        walk(&clipped.shape, &mut found);
+    }
+    let textures = w.ctx.tex_manager();
+    let textures = textures.read();
+    found
+        .into_iter()
+        .filter(|(at, _)| area.expand(0.5).contains_rect(*at))
+        .map(|(at, id)| (at, textures.meta(id).map(|m| m.name.clone()).unwrap_or_default()))
+        .collect()
+}
+
+/// The frame shows the template's own picture: one picture, of that template, inside the frame's window (21,47 to 379,275 of the design)
+/// and nearly as wide. → where it is.
+fn assert_picture(w: &Window, frame: Rect, id: &str) -> Rect {
+    let window = Rect::from_min_max(design(frame, 21.0, 47.0), design(frame, 379.0, 275.0));
+    let found = pictures_in(w, frame);
+    assert_eq!(found.len(), 1, "{id}: one picture in the frame, found {found:?}");
+    let (at, name) = &found[0];
+    assert!(name.starts_with(&format!("template-picture-{id}-")), "{id}: the picture is the texture {name:?}");
+    assert!(window.expand(0.5).contains_rect(*at), "{id}: the picture {at:?} is not inside the window {window:?}");
+    assert!(at.width() >= window.width() * 0.9, "{id}: the picture {at:?} does not fill the window {window:?}");
+    *at
+}
+
 fn element(w: &Window, name: &str) -> Rect {
     w.state().element(name).unwrap_or_else(|| panic!("{name} is not drawn")).rect
 }
@@ -251,9 +286,15 @@ fn each_template_shows_the_subject_the_design_gives_it_and_the_others_show_the_p
     press(&mut w, "backstage.heading.Templates");
     w.rest();
     let painted = Painted::of(&w);
-    let mut with_subject = 0;
+    let (mut with_subject, mut pictured) = (0, 0);
     for t in template::templates().iter().filter(|t| t.id != "blank_drawing") {
         let frame = frame_in(&w, element(&w, &format!("backstage.tile.template.{}", t.id)), t.id);
+        // A template with a picture of its own shows it in place of the frame's diagram.
+        if template_previews::png(t.id).is_some() {
+            assert_picture(&w, frame, t.id);
+            pictured += 1;
+            continue;
+        }
         match template_art::subject_for(t.id, t.category) {
             Some(subject) => {
                 with_subject += 1;
@@ -274,7 +315,8 @@ fn each_template_shows_the_subject_the_design_gives_it_and_the_others_show_the_p
             }
         }
     }
-    assert!(with_subject >= 5, "the listed templates with a subject: {with_subject}");
+    assert!(with_subject + pictured >= 5, "the listed templates with a subject {with_subject}, with a picture {pictured}");
+    assert_eq!(pictured, template_previews::all().count(), "every template with a picture shows it");
     assert!(marks(Subject::Flowchart).iter().all(|(_, _, c)| *c != INK), "the marks are fills");
 }
 
@@ -291,10 +333,109 @@ fn the_detail_of_a_template_shows_the_framed_picture_in_wide_and_narrow_windows(
             assert!(picture.right() <= size[0] + 0.5 && frame.right() <= size[0] + 0.5, "{id} at {size:?}");
             let painted = Painted::of(&w);
             assert_furniture(&painted, frame, id);
+            if template_previews::png(id).is_some() {
+                assert_picture(&w, frame, id);
+                continue;
+            }
             for mark in marks(subject) {
                 assert_colour(&painted, frame, *mark, id);
             }
         }
+    }
+}
+
+/// A template with a picture of its own shows it on its tile at the picture's own pixels (112 by 70 at 100%), inside the frame's window, and the frame's
+/// furniture around it.
+#[test]
+fn every_template_with_a_picture_shows_it_on_its_tile_at_its_own_pixels() {
+    let mut w = file_new(ALL_TILES);
+    press(&mut w, "backstage.heading.Templates");
+    w.rest();
+    let painted = Painted::of(&w);
+    let mut shown = 0;
+    for (id, _) in template_previews::all() {
+        let frame = frame_in(&w, element(&w, &format!("backstage.tile.template.{id}")), id);
+        let at = assert_picture(&w, frame, id);
+        assert_eq!((at.width(), at.height()), (112.0, 70.0), "{id}: the small picture at its own pixels");
+        assert_eq!((at.min.x.fract(), at.min.y.fract()), (0.0, 0.0), "{id}: on whole pixels: {at:?}");
+        assert_furniture(&painted, frame, id);
+        shown += 1;
+    }
+    assert!(shown > 0, "no template has a picture");
+}
+
+/// The tiles of the sample templates as File > New shows them, at 100% and at 200%, written to the folder `TEMPLATE_PICTURES_DUMP`
+/// names, for a person to look at. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the New screen's tiles to TEMPLATE_PICTURES_DUMP, for a person to look at"]
+fn a_look_at_the_templates_pictures() {
+    use crate::stencils::{Textures, paint, save_png};
+    const SAMPLE: [&str; 8] = [
+        "basic_flowchart",
+        "cross_functional_flowchart",
+        "uml_class",
+        "crows_foot",
+        "basic_network",
+        "organization_chart",
+        "floor_plan",
+        "raised_bed_garden",
+    ];
+    let dir = std::path::PathBuf::from(std::env::var_os("TEMPLATE_PICTURES_DUMP").expect("TEMPLATE_PICTURES_DUMP names the folder to write to"));
+    // The pixels of `rect` (points) of a frame painted at `ppp`.
+    let crop = |(width, _, pixels): &(usize, usize, Vec<[f32; 4]>), rect: Rect, ppp: f32| -> (usize, usize, Vec<[f32; 4]>) {
+        let (x0, y0) = ((rect.min.x * ppp).round() as usize, (rect.min.y * ppp).round() as usize);
+        let (w, h) = ((rect.width() * ppp).round() as usize, (rect.height() * ppp).round() as usize);
+        let mut out = Vec::with_capacity(w * h);
+        for y in y0..y0 + h {
+            out.extend_from_slice(&pixels[y * width + x0..y * width + x0 + w]);
+        }
+        (w, h, out)
+    };
+    // Tiles side by side, four to a row, on grey.
+    let sheet = |tiles: &[(usize, usize, Vec<[f32; 4]>)]| -> (usize, usize, Vec<[f32; 4]>) {
+        let gap = 12;
+        let (tw, th) = (tiles[0].0, tiles[0].1);
+        let rows = tiles.len().div_ceil(4);
+        let (w, h) = (4 * (tw + gap) + gap, rows * (th + gap) + gap);
+        let mut out = vec![[0.5_f32, 0.5, 0.5, 1.0]; w * h];
+        for (n, (_, _, px)) in tiles.iter().enumerate() {
+            let (x0, y0) = (gap + (n % 4) * (tw + gap), gap + (n / 4) * (th + gap));
+            for y in 0..th {
+                out[(y0 + y) * w + x0..(y0 + y) * w + x0 + tw].copy_from_slice(&px[y * tw..(y + 1) * tw]);
+            }
+        }
+        (w, h, out)
+    };
+    for (ppp, size, heading, name) in [(1.0_f32, ALL_TILES, "Templates", "1x"), (2.0, [1500.0, 1000.0], "Featured", "2x")] {
+        let textures = Textures::default();
+        let app = diacraft_ui_egui::DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None)
+            .with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer())
+            .with_clock(diacraft_ui_egui::clock::Clock::manual())
+            .with_snap_reader(diacraft_ui_egui::snap_reader::SnapReader::inline());
+        let mut w = egui_kittest::Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(ppp)
+            .with_step_dt(1.0 / 60.0)
+            .renderer(textures.clone())
+            .build_eframe(|_| app);
+        w.rest();
+        press(&mut w, "tab.File");
+        w.rest();
+        press(&mut w, "backstage.New");
+        w.rest();
+        press(&mut w, &format!("backstage.heading.{heading}"));
+        w.rest();
+        assert_eq!(w.state().ui_panics(), 0, "the window met no panic");
+        let frame = paint(&w, &textures);
+        save_png(&dir.join(format!("new-{}-{name}.png", heading.to_ascii_lowercase())), frame.clone());
+        let tiles: Vec<_> = SAMPLE
+            .iter()
+            .filter_map(|id| w.state().element(&format!("backstage.tile.template.{id}")).map(|e| e.rect))
+            .filter(|r| r.max.x <= size[0] && r.max.y <= size[1])
+            .map(|r| crop(&frame, r, ppp))
+            .collect();
+        assert!(!tiles.is_empty(), "{name}: no sample tile is drawn");
+        save_png(&dir.join(format!("contact-sheet-{name}.png")), sheet(&tiles));
     }
 }
 

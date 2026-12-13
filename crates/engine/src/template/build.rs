@@ -5,13 +5,14 @@
 use diacraft_doc::{Cell, CellAddr, Document, SheetRef, Value, WindowFlags};
 use diacraft_vsdx::{Kind, Limits, Variant, WriteOptions, read, write_with};
 
-use super::catalogue::{Measure, PageSpec, Seed, Start, TemplateSpec};
+use super::catalogue::{Measure, ORG_CHART_SEED, PageSpec, Seed, Start, TemplateSpec};
 use super::names::store_ids;
 use crate::draw::container::Dir;
 use crate::draw::container::swimlane::{self, Create};
 use crate::draw::paper::size_preset;
 use crate::draw::{self, SizeChoice};
 use crate::error::{Result, failed, internal};
+use crate::stencil::store;
 use crate::stencil::swimlane::{LANE_LABEL, PHASE_LABEL};
 use crate::theme::{self, Choice};
 
@@ -32,18 +33,25 @@ pub fn build(cmd: &str, spec: &TemplateSpec) -> Result<Built> {
 
 /// Make the same file package as the default entry point, with the selected variant.
 pub fn build_variant(cmd: &str, spec: &TemplateSpec, start: &Start) -> Result<Built> {
-    let doc = document(cmd, spec, start)?;
+    let mut notes = Vec::new();
+    let doc = document_noting(cmd, spec, start, &mut notes)?;
     let options = WriteOptions { variant: Some(Variant { kind: Kind::Template, macro_enabled: false }), ..WriteOptions::default() };
     let written = write_with(&doc, None, &options).map_err(|e| failed(cmd, crate::shown(&format!("the template could not be written: {e}"), 300)))?;
     let (document, report) = read(&written.bytes, &Limits::default())
         .map_err(|e| internal(cmd, crate::shown(&format!("the template could not be read back: {e}"), 300)))?;
-    let mut warnings = written.warnings;
+    let mut warnings = notes;
+    warnings.extend(written.warnings);
     warnings.extend(report.warnings);
     Ok(Built { bytes: written.bytes, document, warnings })
 }
 
 /// Build a fresh model before touching the current session or its open stencils.
 pub(crate) fn document(cmd: &str, spec: &TemplateSpec, start: &Start) -> Result<Document> {
+    document_noting(cmd, spec, start, &mut Vec::new())
+}
+
+/// [`document`], putting in `notes` what the drawing's warnings say of it: a shape of the seed left out because the file of its stencil could not be had.
+fn document_noting(cmd: &str, spec: &TemplateSpec, start: &Start, notes: &mut Vec<String>) -> Result<Document> {
     let mut doc = crate::snap::blank_drawing();
     let first = doc.pages.iter().next().map(|p| p.id).ok_or_else(|| internal(cmd, "a new document without a page"))?;
     let wrong = |e: draw::Problem| e.into_engine(cmd);
@@ -68,7 +76,13 @@ pub(crate) fn document(cmd: &str, spec: &TemplateSpec, start: &Start) -> Result<
         doc.set_snap_words(&words);
     }
     if let Some(seed) = spec.seed {
-        seed_page(&mut doc, first, seed).map_err(wrong)?;
+        seed_page(&mut doc, first, seed, notes).map_err(wrong)?;
+    }
+    // A drawing from a flowchart template holds the Flowchart Rule Set, active, as the reference's does.
+    if matches!(spec.id, "basic_flowchart" | "cross_functional_flowchart") {
+        std::sync::Arc::make_mut(&mut doc.validation)
+            .import_rule_set(crate::validate::rule_sets::flowchart())
+            .map_err(|e| internal(cmd, e.to_string()))?;
     }
     if !store_ids(&mut doc, start.stencils) {
         return Err(internal(cmd, format!("template `{}` could not name its stencils", spec.id)));
@@ -158,7 +172,10 @@ fn configure_page(doc: &mut Document, id: u32, page: &PageSpec, units: crate::st
 
 /// What a template puts on its page (ours): the lanes of a cross-functional flowchart, 0.5 inch in from the page's top left corner, as wide as the page less a margin each side and as
 /// thick as the page lets them be, at most 2 inches, on a page that has Auto Size on; or an org chart's Executive, in the middle of the page, an inch below its top edge.
-fn seed_page(doc: &mut Document, page: u32, seed: Seed) -> std::result::Result<(), draw::Problem> {
+///
+/// **A seed master whose stencil's file could not be had** (the browser) leaves that shape out, and `notes` says so, as a template stencil that cannot be opened is said: the
+/// drawing opens all the same. One whose file has not come yet is `not_loaded` (the window waits for the template's files first, [`needs`]).
+fn seed_page(doc: &mut Document, page: u32, seed: Seed, notes: &mut Vec<String>) -> std::result::Result<(), draw::Problem> {
     match seed {
         Seed::Swimlanes { lanes, phases } => {
             let setup = draw::read_setup(doc, page)?;
@@ -184,6 +201,7 @@ fn seed_page(doc: &mut Document, page: u32, seed: Seed) -> std::result::Result<(
                     lane_labels: &[],
                     thicknesses: &[],
                     margin: None,
+                    phase_band: None,
                     above: 0,
                 },
             )
@@ -192,10 +210,29 @@ fn seed_page(doc: &mut Document, page: u32, seed: Seed) -> std::result::Result<(
         Seed::OrgChart => {
             let setup = draw::read_setup(doc, page)?;
             let k = draw::units_per_inch(doc, page);
-            let master = crate::stencil::find_master("orgchart.executive").ok_or_else(|| draw::Problem::failed("the Executive master is missing"))?;
+            let master = crate::stencil::find_master(ORG_CHART_SEED).ok_or_else(|| draw::Problem::failed("the Executive master is missing"))?;
             // The seed is a drop: of the page's chart family, Outline on a new page.
             let master = draw::relayout::org_family::drop_master(doc, page, master).spec;
+            if let Some(failure) = store::failure_of_master(master.id) {
+                notes.push(format!("the shape `{}` was not placed: {failure}", master.name));
+                return Ok(());
+            }
             draw::drop_shape(doc, page, master, setup.width / 2.0 * k, (setup.height - 1.0) * k).map(|_| ())
         }
     }
+}
+
+/// **The stencils whose files a new drawing from the template `id` needs**: the stencils the template opens (`units`' variant), then those of the masters its seed drops, each once
+/// and in that order, and only the stencils that are files (outside the basic set: the basic set never waits). Empty for an id that is no built-in template. In the browser the window waits for
+/// these before it runs `file.new {template}`; the desktop, the command line and MCP read the files inside `file.new`, and wait for nothing.
+pub fn needs(id: &str, units: crate::stencil::Units) -> Vec<&'static str> {
+    let Some(spec) = super::find(id) else { return Vec::new() };
+    let mut found: Vec<&'static str> = spec.start(units).stencils.iter().copied().filter(|stencil| store::has_file(stencil)).collect();
+    let seeded = spec.seed.map_or(&[][..], Seed::masters).iter().flat_map(|master| store::files_of_master(master));
+    for stencil in seeded {
+        if !found.contains(&stencil) {
+            found.push(stencil);
+        }
+    }
+    found
 }

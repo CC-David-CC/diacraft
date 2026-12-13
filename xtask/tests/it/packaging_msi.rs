@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::TempDir;
-use crate::packaging::{names, pe, programs, say};
+use crate::packaging::{names, pe, programs, say, stencil_files};
 
 /// A stand-in for `wix`: it writes its arguments, one to a line, to `record`, keeps the icon it was given, and writes the installer it was asked for.
 const FAKE_WIX: &str = r#"#!/bin/sh
@@ -21,6 +21,7 @@ while [ $# -gt 0 ]; do
     -d)
         case $2 in IconFile=*) cp "${2#IconFile=}" "$here/icon.ico" ;; esac
         ;;
+    *.wxs) cp "$1" "$here/$(basename "$1")" ;;
     esac
     shift
 done
@@ -35,6 +36,7 @@ fn make_msi(dir: &TempDir, name: &str, wix: Option<&Path>) -> Output {
     let mut command = Command::new("bash");
     command
         .env("PATH", "/usr/bin:/bin")
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .env_remove("DIACRAFT_WIX")
         .arg(xtask::root().join("packaging/windows/make-msi.sh"))
         .arg(name)
@@ -55,6 +57,7 @@ fn the_wix_variable_of_a_windows_image_is_a_folder_and_not_the_program() {
     let mut command = Command::new("bash");
     command
         .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .env("WIX", dir.path().join("wix3-folder"))
         .env_remove("DIACRAFT_WIX")
         .arg(xtask::root().join("packaging/windows/make-msi.sh"))
@@ -195,6 +198,43 @@ fn the_upgrade_code_and_the_guids_of_the_components_that_hold_files_are_fixed() 
     assert!(source.contains(r#"UpgradeCode="5A247B9C-9E5F-42F2-9805-78832461BCC7""#), "the upgrade code is the product's identity and never changes");
     assert!(source.contains(r#"<Component Id="ProgramFiles" Guid="AABADF4E-018B-4698-9CAA-F329DF21E6BE">"#));
     assert!(source.contains(r#"<Component Id="LicenceFiles" Guid="0B02B2FA-644F-48E8-87F3-C67FF33ACB23">"#));
+    // The component of the stencil files is in its own fragment (the one that names the files), and its GUID never changes either.
+    assert!(read("packaging/windows/stencils.wxs").contains(r#"<Component Id="StencilFileComponent" Guid="C5C4A1AC-BA79-4533-B604-EF998DEC84DC">"#));
+}
+
+/// The installer puts the stencil files in `stencils` beside the programs, where `diacraft.exe` looks for them (the second folder): the script writes a fragment that names each
+/// file of the build, in one component with a registry key for its key path as the other components of a per-user install have, and hands it to WiX with the folder of the files.
+#[test]
+fn the_installer_installs_every_stencil_file_in_a_folder_beside_the_programs() {
+    let (dir, wix) = setup(0x8664);
+    let out = make_msi(&dir, "0.2.0", Some(&wix));
+    assert!(out.status.success(), "{}", say(&out));
+    let args = recorded(&dir);
+    assert!(args.iter().any(|a| a.starts_with("StencilDir=") && a.ends_with("/bin/stencils")), "{args:?}");
+    let sources: Vec<&String> = args.iter().filter(|a| a.ends_with(".wxs")).collect();
+    assert_eq!(sources.len(), 2, "the installer's source and the fragment of the stencil files: {args:?}");
+    assert!(
+        sources.last().is_some_and(|a| a.ends_with("packaging/windows/diacraft.wxs")),
+        "the installer's own source stays the last argument: {args:?}"
+    );
+    let fragment = std::fs::read_to_string(dir.path().join("tools/stencils.wxs")).unwrap();
+    for (n, (name, _)) in stencil_files().iter().enumerate() {
+        let line = format!(r#"<File Id="Stencil_{}" Source="$(StencilDir)\{name}" />"#, n + 1);
+        assert!(fragment.lines().any(|l| l.trim() == line), "{line} is not in the fragment: {fragment}");
+    }
+    assert_eq!(fragment.matches("<File ").count(), stencil_files().len(), "a File for each file of the build, and no other: {fragment}");
+    assert!(!fragment.contains('@'), "every word of the template is filled in: {fragment}");
+    assert!(fragment.contains(r#"<ComponentGroup Id="StencilFiles" Directory="StencilsFolder">"#), "{fragment}");
+    assert!(fragment.contains(r#"Key="Software\DiaCraft\Setup" Name="Stencils" Type="integer" Value="1" KeyPath="yes""#), "{fragment}");
+    let source = read("packaging/windows/diacraft.wxs");
+    assert!(source.contains(r#"<Directory Id="StencilsFolder" Name="stencils" />"#), "the folder beside the programs");
+    assert!(source.contains(r#"<ComponentGroupRef Id="StencilFiles" />"#), "the feature installs the stencil files");
+    // Files that are not the build's are no installer.
+    let (dir, wix) = setup(0x8664);
+    std::fs::write(dir.path().join("bin/stencils").join(&stencil_files()[0].0), b"changed").unwrap();
+    let out = make_msi(&dir, "0.2.0", Some(&wix));
+    assert!(!out.status.success() && say(&out).contains("another size or SHA-256 than the index says"), "{}", say(&out));
+    assert!(!dir.path().join("out").exists() || names(&dir.path().join("out")).is_empty(), "no installer is written");
 }
 
 /// The workflows install one version of WiX, by the SHA-256 of its package: the release's and the CI workflow's are the same, and a version of WiX that asks for a fee

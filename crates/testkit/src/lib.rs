@@ -12,8 +12,10 @@ pub mod door;
 pub mod fixtures;
 pub mod model;
 pub mod mxfile;
-pub mod old_namespace;
 pub mod package;
 pub mod picture;
+pub mod scenejson;
 pub mod strategies;
 pub mod theme;
+
+pub mod scenejson_media;

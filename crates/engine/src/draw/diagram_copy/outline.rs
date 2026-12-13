@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::f64::consts::PI;
 
 use diacraft_doc::{CellAddr, SheetRef};
-use diacraft_geom::kurbo::{Affine, BezPath, PathEl, Point, Rect, Size, Vec2};
+use diacraft_geom::kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Size, Vec2};
 use diacraft_geom::{Bound, DrawStep, GeomRow, build_paths, build_row_draws, circular_arc, elliptical_arc, is_closed};
 use diacraft_mxfile::write::number;
 use diacraft_mxfile::write_stencil::{Figure, Paint, Part, Segment, Stencil};
@@ -49,6 +49,21 @@ impl RowBudget {
     pub(super) fn take(&self, rows: usize) {
         self.0.set(self.0.get().saturating_sub(rows));
     }
+}
+
+/// How thick the line of `sheet` is drawn: the height of the box, with the line along its middle (`Height*0.5` of the shape's own frame), that holds every shown path of it. `None` for a
+/// shape that draws nothing beside its line. The open of a draw.io arrow gives it to the instance of a master that is a line, whose own height is 0, so that the instance has a box.
+pub(crate) fn line_thickness(reader: &Reader<'_>, sheet: &SheetRef) -> Option<f64> {
+    let (sections, _) = shown(reader, sheet, &RowBudget::new(MAX_ROWS));
+    let (width, height) = (reader.number(sheet, "Width"), reader.number(sheet, "Height"));
+    let middle = height / 2.0;
+    let reach = sections
+        .iter()
+        .filter_map(|section| build_paths(&section.rows, Size::new(width, height)).ok())
+        .filter(|built| !built.stroke.is_empty())
+        .map(|built| built.stroke.bounding_box())
+        .fold(0.0_f64, |reach, held| reach.max((held.y0 - middle).abs()).max((held.y1 - middle).abs()));
+    (reach.is_finite() && reach > 0.0).then_some(reach * 2.0)
 }
 
 /// The most steps the outline of one shape holds, all its sections together: past the stencil's own budget (S-R16) it is written as its box.

@@ -75,6 +75,8 @@ winit = { workspace = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString", "NSUserDefaults", "std"] }
 
 [dev-dependencies]
+# The tests drop masters of every stencil; the tables are there for them and not for the app, which reads the stencil files.
+diacraft-engine = { workspace = true, features = ["stencil-tables"] }
 # The live window test (`tests/it/window.rs`) reads the screenshot it asks for.
 png = { workspace = true }
 # The control protocol is fuzzed over TCP (tests/it/control_props.rs).

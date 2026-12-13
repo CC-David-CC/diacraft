@@ -2422,7 +2422,7 @@ checklist = [
   "Copy shapes between pages and files",
 ]
 diacraft = { rule = "checklist" }
-reference = { value = "Full", edition = "desktop", source = "inventory", note = "" }
+reference = { value = "Full", edition = "desktop", source = "inventory", note = "dropping shapes on the tab of a page is an addition of DiaCraft, and this row does not count it" }
 [row.libreoffice]
 value = "Partial"
 basis = "documented"
@@ -4174,7 +4174,7 @@ area = "files"
 id = "format-drawio"
 feature = "draw.io diagrams (.drawio)"
 checklist = []
-diacraft = { rule = "manual", value = "Partial", source = "docs/file-format-parity.md", note = "the Common diagram formats row: .drawio and .dio files, plain or compressed, open as new drawings with their pages, layers, shapes, connectors, text and data, and DiaCraft says what it drew plainly or left out; it routes the connectors that have no waypoints itself, and draw.io's own library shapes become rectangles; pictures and page colours open, inline stencils open as outlines with their connection points, and a diagram inside a .drawio.svg or .drawio.png image opens and is saved back; every page is saved or exported as a .drawio file, plain or compressed, and DiaCraft says what the file could not keep" }
+diacraft = { rule = "manual", value = "Partial", source = "docs/file-format-parity.md", note = "the Common diagram formats row: .drawio and .dio files, plain or compressed, open as new drawings with their pages, layers, shapes, connectors, text and data, and DiaCraft says what it drew plainly or left out; it routes the connectors that have no waypoints itself, the shapes of draw.io's flowchart, basic, block arrow, BPMN, C4, cloud and Kubernetes libraries open as DiaCraft's own, and other library shapes become rectangles; pictures and page colours open, inline stencils open as outlines with their connection points, and a diagram inside a .drawio.svg or .drawio.png image opens and is saved back; every page is saved or exported as a .drawio file, plain or compressed, and DiaCraft says what the file could not keep" }
 reference = { value = "Not yet", edition = "none", source = "absent", note = "no vendor page read lists draw.io files among the formats it opens or saves" }
 [row.libreoffice]
 value = "Not yet"
@@ -5012,7 +5012,7 @@ area = "platforms"
 id = "platform-windows"
 feature = "Desktop app for Windows"
 checklist = []
-diacraft = { rule = "manual", value = "Partial", source = "docs/hardware-parity.md", note = "Windows downloads ship and the programs ran with no window; the window has not been tried on Windows" }
+diacraft = { rule = "manual", value = "Full", source = "docs/hardware-parity.md", note = "an installer and a portable package for x64 and ARM64, tried on one Windows 11 PC (x64)" }
 reference = { value = "Full", edition = "plan2", source = "compare-plans", note = "the desktop app is for Windows PCs, in Plan 2 and the perpetual editions" }
 [row.libreoffice]
 value = "Full"
@@ -5084,7 +5084,7 @@ area = "platforms"
 id = "platform-web"
 feature = "Runs in a web browser"
 checklist = []
-diacraft = { rule = "manual", value = "Full", source = "docs/hardware-parity.md", note = "the web app runs in the browser; it has no printer and two built-in typefaces" }
+diacraft = { rule = "manual", value = "Full", source = "docs/hardware-parity.md", note = "the web app runs in the browser; it has no printer and a few built-in typefaces" }
 reference = { value = "Partial", edition = "web", source = "compare-plans", note = "the web app in every plan, with fewer features than the desktop app" }
 [row.libreoffice]
 value = "unknown"

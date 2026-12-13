@@ -22,15 +22,17 @@ use super::{MasterSpec, StencilSpec, tree};
 pub(super) mod draw;
 pub(super) mod dresses;
 pub(super) mod facts;
-pub(super) mod kinds;
+#[cfg(test)]
+mod fragnode_tests;
+#[cfg(test)]
+mod keywords_tests;
 pub(super) mod look;
 pub(super) mod masters;
 pub(super) mod tables;
 #[cfg(test)]
 mod tests;
-
-/// The most rows of a shape's `Actions` section a kind switch reads (`kinds.rs`): a master of the family has 14 at most, and a file's shape may hold more.
-pub(super) const MAX_MENU_ROWS: usize = 64;
+#[cfg(test)]
+mod words_tests;
 
 /// The new stencils' display names.
 const STENCIL_NAMES: [(&str, &str); 8] = [

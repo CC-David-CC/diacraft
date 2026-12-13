@@ -6,6 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::look::Ee;
 use crate::stencil::family_general::figure::{E, Member, Path, Seg, mm, mm_member};
+use crate::stencil::maths::SameMaths;
 use crate::stencil::number_text;
 
 const MM_PER_INCH: f64 = 25.4;
@@ -32,9 +33,11 @@ pub(in crate::stencil) struct Drawn {
 /// The canvas a builder draws on.
 pub(in crate::stencil) struct Cv {
     pub ee: &'static Ee,
-    /// The box in millimetres.
+    /// The box in millimetres; of a master that drops in the box of its run, the run's two sides, signed.
     pub w: f64,
     pub h: f64,
+    /// Whether that box is the run's: a place is then a share of it both ways, from the begin.
+    pub of_run: bool,
     strokes: Vec<Seg>,
     /// Strokes shown only while a formula is false, one section for each formula.
     hidden: Vec<(String, Vec<Seg>)>,
@@ -45,7 +48,8 @@ pub(in crate::stencil) struct Cv {
 
 impl Cv {
     pub(in crate::stencil) fn new(ee: &'static Ee, (w, h): (f64, f64)) -> Cv {
-        Cv { ee, w, h, strokes: Vec::new(), hidden: Vec::new(), solids: Vec::new(), words: Vec::new(), points: Vec::new() }
+        let of_run = crate::stencil::link_frame::drawn(ee.facts.id) && w != 0.0 && h != 0.0;
+        Cv { ee, w, h, of_run, strokes: Vec::new(), hidden: Vec::new(), solids: Vec::new(), words: Vec::new(), points: Vec::new() }
     }
 
     /// A fixed length of `mm` millimetres, which follows the drop scale (in a member of a group, the group's).
@@ -61,12 +65,12 @@ impl Cv {
 
     /// The x of a place: a share of the width.
     pub(in crate::stencil) fn x(&self, x: f64) -> E {
-        if self.w > 0.0 { E::W(x / self.w) } else { self.fixed(x) }
+        if self.w > 0.0 || self.of_run { E::W(x / self.w) } else { self.fixed(x) }
     }
 
     /// The y of a place: a share of the height, or across a line a fixed length.
     pub(in crate::stencil) fn y(&self, y: f64) -> E {
-        if self.h > 0.0 && !self.ee.one_d() { E::H(y / self.h) } else { self.fixed(y) }
+        if self.of_run || (self.h > 0.0 && !self.ee.one_d()) { E::H(y / self.h) } else { self.fixed(y) }
     }
 
     fn at(&self, (x, y): P) -> (E, E) {
@@ -99,6 +103,10 @@ impl Cv {
 
     /// The smaller side of the box, the unit a symbol is sized by.
     pub(in crate::stencil) fn unit(&self) -> f64 {
+        // A line's unit is its length.
+        if self.of_run {
+            return self.w.same_hypot(self.h);
+        }
         let (w, h) = (self.w, if self.ee.one_d() { 0.0 } else { self.h });
         match (w > 0.0, h > 0.0) {
             (true, true) => w.min(h),
@@ -184,7 +192,7 @@ impl Cv {
 
     /// An arc of the circle about `c` of radius `r` from the angle `a0` to `a1`, in degrees anticlockwise from the x axis.
     pub(in crate::stencil) fn arc_deg(&mut self, c: P, r: f64, a0: f64, a1: f64) {
-        let at = |a: f64| (c.0 + r * a.to_radians().cos(), c.1 + r * a.to_radians().sin());
+        let at = |a: f64| (c.0 + r * a.to_radians().same_cos(), c.1 + r * a.to_radians().same_sin());
         self.arc(at(a0), at((a0 + a1) / 2.0), at(a1));
     }
 
@@ -233,7 +241,7 @@ impl Cv {
     /// A solid arrowhead whose tip is at `tip`, pointing away from `from`, `len` long and `half` wide on each side.
     pub(in crate::stencil) fn head(&mut self, tip: P, from: P, len: f64, half: f64) {
         let (dx, dy) = (tip.0 - from.0, tip.1 - from.1);
-        let l = dx.hypot(dy);
+        let l = dx.same_hypot(dy);
         if l == 0.0 {
             return;
         }
@@ -245,7 +253,7 @@ impl Cv {
     /// An open arrowhead (two strokes) at `tip`, pointing away from `from`.
     pub(in crate::stencil) fn chevron(&mut self, tip: P, from: P, len: f64, half: f64) {
         let (dx, dy) = (tip.0 - from.0, tip.1 - from.1);
-        let l = dx.hypot(dy);
+        let l = dx.same_hypot(dy);
         if l == 0.0 {
             return;
         }
@@ -258,7 +266,7 @@ impl Cv {
     pub(in crate::stencil) fn arrow(&mut self, from: P, to: P) {
         let size = self.unit() * 0.12;
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-        let l = dx.hypot(dy).max(1e-9);
+        let l = dx.same_hypot(dy).max(1e-9);
         let stop = (to.0 - dx / l * size * 0.8, to.1 - dy / l * size * 0.8);
         self.line(&[from, stop]);
         self.head(to, from, size, size * 0.4);
@@ -267,7 +275,7 @@ impl Cv {
     /// A zigzag of `n` full peaks from `a` to `b`, `amp` to each side.
     pub(in crate::stencil) fn zigzag(&mut self, a: P, b: P, n: usize, amp: f64) {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy).max(1e-9);
+        let l = dx.same_hypot(dy).max(1e-9);
         let (nx, ny) = (-dy / l, dx / l);
         let parts = n * 4;
         let mut points = vec![a];
@@ -287,7 +295,7 @@ impl Cv {
     /// `n` touching half-loops from `a` to `b`, bulging to the left of the way (to the right for a negative `n`'s mirror: `side` -1).
     pub(in crate::stencil) fn bumps(&mut self, a: P, b: P, n: usize, side: f64) {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy).max(1e-9);
+        let l = dx.same_hypot(dy).max(1e-9);
         let (nx, ny) = (-dy / l * side, dx / l * side);
         let n = n.max(1);
         let step = 1.0 / n as f64;
@@ -305,7 +313,7 @@ impl Cv {
     /// A sine-like wave of `n` periods from `a` to `b`, `amp` to each side, drawn as arcs.
     pub(in crate::stencil) fn wave(&mut self, a: P, b: P, n: usize, amp: f64) {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy).max(1e-9);
+        let l = dx.same_hypot(dy).max(1e-9);
         let (nx, ny) = (-dy / l, dx / l);
         let halves = n.max(1) * 2;
         let mut steps = Vec::with_capacity(halves);
@@ -324,7 +332,7 @@ impl Cv {
         let points: Vec<P> = (0..n)
             .map(|k| {
                 let a = start.to_radians() + TAU * k as f64 / n as f64;
-                (c.0 + r * a.cos(), c.1 + r * a.sin())
+                (c.0 + r * a.same_cos(), c.1 + r * a.same_sin())
             })
             .collect();
         self.outline(&points);
@@ -439,7 +447,7 @@ impl Cv {
     /// The frame of the line from `a` to `b`, its origin midway.
     pub(in crate::stencil) fn line_frame(&self, a: P, b: P) -> F {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy);
+        let l = dx.same_hypot(dy);
         let u = if l > 0.0 { (dx / l, dy / l) } else { (1.0, 0.0) };
         F { o: ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), u, n: (-u.1, u.0), half: l / 2.0 }
     }
@@ -447,7 +455,7 @@ impl Cv {
     /// A frame at `o` along the angle `deg` (anticlockwise from the x axis), whose half length is `half`.
     pub(in crate::stencil) fn frame_at(&self, o: P, deg: f64, half: f64) -> F {
         let a = deg.to_radians();
-        let u = (a.cos(), a.sin());
+        let u = (a.same_cos(), a.same_sin());
         F { o, u, n: (-u.1, u.0), half }
     }
 
@@ -563,13 +571,13 @@ pub(in crate::stencil) fn placeholder(c: &mut Cv) {
 /// The angle of the way from `a` to `b`, in radians.
 #[allow(dead_code, reason = "a word the builders use where a mark turns with a line")]
 pub(in crate::stencil) fn heading(a: P, b: P) -> f64 {
-    (b.1 - a.1).atan2(b.0 - a.0)
+    (b.1 - a.1).same_atan2(b.0 - a.0)
 }
 
 /// The place `r` from `c` at `deg` degrees.
 pub(in crate::stencil) fn polar(c: P, r: f64, deg: f64) -> P {
     let a = deg.to_radians();
-    (c.0 + r * a.cos(), c.1 + r * a.sin())
+    (c.0 + r * a.same_cos(), c.1 + r * a.same_sin())
 }
 
 #[allow(dead_code, reason = "constants the builders draw angles with")]

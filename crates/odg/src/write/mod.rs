@@ -22,7 +22,8 @@
 //!    finds each shape's element. What differs is a change of a family the table owns ([`own`]) or one the writer does not yet write, which
 //!    refuses the save as [`WriteError::Unsupported`], with nothing written: a change is never dropped.
 //! 2. **An unedited save** (the model is the baseline) copies every entry as it is: every part is byte for byte the file's, and so is the file when
-//!    the archive is one a copy keeps whole. `meta.xml`, the thumbnail and every other part are the file's, except that **the first save of a new
+//!    the archive is one a copy keeps whole. `meta.xml`, the thumbnail and every other part are the file's, except that a Save As writes `dc:date`
+//!    ([`WriteOptions::save_as`]) and that **the first save of a new
 //!    drawing** ([`WriteOptions::first_save`]) gives a package that has no thumbnail the one it is passed, with its manifest row ([`first`]).
 //! 3. **An edited save** scans only the parts a change reaches (`content.xml`, and `styles.xml` for a master page's shapes), finds each changed
 //!    element ([`scan`]), makes the edits in the bytes ([`frame`], [`plan`], [`splice`]: one sweep, each byte copied once, counted) and writes
@@ -84,6 +85,7 @@ mod convert;
 mod count;
 mod dash;
 mod emit;
+mod extrude;
 mod first;
 mod flat;
 mod flip;
@@ -115,10 +117,12 @@ mod parts;
 mod picture;
 mod plan;
 pub(crate) mod poly;
+mod regroup;
 pub(crate) mod route;
 pub(crate) mod runs;
 mod scan;
 mod scene_turn;
+pub(crate) mod shadow;
 mod shapes;
 mod splice;
 mod structure;
@@ -134,6 +138,31 @@ pub fn holds_object_element(shape: &diacraft_doc::Shape) -> bool {
 /// Whether the held value `held` is the turn and the flips the reader gave an object (a callout, a dimension line, a 3-D scene): what was read, which a flip given since changes in the copy.
 pub fn is_object_pose(held: &diacraft_doc::Held) -> bool {
     held.group == diacraft_doc::HeldGroup::Frame && held.attrs.get("FlipX").is_some()
+}
+
+/// Whether the held value `held` is the record of an extrusion whose effect cells `sheet` has changed since the read: the writer writes the extrusion from the cells, and the save check does
+/// not ask for what the record says.
+pub fn is_stale_extrusion(held: &diacraft_doc::Held, sheet: &diacraft_doc::Sheet) -> bool {
+    is_extrusion_record(held) && held.stamp != crate::read::HeldValue::Extrusion.stamp(sheet)
+}
+
+/// Whether a save of the model writes the geometry element `shape` holds of its file with other extrusion attributes than it had: the save check then compares the element without them
+/// (the effect cells are compared). `shown` and `before` are what the shape shows of the effect cells now and as the file was read ([`WriteOptions::shown_effects`]).
+pub fn remakes_extrusion(shape: &diacraft_doc::Shape, shown: Option<&diacraft_doc::Sheet>, before: Option<&diacraft_doc::Sheet>) -> bool {
+    extrude::remakes(shape, shown, before)
+}
+
+/// Whether the held value `held` is the record of an extrusion ([`is_stale_extrusion`] asks it of the shape's own cells; a save check asks it of every shape that shows a bevel or a turn it does not
+/// hold).
+pub fn is_extrusion_record(held: &diacraft_doc::Held) -> bool {
+    held.group == diacraft_doc::HeldGroup::Geometry && held.attrs.get(crate::read::EXTRUSION_HELD).is_some()
+}
+
+/// Whether the attribute `name` (with ODF's conventional prefix) of a custom shape's geometry element is one the effect cells make.
+pub fn is_extrusion_attribute(name: &str) -> bool {
+    name.split_once(':').is_some_and(|(prefix, local)| {
+        crate::extrusion::made_names().any(|(ns, l)| l == local && prefix == if ns == crate::read::names::Ns::Dr3d { "dr3d" } else { "draw" })
+    })
 }
 
 /// Whether the held value `held` is a path of an outline `sheet` no longer has (a connector's `svg:d` and `draw:line-skew`, a path's `svg:d`): its stamp is not that of the `Geometry`
@@ -164,6 +193,7 @@ pub(crate) use self::{
 };
 pub use tiles::{PatternTile, TileRepeat};
 mod stylemap;
+pub(crate) use self::stylemap::is_colour;
 mod styles;
 mod text;
 mod tiles;
@@ -235,6 +265,13 @@ pub struct WriteOptions {
     /// (and, as the model holds them, its dates) and the thumbnail. With `false` (the default) it writes the bookkeeping of an edited save: DiaCraft's generator and the thumbnail
     /// passed. **Only the model writer reads it** (`write_with` with no original): a save into a file judges for itself, by comparing the model with the file's.
     pub content_unchanged: bool,
+    /// **The time of this save** (`YYYY-MM-DDThh:mm:ssZ`), which a save into a file writes as `dc:date`, the drawing's modified time, when the model is edited or the save is a Save As
+    /// ([`WriteOptions::save_as`]). `None` leaves the date as the file has it, and any other unedited save is the file's bytes. **Only a save into a file
+    /// reads it**: the model writer writes the model's dates, which its caller sets.
+    pub modified: Option<std::sync::Arc<str>>,
+    /// **A Save As**: a save into a file writes `modified` as `dc:date` even when the model is not edited, and nothing else of `meta.xml`. `false` leaves an unedited
+    /// save the file's bytes.
+    pub save_as: bool,
     /// The caps of the read of the original and of the writer's own.
     pub limits: Limits,
     /// The tiles of the custom fill patterns the drawing's shapes use, drawn by the caller (this crate draws nothing): a fill whose pattern is one of these masters is
@@ -258,6 +295,13 @@ pub struct WriteOptions {
     /// connector end glued to such a group's row *r* names that id, and the group's entry in DiaCraft's document file says the four, so that a file read again gives the row back. A group with none here
     /// is numbered as every shape is.
     pub group_sides: GroupSides,
+    /// **What shapes show of the effect cells that they do not hold themselves** (`shape-effects.md`: a bevel or a 3-D turn from a theme, a master or a style sheet), by the
+    /// `ID` of the page and of the shape, worked out by the caller: this crate reads the model's cells as they are. Each is a sheet of the [`crate::EXTRUSION_CELLS`] the shape shows, and of its
+    /// `Width` and `Height` for a perspective, as constants. The writer makes the extrusion from this sheet and never puts these cells into the shape or into DiaCraft's data, so the shape keeps
+    /// following its theme, its master and its style sheet. A shape with none here shows what it holds.
+    pub shown_effects: ShownEffects,
+    /// The same of the drawing **as the file was last read or saved**, which a save into the file compares with: a theme that changed changes what a shape shows and none of its cells.
+    pub shown_effects_before: ShownEffects,
 }
 
 /// The figures and words groups draw themselves, by the `ID` of the page and of the group ([`WriteOptions::group_figures`]).
@@ -265,6 +309,9 @@ pub type GroupFigures = Arc<HashMap<(u32, u32), Arc<diacraft_doc::Shape>>>;
 
 /// The shapes whose text is hidden, by the `ID` of the page and of the shape ([`WriteOptions::hidden_text`]).
 pub type HiddenText = Arc<HashSet<(u32, u32)>>;
+
+/// What shapes show of the effect cells, by the `ID` of the page and of the shape ([`WriteOptions::shown_effects`]).
+pub type ShownEffects = Arc<HashMap<(u32, u32), Arc<diacraft_doc::Sheet>>>;
 
 /// The standard glue ids of the four first rows of a group, by the `ID` of the page and of the group ([`WriteOptions::group_sides`]).
 pub type GroupSides = Arc<HashMap<(u32, u32), [u32; 4]>>;
@@ -320,9 +367,6 @@ pub enum SaveNote {
     /// has held to a size), in the order the page holds them. `glued` are the connectors glued to the group itself (the first [`MOST_GLUED_NAMED`], in the order of their
     /// `ID`s) and `glued_total` how many there are: a connection point of the group moves to the box, and a connector's end stays where it was in the file.
     GroupFrameNotKept { page: usize, shape: u32, glued: Vec<u32>, glued_total: usize },
-    /// DiaCraft's document file in the package was of an older version than this build reads, and so was never read: the save replaced it with a file of this build's
-    /// version (or took it out), and what the old one held (masters, the sheets of its entries) is not carried (the design's 7.3; no release wrote a file of that version).
-    DocumentFileReplaced,
     /// The model holds ODF data of the document that a save from the model alone does not write yet: fill images (a package entry the definition's bytes make, which has no manifest row here),
     /// the automatic styles of the shapes' own families that no shape written takes up, and pieces of the document's containers a part made has no place for. The model keeps them; the file
     /// has none of them. **The named definitions but fill images, the layer set, the other style families and the pages' master pages are written, so `layers` is always 0.**
@@ -339,8 +383,8 @@ pub enum SaveNote {
     /// Elements of the text of a shape that the file held (a link, a field, a span or paragraph with an attribute of its own, a mark) use a namespace prefix that nothing binds where they are
     /// written, so the model writer **could not write them as they were**: an element that is a run of the text is left out, and one that is a paragraph, a span, a list or
     /// a field is written without its attributes. The characters are written all the same, and the elements are in the model only. One note for each shape that has any, with how many.
-    /// (A prefix an element above declared on its own start tag is declared again on each element that uses it when the file is read, so this is for a prefix the file itself left
-    /// unbound, or one a drawing of an older build kept without its declaration.)
+    /// (A prefix an element above declared on its own start tag is declared again on each element that uses it when the file is read, so this is for a prefix nothing binds: one
+    /// the file itself left unbound, or one the drawing holds without its declaration.)
     TextMarkupUnbound { page: usize, shape: u32, elements: usize },
     /// The properties of an automatic text or paragraph style of the file held attributes that no cell reads and that the model writer **could not write**: a name that is no
     /// qualified name, a value XML cannot hold, a prefix nothing binds, or one the writer has for another namespace. The rest of what such a style kept is written, each attribute where it was.
@@ -376,7 +420,6 @@ impl SaveNote {
             SaveNote::DuplicateIds { .. } => "duplicate_ids",
             SaveNote::FieldWritten { .. } => "field_written",
             SaveNote::GroupFrameNotKept { .. } => "group_frame_not_kept",
-            SaveNote::DocumentFileReplaced => "document_file_replaced",
             SaveNote::DocumentDataUnwritten { .. } => "document_data_unwritten",
             SaveNote::FieldAsText { .. } => "field_as_text",
             SaveNote::TextElementsNotWritten { .. } => "text_elements_not_written",
@@ -404,10 +447,6 @@ impl fmt::Display for SaveNote {
                 "the route of connector {shape} on page {page} was not written: the part is ODF 1.0 or 1.1 (or declares no version), which has no place for a connector's path, so the save wrote the connector's ends and left its path and skew out"
             ),
             SaveNote::MetaNotUpdated => write!(f, "the document's meta part could not be changed, and keeps its generator"),
-            SaveNote::DocumentFileReplaced => write!(
-                f,
-                "DiaCraft's document file in the package was of an older version than this build reads, so it was never read: the save replaced it, and what it held is not carried"
-            ),
             SaveNote::DocumentDataUnwritten { definitions, layers, styles, containers } => {
                 let held: Vec<String> = [
                     (*definitions, "named definition", "named definitions"),
@@ -819,9 +858,6 @@ pub struct WriteWork {
     pub docfile_trees: u64,
     /// The items (elements, attributes and text nodes) of the tree of the document file the save wrote, which the memory held for it is never below.
     pub docfile_items: u64,
-    /// The document file the package held was of an older version than this build reads, and the save replaced it (or took it out): what it held is not carried, and the
-    /// save says so (`SaveNote::DocumentFileReplaced`).
-    pub docfile_old_dropped: bool,
     /// The model writer asks the splice to leave `meta.xml`'s generator as the package it made holds it, because the content is as it was read (`WriteOptions::content_unchanged`,
     /// design 4.4): an edited save writes DiaCraft's generator otherwise. Set and cleared by the model writer; false for every save into a file.
     pub(crate) keep_meta: bool,
@@ -883,6 +919,10 @@ pub struct WriteWork {
     pub(crate) hidden_text: HiddenText,
     /// The standard glue ids of the groups' rows ([`WriteOptions::group_sides`]).
     pub(crate) sides: GroupSides,
+    /// What shapes show of the effect cells now ([`WriteOptions::shown_effects`]).
+    pub(crate) shown: ShownEffects,
+    /// And as the file was last read or saved ([`WriteOptions::shown_effects_before`]).
+    pub(crate) shown_before: ShownEffects,
     /// The shapes whose polyline outlines are past what a read of the file takes ([`budget::over_budget`]), by page place and `ID`.
     pub(crate) outline_over: Arc<HashSet<(usize, u32)>>,
     /// How many of them the save wrote as rectangles, for the one note that says so.
@@ -899,6 +939,10 @@ pub struct WriteWork {
     pub reread_inflated: u64,
     /// The rectangles a first pass over the same drawing chose, for the next one to take with no measure.
     pub(crate) outline_known: Option<Arc<HashSet<(usize, u32)>>>,
+    /// The deleted-member markers taken out of the drawing the save was given (`delmarkers`): what DiaCraft's data of this save holds of them.
+    pub(crate) del_markers: Arc<crate::delmarkers::Markers>,
+    /// The markers of the file read again: what its data holds of them now.
+    pub(crate) base_del_markers: Arc<crate::delmarkers::Markers>,
 }
 
 impl Default for WriteWork {
@@ -958,7 +1002,6 @@ impl Default for WriteWork {
             docfile_held: 0,
             docfile_trees: 0,
             docfile_items: 0,
-            docfile_old_dropped: false,
             keep_meta: false,
             model_path: false,
             text_names_written: std::collections::HashSet::new(),
@@ -985,6 +1028,8 @@ impl Default for WriteWork {
             figures: GroupFigures::default(),
             hidden_text: HiddenText::default(),
             sides: GroupSides::default(),
+            shown: ShownEffects::default(),
+            shown_before: ShownEffects::default(),
             outline_over: Arc::default(),
             outline_rectangles: 0,
             outline_trials: 0,
@@ -993,6 +1038,8 @@ impl Default for WriteWork {
             member_reads: 0,
             reread_inflated: 0,
             outline_known: None,
+            del_markers: Arc::default(),
+            base_del_markers: Arc::default(),
         }
     }
 }
@@ -1206,6 +1253,18 @@ pub fn write_counted(
     options: &WriteOptions,
     work: &mut WriteWork,
 ) -> Result<Written, WriteError> {
+    // **A deleted-member marker is given no element**: the markers are taken out before anything is made of the drawing, and ride in DiaCraft's data.
+    let split = crate::delmarkers::take(doc);
+    let (doc, markers) = match &split {
+        Some((doc, markers)) => (doc, Arc::new(markers.clone())),
+        None => (doc, Arc::default()),
+    };
+    work.del_markers = markers;
+    write_taken(doc, original, options, work)
+}
+
+/// [`write_counted`] for a drawing whose markers are taken out ([`WriteWork::del_markers`]): the model writer's splice calls it with the drawing it was given.
+fn write_taken(doc: &Document, original: Option<&OriginalPackage<'_>>, options: &WriteOptions, work: &mut WriteWork) -> Result<Written, WriteError> {
     // The tiles of the custom fill patterns, for the style writers of this save (`tiles.rs`).
     let _tiles = tiles::in_force(&options.pattern_tiles);
     // No original: the drawing is written from the model alone (`model`).
@@ -1395,6 +1454,8 @@ fn splice_into(doc: &Document, original: &OriginalPackage<'_>, options: &WriteOp
     work.figures = Arc::clone(&options.group_figures);
     work.hidden_text = Arc::clone(&options.hidden_text);
     work.sides = crate::ext::docfile::keyed_sides(doc, &options.group_sides, work)?;
+    work.shown = Arc::clone(&options.shown_effects);
+    work.shown_before = Arc::clone(&options.shown_effects_before);
     // A save into a file whose macro project of the other format the caller chose to leave out leaves it out of DiaCraft's document file (the file a model save made with
     // `drop_macros`, saved into again, is as that save made it).
     work.drop_macros = options.drop_macros;
@@ -1432,6 +1493,12 @@ fn splice_into(doc: &Document, original: &OriginalPackage<'_>, options: &WriteOp
     work.memory_cap = limits.max_write_memory;
     let baseline_limits = save_limits(limits, original.index.read_cost(), &beside)?;
     let (baseline, report) = read(original.bytes, &baseline_limits).map_err(|e| baseline_error(e, &baseline_limits, limits))?;
+    // The markers the file's data gave the drawing read are taken out of it as they are of the model.
+    let (baseline, base_markers) = match crate::delmarkers::take(&baseline) {
+        Some((without, markers)) => (without, Arc::new(markers)),
+        None => (baseline, Arc::default()),
+    };
+    work.base_del_markers = base_markers;
     let cost = report.work.cost();
     work.file_styles.clone_from(&report.native.styles);
     work.take_markup_layers(&report.native);
@@ -1487,6 +1554,11 @@ fn splice_into(doc: &Document, original: &OriginalPackage<'_>, options: &WriteOp
             (Some(thumbnail), retype) => first::copy_with_thumbnail(&mut opened, thumbnail, retype, limits, work)?,
             (None, Some(retype)) => media::retyped_copy(&mut opened, retype, limits, work)?,
             (None, None) => (archive::copy_all(&opened, limits, work)?, Vec::new()),
+        };
+        // An unedited Save As writes the save's time all the same.
+        let bytes = match options.modified.as_deref().filter(|_| options.save_as) {
+            Some(date) => dated(&bytes, date, report.office_version.as_deref(), limits, work)?.unwrap_or(bytes),
+            None => bytes,
         };
         notes.extend(copies);
         return Ok(Written { bytes, index: original.index.clone(), notes, edited: false, work: work.clone() });
@@ -1958,12 +2030,23 @@ fn edited(opened: &mut Opened<'_>, original: &OriginalPackage<'_>, saving: Savin
             rows_gone.insert(folder.to_owned());
         }
     }
+    if diff.metadata {
+        if doc.parts.iter().any(|part| part.format == diacraft_doc::Format::Odf && part.name.trim_start_matches('/') == "meta.xml") {
+            return Err(WriteError::Unsupported("opaque metadata cannot be replaced"));
+        }
+        let metadata = model::meta::write(doc, false, limits, work)?;
+        if opened.archive.position("meta.xml").is_some() {
+            changes.replace.insert("meta.xml".to_owned(), metadata);
+        } else {
+            changes.add.push(("meta.xml".to_owned(), metadata, Method::Deflated));
+            if opened.manifest.entry("meta.xml").is_none() {
+                rows_new.push(("meta.xml".to_owned(), "text/xml".to_owned()));
+            }
+        }
+    }
     package_changes(opened, options, version, &rows_gone, rows_new, &mut changes, &mut notes, work)?;
     if opened.signed {
         notes.push(SaveNote::SignatureStale);
-    }
-    if work.docfile_old_dropped {
-        notes.push(SaveNote::DocumentFileReplaced);
     }
     let bytes = archive::assemble(opened, &changes, limits, work)?;
     // The pictures are looked at first: the package made is opened here for the first time, and a cap it passes because of them is told in their words (a save that asks
@@ -2324,7 +2407,9 @@ fn splice_part(
             let (PageSource::Page(at) | PageSource::MasterPage(at)) = p.source;
             p.shapes
                 .iter()
-                .filter(|s| s.text.is_some() || s.geo.is_some() || s.alt.is_some() || s.glue_rows.is_some() || s.flip.is_some())
+                .filter(|s| {
+                    s.text.is_some() || s.geo.is_some() || s.alt.is_some() || s.glue_rows.is_some() || s.flip.is_some() || s.extrusion.is_some()
+                })
                 .map(move |s| (at, s.ord))
                 // What a shape glued to anew holds says how its points are named (`flip::Editor::placed_glue`).
                 .chain(p.survivors.iter().filter(|(id, _)| p.target_flips.contains_key(id)).map(move |(_, ord)| (at, *ord)))
@@ -2696,6 +2781,33 @@ pub(crate) fn media_for(name: &str) -> &'static str {
     }
 }
 
+/// The package `bytes` with `dc:date` of `meta.xml` the time of the save, `meta.xml` made with it (and its manifest row) when there is none; nothing else of the package changes. `None`
+/// for a `meta.xml` that cannot be edited, which is left as it is.
+fn dated(bytes: &[u8], date: &str, version: Option<&str>, limits: &Limits, work: &mut WriteWork) -> Result<Option<Vec<u8>>, WriteError> {
+    let mut made = crate::package::open(bytes, limits, &mut work.package).map_err(WriteError::Original)?;
+    let mut changes = Changes::default();
+    match made.archive.position("meta.xml") {
+        Some(at) => {
+            let part = made.archive.inflate(at, &mut work.package).map_err(WriteError::Package)?;
+            match meta::with_date(&part, date, limits, work)? {
+                Some(new) => {
+                    changes.replace.insert("meta.xml".to_owned(), new);
+                }
+                None => return Ok(None),
+            }
+        }
+        None => {
+            changes.add.push(("meta.xml".to_owned(), meta::new_meta(version, Some(date)).into_bytes(), Method::Deflated));
+            let held = std::mem::take(&mut made.manifest_bytes);
+            let manifest = manifest::Manifest::scan(&held, limits, work)?;
+            let row = vec![("meta.xml".to_owned(), "text/xml".to_owned())];
+            changes.replace.insert(MANIFEST_PATH.to_owned(), manifest.edit(&HashSet::new(), &row, limits, work)?);
+            made.manifest_bytes = held;
+        }
+    }
+    archive::assemble(&made, &changes, limits, work).map(Some)
+}
+
 /// The package-level changes of an edited save: the generator, the thumbnail, the `mimetype` and the manifest rows.
 #[allow(clippy::too_many_arguments)]
 fn package_changes(
@@ -2711,21 +2823,31 @@ fn package_changes(
     let limits = &options.limits;
     let mut rows: Vec<(String, String)> = new_rows;
     // The generator, unless the model writer says the content is as it was read and the package it made holds the generator the model holds.
-    match opened.archive.position("meta.xml") {
-        // The model writer wrote `meta.xml` as the model holds it: it is left as it is.
-        Some(_) if work.keep_meta => {}
-        Some(at) => {
-            let bytes = opened.archive.inflate(at, &mut work.package).map_err(WriteError::Package)?;
-            match meta::with_generator(&bytes, limits, work)? {
-                Some(new) => {
-                    changes.replace.insert("meta.xml".to_owned(), new);
-                }
-                None => notes.push(SaveNote::MetaNotUpdated),
-            }
+    // A `meta.xml` the save wrote from the model (an edit of the title or the properties) is stamped as the file's own would be.
+    let written =
+        changes.replace.get_mut("meta.xml").or_else(|| changes.add.iter_mut().find(|(name, _, _)| name == "meta.xml").map(|(_, bytes, _)| bytes));
+    if let Some(bytes) = written {
+        match meta::with_generator(bytes, options.modified.as_deref(), limits, work)? {
+            Some(new) => *bytes = new,
+            None => notes.push(SaveNote::MetaNotUpdated),
         }
-        None => {
-            changes.add.push(("meta.xml".to_owned(), meta::new_meta(version).into_bytes(), Method::Deflated));
-            rows.push(("meta.xml".to_owned(), "text/xml".to_owned()));
+    } else {
+        match opened.archive.position("meta.xml") {
+            // The model writer wrote `meta.xml` as the model holds it: it is left as it is.
+            Some(_) if work.keep_meta => {}
+            Some(at) => {
+                let bytes = opened.archive.inflate(at, &mut work.package).map_err(WriteError::Package)?;
+                match meta::with_generator(&bytes, options.modified.as_deref(), limits, work)? {
+                    Some(new) => {
+                        changes.replace.insert("meta.xml".to_owned(), new);
+                    }
+                    None => notes.push(SaveNote::MetaNotUpdated),
+                }
+            }
+            None => {
+                changes.add.push(("meta.xml".to_owned(), meta::new_meta(version, options.modified.as_deref()).into_bytes(), Method::Deflated));
+                rows.push(("meta.xml".to_owned(), "text/xml".to_owned()));
+            }
         }
     }
     // The thumbnail.

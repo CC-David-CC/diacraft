@@ -543,7 +543,7 @@ fn a_new_drawings_first_and_second_saves_are_not_changed_by_what_adopts_the_mode
         if !s.save_as_allows(target) {
             continue;
         }
-        let drawing = std::ptr::from_ref(s.document().unwrap());
+        let drawing = s.document().unwrap().clone();
         let name = format!("new.{target}");
         let first = match save_as(&mut s, &dir, &name, &json!({})) {
             Ok(Some(bytes)) => bytes,
@@ -553,18 +553,24 @@ fn a_new_drawings_first_and_second_saves_are_not_changed_by_what_adopts_the_mode
             }
         };
         written += 1;
-        if !std::ptr::eq(drawing, s.document().unwrap()) {
+        if is_another_model(&drawing, &s) {
             failures.push(format!(".{target}: the drawing became another model after the first save"));
         }
         if let Err(why) = saved_again_as_it_was(&mut s, &dir, &name, &first) {
             failures.push(format!(".{target}: {why}"));
         }
-        if !std::ptr::eq(drawing, s.document().unwrap()) {
+        if is_another_model(&drawing, &s) {
             failures.push(format!(".{target}: the drawing became another model after the second save"));
         }
     }
     assert!(written >= 7, "the types a new drawing is saved as: {written}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Whether the session's drawing is another one than `drawing`: anything but the modified time, which a save puts on it.
+fn is_another_model(drawing: &diacraft_doc::Document, s: &Session) -> bool {
+    let now = s.document().unwrap();
+    crate::native_common::with_time_of(drawing.clone(), now) != *now
 }
 
 /// **A page sheet's sections are no edit by their order** (from the gate's sample-file check: one of three sampled drawings that cross to `.odg` answered `edited: true` to an unedited Save,
@@ -803,7 +809,7 @@ fn a_drawing_with_no_file_and_no_odg_picture_is_not_made_another_model_by_a_save
             if !s.save_as_allows(target) {
                 continue;
             }
-            let drawing = std::ptr::from_ref(s.document().unwrap());
+            let drawing = s.document().unwrap().clone();
             let name = format!("blank-{at}.{target}");
             let label = format!("{what}, saved as .{target}");
             let first = match save_as(&mut s, &dir, &name, &json!({})) {
@@ -814,13 +820,13 @@ fn a_drawing_with_no_file_and_no_odg_picture_is_not_made_another_model_by_a_save
                 }
             };
             written += 1;
-            if !std::ptr::eq(drawing, s.document().unwrap()) {
+            if is_another_model(&drawing, &s) {
                 failures.push(format!("{label}: the drawing became another model after the first save"));
             }
             if let Err(why) = saved_again_as_it_was(&mut s, &dir, &name, &first) {
                 failures.push(format!("{label}: {why}"));
             }
-            if !std::ptr::eq(drawing, s.document().unwrap()) {
+            if is_another_model(&drawing, &s) {
                 failures.push(format!("{label}: the drawing became another model after the second save"));
             }
         }

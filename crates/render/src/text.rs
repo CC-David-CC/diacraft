@@ -16,6 +16,7 @@
 //! each call. So the renderer keeps the glyph outlines it has parsed and the layouts it has made across frames, counts the characters of
 //! each frame against a budget before it lays any out, and stops laying out when the frame's text time is spent.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use diacraft_doc::lang;
 use diacraft_doc::{CellAddr, RowKey, SectionKey, SheetRef, Text, TextPart};
 use diacraft_fonts::{Face, FontDb};
 use diacraft_text::{BlockFormat, CharFormat, GlyphRun, Laid, Note, ParaFormat, Run, TabStop, lay_out};
-use kurbo::{Affine, BezPath, Rect, Shape as _};
+use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
 
 use crate::face::{face_name, row_cell, run_font};
 use crate::frame::{Flips, Frame};
@@ -35,6 +36,7 @@ use crate::read::{Cx, Val};
 use crate::shape_text::ShapeText;
 use crate::skips::SkipKind;
 use crate::target::{Paint, Refused, Target, TextRun, TextSource};
+use crate::three_d::{Homography, TextMove};
 
 /// The most characters of one block that are laid out (the layout takes more, up to 262,144; the largest real text in the census holds
 /// 8,197). A block past it is cut and the frame says so.
@@ -120,7 +122,8 @@ fn text_of(cx: &Cx<'_, '_>, at: &diacraft_doc::ShapeRef) -> Option<Arc<Text>> {
         Ok(Some(step)) => cx.res.shape(&step.shape).and_then(|m| m.text.clone()),
         _ => None,
     }?;
-    Some(diacraft_calc::inherited_text(&cx.res, at, &master))
+    // Each field shows the shape's own answer for its `Value`: a cell that follows a call that answers for the shape is worked out for it, as for any other reader.
+    Some(diacraft_calc::inherited_text_with(&cx.res, at, &master, &mut |sheet, addr| cx.worked_value(sheet, addr)))
 }
 
 fn char_format(cx: &Cx<'_, '_>, at: &SheetRef, ix: u32, layer: Option<&LayerColour>) -> CharFormat {
@@ -424,10 +427,101 @@ fn block_to_paper(cx: &Cx<'_, '_>, sheet: &SheetRef, affine: Affine, groups: Fli
     Affine::scale(scale) * affine * to_shape * Affine::scale(inverse_scale)
 }
 
+/// How far past its origin a glyph's ink may reach, in its em: for the box of a block, which only has to hold the ink.
+const INK_PER_EM: f64 = 1.2;
+
+/// The text of a shape, laid out and ready to paint.
+#[derive(Clone)]
+pub(crate) struct TextBlock {
+    laid: Arc<Laid>,
+    /// The block's frame to paper inches.
+    to_paper: Affine,
+    runs: Arc<Vec<Run>>,
+    /// The block's size in its own frame, in paper inches.
+    size: (f64, f64),
+    /// Where a 3-D turn in perspective carries what `to_paper` puts on the page.
+    post: Option<Arc<Homography>>,
+    /// Whether the block is where its shape's frame puts it, so that a target may write its letters as text: not one that a 3-D turn moved or
+    /// turned.
+    plain: bool,
+}
+
+impl TextBlock {
+    /// A box, in paper inches, that holds what the block paints: its background, its letters and bullets, and their lines. `None` for a block
+    /// that paints nothing.
+    pub(crate) fn bounds(&self) -> Option<Rect> {
+        let mut held: Option<Rect> = self.laid.background.as_ref().map(|background| background.rect);
+        let mut hold = |r: Rect| held = Some(held.map_or(r, |old| old.union(r)));
+        for line in &self.laid.lines {
+            for run in line.runs.iter().chain(line.bullet.iter()).filter(|run| run.opacity > 0.0) {
+                let em = INK_PER_EM * run.size * run.x_scale.max(1.0);
+                for g in run.glyphs.iter().take(MAX_GLYPHS_PER_BLOCK) {
+                    hold(Rect::new(g.x, g.y, g.x, g.y).inflate(em, em));
+                }
+            }
+            for d in line.decorations.iter().filter(|d| d.opacity > 0.0) {
+                hold(d.rect());
+            }
+        }
+        let on_page = |r: Rect| match &self.post {
+            None => self.to_paper.transform_rect_bbox(r),
+            Some(warp) => {
+                let corners = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)].map(|c| warp.apply(self.to_paper * Point::from(c)));
+                corners.into_iter().map(|p| Rect::from_points(p, p)).reduce(|a, b| a.union(b)).unwrap_or(r)
+            }
+        };
+        held.map(on_page).filter(|r| [r.x0, r.y0, r.x1, r.y1].iter().all(|c| c.is_finite()))
+    }
+
+    /// The middle of the block, on the page.
+    pub(crate) fn middle(&self) -> Point {
+        self.to_paper * Point::new(self.size.0 / 2.0, self.size.1 / 2.0)
+    }
+
+    /// The same block moved by `by`, as it is when a 3-D turn keeps it flat: letters that may still be text.
+    pub(crate) fn shifted(&self, by: Vec2) -> TextBlock {
+        TextBlock { to_paper: Affine::translate(by) * self.to_paper, ..self.clone() }
+    }
+
+    /// The same block carried by a 3-D turn: by the straight map `affine`, or in perspective by the homography `warp`. Its letters are outlines.
+    pub(crate) fn carried(&self, affine: Affine, warp: Option<Homography>) -> TextBlock {
+        match warp {
+            Some(warp) => TextBlock { post: Some(Arc::new(warp)), plain: false, ..self.clone() },
+            None => TextBlock { to_paper: affine * self.to_paper, plain: false, ..self.clone() },
+        }
+    }
+}
+
 impl<T: Target> Frame<'_, '_, '_, T> {
     /// Draws the text of the shape at `at`. `affine` takes the shape's frame to the page's drawing units, `groups` are the flips of the groups
-    /// above the shape (not its own), and `scale` takes drawing units to paper inches.
+    /// above the shape (not its own), and `scale` takes drawing units to paper inches. `turn` is how a 3-D turn of the shape places the text.
     pub(crate) fn draw_text(
+        &mut self,
+        at: &diacraft_doc::ShapeRef,
+        (affine, groups, scale): (Affine, Flips, f64),
+        layer: Option<&LayerColour>,
+        turn: Option<&TextMove>,
+        who: &dyn Fn() -> String,
+    ) {
+        if let Some(block) = self.text_block(at, affine, groups, scale, layer, who) {
+            self.paint_text(&block, turn, who);
+        }
+    }
+
+    /// Paints a shape's block as a 3-D turn places it, if it places it (`TextMove::of`).
+    pub(crate) fn paint_text(&mut self, block: &TextBlock, turn: Option<&TextMove>, who: &dyn Fn() -> String) {
+        let placed = match turn {
+            Some(turn) => turn.of(block),
+            None => Some(Cow::Borrowed(block)),
+        };
+        if let Some(placed) = placed {
+            self.paint_block(&placed, who);
+        }
+    }
+
+    /// The text block of the shape at `at`, with the arguments of [`Frame::draw_text`], laid out and with what the layout has to say noted.
+    /// `None` when the shape shows no text, or the frame has no room left to lay it out.
+    pub(crate) fn text_block(
         &mut self,
         at: &diacraft_doc::ShapeRef,
         affine: Affine,
@@ -435,27 +529,25 @@ impl<T: Target> Frame<'_, '_, '_, T> {
         scale: f64,
         layer: Option<&LayerColour>,
         who: &dyn Fn() -> String,
-    ) {
+    ) -> Option<TextBlock> {
         let cx = self.cx;
-        let Some(text) = text_of(cx, at) else {
-            return;
-        };
+        let text = text_of(cx, at)?;
         if text.parts.is_empty() {
-            return;
+            return None;
         }
         let sheet = crate::read::sheet_of(at);
         // `HideText` 1 draws none of the text, and no background of its block. The cell is read
         // for the shape that is drawn, as every other cell is, so a master's formula that reads its group's cell has the answer of that shape's own instance. A
         // cell that is 0, or that no sheet holds, hides nothing.
         if cx.flag(&sheet, "HideText", false) {
-            return;
+            return None;
         }
         let (runs, chars, cut) = build_runs(cx, &sheet, &text, layer, &[], MAX_BLOCK_CHARS, None);
         if cut {
             cx.note(SkipKind::TextNote, || format!("{}: part of the text block exceeds the layout limit", who()));
         }
         if chars == 0 {
-            return;
+            return None;
         }
         // The block: its size is in drawing units, its text in paper inches.
         let (tw, th) = (cx.num(&sheet, "TxtWidth"), cx.num(&sheet, "TxtHeight"));
@@ -468,11 +560,11 @@ impl<T: Target> Frame<'_, '_, '_, T> {
             None => {
                 if self.text_chars.saturating_add(chars) > self.limits.max_text_chars {
                     cx.note(SkipKind::TextCharBudget, who);
-                    return;
+                    return None;
                 }
                 if self.limits.text_time.is_some_and(|limit| self.text_time > limit) {
                     cx.note(SkipKind::TextBudget, who);
-                    return;
+                    return None;
                 }
                 self.text_chars += chars;
                 let started = self.clock.now();
@@ -487,10 +579,20 @@ impl<T: Target> Frame<'_, '_, '_, T> {
             }
         };
         self.note_text(&laid, who);
-        // A target that writes letters as text is given the characters the glyphs stand for.
-        let owned = self.canvas.wants_text().then(|| OwnedSource::of(&runs));
-        let to_paper = block_to_paper(cx, &sheet, affine, groups, scale);
-        self.paint_laid(&laid, to_paper, owned.as_ref().map(OwnedSource::borrow), who);
+        let size = if width.is_finite() && height.is_finite() { (width.max(0.0), height.max(0.0)) } else { (0.0, 0.0) };
+        Some(TextBlock { laid, to_paper: block_to_paper(cx, &sheet, affine, groups, scale), runs: Arc::new(runs), size, post: None, plain: true })
+    }
+
+    /// Paints a shape's block. A target that writes letters as text is given the characters the glyphs stand for, unless a 3-D turn moved the
+    /// block.
+    pub(crate) fn paint_block(&mut self, block: &TextBlock, who: &dyn Fn() -> String) {
+        let owned = (block.plain && self.canvas.wants_text()).then(|| OwnedSource::of(&block.runs));
+        self.paint_laid_through(&block.laid, (block.to_paper, block.post.as_deref()), owned.as_ref().map(OwnedSource::borrow), who);
+    }
+
+    /// Paints a shape's block as outlines, as a reflection copies it.
+    pub(crate) fn paint_block_outlined(&mut self, block: &TextBlock, who: &dyn Fn() -> String) {
+        self.paint_laid_through(&block.laid, (block.to_paper, block.post.as_deref()), None, who);
     }
 
     /// The text of the shape at `at` laid out for the window's editor (`shape_text.rs`), with the arguments of [`Frame::draw_text`]: the layout a frame draws, made though
@@ -573,7 +675,7 @@ impl<T: Target> Frame<'_, '_, '_, T> {
         Some(laid)
     }
 
-    fn note_text(&self, laid: &Laid, who: &dyn Fn() -> String) {
+    pub(crate) fn note_text(&self, laid: &Laid, who: &dyn Fn() -> String) {
         for note in &laid.notes {
             match note {
                 Note::MissingGlyphs { clusters } => {
@@ -590,10 +692,29 @@ impl<T: Target> Frame<'_, '_, '_, T> {
     /// Paints a laid-out block through `to_paper`, which takes the block's frame to paper inches. With a `source` the runs are first offered
     /// to the target as text ([`Target::text_run`]); a run it declines is drawn as outlines.
     pub(crate) fn paint_laid(&mut self, laid: &Laid, to_paper: Affine, source: Option<TextSource<'_>>, who: &dyn Fn() -> String) {
+        self.paint_laid_through(laid, (to_paper, None), source, who);
+    }
+
+    /// [`Frame::paint_laid`] with what a 3-D turn in perspective does to the page after `to_paper`: each outline is carried by `post`. A block
+    /// so carried is painted as outlines (a `source` is for blocks that are not).
+    fn paint_laid_through(
+        &mut self,
+        laid: &Laid,
+        (to_paper, post): (Affine, Option<&Homography>),
+        source: Option<TextSource<'_>>,
+        who: &dyn Fn() -> String,
+    ) {
+        let source = source.filter(|_| post.is_none());
+        // Where an outline of the block lands: on the page, and carried. `None` for one that cannot be carried.
+        let on_page = |path: BezPath| match post {
+            None => Some(path),
+            Some(warp) => warp.warp(&path),
+        };
         if let Some(bg) = &laid.background {
             let rect: Rect = bg.rect;
-            let path = to_paper * rect.to_path(0.1);
-            self.fill_checked(&path, Rgba { a: alpha_of(bg.color.a, bg.opacity), ..bg.color }, who);
+            if let Some(path) = on_page(to_paper * rect.to_path(0.1)) {
+                self.fill_checked(&path, Rgba { a: alpha_of(bg.color.a, bg.opacity), ..bg.color }, who);
+            }
         }
         let mut glyphs = 0usize;
         for line in &laid.lines {
@@ -638,7 +759,9 @@ impl<T: Target> Frame<'_, '_, '_, T> {
                 if combined.is_empty() {
                     continue;
                 }
-                let paper = to_paper * combined;
+                let Some(paper) = on_page(to_paper * combined) else {
+                    continue;
+                };
                 let color = Rgba { a: alpha_of(run.color.a, run.opacity), ..run.color };
                 if self.fill_checked(&paper, color, who) && run.embolden > 0.0 {
                     let stroke = kurbo::Stroke::new(run.embolden).with_join(kurbo::Join::Round).with_caps(kurbo::Cap::Round);
@@ -649,8 +772,9 @@ impl<T: Target> Frame<'_, '_, '_, T> {
                 if d.opacity <= 0.0 {
                     continue;
                 }
-                let path = to_paper * d.rect().to_path(0.1);
-                self.fill_checked(&path, Rgba { a: alpha_of(d.color.a, d.opacity), ..d.color }, who);
+                if let Some(path) = on_page(to_paper * d.rect().to_path(0.1)) {
+                    self.fill_checked(&path, Rgba { a: alpha_of(d.color.a, d.opacity), ..d.color }, who);
+                }
             }
         }
     }

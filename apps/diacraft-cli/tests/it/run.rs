@@ -549,7 +549,7 @@ fn stencil_search_runs_as_a_step() {
     assert!(text(&out.stderr).contains("step 0 (stencil.search)") && text(&out.stderr).contains("has no words in it"), "{}", text(&out.stderr));
 }
 
-/// The commands that edit a connector's path run as steps. `connector.edit_path` moves a leg (with `snap` it says the line it went to), `connector.reroute` sets when
+/// :the commands that edit a connector's path run as steps. `connector.edit_path` moves a leg (with `snap` it says the line it went to), `connector.reroute` sets when
 /// the connector may take a new path, and `connector.reset` takes the path back to the routed one and the setting to freely.
 #[test]
 fn the_connector_path_commands_run_as_steps() {
@@ -1110,11 +1110,11 @@ fn the_comment_commands_run_as_steps() {
 fn a_drop_on_a_page_of_another_drawing_scale_follows_the_range_of_eight() {
     let steps = [
         r#"{"command":"file.new"}"#,
-        r#"{"command":"page.scale","params":{"paper":1.0,"drawing":100.0}}"#,
+        r#"{"command":"page.scale","params":{"paper":1.0,"paper_unit":"in","drawing":100.0,"drawing_unit":"in"}}"#,
         r#"{"command":"shape.drop","params":{"master":"rectangle","page":1,"x":5.0,"y":4.0}}"#,
         r#"{"command":"sheet.cell","params":{"id":1,"page":1,"cell":"DropOnPageScale"}}"#,
         r#"{"command":"sheet.cell","params":{"id":1,"page":1,"cell":"Width"}}"#,
-        r#"{"command":"page.scale","params":{"paper":1.0,"drawing":4.0}}"#,
+        r#"{"command":"page.scale","params":{"paper":1.0,"paper_unit":"in","drawing":4.0,"drawing_unit":"in"}}"#,
         r#"{"command":"shape.drop","params":{"master":"rectangle","page":1,"x":5.0,"y":4.0}}"#,
         r#"{"command":"sheet.cell","params":{"id":2,"page":1,"cell":"Width"}}"#,
         r#"{"command":"edit.undo"}"#,
@@ -1245,4 +1245,55 @@ fn a_delete_of_only_a_locked_shape_stops_the_run_with_status_1() {
     let lines = json_lines(&out.stdout);
     assert_eq!(lines.len(), 4, "the steps before it answered, and none after it ran: {lines:?}");
     assert_eq!(lines[3]["result"]["cut"], 0, "{}", lines[3]);
+}
+
+/// An agent learns what DiaCraft can do from the command line (`help.search`, `help.topic`, `help.topics`), with no drawing open.
+#[test]
+fn run_answers_the_help_queries_with_no_drawing() {
+    let out = cli(
+        &[
+            "run",
+            "--cmd",
+            "help.search",
+            "--params",
+            r#"{"query":"page size","limit":3}"#,
+            "--cmd",
+            "help.topic",
+            "--params",
+            r#"{"id":"page-setup"}"#,
+            "--cmd",
+            "help.topics",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let lines = json_lines(&out.stdout);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let found = &lines[0]["result"];
+    assert_eq!(found["commands"][0]["id"], "page.size", "{found}");
+    assert_eq!(found["commands"][0]["enabled"], false, "no drawing is open: {found}");
+    assert_eq!(lines[1]["result"]["title"], "Set a page's size and printer paper", "{}", lines[1]);
+    assert!(lines[1]["result"]["markdown"].as_str().is_some_and(|m| m.contains("## Choose the page's size")), "{}", lines[1]);
+    assert!(lines[2]["result"].as_array().is_some_and(|t| t.iter().any(|e| e["id"] == "use-help")), "{}", lines[2]);
+    assert!(text(&out.stderr).is_empty(), "stderr: {}", text(&out.stderr));
+}
+
+/// `file.new {sample}` makes a sample diagram from the command line as the window does, and `sample.list` names them.
+#[test]
+fn run_makes_a_sample_diagram_that_can_be_exported() {
+    let dir = TempDir::new("help-learn-run");
+    let png = dir.path("sample.png");
+    let steps = format!(
+        "{}\n{}\n{}\n",
+        r#"{"command":"sample.list"}"#,
+        r#"{"command":"file.new","params":{"sample":"office_network"}}"#,
+        json!({"command": "file.export", "params": {"path": png}})
+    );
+    let out = cli(&["run", "--commands", "-"], Some(steps.as_bytes()));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let lines = json_lines(&out.stdout);
+    let ids: Vec<&str> = lines[0]["result"]["samples"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"office_network") && ids.len() == 5, "{ids:?}");
+    assert_eq!(lines[1]["result"]["sample"]["id"], "office_network");
+    assert_eq!(lines[2]["result"]["format"], "png");
 }

@@ -20,6 +20,7 @@
 use std::collections::HashSet;
 
 use diacraft_doc::{Document, Held, HeldGroup, RawAttrs, RawElement, RawNode, Shape, Sheet};
+use diacraft_sort::SharedSort as _;
 
 use super::{Editor, Element, Kind, NewShape, NewWrote, TierCtx, WriteError, native, rebuilt_connection, refuse, static_name, turn_and_flips};
 use crate::read::names::Ns;
@@ -503,7 +504,7 @@ impl Editor<'_, '_> {
     /// properties it held, a `style:map`). `complete` says that is all of what the model's kept style of the name holds; what cannot be written (a name that is no qualified name, a value XML
     /// cannot hold, a prefix whose namespace nothing says, a text or a comment among its children) is left out and the note counts the style. Counted before anything is made; **made once for
     /// a name**, and shared by every shape that names it.
-    pub(super) fn remainder_of(&mut self, name: &str) -> Result<Option<std::sync::Arc<KeptAttrs>>, WriteError> {
+    pub(in crate::write) fn remainder_of(&mut self, name: &str) -> Result<Option<std::sync::Arc<KeptAttrs>>, WriteError> {
         if let Some(made) = self.book.as_ref().and_then(|b| b.remainder_cache.get(name)) {
             return Ok(Some(std::sync::Arc::clone(made)));
         }
@@ -609,7 +610,7 @@ impl Editor<'_, '_> {
                 Self::bound_rest(&made)?;
             }
         }
-        made.rest.properties.sort_by_key(|kept| kept.text);
+        made.rest.properties.shared_sort_by_key(|kept| kept.text);
         made.rest.own_bound = own_bound;
         let made = std::sync::Arc::new(KeptAttrs { attrs: made.attrs, complete: made.complete, rest: made.rest });
         if let Some(book) = self.book.as_mut() {
@@ -1116,10 +1117,12 @@ impl Editor<'_, '_> {
         let kept_after = std::mem::take(&mut self.kept.after);
         let alt = std::mem::take(&mut self.kept.alt);
         let (paragraphs, holds_text, paras, plain, text_native) = self.paragraphs_text(n, pfx)?;
-        let (_, mut ops, mut style_names) = super::native_style_as(sheet, &[], true, true);
+        let look = crate::write::shadow::shown(&self.resolver, &n.at, sheet);
+        let (_, mut ops, mut style_names) = super::native_style_as(&look, &[], true, true);
         crate::write::held::graphic_ops_said(&n.shape, &mut ops, &mut style_names);
         let ops = self.in_cell_units(ops, sheet);
-        let display = crate::write::fx::display_of(sheet, &ops);
+        let mut display = crate::write::fx::display_of(sheet, &ops);
+        crate::write::shadow::unsay(sheet, &look, &ops, &mut style_names, &mut display);
         let layer_row = read.layer.as_deref().and_then(|name| diff.layers.row_named(name));
         let native = native::Native {
             alt: Some((alt.0.as_str(), alt.1.as_str())),

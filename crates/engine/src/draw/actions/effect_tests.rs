@@ -69,8 +69,8 @@ static ROWS: [RowBehaviour; 12] = [
     row("Around", Behaviour::Step { cell: LEG, by: 1, low: 1, high: Bound::Fixed(3), wrap: true }),
     row("Arrows", Behaviour::Open(Dialog::LineEnds)),
     row("Details", Behaviour::Open(Dialog::ShapeData(&["Owner"]))),
-    row("Half", Behaviour::Run(Handler { word: "half", run: write_then_fail })),
-    row("Grow", Behaviour::Run(Handler { word: "grow", run: grow })),
+    row("Half", Behaviour::Run(Handler { key: "half", word: "half", run: write_then_fail })),
+    row("Grow", Behaviour::Run(Handler { key: "grow", word: "grow", run: grow })),
     RowBehaviour {
         row: "Marked",
         behaviour: Behaviour::Choose { cell: KIND, value: Literal::Number(2.0) },

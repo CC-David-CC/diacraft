@@ -11,10 +11,11 @@
 # The environment variable RUN_WITH is a command put before the program when it is run (`arch -x86_64`, for the Intel program on Apple silicon with Rosetta); it is split into
 # words, so it holds a command and its options and no quoting.
 #
-# What it holds the bundle to: the file is named as a bundle is; it holds the manifest, the icon (a PNG), the program named by the manifest's `entry_point` (runnable) and the five
-# licence files, and nothing else at its top; the manifest says the format's version, the name `diacraft`, a binary server whose command is its entry point, the one system the file
-# name says, and the version of the tag (or the bundle's own); the program says that version; and the server answers `initialize` as DiaCraft's and lists exactly the tools the
-# manifest declares (the manifest's list says `tools_generated: false`: it is the whole list).
+# What it holds the bundle to: the file is named as a bundle is; it holds the manifest, the icon (a PNG), the program named by the manifest's `entry_point` (runnable), the stencil
+# files of the build in `server/stencils` (exactly the files the stencil index names, each with its size and SHA-256) and the five licence files, and nothing else at its top; the manifest says the format's version, the name `diacraft`, a binary server whose command is its entry point, the one system the file
+# name says, and the version of the tag (or the bundle's own); the program says that version; the server answers `initialize` as DiaCraft's and lists exactly the tools the
+# manifest declares (the manifest's list says `tools_generated: false`: it is the whole list); and the program, with no folder named for the stencils, drops a master of a stencil that is a
+# file and opens a bundled one, and refuses the same drop where no stencil file is (packaging/stencils.sh, `check_cli_stencils`).
 #
 # Reads the manifest by the layout of packaging/mcp/manifest.json (one key to a line, the tools one to a line, the name first): a test holds the template to it. Needs unzip (or
 # PowerShell, which is what it uses on Windows) and the tools every runner has: sed, grep, sort, od, head. Uses bash 3.2 syntax (macOS).
@@ -27,6 +28,10 @@ die() {
     echo "mcp-bundle-check: FAILED: $*" >&2
     exit 1
 }
+
+# The stencil files, and the checks of them that every script that looks at a package shares.
+# shellcheck source=packaging/stencils.sh
+source "$(dirname "$0")/stencils.sh"
 
 no_run=no
 if [ "${1:-}" = "--no-run" ]; then
@@ -118,6 +123,8 @@ program=$unpacked/$entry_point
 [ -x "$program" ] || die "the entry point $entry_point is not runnable (its mode is lost)"
 args=$(list_of args | tr ',' ' ')
 [ -n "$args" ] || die "the manifest gives the server no arguments: it would start the command line with none"
+# The stencil files beside the program: exactly the build's.
+check_stencils "$unpacked/server/stencils" "the bundle"
 
 if [ "$no_run" = yes ]; then
     echo "mcp-bundle-check: ok (the program was not run: --no-run): $(basename "$bundle")"
@@ -132,6 +139,8 @@ said=$(${RUN_WITH:-} "$program" --version) || die "$entry_point --version failed
 replies=$(printf '%s\n%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bundle-check","version":"0"}}}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | ${RUN_WITH:-} "$program" $args 2>"$work/server.err") || die "the server did not run: $(head -c 300 "$work/server.err")"
+# The program finds its stencil files by its own place, and drops from them.
+check_cli_stencils "$program" "$work" "${RUN_WITH:-}"
 first=$(printf '%s\n' "$replies" | sed -n 1p)
 second=$(printf '%s\n' "$replies" | sed -n 2p)
 case $first in

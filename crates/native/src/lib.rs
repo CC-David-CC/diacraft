@@ -15,6 +15,8 @@
 //!   still the very allocation it was, since blobs are numbered by first use.
 //! * [`write_threads`] is [`write`] **on threads**: the entries are deflated on workers while the next part is made, the codec makes the parts of its first pass together and
 //!   holds the ones that fit for the second, what each holds in flight is charged to the write's own meter before it is made, and **the package is the same bytes at any number of threads**.
+//! * [`LazyPackage`] opens a package **without its pages and masters**: the directory, the manifest and the document part; a master part is read when it is
+//!   asked for, and a few of the masters last used are kept. An open of it that checks everything reads each other part once and lets it go.
 //! * What a newer version of the format wrote is kept: a part of a role this version does not know is held in the model as a package part of format
 //!   `Native` and written back at its own path with its manifest row (the spec's 5.2); unknown attributes and elements inside a model part are the codec's (5.3).
 //!
@@ -51,6 +53,6 @@ pub use decoded::Decoded;
 pub use error::NativeError;
 pub use kind::{DEFLATE_LEVEL, FORMAT, Kind, sniff};
 pub use limits::{Limits, MAX_MEMORY};
-pub use read::{Opened, ReadNote, read};
+pub use read::{CACHED_BYTES, CACHED_MASTERS, CacheUse, LazyPackage, Opened, ReadNote, Visit, read};
 pub use state::{Ledger, State};
 pub use write::{Previous, WriteOptions, Written, write, write_threads};

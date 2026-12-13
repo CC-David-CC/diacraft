@@ -9,6 +9,7 @@
 use egui::{CornerRadius, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::icons::{self, Base, Icon};
 use crate::recent::{ListTab, NO_RECENT};
 use crate::recent_menu::RowList;
@@ -79,13 +80,14 @@ impl DiacraftApp {
             icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(22.0, 22.0)), icon, t, enabled);
             let colour = if enabled { t.text } else { t.text_disabled };
             ui.painter().text(pos2(r.left() + 42.0, r.center().y), egui::Align2::LEFT_CENTER, label, theme::font(size::TAB), colour);
+            self.keytips_row(name, resp.id, enabled);
             self.note(name, r, enabled);
             let tip = match place {
                 Place::Browse => "Browse for a drawing with the Open dialog (Ctrl+F12)",
                 Place::Show(OpenPlace::Recent) => "The drawings you opened and saved last",
                 Place::Show(OpenPlace::ThisPc) => "Drawings on this computer",
             };
-            if resp.on_hover_text(widgets::tip(tip, enabled)).clicked() {
+            if resp.menu_tip(widgets::tip(tip, enabled)).clicked() {
                 match place {
                     Place::Show(p) => self.ui.open_place = p,
                     Place::Browse => {

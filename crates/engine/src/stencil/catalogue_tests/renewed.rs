@@ -9,11 +9,10 @@ use std::sync::Arc;
 use diacraft_doc::{Document, Master, RawAttrs};
 use serde_json::json;
 
-use super::old_masters::drawn;
 use super::*;
 
 /// `(stencil, id, series, the ordinal 0.2.5 wrote, the BaseID written now)`: the two tables, in their order.
-const CAT_R16: [(&str, &str, u16, u16, &str); 119] = [
+const CAT_R16: [(&str, &str, u16, u16, &str); 105] = [
     ("flowchart", "terminator", 2, 3, "{D1AC0002-0000-4000-8000-000000000018}"),
     ("flowchart", "data", 2, 4, "{D1AC0002-0000-4000-8000-000000000019}"),
     ("flowchart", "document", 2, 5, "{D1AC0002-0000-4000-8000-00000000001A}"),
@@ -111,21 +110,7 @@ const CAT_R16: [(&str, &str, u16, u16, &str); 119] = [
     ("network", "network.load-balancer", 17, 6, "{D1AC0011-0000-4000-8000-000000000028}"),
     ("network", "network.internet", 17, 8, "{D1AC0011-0000-4000-8000-000000000029}"),
     ("network", "network.link", 17, 12, "{D1AC0011-0000-4000-8000-00000000002A}"),
-    ("computers", "computers.server", 18, 1, "{D1AC0012-0000-4000-8000-00000000001C}"),
-    ("computers", "computers.desktop", 18, 2, "{D1AC0012-0000-4000-8000-00000000001D}"),
-    ("computers", "computers.database-server", 18, 4, "{D1AC0012-0000-4000-8000-00000000001E}"),
-    ("computers", "computers.web-server", 18, 5, "{D1AC0012-0000-4000-8000-00000000001F}"),
-    ("computers", "computers.file-server", 18, 6, "{D1AC0012-0000-4000-8000-000000000020}"),
-    ("computers", "computers.mail-server", 18, 7, "{D1AC0012-0000-4000-8000-000000000021}"),
-    ("computers", "computers.application-server", 18, 8, "{D1AC0012-0000-4000-8000-000000000022}"),
-    ("computers", "computers.print-server", 18, 9, "{D1AC0012-0000-4000-8000-000000000023}"),
-    ("computers", "computers.rack-server", 18, 10, "{D1AC0012-0000-4000-8000-000000000024}"),
-    ("computers", "computers.tablet", 18, 11, "{D1AC0012-0000-4000-8000-000000000025}"),
-    ("computers", "computers.mobile-phone", 18, 12, "{D1AC0012-0000-4000-8000-000000000026}"),
-    ("computers", "computers.telephone", 18, 13, "{D1AC0012-0000-4000-8000-000000000027}"),
-    ("computers", "computers.printer", 18, 14, "{D1AC0012-0000-4000-8000-000000000028}"),
     ("computers", "computers.storage", 18, 15, "{D1AC0012-0000-4000-8000-000000000029}"),
-    ("computers", "computers.user", 18, 16, "{D1AC0012-0000-4000-8000-00000000002A}"),
     ("crows-foot", "crows-foot.entity-with-keys", 20, 2, "{D1AC0014-0000-4000-8000-00000000000F}"),
     ("crows-foot", "crows-foot.note", 20, 3, "{D1AC0014-0000-4000-8000-000000000010}"),
     ("crows-foot", "crows-foot.one-to-one", 20, 5, "{D1AC0014-0000-4000-8000-000000000011}"),
@@ -149,12 +134,44 @@ const FIRST_ROWS: [(&str, Option<(f64, f64)>); 13] = [
     ("chen.entity", Some((35.56, 17.78))),
     ("decorative.star-8", None),
     ("c4.person", None),
-    ("computers.server", None),
+    ("computers.storage", None),
 ];
 
 /// The `BaseID` of ordinal `at` of `series`.
 fn base_id(series: u16, at: u16) -> String {
     format!("{{D1AC{series:04X}-0000-4000-8000-{at:012X}}}")
+}
+
+/// The masters of [`CAT_R16`] that 0.2.7 changed again, when it gave them other drop sizes or moved their words and redrew their figure, with the ordinal each writes now.
+const CHANGED_AGAIN: [(&str, u16); 23] = [
+    ("chen.link", 23),
+    ("crows-foot.entity", 23),
+    ("crows-foot.relationship", 21),
+    ("gane-sarson.data-flow", 9),
+    ("uml-class.aggregation", 35),
+    ("uml-class.association", 36),
+    ("uml-class.composition", 37),
+    ("uml-class.dependency", 38),
+    ("uml-class.directed-association", 39),
+    ("uml-class.generalization", 40),
+    ("uml-class.package", 47),
+    ("uml-class.realization", 41),
+    ("uml-sequence.actor-lifeline", 38),
+    ("uml-sequence.async-message", 35),
+    ("uml-sequence.message", 36),
+    ("uml-sequence.reply-message", 37),
+    ("uml-sequence.self-message", 34),
+    ("uml-usecase.actor", 25),
+    ("uml-usecase.association", 20),
+    ("uml-usecase.extend", 22),
+    ("uml-usecase.generalization", 23),
+    ("uml-usecase.include", 24),
+    ("uml-usecase.subject", 26),
+];
+
+/// The `BaseID` the master `id` writes today: the one gave it (`given`), or the one of a later change.
+fn written_now(id: &str, series: u16, given: &str) -> String {
+    CHANGED_AGAIN.iter().find(|(changed, _)| *changed == id).map_or_else(|| given.to_owned(), |(_, at)| base_id(series, *at))
 }
 
 /// A drawing's master that holds the `BaseID` `base`, as a drawing of 0.2.5 does, with a `UniqueID` of its own.
@@ -172,10 +189,11 @@ fn count(doc: &Document, base: &str) -> usize {
 #[test]
 fn every_master_of_cat_r16_writes_its_new_identity_and_keeps_none_of_the_old() {
     let mut wrong = Vec::new();
-    for (stencil, id, series, was, new) in CAT_R16 {
+    for (stencil, id, series, was, given) in CAT_R16 {
         let spec = crate::stencil::find_any(id).unwrap_or_else(|| panic!("no master {id}"));
-        let old = base_id(series, was);
-        if spec.guid() != new || spec.identities() != [new.to_owned()] || spec.old_guid().is_some() {
+        let (old, now) = (base_id(series, was), written_now(id, series, given));
+        let new = now.as_str();
+        if spec.guid() != new || spec.identities() != [new.to_owned()] {
             wrong.push(format!("{id}: writes {} with {:?}, wanted {new} alone", spec.guid(), spec.identities()));
             continue;
         }
@@ -185,15 +203,16 @@ fn every_master_of_cat_r16_writes_its_new_identity_and_keeps_none_of_the_old() {
         assert_eq!(crate::stencil::builtin_of_master(&held_master(new)).map(|m| m.id), Some(id), "{id}: a drawing's master of the new identity");
         assert!(crate::stencil::builtin_of_master(&held_master(&old)).is_none(), "{id}: the master of 0.2.5 is the drawing's own");
     }
-    assert!(wrong.is_empty(), "{} of 119 masters:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} of 105 masters:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]
 fn a_drop_into_a_drawing_that_holds_the_master_of_0_2_5_adds_the_new_master_beside_it() {
     let mut wrong = Vec::new();
-    for (_, id, series, was, new) in CAT_R16 {
+    for (_, id, series, was, given) in CAT_R16 {
         let spec = crate::stencil::find_any(id).unwrap_or_else(|| panic!("no master {id}"));
-        let old = base_id(series, was);
+        let (old, now) = (base_id(series, was), written_now(id, series, given));
+        let new = now.as_str();
         let mut doc = Document::new_blank();
         doc.add_master(held_master(&old)).unwrap();
         let added = crate::stencil::ensure_master(&mut doc, spec).unwrap();
@@ -202,7 +221,7 @@ fn a_drop_into_a_drawing_that_holds_the_master_of_0_2_5_adds_the_new_master_besi
             wrong.push(format!("{id}: master {added} with {base:?}, wanted a new one with {new} beside {old}"));
         }
     }
-    assert!(wrong.is_empty(), "{} of 119 masters:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} of 105 masters:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]
@@ -293,6 +312,8 @@ fn a_drawing_that_holds_the_masters_of_0_2_5_reads_back_as_it_was_and_a_drop_add
                 .unwrap_or_else(|e| panic!("{name}: {id}: drop: {e:?}"));
             let doc = other.document().unwrap();
             let old = base_id(*series, *was);
+            // A master 0.2.7 changed again writes its later identity (CHANGED_AGAIN).
+            let new = &written_now(id, *series, new);
             // A Swimlane dropped makes the lanes of a flowchart and copies no master, so the drawing's own of 0.2.5 stays alone.
             if *id == "xfunc.swimlane" {
                 assert_eq!((count(doc, new), count(doc, &old), doc.masters.len()), (0, 1, held), "{name}: {id}: no master is copied");

@@ -10,6 +10,8 @@
 //! `Text` and the members of a shape come after the sections) count the same children, so **a section that goes in or out moves the places of two lists**, the sheet's and the
 //! shape's or the style's ([`Counted`]). A page's, a master's and the document's sheet is an element of its own, and its nodes are the sheet's.
 //!
+//! **The cells count in the order they are written** ([`Cells::written`]: the order they were read in, and a new cell where puts it), not in the order of their names.
+//!
 //! **The rule is the one a save into the file keeps** (`diacraft_sheetxml::patch`, which keeps every node attached to the item before it): a node goes on following the child it
 //! followed, ahead of whatever is put in right after that child, and when the child it followed goes it follows the one before. So **a new row goes ahead of a node that stood
 //! after the row before it**, at the end of a section too, and behind a node that stood before the first row; a new section goes ahead of the nodes that stood right after the cells; a
@@ -46,11 +48,12 @@ use crate::DocError;
 use crate::cell::Cell;
 use crate::document::Document;
 use crate::name::CellName;
+use crate::order::{CellPlace, Cells};
 use crate::package::Ext;
 use crate::part::{Master, Page, Style};
 use crate::raw::Passthrough;
 use crate::shape::{Shape, ShapeList};
-use crate::sheet::{CellAddr, Cells, Row, RowKey, Rows, Section, SectionKey, Sheet};
+use crate::sheet::{CellAddr, Row, RowKey, Rows, Section, SectionKey, Sheet};
 use crate::sheet_ref::{Owner, SheetRef};
 
 /// A sheet to change, with the unknown nodes that count its cells and sections along with it.
@@ -157,13 +160,15 @@ impl Counted<'_> {
             return self.sheet.set_cell(addr, cell);
         }
         let (cells, sections) = (self.sheet.cells.len(), self.sheet.sections.len());
-        let rank = (addr.section.is_none() && !self.sheet.cells.contains_key(addr.cell.as_str())).then(|| self.sheet.rank_of(&addr.cell));
+        let new = addr.section.is_none() && !self.sheet.cells.contains_key(addr.cell.as_str());
         let done = self.sheet.set_cell(addr, cell);
         let offset = self.sheet.cells.len();
-        if let Some(rank) = rank.filter(|_| offset > cells)
+        if new
+            && offset > cells
+            && let Some(at) = self.sheet.cells.written_position(addr.cell.as_str(), CellPlace::Sheet)
             && let Some(owner) = self.owner.as_deref_mut()
         {
-            owner.children_inserted(0, cells, &[rank], true);
+            owner.children_inserted(0, cells, &[at], true);
         }
         self.section_made(offset, sections);
         done
@@ -171,10 +176,12 @@ impl Counted<'_> {
 
     /// Takes out the cell at `addr`, as [`Sheet::remove_cell`] does, and moves the nodes that counted it.
     pub fn remove_cell(&mut self, addr: &CellAddr) -> Option<Cell> {
-        let place = (self.owner_holds() && addr.section.is_none()).then(|| (self.sheet.rank_of(&addr.cell), self.sheet.cells.len()));
+        let place = (self.owner_holds() && addr.section.is_none())
+            .then(|| self.sheet.cells.written_position(addr.cell.as_str(), CellPlace::Sheet).map(|at| (at, self.sheet.cells.len())))
+            .flatten();
         let gone = self.sheet.remove_cell(addr);
-        if let (Some((rank, old_len)), Some(_), Some(owner)) = (place, gone.as_ref(), self.owner.as_deref_mut()) {
-            owner.children_removed(0, old_len, &[rank]);
+        if let (Some((at, old_len)), Some(_), Some(owner)) = (place, gone.as_ref(), self.owner.as_deref_mut()) {
+            owner.children_removed(0, old_len, &[at]);
         }
         gone
     }
@@ -209,45 +216,48 @@ impl Counted<'_> {
     }
 }
 
-/// Moves the nodes that count `cells` (they are the first children of the element: its cells come first) after the change from the cells whose names are `before` to `now`: the cells
-/// that are not in `now` are taken out and those that are not in `before` put in, each in the place the order of the names gives it.
-pub fn cells_changed(nodes: &mut Passthrough, before: &[CellName], now: &Cells) {
+/// Moves the nodes that count `cells` (they are the first children of the element: its cells come first) after the change from the cells whose names, in the order they were written, are
+/// `before` to `now`, the cells of the place `place`: a node goes on following the cell it followed, a new cell goes ahead of the nodes that stood after the cell before it, and a node
+/// whose cell is gone follows the one before.
+pub fn cells_changed(nodes: &mut Passthrough, before: &[CellName], now: &Cells, place: CellPlace<'_>) {
     if nodes.is_empty() {
         return;
     }
-    let (gone, put) = cell_changes(before, now.keys());
-    nodes.children_removed(0, before.len(), &gone);
-    nodes.children_inserted(0, before.len().saturating_sub(gone.len()), &put, true);
+    let before: Vec<Option<CellName>> = before.iter().cloned().map(Some).collect();
+    let after: Vec<Option<CellName>> = now.written(place).into_iter().map(|(name, _)| Some(name.clone())).collect();
+    nodes.children_followed_by(0, &before, &after);
 }
 
-/// The names of the cells, when the nodes that count them hold any (the names are what [`cells_changed`] reads before the cells change), and none when they hold none.
-pub fn cell_names(nodes: &Passthrough, cells: &Cells) -> Vec<CellName> {
-    if nodes.is_empty() { Vec::new() } else { cells.keys().cloned().collect() }
-}
-
-/// The places in `before` of the names that are not in `now`, and the places in `now` of the names that are not in `before`, both in rising order (the two lists are in order).
-pub(crate) fn cell_changes<'n>(before: &[CellName], now: impl Iterator<Item = &'n CellName>) -> (Vec<usize>, Vec<usize>) {
-    let (mut gone, mut put) = (Vec::new(), Vec::new());
-    let mut now = now.enumerate().peekable();
-    for (i, held) in before.iter().enumerate() {
-        // The names of `now` that come before this one are new.
-        while let Some((j, _)) = now.next_if(|(_, name)| *name < held) {
-            put.push(j);
-        }
-        if now.next_if(|(_, name)| *name == held).is_none() {
-            gone.push(i);
-        }
+/// The nodes `nodes`, which count the cells of a sheet and then what follows them (the sheet's own, or those of the shape or style that holds it), **as a sheet of the same cells with no
+/// order of its own writes them** ([`Cells::names_as_new`]): each stays after the cell it followed. What a format that carries the nodes and not the order of the cells holds, an `.odg`
+/// The nodes are as they were when the cells were never read in an order of their own.
+#[must_use]
+pub fn places_as_new(nodes: &Passthrough, cells: &Cells) -> Passthrough {
+    let mut out = nodes.clone();
+    if !out.is_empty() && cells.read_order().is_some() {
+        let before: Vec<Option<CellName>> = cells.written(CellPlace::Sheet).into_iter().map(|(name, _)| Some(name.clone())).collect();
+        let after: Vec<Option<CellName>> = cells.names_as_new(CellPlace::Sheet).into_iter().map(Some).collect();
+        out.children_followed_by(0, &before, &after);
     }
-    put.extend(now.map(|(j, _)| j));
-    (gone, put)
+    out
+}
+
+/// The names of the cells of the place `place` in the order they are written, when the nodes that count them hold any (the names are what [`cells_changed`] reads before the cells
+/// change), and none when they hold none.
+pub fn cell_names(nodes: &Passthrough, cells: &Cells, place: CellPlace<'_>) -> Vec<CellName> {
+    if nodes.is_empty() { Vec::new() } else { cells.written_names(place) }
 }
 
 impl Row {
     /// Gives the row these cells in place of its own, and moves the nodes that stood among the row's cells with the cells that stay (a node goes on following the cell it followed).
-    pub fn replace_cells(&mut self, cells: Cells) {
-        let before = cell_names(&self.passthrough, &self.cells);
+    /// Cells with no order of their own are written in the order the row's cells were read in, the new ones after.
+    pub fn replace_cells(&mut self, mut cells: Cells) {
+        let before = cell_names(&self.passthrough, &self.cells, CellPlace::Row(""));
+        if cells.read_order().is_none() {
+            cells.set_read_order(self.cells.read_order_list().map(Arc::clone));
+        }
         self.cells = cells;
-        cells_changed(&mut self.passthrough, &before, &self.cells);
+        cells_changed(&mut self.passthrough, &before, &self.cells, CellPlace::Row(""));
     }
 }
 
@@ -271,8 +281,8 @@ fn children_rebuilt(nodes: &mut Passthrough, old: &Sheet, cells: &Cells, section
     if nodes.is_empty() {
         return;
     }
-    let before = cell_names(nodes, &old.cells);
-    cells_changed(nodes, &before, cells);
+    let before = cell_names(nodes, &old.cells, CellPlace::Sheet);
+    cells_changed(nodes, &before, cells, CellPlace::Sheet);
     nodes.children_followed_by(cells.len(), &section_keys(&old.sections, stands), &section_keys(sections, &|_| true));
 }
 
@@ -301,6 +311,10 @@ impl Sheet {
     /// [`Sheet::take_places_of`] where some sections of `old` are **replaced**: one that `stands` does not say is the same section stays is gone, and a section of its name and `IX` that this
     /// sheet holds is a new one ([`owner_places_after_where`]).
     pub fn take_places_of_where(&mut self, old: &Sheet, stands: impl Fn(&Section) -> bool) {
+        // The cells that stay are written in the order they were read in.
+        if self.cells.read_order().is_none() {
+            self.cells.set_read_order(old.cells.read_order_list().map(Arc::clone));
+        }
         self.passthrough = old.passthrough.clone();
         children_rebuilt(&mut self.passthrough, old, &self.cells, &self.sections, &stands);
     }
@@ -321,12 +335,15 @@ impl Section {
     /// This section was made again from `old`, with other cells and other rows: it **takes the unknown nodes of `old` and moves them** so that each stays after the cell or the row it
     /// followed (the cells told by their names and the rows by their keys; [`Sheet::take_places_of`] has the rule). A section that held no node costs nothing.
     pub fn take_places_of(&mut self, old: &Section) {
+        if self.cells.read_order().is_none() {
+            self.cells.set_read_order(old.cells.read_order_list().map(Arc::clone));
+        }
         self.passthrough = old.passthrough.clone();
         if self.passthrough.is_empty() {
             return;
         }
-        let before = cell_names(&self.passthrough, &old.cells);
-        cells_changed(&mut self.passthrough, &before, &self.cells);
+        let before = cell_names(&self.passthrough, &old.cells, CellPlace::Section);
+        cells_changed(&mut self.passthrough, &before, &self.cells, CellPlace::Section);
         let name = self.name.as_str();
         self.passthrough.children_followed_by(self.cells.len(), &row_keys(name, &old.rows), &row_keys(name, &self.rows));
     }

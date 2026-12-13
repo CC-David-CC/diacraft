@@ -151,3 +151,6 @@ pub enum Outcome {
     /// The request was refused, in words.
     Refused(&'static str),
 }
+
+#[cfg(kani)]
+mod kani_proofs;

@@ -1,11 +1,10 @@
 //! Our own drawing of Legend Shapes (M18): 23 small marks and the Legend box.
 //!
 //! * M8, M12: a mark's one control handle stands at its bottom-left corner and glues to a connection point of another shape: a drag that ends on one makes the mark
-//!   ride on it (`MasterSpec::control_drag_writes`, [`ride_writes`]). A mark holds `User.visLegendShape` 2, and the Legend box 1.
+//!   ride on it (`MasterSpec::control_drag_writes`, `hooks::legend`). A mark holds `User.visLegendShape` 2, and the Legend box 1.
 //! * The Legend box is a heading, a subtitle and the three column headings as members; the rows it lists of the marks on its page are not built yet (`docs/gaps.md`).
 
-use diacraft_doc::{Cell, CellAddr, Document, Owner, Resolver, RowKey, SheetRef};
-use serde_json::{Value, json};
+use diacraft_doc::Cell;
 
 use super::build::Figure;
 use super::kit::{self, filled, oval, part, poly, rect, star, words};
@@ -200,44 +199,4 @@ fn legend_box(fig: &mut Figure) {
     fig.pen.member(words(part("Subtitle", (0.0, 0.62, 1.0, 0.8), vec![kit::unpainted()]), "Legend Subtitle", 8.0));
     let heading = words(filled(part("Legend", (0.0, 0.8, 1.0, 1.0), vec![rect(0.0, 0.0, 1.0, 1.0)]), &kit::tint(1, 60)), "Legend", 12.0);
     fig.text_member(heading);
-}
-
-/// How near a connection point a mark's handle must end for the mark to ride on it, in inches on the page.
-const REACH: f64 = 0.1;
-/// The most shapes of a page a drag looks at for a point to ride on.
-const MAX_LOOKED: usize = 4_096;
-
-/// The writes that make a legend mark ride on the connection point nearest the place its handle is dragged to, within [`REACH`]: its pin follows the point of the
-/// other shape, with the handle at the mark's bottom-left corner on it. `None` where no point is near, which leaves the drag to the generic rule.
-pub(in crate::stencil) fn ride_writes(doc: &Document, page: u32, id: u32, row: &str, delta: (f64, f64)) -> Option<Value> {
-    if row != "Row_1" && row != "0" {
-        return None;
-    }
-    let mark = doc.find_shape(Owner::Page(page), id)?;
-    let resolver = Resolver::new(doc);
-    let cell = |addr: CellAddr| -> Option<f64> { resolver.resolve(&SheetRef::Shape(mark.clone()), &addr)?.value.cell?.value.as_ref()?.number() };
-    let (pin_x, pin_y) = (cell(CellAddr::direct("PinX"))?, cell(CellAddr::direct("PinY"))?);
-    let (loc_x, loc_y) = (cell(CellAddr::direct("LocPinX"))?, cell(CellAddr::direct("LocPinY"))?);
-    let hx = cell(CellAddr::in_row("Control", None, RowKey::name("Row_1"), "X")).unwrap_or(0.0);
-    let hy = cell(CellAddr::in_row("Control", None, RowKey::name("Row_1"), "Y")).unwrap_or(0.0);
-    // Where the handle is let go, on the page (the mark is not turned: its frame is the page's less its pin).
-    let target = (pin_x - loc_x + hx + delta.0, pin_y - loc_y + hy + delta.1);
-    let shapes: Vec<u32> = doc.page(page)?.shapes.iter().map(|s| s.id).filter(|other| *other != id).take(MAX_LOOKED).collect();
-    let (other, index, _) = shapes
-        .into_iter()
-        .flat_map(|other| {
-            crate::draw::connection_points(doc, page, other).into_iter().map(move |p| (other, p.index, (p.x - target.0).hypot(p.y - target.1)))
-        })
-        .filter(|(_, _, far)| *far <= REACH)
-        .min_by(|a, b| a.2.total_cmp(&b.2))?;
-    let point = |axis: &str| format!("Sheet.{other}!Connections.{axis}{}", index + 1);
-    // The point is in the other shape's frame: its place on the page is the other shape's pin, less its local pin, plus the point.
-    let to_page = |axis: &str, pin: &str, loc: &str| format!("Sheet.{other}!{pin}-Sheet.{other}!{loc}+{}", point(axis));
-    let writes = [
-        ("PinX", format!("{}+LocPinX-Controls.Row_1", to_page("X", "PinX", "LocPinX"))),
-        ("PinY", format!("{}+LocPinY-Controls.Row_1.Y", to_page("Y", "PinY", "LocPinY"))),
-    ];
-    Some(
-        json!({"writes": writes.iter().map(|(cell, formula)| json!({"page": page, "id": id, "cell": cell, "formula": formula})).collect::<Vec<_>>()}),
-    )
 }

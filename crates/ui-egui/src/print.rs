@@ -30,14 +30,18 @@
 //! The commands are `window.backstage` with page `Print` (the view), `print.set` (the settings and the sheet on view) and `print.start` (Print),
 //! and the engine's `file.print_preview` and `file.print`.
 
+mod header_footer;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 
 use diacraft_engine::doc::Document;
-use diacraft_engine::print::{JobPlan, Pages, PrintColor, PrintError, PrintOptions, TextMode, failure_words, printable_pages};
-use diacraft_engine::{EngineError, Session, guard, shown};
+use diacraft_engine::print::{
+    JobPlan, Pages, PrintColor, PrintError, PrintOptions, PrintOrigin, TextMode, failure_words, print_snapshot, printable_pages,
+};
+use diacraft_engine::{EngineError, guard, shown};
 use diacraft_fonts::FontDb;
 use diacraft_render::Renderer;
 use egui::Context;
@@ -282,9 +286,12 @@ enum Printers {
     Ready(Vec<PrinterInfo>),
 }
 
-/// A plan, and what it is of: the drawing's generation and revision, and what is printed.
+/// A plan, and what it is of: the drawing, print scope and visible source and clock fields.
 struct Planned {
     key: (u64, u64, Pages),
+    source: Option<PathBuf>,
+    unsaved_name: Option<String>,
+    clock_key: Option<String>,
     plan: Result<Arc<JobPlan>, String>,
 }
 
@@ -314,10 +321,13 @@ pub struct PrintState {
     pub(crate) choices: PrintChoices,
     printers: Printers,
     planned: Option<Planned>,
+    pub(crate) header_footer: Option<header_footer::Dialog>,
     /// What the last plan printed, and a count that moves each time that changes: the preview's pictures are of a scope, so that the first sheet of
     /// Current View is not shown in place of the first sheet of Print All Pages.
     last_scope: Option<Pages>,
     pub(crate) scope_serial: u64,
+    /// A count that moves when the date and time fields of the plan's header and footer tell another moment.
+    pub(crate) clock_serial: u64,
     /// The sheet on view in the preview, from 0.
     pub(crate) sheet: usize,
     /// The preview's zoom in percent, or `None` for the whole sheet in the area.
@@ -344,8 +354,10 @@ impl Default for PrintState {
             choices: PrintChoices::default(),
             printers: Printers::Unknown,
             planned: None,
+            header_footer: None,
             last_scope: None,
             scope_serial: 0,
+            clock_serial: 0,
             sheet: 0,
             zoom: None,
             pan: egui::Vec2::ZERO,
@@ -533,6 +545,16 @@ impl DiacraftApp {
         self.session().document().map_or(0, |doc| printable_pages(doc).len())
     }
 
+    /// What the fields of a print are told of the drawing: its file and the moment of the print, and for a drawing with no file the name its Save
+    /// offers (`Drawing1.diacraft`), which `&f` and `&e` print ((f)).
+    pub fn print_origin(&self) -> PrintOrigin {
+        let mut origin = PrintOrigin::from_session(self.session());
+        if origin.source.is_none() && self.session().document().is_some() {
+            origin.unsaved_name = Some(self.suggested_file_name());
+        }
+        origin
+    }
+
     /// What a print of the choices puts on paper now, kept until the drawing or what is printed changes (the page on view, the part in view, the
     /// selection, the range). The words of why not, when it cannot be planned.
     pub(crate) fn print_plan(&mut self) -> Result<Arc<JobPlan>, String> {
@@ -545,14 +567,25 @@ impl DiacraftApp {
             self.ui.print.last_scope = Some(pages.clone());
         }
         let key = (self.ui.pictures.generation(), self.session().revision(), pages);
-        if let Some(p) = &self.ui.print.planned
-            && p.key == key
-        {
-            return p.plan.clone();
+        let origin = self.print_origin();
+        let clock_key = self.session().document().and_then(|doc| origin.preview_clock_key(doc));
+        if let Some(p) = &self.ui.print.planned {
+            let renamed = p.source != origin.source || p.unsaved_name != origin.unsaved_name;
+            let clock_moved = p.clock_key != clock_key;
+            if p.key == key && !renamed && !clock_moved {
+                return p.plan.clone();
+            }
+            if renamed {
+                self.ui.print.scope_serial = self.ui.print.scope_serial.wrapping_add(1);
+            }
+            // Not the scope's count: the sheet of the moment before stays on view until this moment's is drawn (`print_preview.rs`).
+            if clock_moved {
+                self.ui.print.clock_serial = self.ui.print.clock_serial.wrapping_add(1);
+            }
         }
         let Some(doc) = self.session().document() else { return Err("There is no drawing to print.".to_owned()) };
-        let plan = diacraft_engine::print::plan(doc, key.2.clone()).map(Arc::new).map_err(|e| sentence(&e.to_string()));
-        self.ui.print.planned = Some(Planned { key, plan: plan.clone() });
+        let plan = diacraft_engine::print::plan_with_origin(doc, key.2.clone(), &origin).map(Arc::new).map_err(|e| sentence(&e.to_string()));
+        self.ui.print.planned = Some(Planned { key, source: origin.source, unsaved_name: origin.unsaved_name, clock_key, plan: plan.clone() });
         plan
     }
 
@@ -748,7 +781,7 @@ impl DiacraftApp {
         self.print_pdf_text(ctx, &text);
     }
 
-    /// Writes what a printer would be given to `text`, a PDF, with the engine's `file.print`, on a thread and in a session of its own that holds a
+    /// Writes what a printer would be given to `text`, a PDF, with the engine's `file.print` operation, on a thread that holds a
     /// copy of the drawing (as an export does), so that the window is never held.
     pub(crate) fn print_pdf_text(&mut self, ctx: &Context, text: &str) {
         self.commit_pending_text();
@@ -759,6 +792,7 @@ impl DiacraftApp {
             return;
         }
         let Some(document) = self.session().document().cloned() else { return };
+        let origin = self.print_origin();
         let mut params = self.print_pages().params();
         params.insert("path".to_owned(), json!(text));
         params.insert("color".to_owned(), json!(self.ui.print.choices.color().word()));
@@ -766,10 +800,13 @@ impl DiacraftApp {
         let (tx, rx) = channel();
         let wake = ctx.clone();
         let spawned = self.run_in_background("diacraft-print-pdf", move || {
-            let outcome = guard::catch_panic(|| print_in_new_session(document, &params))
+            let outcome = guard::catch_panic(|| print_snapshot(&document, &origin, &params))
                 .unwrap_or_else(|msg| Err(EngineError::Internal { cmd: "file.print".to_owned(), msg }));
             let outcome = outcome.map_err(|e| match e {
-                EngineError::Failed { msg, .. } | EngineError::BadParams { msg, .. } => msg,
+                EngineError::Failed { msg, .. }
+                | EngineError::BadParams { msg, .. }
+                | EngineError::StencilUnavailable { msg, .. }
+                | EngineError::NotLoaded { msg, .. } => msg,
                 EngineError::Internal { .. } => "DiaCraft met an internal problem while printing. Please report this bug.".to_owned(),
                 other => other.to_string(),
             });
@@ -791,6 +828,7 @@ impl DiacraftApp {
         let Some(service) = self.ui.print.service.clone() else { return };
         let Some(document) = self.session().document().cloned() else { return };
         let pages = self.print_pages();
+        let origin = self.print_origin();
         let c = self.ui.print.choices.clone();
         let job = PrintJob {
             printer: Some(printer.clone()),
@@ -805,9 +843,10 @@ impl DiacraftApp {
         let (tx, rx) = channel();
         let (wake, held) = (ctx.clone(), Arc::clone(&cancel));
         let spawned = std::thread::Builder::new().name("diacraft-print".into()).spawn(move || {
-            let outcome = guard::catch_panic(|| send_to_printer(service.as_ref(), &document, pages, &job, fonts, &held)).unwrap_or_else(|msg| {
-                Err(format!("DiaCraft met an internal problem while printing ({}). Please report this bug.", shown(&msg, 120)))
-            });
+            let outcome =
+                guard::catch_panic(|| send_to_printer(service.as_ref(), &document, pages, &origin, &job, fonts, &held)).unwrap_or_else(|msg| {
+                    Err(format!("DiaCraft met an internal problem while printing ({}). Please report this bug.", shown(&msg, 120)))
+                });
             let _ = tx.send(outcome);
             wake.request_repaint();
         });
@@ -1101,28 +1140,17 @@ fn sent_from_command(done: &Value) -> Sent {
     }
 }
 
-/// Runs `file.print` with `params` on a copy of the drawing, in a session of its own: the engine's command, and nothing else, makes the file.
-fn print_in_new_session(document: Document, params: &Value) -> Result<Value, EngineError> {
-    // A copy that nobody saves: it is not held to what a save of the drawing writes.
-    let mut session = Session::working_copy();
-    session.execute("file.new", &json!({}))?;
-    session.edit("Copy of the drawing", |doc| {
-        *doc = document;
-        Ok(())
-    })?;
-    session.execute("file.print", params)
-}
-
 /// The work of a job to a printer, on its thread: plan, then for each run of sheets that share a paper make the PDF and hand it to the service.
 fn send_to_printer(
     service: &dyn PrintService,
     document: &Document,
     pages: Pages,
+    origin: &PrintOrigin,
     job: &PrintJob,
     fonts: PrintFonts,
     cancel: &PrintCancel,
 ) -> Result<Sent, String> {
-    let plan = diacraft_engine::print::plan(document, pages).map_err(|e| e.to_string())?;
+    let plan = diacraft_engine::print::plan_with_origin(document, pages, origin).map_err(|e| e.to_string())?;
     let mut renderer = fonts.renderer();
     let color = if job.grayscale { PrintColor::Grayscale } else { PrintColor::Color };
     let options = PrintOptions { text: TextMode::AsText, title: Some(job.title.clone()), color, ..PrintOptions::default() };
@@ -1147,6 +1175,9 @@ fn send_to_printer(
     sent.approximated = kinds.len();
     Ok(sent)
 }
+
+#[cfg(test)]
+mod clock_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1230,3 +1261,6 @@ mod tests {
         assert_eq!(Duplex::from_word("both"), None);
     }
 }
+
+#[cfg(kani)]
+mod kani_k23;

@@ -158,10 +158,11 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let ((from, snapped_from), (to, snapped_to)) =
         (snapped_end(doc, snap_page.as_deref(), from, k, ask, &[]), snapped_end(doc, snap_page.as_deref(), to, k, ask, &[]));
     let above = s.id_floor(page);
+    let follow = s.apply_theme_to_new_shapes();
     let (info, passed) = s.edit(undo_label::ADD_CONNECTOR, |doc| {
         let info = draw::add_connector_above(doc, page, &from, &to, above).map_err(|e| e.into_engine(ID))?;
-        // A page that has a theme gives it to the connector (`theme/apply.rs`), in the same undo step.
-        crate::theme::follow_page_theme(doc, page, info.id).map_err(|e| e.into_engine(ID))?;
+        // A page that has a theme gives it to the connector (`theme/apply.rs`) unless Apply Theme to New Shapes is off, in the same undo step.
+        crate::theme::new_shapes(doc, page, &[info.id], follow).map_err(|e| e.into_engine(ID))?;
         crate::draw::layers::join_active(doc, page, info.id).map_err(|e| e.into_engine(ID))?;
         let passed = if dynamic { dress_flowchart(doc, page, info.id)? } else { Vec::new() };
         Ok((info, passed))

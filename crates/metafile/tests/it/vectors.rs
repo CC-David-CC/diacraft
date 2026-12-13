@@ -526,3 +526,78 @@ fn a_region_of_one_node_has_count_0_and_keeps_the_emf_plus_half() {
         assert!(f.len() == 1 && f[0].1 == BLUE, "count {count}: the EMF+ half's blue square: {f:?}");
     }
 }
+
+// A picture of 100 by 100 units whose path-gradient brush has the boundary rectangle (20, 10) to (60, 30).
+const LIGHT: [u8; 4] = [0x30, 0xC0, 0x30, 255];
+const DARK: [u8; 4] = [0x08, 0x1F, 0x0E, 255];
+const BOUNDARY: [[f32; 2]; 4] = [[20.0, 10.0], [60.0, 10.0], [60.0, 30.0], [20.0, 30.0]];
+
+/// The frame of V29: 100 by 100 device pixels (25 by 25 mm at 4 pixels to the millimetre).
+fn picture_of_100_units(records: &[Vec<u8>]) -> Vec<u8> {
+    let head = Head { bounds: [0, 0, 99, 99], frame: [0, 0, 2500, 2500], ..Head::default() };
+    emf_with(&head, records)
+}
+
+/// The picture: `brush` as object 1, filling the rectangle (20, 10) to (60, 30).
+fn rectangle_filled_by(brush: &PathGradient<'_>) -> Vec<u8> {
+    picture_of_100_units(&[hp_flags(0), c(&[brush.record()]), c(&[plus_fill_with(1, [20.0, 10.0, 40.0, 20.0])]), c(&[p(0x4002, 0, &[])])])
+}
+
+fn brush_of(center: [f32; 2], boundary: &[[f32; 2]], as_path: bool) -> PathGradient<'_> {
+    PathGradient {
+        id: 1,
+        center_color: argb(0x30, 0xC0, 0x30, 255),
+        center,
+        surround: argb(0x08, 0x1F, 0x0E, 255),
+        boundary,
+        as_path,
+        transform: None,
+    }
+}
+
+/// The light colour in the middle of the rectangle, the dark one along its edges and at its corners.
+fn assert_centred(pic: &diacraft_metafile::Picture, what: &str) {
+    assert!(pic.report.is_empty(), "{what}: {:?}", pic.report);
+    let r = radials(pic);
+    assert_eq!(r.len(), 1, "{what}: one radial fill");
+    assert_eq!(colour_at(r[0], [40.0, 20.0]), LIGHT, "{what}: the middle: {:?}", r[0]);
+    for edge in [[40.0, 10.0], [40.0, 30.0], [20.0, 20.0], [60.0, 20.0], [20.0, 10.0], [60.0, 10.0], [60.0, 30.0], [20.0, 30.0]] {
+        assert_eq!(colour_at(r[0], edge), DARK, "{what}: the boundary at {edge:?}: {:?}", r[0]);
+    }
+}
+
+#[test]
+fn a_path_gradient_is_centred_in_its_boundary_whatever_point_the_file_names() {
+    // A path boundary and a point-list boundary; the centre field on a corner, on the middle (the second case), and outside.
+    for as_path in [true, false] {
+        let mut drawn = Vec::new();
+        for center in [[20.0, 10.0], [40.0, 20.0], [60.0, 30.0], [99.0, 99.0]] {
+            let pic = parse(&rectangle_filled_by(&brush_of(center, &BOUNDARY, as_path))).unwrap();
+            assert_centred(&pic, &format!("path {as_path}, centre {center:?}"));
+            drawn.push(radials(&pic)[0].clone());
+        }
+        assert!(drawn.windows(2).all(|w| w[0] == w[1]), "path {as_path}: the stored point changes nothing: {drawn:?}");
+    }
+}
+
+#[test]
+fn the_middle_of_a_path_gradient_is_taken_in_brush_space_and_then_transformed() {
+    // The brush is a quarter of the size and moved: x' = 2x + 4, y' = 2y + 6 takes the box (8, 2) to (28, 12) onto the rectangle.
+    let boundary = [[8.0, 2.0], [28.0, 2.0], [28.0, 12.0], [8.0, 12.0]];
+    let brush = PathGradient { transform: Some([2.0, 0.0, 0.0, 2.0, 4.0, 6.0]), ..brush_of([8.0, 2.0], &boundary, true) };
+    let pic = parse(&rectangle_filled_by(&brush)).unwrap();
+    assert_centred(&pic, "transformed");
+}
+
+#[test]
+fn a_boundary_without_a_finite_point_keeps_the_centre_the_file_names() {
+    // No middle can be computed, so the file's point is used and nothing that is not finite reaches the display list.
+    let infinite = [[f32::INFINITY, f32::INFINITY]];
+    for boundary in [&[][..], &infinite[..]] {
+        let pic = parse(&rectangle_filled_by(&brush_of([40.0, 20.0], boundary, false))).unwrap();
+        let r = radials(&pic);
+        assert_eq!(r.len(), 1, "{boundary:?}: {:?}", pic.report);
+        assert_eq!(r[0].center, [40.0, 20.0], "{boundary:?}");
+        assert!(r[0].basis.iter().all(|v| v.is_finite()), "{boundary:?}: {:?}", r[0].basis);
+    }
+}

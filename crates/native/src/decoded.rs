@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use diacraft_container::xml::{El, Node, XmlText};
 use diacraft_doc::{Master, Page};
-use diacraft_sheetxml::model::{Digest, Stamp};
+use diacraft_sheetxml::model::Stamp;
 
 /// One entry of a package as its archive states it, and as a read verified it (the size is what inflated, and the checksum is the bytes').
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,9 +64,6 @@ pub struct Decoded {
     pub(crate) document: Option<EntryRecord>,
     /// The stamp of the document part's bytes (3.17), taken beside its checksum: a write copies the preview only when both are what they were.
     pub(crate) document_stamp: Option<Stamp>,
-    /// What the document part's bytes would be if every spelling of the namespace of the builds before the id moved to `diacraft.app` in it were the current one, when it holds one:
-    /// a write puts the current namespace in the part, so that a save of a drawing that did not change finds the file's part as it would write it, and copies the preview.
-    pub(crate) document_as_current: Option<Print>,
     pub(crate) pages: Vec<PartRecord<Page>>,
     pub(crate) masters: Vec<PartRecord<Master>>,
     pub(crate) blobs: HashMap<u32, BlobRecord>,
@@ -204,44 +201,6 @@ pub(crate) fn items_of(tree: &El) -> u64 {
     total
 }
 
-/// The print of `bytes`, which the tests hold [`print_as_current`] to (the write takes its stamp from the part it makes, once).
-#[cfg(test)]
-fn print_of(bytes: &[u8]) -> Print {
-    Print {
-        stamp: diacraft_sheetxml::model::stamp_of_bytes(bytes),
-        size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-        crc: crc32fast::hash(bytes),
-    }
-}
-
-/// The print `bytes` would have if every spelling of the namespace that builds made before the id moved to `diacraft.app` wrote (`diacraft_doc::DIACRAFT_URN_LEGACY`) in it were the
-/// current one, which is the part a write of the same drawing makes: `None` when the bytes hold none, and when they are no UTF-8 text (a part in another coding is not searched, which
-/// only keeps a save from finding it unchanged, as it was). **Nothing is copied**: the text is searched twice, in time linear in its length, and its pieces are fed to the stamp and the
-/// checksum where they stand, with the current spelling between them.
-pub(crate) fn print_as_current(bytes: &[u8]) -> Option<Print> {
-    let (old, new) = (diacraft_doc::DIACRAFT_URN_LEGACY, diacraft_doc::DIACRAFT_URN);
-    let text = std::str::from_utf8(bytes).ok()?;
-    let count = u64::try_from(text.matches(old).count()).ok()?;
-    if count == 0 {
-        return None;
-    }
-    // The current spelling is the shorter of the two, so the part is not longer for it; the length is the part's less what each spelling gives up.
-    let shorter = u64::try_from(old.len().checked_sub(new.len())?).ok()?;
-    let size = u64::try_from(bytes.len()).ok()?.checked_sub(count.checked_mul(shorter)?)?;
-    let pieces = || {
-        text.split(old).enumerate().flat_map(|(at, piece)| {
-            let lead: Option<&[u8]> = (at > 0).then_some(new.as_bytes());
-            lead.into_iter().chain(std::iter::once(piece.as_bytes()))
-        })
-    };
-    let stamp = Digest::new("bytes").bytes_in_pieces(size, pieces()).finish();
-    let mut crc = crc32fast::Hasher::new();
-    for piece in pieces() {
-        crc.update(piece);
-    }
-    Some(Print { stamp, size, crc: crc.finalize() })
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -249,34 +208,6 @@ mod tests {
     use diacraft_container::xml::{XmlLimits, parse_with};
 
     use super::*;
-
-    #[test]
-    fn the_print_as_current_is_the_print_of_the_part_with_the_spelling_replaced() {
-        let (old, new) = (diacraft_doc::DIACRAFT_URN_LEGACY, diacraft_doc::DIACRAFT_URN);
-        for text in [
-            format!("<d:document xmlns:d=\"{old}\"/>"),
-            old.to_owned(),
-            format!("{old}{old}"),
-            format!("a{old}b{old}c{old}"),
-            format!("<a x=\"{old}:blob\">{old}</a>"),
-            format!("{} {}", &old[..old.len() - 1], &old[1..]),
-        ] {
-            let replaced = text.replace(old, new);
-            let held = print_as_current(text.as_bytes());
-            if text.contains(old) {
-                assert_eq!(held, Some(print_of(replaced.as_bytes())), "{text}");
-            } else {
-                assert_eq!(held, None, "{text}");
-            }
-        }
-        // None when there is none, when the text is no text, and for nothing at all.
-        assert_eq!(print_as_current(format!("<d xmlns:d=\"{new}\"/>").as_bytes()), None);
-        assert_eq!(print_as_current(&[0xFF, 0xFE, 0x00]), None);
-        assert_eq!(print_as_current(b""), None);
-        // The spelling is the shorter one after, and a part that holds many has the length it would have.
-        let many = old.repeat(1000);
-        assert_eq!(print_as_current(many.as_bytes()).map(|p| p.size), Some(u64::try_from(new.len()).unwrap() * 1000));
-    }
 
     /// What the scan of the bytes says of `xml`, and what the names of its tree say.
     fn both(xml: &str) -> (Option<Vec<u32>>, Option<Vec<u32>>) {

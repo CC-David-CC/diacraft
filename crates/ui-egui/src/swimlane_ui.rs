@@ -2,8 +2,8 @@
 //!
 //! **The window holds no swimlane state of its own.** What the tab knows (that the page has a structure, how its lanes lie, which parts are selected and where each lane stands in its list) is
 //! read from the engine with `swimlane.info` for the shapes selected, once for each revision of the drawing, page and selection ([`DiacraftApp::refresh_swimlane_view`]); and every press is a
-//! command of the engine (`swimlane.insert`, `swimlane.insert_phase`, `swimlane.orientation`, `swimlane.rotate_label`, `swimlane.move`) sent by the window command `window.swimlaneDo`, which adds
-//! what only the window knows: the lane, the phase or the structure selected. A lane dragged by its header is reordered by the engine when it is let go (`shape.move`), so the window has
+//! command of the engine (`swimlane.insert`, `swimlane.insert_phase`, `swimlane.orientation`, `swimlane.direction`, `swimlane.rotate_label`, `swimlane.move`) sent by the window command
+//! `window.swimlaneDo`, which adds what only the window knows: the lane, the phase or the structure selected. A lane dragged by its header is reordered by the engine when it is let go (`shape.move`), so the window has
 //! no drag of its own for it.
 //!
 //! **The Style gallery** holds the engine's styles (`draw::container::swimlane_style::FLOWCHART_STYLES`, twelve tiles), in its order, three in a row (four rows of three), each with its name under it, and marks the one
@@ -20,6 +20,7 @@ use egui::{ColorImage, Context, CornerRadius, Rect, RichText, Sense, Stroke, Str
 use serde_json::{Map, Value, json};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::ribbon::controls::{Cx, chosen};
 use crate::ribbon::spec::Mark;
 use crate::theme::{self, size};
@@ -80,6 +81,8 @@ pub struct SwimlaneView {
     first: Option<(Option<u32>, u32)>,
     /// The style of each structure, by its list of lanes (`swimlane.info`'s `style`; `None` for one with none).
     styles: Vec<(u32, Option<String>)>,
+    /// The way each structure runs, by its list of lanes (`swimlane.info`'s `direction`).
+    directions: Vec<(u32, String)>,
 }
 
 fn refused(cmd: &str, msg: &str) -> EngineError {
@@ -116,6 +119,7 @@ impl DiacraftApp {
                 let lanes: Vec<u32> = st["lanes"].as_array().into_iter().flatten().filter_map(|l| whole(&l["id"])).collect();
                 view.lanes.push((list, lanes));
                 view.styles.push((list, st["style"].as_str().map(str::to_owned)));
+                view.directions.extend(st["direction"].as_str().map(|word| (list, word.to_owned())));
             }
             for s in answer["selected"].as_array().into_iter().flatten() {
                 if let (Some(id), Some(role), Some(list)) = (whole(&s["id"]), s["role"].as_str(), whole(&s["lane_list"])) {
@@ -135,20 +139,32 @@ impl DiacraftApp {
     pub(crate) fn swimlane_state(&self) -> Value {
         let v = &self.ui.swimlane;
         let selected: Vec<Value> = v.selected.iter().map(|(id, role, list)| json!({"id": id, "role": role, "laneList": list})).collect();
-        json!({"present": v.present, "orientation": v.orientation, "selected": selected, "style": self.swimlane_style()})
+        json!({"present": v.present, "orientation": v.orientation, "direction": self.swimlane_direction(), "selected": selected, "style": self.swimlane_style()})
+    }
+
+    /// The list of lanes of the structure the selection is a part of, else of the page's first: what the tab's menus are about.
+    fn swimlane_list(&self) -> Option<u32> {
+        let v = &self.ui.swimlane;
+        v.selected.first().map(|(_, _, list)| *list).or_else(|| v.first.map(|(_, list)| list))
     }
 
     /// The style of the structure the selection is a part of, else of the page's first: what the Style gallery marks (`None` for one with no style).
     pub(crate) fn swimlane_style(&self) -> Option<String> {
-        let v = &self.ui.swimlane;
-        let list = v.selected.first().map(|(_, _, list)| *list).or_else(|| v.first.map(|(_, list)| list))?;
-        v.styles.iter().find(|(l, _)| *l == list).and_then(|(_, style)| style.clone())
+        let list = self.swimlane_list()?;
+        self.ui.swimlane.styles.iter().find(|(l, _)| *l == list).and_then(|(_, style)| style.clone())
     }
 
-    /// Whether the row of a menu that names an orientation is the one the structure has.
+    /// The way that structure runs: what the Direction menu marks.
+    pub(crate) fn swimlane_direction(&self) -> Option<&str> {
+        let list = self.swimlane_list()?;
+        self.ui.swimlane.directions.iter().find(|(l, _)| *l == list).map(|(_, word)| word.as_str())
+    }
+
+    /// Whether the row of a menu that names an orientation or a direction is the one the structure has.
     pub(crate) fn swimlane_mark_is_current(&self, mark: Mark) -> bool {
         match mark {
             Mark::SwimlaneOrientation(word) => self.ui.swimlane.orientation.as_deref() == Some(word),
+            Mark::SwimlaneDirection(word) => self.swimlane_direction() == Some(word),
             _ => false,
         }
     }
@@ -156,6 +172,11 @@ impl DiacraftApp {
     /// Whether a lane or a phase is selected: what gives the right-click menu its Swimlane row.
     pub(crate) fn selection_is_swimlane_part(&self) -> bool {
         self.ui.swimlane.selected.iter().any(|(_, role, _)| matches!(role.as_str(), "lane" | "phase"))
+    }
+
+    /// Whether a lane is selected: what gives the right-click menu the two Insert rows of a lane's own.
+    pub(crate) fn selection_has_lane(&self) -> bool {
+        self.selected_part("lane").is_some()
     }
 
     /// The first selected shape that is a part of a structure with this role.
@@ -212,6 +233,14 @@ impl DiacraftApp {
                 }
                 self.execute("swimlane.orientation", &params)?;
             }
+            "direction" => {
+                let word = value.ok_or_else(|| refused(ID, "`direction` needs a `value`: left_to_right or right_to_left"))?;
+                let mut params = json!({"direction": word, "page": page});
+                if let (Some(map), Some(t)) = (params.as_object_mut(), self.any_selected_part()) {
+                    map.insert("id".to_owned(), json!(t));
+                }
+                self.execute("swimlane.direction", &params)?;
+            }
             "rotate_label" => {
                 let mut ids: Vec<u32> = self
                     .ui
@@ -249,7 +278,10 @@ impl DiacraftApp {
                 self.execute("swimlane.style", &params)?;
             }
             other => {
-                return Err(refused(ID, &format!("no operation `{other}`: insert, separator, orientation, rotate_label, earlier, later or style")));
+                return Err(refused(
+                    ID,
+                    &format!("no operation `{other}`: insert, separator, orientation, direction, rotate_label, earlier, later or style"),
+                ));
             }
         }
         Ok(())
@@ -324,7 +356,7 @@ pub(crate) fn style_menu(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx) {
                     painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(2.0, t.text), StrokeKind::Outside);
                 }
                 app.note(format!("menu.swimlane.style.{}", style.id), rect, enabled);
-                let resp = resp.on_hover_text(if enabled { style.name.to_owned() } else { format!("{} (the page has no swimlanes)", style.name) });
+                let resp = resp.menu_tip(if enabled { style.name.to_owned() } else { format!("{} (the page has no swimlanes)", style.name) });
                 if resp.clicked() && enabled {
                     app.run_ribbon_params(ui.ctx(), "window.swimlaneDo", &json!({"op": "style", "value": style.id}));
                     chosen(app, ui);

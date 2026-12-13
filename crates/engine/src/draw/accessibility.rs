@@ -12,8 +12,8 @@
 //!
 //! **What is looked at.** Every foreground page in page order (a background page is left out, with its shapes: they show on the pages that use it), and on each the page's own
 //! findings and then its **top-level shapes** in the page's drawing order. A top-level shape is skipped when it is deleted from its master, a guide, a connector (a one-dimensional shape whose
-//! effective `ObjType` has the routable flag and not the one that outranks it, **or one DiaCraft's own connector makes, which an earlier build made with no `ObjType`
-//! (gives a connector made now the routable flag): a one-dimensional shape with an end glued or a route DiaCraft wrote**, as the engine's routing takes a connector), or on layers that are all hidden. **A group answers for itself and
+//! effective `ObjType` has the routable flag and not the one that outranks it, **or one DiaCraft takes for a connector with no `ObjType`, such as one an `.odg` reader read
+//! (gives a connector made here the routable flag): a one-dimensional shape with an end glued or a route DiaCraft wrote**, as the engine's routing takes a connector), or on layers that are all hidden. **A group answers for itself and
 //! its members are not looked at**, so a group with no alt text is one finding whatever its members hold, and a group with alt text is none; a shape with text and no alt text is still a finding. The
 //! rows of a master's page sheet and the masters themselves are not checked.
 //!

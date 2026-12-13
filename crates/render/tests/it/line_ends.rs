@@ -207,16 +207,16 @@ fn every_line_end_from_1_to_45_draws_a_mark_wider_than_its_line_and_the_gallery_
 // weight at Medium size. The tests below use DiaCraft's own filled diamond and masters of other forms a file may hold.
 
 /// The side of the filled diamond's alignment box, in inches (its `Width` and its `Height`: `h`).
-const H: f64 = 0.05;
+pub(crate) const H: f64 = 0.05;
 
 /// The filled diamond's vertices in the master's own inches, them: the tip on the pin at the middle of the box's right edge, the back `20 h` behind the tip,
 /// the sides `10 h` behind it and `5 h` across the line to either side.
-fn diamond() -> Vec<(f64, f64)> {
+pub(crate) fn diamond() -> Vec<(f64, f64)> {
     vec![(H, H / 2.0), (-9.0 * H, 5.5 * H), (-19.0 * H, H / 2.0), (-9.0 * H, -4.5 * H)]
 }
 
 /// Section `ix` of a master's shape: the closed polygon of `points` (the last row back at the first), with `NoLine` when `no_line`.
-fn closed_section(mut shape: ShapeBuilder, ix: u32, points: &[(f64, f64)], no_line: bool) -> ShapeBuilder {
+pub(crate) fn closed_section(mut shape: ShapeBuilder, ix: u32, points: &[(f64, f64)], no_line: bool) -> ShapeBuilder {
     for (i, (x, y)) in points.iter().chain(points.first()).enumerate() {
         let row = RowKey::Ix(u32::try_from(i).unwrap());
         shape = shape
@@ -232,7 +232,7 @@ fn closed_section(mut shape: ShapeBuilder, ix: u32, points: &[(f64, f64)], no_li
 
 /// The shape of a line-end master: `w` by `h`, its pin at `pin`, drawn pointing right, one closed section for each of `sections`. It is red and outlined in its own cells, so that a
 /// test sees that the end takes the line's colour and not the master's.
-fn end_shape(w: f64, h: f64, pin: (f64, f64), sections: &[Vec<(f64, f64)>]) -> ShapeBuilder {
+pub(crate) fn end_shape(w: f64, h: f64, pin: (f64, f64), sections: &[Vec<(f64, f64)>]) -> ShapeBuilder {
     let mut shape = shape_at(5, w / 2.0, h / 2.0, w, h)
         .cell("LocPinX", &pin.0.to_string())
         .cell("LocPinY", &pin.1.to_string())
@@ -246,12 +246,12 @@ fn end_shape(w: f64, h: f64, pin: (f64, f64), sections: &[Vec<(f64, f64)>]) -> S
 }
 
 /// DiaCraft's filled diamond as a master shape.
-fn diamond_shape() -> ShapeBuilder {
+pub(crate) fn diamond_shape() -> ShapeBuilder {
     end_shape(H, H, (H, H / 2.0), &[diamond()])
 }
 
 /// A 4 by 4 inch page of `shapes` and these masters (`ID` 1 up): the name a `USE` finds it by, its `PatternFlags`, and its shape.
-fn with_ends(shapes: Vec<ShapeBuilder>, masters: Vec<(&str, u32, ShapeBuilder)>) -> Document {
+pub(crate) fn with_ends(shapes: Vec<ShapeBuilder>, masters: Vec<(&str, u32, ShapeBuilder)>) -> Document {
     let mut page = page(4.0, 4.0);
     for shape in shapes {
         page = page.shape(shape);

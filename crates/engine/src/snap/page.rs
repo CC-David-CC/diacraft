@@ -1,5 +1,5 @@
-//! What a snap reads of a page, once: the page's size and margins, its `Ruler & Grid` cells, its guides, and, when a snap first reaches
-//! other shapes, the index of its shapes.
+//! What a snap reads of a page, once: the page's size and margins, its `Ruler & Grid` cells, its guides and guide points, and, when a snap
+//! first reaches other shapes, the index of its shapes.
 //!
 //! A [`SnapPage`] is made for a document as it is and holds nothing that a setting or the zoom changes, so a window makes one when a drag begins
 //! and asks it at every move (and again after an edit). **A command finds the read the window made** (`reads.rs`: [`crate::Session::kept_snap_page`], kept by the document's
@@ -51,6 +51,15 @@ pub struct SlantedGuide {
     pub angle: f64,
 }
 
+/// A guide point: a guide with no `Geometry` section and no width, a place that a shape snaps to on both axes at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GuidePoint {
+    /// The guide shape's `ID`.
+    pub id: u32,
+    /// Where it is, in paper inches.
+    pub at: P,
+}
+
 /// The page margins, in paper inches (`PageLeftMargin`, `PageRightMargin`, `PageBottomMargin`, `PageTopMargin`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Margins {
@@ -77,7 +86,9 @@ pub struct SnapPage {
     pub guides: Vec<GuideLine>,
     /// The page's guides that lie along no axis: targets of a turned shape whose own side is parallel to one, at most [`MAX_GUIDES`] with `guides`.
     pub slanted: Vec<SlantedGuide>,
-    /// How many guides were not along an axis, or past [`MAX_GUIDES`], and so are not in `guides` (a slanted one is in `slanted` too, as far as the cap allows).
+    /// The page's guide points, at most [`MAX_GUIDES`] with `guides` and `slanted`.
+    pub points: Vec<GuidePoint>,
+    /// How many guides were not along an axis, or past [`MAX_GUIDES`], and so are not in `guides` or `points` (a slanted one is in `slanted` too, as far as the cap allows).
     pub guides_left_out: usize,
     /// How many top-level shapes the read looked at to find the guides.
     pub scanned: usize,
@@ -123,6 +134,7 @@ impl SnapPage {
         let grid = GridCells::read(&reader, page);
         let mut guides = Vec::new();
         let mut slanted = Vec::new();
+        let mut points = Vec::new();
         let mut left_out = 0usize;
         let mut scanned = 0usize;
         for (i, shape) in page_ref.shapes.iter().enumerate() {
@@ -131,7 +143,7 @@ impl SnapPage {
                 continue;
             }
             // The cap first: a guide past it is counted and not read, so that a page of thousands of guides that inherit a big master costs the cap.
-            if guides.len() + slanted.len() >= MAX_GUIDES {
+            if guides.len() + slanted.len() + points.len() >= MAX_GUIDES {
                 left_out += 1;
                 continue;
             }
@@ -143,6 +155,7 @@ impl SnapPage {
                     slanted.push(SlantedGuide { id: shape.id, at, angle });
                     left_out += 1;
                 }
+                Some(Line::Point(at)) => points.push(GuidePoint { id: shape.id, at }),
                 None => left_out += 1,
             }
         }
@@ -155,6 +168,7 @@ impl SnapPage {
             grid,
             guides,
             slanted,
+            points,
             guides_left_out: left_out,
             scanned,
             limit,
@@ -178,7 +192,8 @@ impl SnapPage {
     pub fn held_bytes(&self) -> usize {
         let own = std::mem::size_of::<SnapPage>()
             + self.guides.len().saturating_mul(std::mem::size_of::<GuideLine>())
-            + self.slanted.len().saturating_mul(std::mem::size_of::<SlantedGuide>());
+            + self.slanted.len().saturating_mul(std::mem::size_of::<SlantedGuide>())
+            + self.points.len().saturating_mul(std::mem::size_of::<GuidePoint>());
         own.saturating_add(self.shapes.get().map_or(0, ShapeIndex::held_bytes)).saturating_add(self.targets.held_bytes())
     }
 
@@ -206,17 +221,33 @@ impl SnapPage {
     }
 }
 
-/// The line a guide draws: along an axis (its place in paper inches), or along none (a point of it and the direction it runs in).
+/// What a guide draws: a line along an axis (its place in paper inches), a line along none (a point of it and the direction it runs in), or no line at all,
+/// a point.
 enum Line {
     Axis(Axis, f64),
     Slanted(P, f64),
+    Point(P),
+}
+
+/// Whether the guide at `at` is a guide **point**: no `Geometry` section, its own or inherited, and no width. The sample files hold guides with
+/// no section that are as wide as the page: those are lines along their angle.
+pub(super) fn is_point(reader: &Reader<'_>, at: &ShapeRef) -> bool {
+    let sheet = SheetRef::Shape(at.clone());
+    reader.number(&sheet, "Width") == 0.0
+        && matches!(reader.resolver().effective_sections_within(&sheet, "Geometry", GUIDE_RAW_SECTIONS), Some(Ok(keys)) if keys.is_empty())
 }
 
 /// The line a guide shape draws, the unbounded line through the `InfiniteLine` row's (`X`, `Y`) and (`A`, `B`) in the shape's own frame, carried to the page; a guide
-/// with no such row is the line through its pin along its angle. A line along an axis is told by its place, in paper inches, and any other by a point of it and its direction.
+/// with no such row is the line through its pin along its angle, unless it is a point ([`is_point`]). A line along an axis is told by its place, in paper inches, and any other by
+/// a point of it and its direction.
 fn guide_line(reader: &Reader<'_>, at: &ShapeRef, k: f64) -> Option<Line> {
     let sheet = SheetRef::Shape(at.clone());
     let res = reader.resolver();
+    if is_point(reader, at) {
+        let (x, y) = reader.to_page(at, (reader.number(&sheet, "LocPinX"), reader.number(&sheet, "LocPinY")));
+        let point = (x / k, y / k);
+        return (point.0.is_finite() && point.1.is_finite()).then_some(Line::Point(point));
+    }
     // A point of the line in the shape's frame and the way it runs there.
     let mut local: Option<(P, P)> = None;
     if let Some(Ok(keys)) = res.effective_sections_within(&sheet, "Geometry", GUIDE_RAW_SECTIONS) {

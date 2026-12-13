@@ -21,7 +21,7 @@ use std::sync::Arc;
 use diacraft_mxfile::{ErrorKind, Limits, Read as Drawing};
 
 use super::{Content, External, Read};
-use crate::drawiofile::{Imported, finish, what_changed};
+use crate::drawiofile::{Imported, finish, swap_library_shapes, what_changed};
 
 /// The most bytes of diagram XML a paste reads, as text or as HTML, encoded or not.
 pub const MAX_DRAWIO_BYTES: usize = 16 * 1024 * 1024;
@@ -104,11 +104,13 @@ pub(super) fn read(text: &str, form: Form) -> Result<Option<Read>, String> {
     };
     let reservation = crate::memory::reserve_read_brief();
     let limits = limits_for(xml.len(), reservation.bytes());
-    let Drawing { mut doc, report } = match diacraft_mxfile::read(xml.as_bytes(), &limits) {
+    let Drawing { mut doc, mut report } = match diacraft_mxfile::read(xml.as_bytes(), &limits) {
         Ok(read) => read,
         Err(e) if e.kind == ErrorKind::NotMine => return Ok(None),
         Err(e) => return Err(crate::text::shown(&format!("the diagram on the clipboard cannot be pasted ({}): {}", e.class, e.words), 400)),
     };
+    // The library shapes the reader marked become instances of their masters, as an opened file's do (S-R50).
+    swap_library_shapes(&mut doc, &mut report, reservation.bytes());
     let finished = finish(&mut doc, &report);
     let mut imported = Imported::from_report("", &report, &finished);
     // Every connector a paste routes is routed: that is no news, as it is for an opened file whose bends the person saw elsewhere.

@@ -17,6 +17,8 @@
 //!   groups the shape is in and then its own turn and flips), and `TxtPinX` and `TxtPinY` change by it, each written as a value of its own (a write
 //!   replaces a formula; a `BOUND` or `SETATREF` formula keeps itself). So the block "keeps that offset": a later move
 //!   of the shape carries it, and a later resize of the shape leaves a pin that is a value where it was. A cell a `GUARD` protects is an error.
+//!   The place of a connector's text along its route is recorded too (a connector DiaCraft made, and one a draw.io file placed), so that a new route
+//!   keeps it.
 //! * Our rule, after a change. The block is given a size along its own axes with the corner at (0, 0) of its own frame at a point
 //!   of the page. `TxtWidth` and `TxtHeight` are written; the local pin is worked out again for the new size (a pin at the middle stays at the
 //!   middle: `TxtWidth*0.5` is a formula still), and the pin is the corner carried by the block's turn and flips, so the corner lands there. The shape,
@@ -111,6 +113,13 @@ fn read_block_with(res: &Resolver<'_>, worked: &Worked<'_>, sheet: &SheetRef) ->
     }
 }
 
+/// The way the text of the shape `sheet` reads, a direction in the shape's own frame: the block's x axis, turned by `TxtAngle`, with `flips` the flips of the
+/// shape and its groups together, as the picture's text takes them. Carried to the page it is the text's heading there.
+pub(crate) fn reading_direction(res: &Resolver<'_>, worked: &Worked<'_>, sheet: &SheetRef, flips: (bool, bool)) -> P {
+    let angle = number_of(res, worked, sheet, "TxtAngle", 0);
+    Pose { pin: (0.0, 0.0), loc: (0.0, 0.0), angle, flip_x: flips.0, flip_y: flips.1 }.up_vector((1.0, 0.0))
+}
+
 /// The four corners of the text block of the shape `sheet` **in the shape's own frame**, in the drawing units of its cells, in the order of the block's own frame: (0, 0), (`width`, 0),
 /// (`width`, `height`), (0, `height`). `shape` is the shape's pose and `groups` the flips of the groups it is in (`Reader::group_flips`: the block takes them as the
 /// renderer's text does). The window's pointer reads a text block with this, through the resolver and the reader of unsaved formulas it already holds, and [`text_block_place`] carries the
@@ -180,7 +189,9 @@ pub fn move_text_block(doc: &mut Document, page: u32, id: u32, dx: f64, dy: f64)
     if planned.is_empty() {
         return Ok(false);
     }
-    let anchor = super::label::position_after_drag(&reader, &at, &sheet, (block.pin.0 + shift.0, block.pin.1 + shift.1));
+    let dragged = (block.pin.0 + shift.0, block.pin.1 + shift.1);
+    let anchor = super::label::position_after_drag(&reader, &at, &sheet, dragged);
+    let imported = super::label::anchor_after_drag(&reader, &at, &sheet, dragged);
     let mut written = ensure_set(doc, &sheet)?;
     for (name, value) in planned {
         write_length(doc, &sheet, name, checked(name, value)?)?;
@@ -192,6 +203,15 @@ pub fn move_text_block(doc: &mut Document, page: u32, id: u32, dx: f64, dy: f64)
             .map(|(addr, n)| {
                 written.push(addr.clone());
                 (sheet.clone(), addr, CellEdit::Value(Value::from_text(&n.to_string())))
+            })
+            .collect();
+        write_cells(doc, writes)?;
+    }
+    if let Some(imported) = imported {
+        let writes = super::label::anchor_writes(&sheet, &imported)
+            .map(|(sheet, write)| {
+                written.push(write.addr.clone());
+                (sheet, write.addr, write.edit)
             })
             .collect();
         write_cells(doc, writes)?;

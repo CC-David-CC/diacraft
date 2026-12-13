@@ -12,12 +12,346 @@ fn tab_names(window: &crate::support::Window) -> Vec<String> {
     tabs.into_iter().map(|(n, ..)| n).collect()
 }
 
+fn undo_steps(w: &Window) -> usize {
+    w.state().session().history().map_or(0, |h| h.undo_len())
+}
+
+fn creator(w: &Window) -> Option<String> {
+    w.state().session().document().and_then(|doc| doc.props.creator.as_deref().map(str::to_owned))
+}
+
+/// Escape, pressed once.
+fn press_escape(w: &mut Window) {
+    w.input_mut().events.push(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    w.step();
+    w.step();
+}
+
+/// A window with no drawing open, drawn until it settles (the editing windows zoom, which needs a drawing).
+fn bare_window() -> Window {
+    let app = diacraft_ui_egui::DiacraftApp::new(diacraft_engine::Session::isolated(), None);
+    let mut w = crate::support::window(app, [1280.0, 800.0]);
+    w.rest();
+    w
+}
+
+/// The rail has Info after Open and before Save, the entry of the properties after Export is gone, and with no drawing Info is quiet.
+#[test]
+fn the_rail_lists_info_after_open_and_before_save() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "window.backstage", json!({"page":"Home"}));
+    let y = |w: &Window, n: &str| w.state().element(n).unwrap_or_else(|| panic!("{n} is not drawn")).rect.min.y;
+    assert!(y(&w, "backstage.Open") < y(&w, "backstage.Info") && y(&w, "backstage.Info") < y(&w, "backstage.Save"));
+    assert!(w.state().element("backstage.Properties").is_none(), "the properties have no entry of their own");
+    assert!(w.state().element("backstage.Info").unwrap().enabled);
+    let mut bare = bare_window();
+    run_command(&mut bare, "window.backstage", json!({"page":"Home"}));
+    assert!(!bare.state().element("backstage.Info").unwrap().enabled, "no drawing, nothing to show");
+}
+
+/// Info shows the summary fields and each is edited in place: typing sends nothing, leaving the box sends one command, one undo step; Escape puts the drawing's text back.
+#[test]
+fn the_info_page_edits_the_summary_fields_in_place() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "window.backstage", json!({"page":"Home"}));
+    crate::support::press(&mut w, "backstage.Info");
+    assert_eq!(w.state().window_state()["backstage"], "Info");
+    for key in ["title", "subject", "author", "manager", "company", "category", "keywords", "comments"] {
+        assert!(w.state().element(&format!("doc-properties.{key}")).is_some_and(|e| e.enabled), "the {key} box");
+    }
+    let steps = undo_steps(&w);
+    crate::support::press(&mut w, "doc-properties.author");
+    crate::editing::type_text(&mut w, "A. Author");
+    assert_eq!((creator(&w), undo_steps(&w)), (None, steps), "typing sends nothing");
+    crate::support::press(&mut w, "doc-properties.company");
+    assert_eq!(creator(&w).as_deref(), Some("A. Author"), "leaving the box sends it");
+    assert_eq!(undo_steps(&w), steps + 1, "as one undo step");
+    run_command(&mut w, "edit.undo", json!({}));
+    w.rest();
+    assert_eq!(creator(&w), None);
+    // Escape in a box puts the drawing's text back and leaves the File view where it is.
+    crate::support::press(&mut w, "doc-properties.author");
+    crate::editing::type_text(&mut w, "Nobody");
+    press_escape(&mut w);
+    assert_eq!(w.state().window_state()["backstage"], "Info", "the File view stays");
+    crate::support::press(&mut w, "doc-properties.company");
+    assert_eq!((creator(&w), undo_steps(&w)), (None, steps), "nothing was sent");
+}
+
+/// With no box of the Info page held, Escape leaves the File view as it does on any page.
+#[test]
+fn escape_leaves_the_file_view_from_the_info_page_when_no_box_is_held() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "window.backstage", json!({"page":"Info"}));
+    press_escape(&mut w);
+    assert!(w.state().window_state()["backstage"].is_null());
+}
+
+/// What is typed in a box is sent when another entry of the rail is chosen, and when the drawing is saved.
+#[test]
+fn the_info_page_sends_a_box_that_is_being_typed_in_when_the_view_goes() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "window.backstage", json!({"page":"Info"}));
+    crate::support::press(&mut w, "doc-properties.author");
+    crate::editing::type_text(&mut w, "A. Author");
+    crate::support::press(&mut w, "backstage.Home");
+    assert_eq!(w.state().window_state()["backstage"], "Home");
+    assert_eq!(creator(&w).as_deref(), Some("A. Author"));
+}
+
+/// The button of the custom properties opens the dialog over the page: OK sends one command for the rows changed, Cancel sends nothing, and Escape closes the dialog and not the File view.
+#[test]
+fn the_custom_properties_dialog_applies_only_when_it_accepts() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "window.backstage", json!({"page":"Info"}));
+    let custom = |w: &Window| w.state().session().document().map_or(0, |doc| doc.props.custom.len());
+    let steps = undo_steps(&w);
+    crate::support::press(&mut w, "doc-properties.custom");
+    crate::support::press(&mut w, "doc-properties.add");
+    crate::support::press(&mut w, "doc-properties.cancel");
+    assert_eq!((custom(&w), undo_steps(&w)), (0, steps), "Cancel sends nothing");
+    crate::support::press(&mut w, "doc-properties.custom");
+    press_escape(&mut w);
+    assert!(w.state().element("doc-properties.ok").is_none(), "Escape closes the dialog");
+    assert_eq!(w.state().window_state()["backstage"], "Info", "and not the File view");
+    crate::support::press(&mut w, "doc-properties.custom");
+    crate::support::press(&mut w, "doc-properties.add");
+    crate::editing::type_text(&mut w, "Project");
+    crate::support::press(&mut w, "doc-properties.ok");
+    assert_eq!(custom(&w), 1);
+    assert_eq!(undo_steps(&w), steps + 1);
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(custom(&w), 0);
+}
+
+/// Clicks the Remove button of the one row the dialog of the custom properties draws, with the pointer as a person does, and lets the dialog (which is centred, and so moves when
+/// a row goes) come to rest, so that the next press finds the buttons where they are.
+#[track_caller]
+fn remove_the_row(w: &mut Window) {
+    let at = w.query_by_label("Remove").unwrap_or_else(|| panic!("the row has no Remove button")).rect().center();
+    crate::support::click(w, at);
+    w.rest();
+}
+
+/// **A row added and taken away again before OK is nothing, and it does not count toward the 256 the dialog takes**: after 256 rounds of adding and removing with no row left, "Add property" is
+/// still offered, and a row added then is sent.
+#[test]
+fn custom_property_rows_added_and_removed_do_not_use_up_the_limit() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "window.backstage", json!({"page":"Info"}));
+    let steps = undo_steps(&w);
+    crate::support::press(&mut w, "doc-properties.custom");
+    for round in 0..256 {
+        assert!(w.state().element("doc-properties.add").is_some(), "round {round}: Add property is offered");
+        crate::support::press(&mut w, "doc-properties.add");
+        assert!(w.query_by_label("Remove").is_some(), "round {round}: the row that was added is drawn");
+        remove_the_row(&mut w);
+    }
+    assert!(w.state().element("doc-properties.add").is_some(), "no row is left, so one may be added");
+    crate::support::press(&mut w, "doc-properties.add");
+    crate::editing::type_text(&mut w, "Project");
+    crate::support::press(&mut w, "doc-properties.ok");
+    let names = |w: &Window| {
+        w.state().session().document().map_or_else(Vec::new, |doc| doc.props.custom.iter().map(|p| p.name.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(names(&w), ["Project"], "the rows that were taken away are not sent");
+    assert_eq!(undo_steps(&w), steps + 1);
+}
+
+/// A property the drawing has and a person takes away in the dialog is still sent as removed when a row is added after it (a row of the drawing's keeps its place for its removal).
+#[test]
+fn a_custom_property_the_drawing_has_is_removed_when_a_row_is_added_after_it() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "document.set_properties", json!({"custom":[{"name":"Old","type":"text","value":"a"}]}));
+    run_command(&mut w, "window.backstage", json!({"page":"Info"}));
+    crate::support::press(&mut w, "doc-properties.custom");
+    remove_the_row(&mut w);
+    crate::support::press(&mut w, "doc-properties.add");
+    assert!(w.query_by_label("Remove").is_some(), "the row that was added is drawn");
+    crate::editing::type_text(&mut w, "New");
+    crate::support::press(&mut w, "doc-properties.ok");
+    let names: Vec<String> =
+        w.state().session().document().map_or_else(Vec::new, |doc| doc.props.custom.iter().map(|p| p.name.to_string()).collect());
+    assert_eq!(names, ["New"], "the old one is removed and the new one added");
+}
+
+/// `window.customProperties` opens the dialog of the custom properties over the drawing and `close` shuts it with nothing sent; with no drawing it is refused.
+#[test]
+fn the_custom_properties_command_opens_and_closes_the_dialog() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    let steps = undo_steps(&w);
+    run_command(&mut w, "window.customProperties", json!({}));
+    assert!(w.state().element("doc-properties.ok").is_some(), "the dialog is open");
+    assert!(w.state().element("dialog.help.custom_properties").is_some(), "with its help button");
+    run_command(&mut w, "window.customProperties", json!({"close": true}));
+    assert!(w.state().element("doc-properties.ok").is_none(), "and closed");
+    assert_eq!(undo_steps(&w), steps, "nothing was sent");
+    let mut bare = bare_window();
+    assert!(bare.state_mut().execute("window.customProperties", &json!({})).is_err(), "no drawing, no dialog");
+}
+
+#[test]
+fn dragging_a_shape_to_a_page_tab_previews_then_transfers_to_the_other_page() {
+    let mut window = drawing_window([1280.0, 720.0]);
+    run_command(&mut window, "page.add", json!({"name":"Destination"}));
+    run_command(&mut window, "page.size", json!({"page":2, "width":4, "height":4}));
+    run_command(&mut window, "shape.drop", json!({"page":1,"master":"rectangle","x":2,"y":2}));
+    run_command(&mut window, "page.select", json!({"id":1}));
+    let from = window.state().screen_point_at((2.0, 2.0)).unwrap();
+    let tab = window.state().element("page-tab.2").unwrap().rect.center();
+    let source_paper = window.state().canvas_report().page.unwrap();
+    move_to(&mut window, from);
+    crate::support::button(&mut window, from, true);
+    move_to(&mut window, from + vec2(0.0, 20.0));
+    move_to(&mut window, tab);
+    window.advance(std::time::Duration::from_secs(1));
+    window.step();
+    assert_eq!(window.state().window_state()["page"], 1, "preview does not change the edit page");
+    assert_ne!(window.state().canvas_report().page.unwrap(), source_paper, "the destination paper is visible");
+    crate::support::button(&mut window, tab, false);
+    window.rest();
+    assert_eq!(window.state().window_state()["page"], 2);
+    let doc = window.state().session().document().unwrap();
+    assert!(doc.page(1).unwrap().shapes.is_empty());
+    assert_eq!(doc.page(2).unwrap().shapes.len(), 1);
+}
+
+/// A drawing of two pages, the second 4 inches square, with a rectangle at (2, 2) on the first, which is shown. → the window, the screen point of the rectangle and the middle
+/// of the second page's tab.
+fn two_pages_and_a_rectangle() -> (Window, egui::Pos2, egui::Pos2) {
+    let mut window = drawing_window([1280.0, 720.0]);
+    run_command(&mut window, "page.add", json!({"name":"Destination"}));
+    run_command(&mut window, "page.size", json!({"page":2, "width":4, "height":4}));
+    run_command(&mut window, "shape.drop", json!({"page":1,"master":"rectangle","x":2,"y":2}));
+    run_command(&mut window, "page.select", json!({"id":1}));
+    let from = window.state().screen_point_at((2.0, 2.0)).unwrap();
+    let tab = window.state().element("page-tab.2").unwrap().rect.center();
+    (window, from, tab)
+}
+
+fn shapes_on(window: &Window, page: u32) -> Vec<u32> {
+    window.state().session().document().unwrap().page(page).unwrap().shapes.iter().map(|s| s.id).collect()
+}
+
+#[test]
+fn a_ctrl_drag_let_go_on_a_page_tab_copies_the_shape_to_that_page_and_selects_the_copy_there() {
+    let (mut window, from, tab) = two_pages_and_a_rectangle();
+    let original = shapes_on(&window, 1);
+    move_to(&mut window, from);
+    crate::editing::hold(&mut window, Modifiers::COMMAND);
+    crate::support::button(&mut window, from, true);
+    move_to(&mut window, from + vec2(0.0, 20.0));
+    move_to(&mut window, tab);
+    // Let go at once: the page shows after a rest, but a drop needs none.
+    crate::support::button(&mut window, tab, false);
+    crate::editing::hold(&mut window, Modifiers::NONE);
+    window.rest();
+    assert_eq!(window.state().window_state()["page"], 2, "the page the copy went to is shown");
+    assert_eq!(shapes_on(&window, 1), original, "the original stays");
+    let copies = shapes_on(&window, 2);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(window.state().selection(), copies.as_slice(), "the copy is selected");
+    assert_eq!(window.state().session().history().unwrap().next_undo_label(), Some("Copy Shapes to Page"));
+}
+
+#[test]
+fn a_drag_that_leaves_the_page_tab_before_it_is_let_go_is_an_ordinary_move_on_its_page() {
+    let (mut window, from, tab) = two_pages_and_a_rectangle();
+    let id = shapes_on(&window, 1)[0];
+    let to = window.state().screen_point_at((4.0, 2.0)).unwrap();
+    let own_paper = window.state().canvas_report().page;
+    move_to(&mut window, from);
+    crate::support::button(&mut window, from, true);
+    move_to(&mut window, from + vec2(0.0, 20.0));
+    move_to(&mut window, tab);
+    window.advance(std::time::Duration::from_secs(1));
+    window.step();
+    assert_ne!(window.state().canvas_report().page, own_paper, "the page under the tab is looked at");
+    move_to(&mut window, to);
+    move_to(&mut window, to);
+    assert_eq!(window.state().canvas_report().page, own_paper, "back over the drawing, its own page shows again");
+    crate::support::button(&mut window, to, false);
+    window.rest();
+    assert_eq!(window.state().window_state()["page"], 1);
+    assert_eq!(shapes_on(&window, 1), [id], "the shape stays on its page");
+    assert!(shapes_on(&window, 2).is_empty());
+    let x = diacraft_engine::draw::shape_frame(window.state().session().document().unwrap(), 1, id).unwrap().x;
+    assert!(x > 2.5, "it moved along its page: its left side is at {x}");
+}
+
+/// The last move of a drag and the release, in one frame: how they come when the frame before took long.
+fn move_and_let_go_in_one_frame(window: &mut Window, at: egui::Pos2) {
+    let release = Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
+    window.input_mut().events.extend([Event::PointerMoved(at), release]);
+    window.step();
+    window.rest();
+}
+
+/// The page tabs are drawn before the drawing area reads the frame's pointer: a drag whose whole way to a tab and release come in one frame still goes to that tab's page. Wrong result
+/// caught: the shape put under the tabs, off its own page.
+#[test]
+fn a_drag_whose_move_to_a_tab_and_release_come_in_one_frame_goes_to_that_page() {
+    let (mut window, from, tab) = two_pages_and_a_rectangle();
+    move_to(&mut window, from);
+    crate::support::button(&mut window, from, true);
+    move_and_let_go_in_one_frame(&mut window, tab);
+    assert_eq!(window.state().window_state()["page"], 2, "the page the shape went to is shown");
+    assert!(shapes_on(&window, 1).is_empty());
+    assert_eq!(shapes_on(&window, 2).len(), 1);
+}
+
+#[test]
+fn a_drag_that_leaves_a_tab_and_is_let_go_over_the_drawing_in_one_frame_is_a_move_on_its_page() {
+    let (mut window, from, tab) = two_pages_and_a_rectangle();
+    let id = shapes_on(&window, 1)[0];
+    let to = window.state().screen_point_at((4.0, 2.0)).unwrap();
+    move_to(&mut window, from);
+    crate::support::button(&mut window, from, true);
+    move_to(&mut window, from + vec2(0.0, 20.0));
+    move_to(&mut window, tab);
+    move_and_let_go_in_one_frame(&mut window, to);
+    assert_eq!(window.state().window_state()["page"], 1);
+    assert_eq!(shapes_on(&window, 1), [id], "the shape stays on its page");
+    assert!(shapes_on(&window, 2).is_empty());
+    let x = diacraft_engine::draw::shape_frame(window.state().session().document().unwrap(), 1, id).unwrap().x;
+    assert!(x > 2.5, "it moved along its page: its left side is at {x}");
+}
+
+/// Pictures of a drag resting on a page tab, before and after the page shows, written to the folder `TRANSFER_SHOTS` names, for a person to look at.
+#[test]
+#[ignore = "writes pictures of a drag resting on a page tab to TRANSFER_SHOTS"]
+fn a_look_at_a_drag_resting_on_a_page_tab() {
+    let dir = std::path::PathBuf::from(std::env::var_os("TRANSFER_SHOTS").expect("TRANSFER_SHOTS names the folder to write to"));
+    let textures = crate::stencils::Textures::default();
+    let session = diacraft_testkit::fixtures::landscape_session();
+    let app = diacraft_ui_egui::DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+    let mut window = crate::support::fast_window_with(app, [1280.0, 720.0], textures.clone());
+    window.rest();
+    run_command(&mut window, "page.add", json!({"name":"Destination"}));
+    run_command(&mut window, "shape.drop", json!({"page":2,"master":"ellipse","x":6,"y":4}));
+    run_command(&mut window, "shape.drop", json!({"page":1,"master":"rectangle","x":2,"y":2}));
+    run_command(&mut window, "page.select", json!({"id":1}));
+    let from = window.state().screen_point_at((2.0, 2.0)).unwrap();
+    let tab = window.state().element("page-tab.2").unwrap().rect.center();
+    move_to(&mut window, from);
+    crate::support::button(&mut window, from, true);
+    move_to(&mut window, from + vec2(0.0, 20.0));
+    move_to(&mut window, tab);
+    crate::stencils::save_png(&dir.join("1-over-the-tab.png"), crate::stencils::paint(&window, &textures));
+    window.advance(std::time::Duration::from_secs(1));
+    window.step();
+    crate::stencils::save_png(&dir.join("2-the-page-shows.png"), crate::stencils::paint(&window, &textures));
+    crate::support::button(&mut window, tab, false);
+    window.rest();
+    crate::stencils::save_png(&dir.join("3-moved.png"), crate::stencils::paint(&window, &textures));
+}
+
 /// With two pages the row holds two tabs, then All, then the add button, left to right.
 #[test]
 fn the_page_row_holds_a_tab_per_page_then_all_then_add() {
     let mut window = drawing_window([1280.0, 720.0]);
     assert_eq!(tab_names(&window), ["page-tab.1"]);
-    window.get_by_label("Add Page").click();
+    window.get_by_label("Insert Page (Shift+F11)").click();
     window.step();
     window.step();
     assert_eq!(tab_names(&window), ["page-tab.1", "page-tab.2"]);
@@ -123,13 +457,17 @@ fn the_status_bar_zoom_controls_work() {
 #[test]
 fn the_status_bar_buttons_that_do_nothing_are_disabled() {
     let window = drawing_window([1280.0, 720.0]);
-    for name in ["status.view1", "status.view2", "status.language", "status.macro"] {
-        let e = window.state().element(name).unwrap_or_else(|| panic!("{name} is not drawn"));
-        assert!(!e.enabled, "{name} does nothing yet");
-    }
-    // Presentation Mode works (`presentation.rs`).
-    for name in ["status.presentation", "status.zoom_in", "status.zoom_out", "status.fit", "status.zoom_slider"] {
+    let e = window.state().element("status.macro").expect("status.macro is drawn");
+    assert!(!e.enabled, "status.macro does nothing yet");
+    // Presentation Mode works (`presentation.rs`), Switch Windows opens its menu, and the language is live text (`status_menu.rs`).
+    for name in
+        ["status.language", "status.switch_windows", "status.presentation", "status.zoom_in", "status.zoom_out", "status.fit", "status.zoom_slider"]
+    {
         assert!(window.state().element(name).unwrap().enabled, "{name} works");
+    }
+    // The two unnamed view buttons are gone.
+    for name in ["status.view1", "status.view2"] {
+        assert!(window.state().element(name).is_none(), "{name} is not drawn");
     }
 }
 

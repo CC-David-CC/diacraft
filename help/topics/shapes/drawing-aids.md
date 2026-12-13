@@ -23,7 +23,11 @@ The marks of these stencils keep their size on paper: a north arrow is as large 
 
 ## Measure with a dimension {#dimensions}
 
-A dimension shows the distance between its ends, in the page's drawing units: drag an end, and its value follows. The horizontal and vertical dimensions measure along the page's sides; the aligned ones along their line; the radial ones a radius or a diameter; the angular ones an angle.
+A dimension shows the distance between its ends, in the page's drawing units: drag an end, or move a shape that an end is glued to, and its value follows. The horizontal and vertical dimensions measure along the page's sides; the aligned ones along their line; the radial ones a radius or a diameter; the angular ones an angle.
+
+**Aligned uneven** and **Aligned out uneven** work another way. Their first yellow handle sets the width they show, and the second sets how far the dimension line stands from the ends. Dragging an end only turns them.
+
+In Drawing Tool Shapes, **Horizontal measure** stays level and **Vertical measure** stays upright. Each shows how far apart its ends are, across or up.
 
 1. Drop a dimension and drag its ends to the points you measure.
 2. Right-click it and choose **Precision & Units...** to pick the number of decimal places, the unit, and whether the unit's mark shows.

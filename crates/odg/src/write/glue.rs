@@ -8,8 +8,9 @@
 //! * **A custom shape whose style says its rows are its own** (`diacraft:glue="own"`: a shape DiaCraft wrote with points beyond the four standard ones) lists every row in the
 //!   `draw:glue-points` of its geometry, from row 0, with `draw:glue-point-leaving-directions` when every row has a way out; glue id *r* + 4 is row *r*. The attributes are written again
 //!   from the rows, and a `draw:glue-point` element the shape has is taken out (the reader would make a row of it).
-//! * **Any other shape of a kind whose standard points LibreOffice numbers on its frame** (a custom shape, a rectangle, an ellipse, a circle) has the four standard points, the points its
-//!   geometry lists (*k* of them, rows 4 on) and, for each row past those, a `draw:glue-point` child with the row's number as its id, as lengths in centimetres from the frame's centre in
+//! * **A line whose style says its rows are its own** (`diacraft:glue="own"`: a line DiaCraft drew) has one `draw:glue-point` child for each row, with the id *r* + 4 for row *r*.
+//! * **Any other shape of a kind whose standard points LibreOffice numbers on its frame** (a custom shape, a rectangle, an ellipse, a circle), and a line of another program, has the four
+//!   standard points, the points its geometry lists (*k* of them, rows 4 on) and, for each row past those, a `draw:glue-point` child with the row's number as its id, as lengths in centimetres from the frame's centre in
 //!   LibreOffice's own form with an escape direction. The elements the file has are kept while their row is as it was, and the others are taken out; a row the file has no element for
 //!   gets one. **A shape turned or flipped in the model has its elements in the page's axes**: LibreOffice places such an element there, from the box the shape takes up on
 //!   the page, so the element is written at the place the reader's own mapping takes back to the row ([`super::geometry::GlueFrame`], [`crate::read::Place::page_share`]).
@@ -73,8 +74,8 @@ impl Editor<'_, '_> {
                 placed.push(Placed { lead: *lead, end: *end, id });
             }
         }
-        let own = shape.kind == Kind::Custom && self.file_glue_own(scan, ord)?;
-        if own {
+        let own = matches!(shape.kind, Kind::Custom | Kind::Line) && self.file_glue_own(scan, ord)?;
+        if own && shape.kind == Kind::Custom {
             return self.glue_listed(geometry, &placed, edit);
         }
         // Where LibreOffice measures the points of this kind of shape (a whole ellipse's own extent, a frame's box, an arc's own frame), at the shape's turn and mirrors in the model.
@@ -87,7 +88,10 @@ impl Editor<'_, '_> {
             },
             _ => 0,
         };
-        self.glue_elements(shape, &kids, placed, listed.saturating_add(4), edit, &frame)?;
+        // The first row that is an element, and what its id is over its row's number: a line whose rows are its own has the element r + 4 for row r, and any other shape's rows past the
+        // standard and the listed points have the elements of their own numbers.
+        let (first, offset) = if own { (0, 4) } else { (listed.saturating_add(4), 0) };
+        self.glue_elements(shape, &kids, placed, (first, offset), edit, &frame)?;
         Ok(Vec::new())
     }
 
@@ -112,13 +116,13 @@ impl Editor<'_, '_> {
         Ok(Some(frame))
     }
 
-    /// How many glue points the shape's geometry element lists that the reader makes rows of: `None` for a geometry the reader stops at before them (an extrusion, a fontwork, a view box with
+    /// How many glue points the shape's geometry element lists that the reader makes rows of: `None` for a geometry the reader stops at before them (a fontwork, a view box with
     /// no width or height), whose rows the writer cannot place.
     fn listed_points(&mut self, (open, scope): ((usize, usize), u32)) -> Result<Option<usize>, WriteError> {
         let tag = TagEdit::untracked(self.bytes, open, scope, self.work)?;
         let mut get = |ns: Ns, local: &str| tag.find(&mut self.scopes, ns, local, self.work).map(|at| tag.text(at));
-        let (extrusion, text_path, view_box) = (get(Ns::Draw, "extrusion"), get(Ns::Draw, "text-path"), get(Ns::Svg, "viewBox"));
-        if crate::read::reads_no_glue_points(extrusion.as_deref(), text_path.as_deref(), view_box.as_deref()) {
+        let (text_path, view_box) = (get(Ns::Draw, "text-path"), get(Ns::Svg, "viewBox"));
+        if crate::read::reads_no_glue_points(text_path.as_deref(), view_box.as_deref()) {
             return Ok(None);
         }
         Ok(Some(get(Ns::Draw, "glue-points").map_or(0, |value| value.split_ascii_whitespace().count() / 2)))
@@ -159,14 +163,14 @@ impl Editor<'_, '_> {
         Ok(wrote)
     }
 
-    /// The `draw:glue-point` elements of a shape whose rows 0 to `first` - 1 are the four standard points and the geometry's own (see the module documentation): the ones the file has whose
-    /// row is as it was stay, the others go, and each row from `first` on that has none gets one.
+    /// The `draw:glue-point` elements of a shape whose rows 0 to `first` - 1 are no elements (the four standard points and the geometry's own; see the module documentation), the element of
+    /// row r having the id r + `offset`: the ones the file has whose row is as it was stay, the others go, and each row from `first` on that has none gets one.
     fn glue_elements(
         &mut self,
         shape: &ScanShape,
         kids: &[Kid],
         placed: Vec<Placed>,
-        first: usize,
+        (first, offset): (usize, usize),
         edit: &PointsEdit,
         frame: &GlueFrame,
     ) -> Result<(), WriteError> {
@@ -176,13 +180,14 @@ impl Editor<'_, '_> {
         let mut kept: Vec<usize> = Vec::new();
         let (mut keep_end, mut taken): (Option<usize>, Vec<&Placed>) = (None, Vec::new());
         for element in &placed {
+            let row = element.id.and_then(|id| id.checked_sub(offset)).filter(|row| *row >= first);
             let stays = !edit.moved
-                && element.id.is_some_and(|id| {
-                    id >= first && !kept.contains(&id) && matches!((edit.now.get(id), edit.was.get(id)), (Some(a), Some(b)) if same_point(a, b))
+                && row.is_some_and(|row| {
+                    !kept.contains(&row) && matches!((edit.now.get(row), edit.was.get(row)), (Some(a), Some(b)) if same_point(a, b))
                 });
-            match (stays, element.id) {
-                (true, Some(id)) => {
-                    kept.push(id);
+            match (stays, row) {
+                (true, Some(row)) => {
+                    kept.push(row);
                     keep_end = Some(element.end);
                 }
                 _ => taken.push(element),
@@ -194,7 +199,7 @@ impl Editor<'_, '_> {
             if kept.contains(&row) {
                 continue;
             }
-            let Some(element) = element_text(&pfx, true, row, point, frame) else { return unwritten(edit) };
+            let Some(element) = element_text(&pfx, true, row.saturating_add(offset), point, frame) else { return unwritten(edit) };
             self.work.charge_attribute(self.limits)?;
             made.push_str(&element);
         }
@@ -235,10 +240,10 @@ fn unwritten(edit: &PointsEdit) -> Result<(), WriteError> {
     if edit.moved { Err(WriteError::Unsupported(super::compare::WORDS_TURNED_GLUE)) } else { Ok(()) }
 }
 
-/// The text of a `draw:glue-point` element for row `row` of a shape in `frame`, under the prefixes `pfx` ([`glue_point_attributes`]): the declarations the prefixes need go on it when
+/// The text of a `draw:glue-point` element with the id `id` for a point of a shape in `frame`, under the prefixes `pfx` ([`glue_point_attributes`]): the declarations the prefixes need go on it when
 /// `declare` (an element put where the shape's own tag does not carry them). `None` when the place is out of range.
-pub(crate) fn element_text(pfx: &super::emit::Pfx, declare: bool, row: usize, point: &GluePoint, frame: &GlueFrame) -> Option<String> {
-    let attrs = glue_point_attributes(row, point, frame)?;
+pub(crate) fn element_text(pfx: &super::emit::Pfx, declare: bool, id: usize, point: &GluePoint, frame: &GlueFrame) -> Option<String> {
+    let attrs = glue_point_attributes(id, point, frame)?;
     let mut text = format!("<{}:glue-point{}", pfx.draw, if declare { pfx.declare.as_str() } else { "" });
     for (local, value) in &attrs {
         let ns = if matches!(*local, "x" | "y") { Ns::Svg } else { Ns::Draw };

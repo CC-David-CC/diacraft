@@ -861,8 +861,12 @@ fn two_hexadecimal_digits_after_a_percent_sign_are_the_byte_they_stand_for() {
     let (hi, lo, after): (u8, u8, u8) = (kani::any(), kani::any(), kani::any());
     let got = percent_byte(&[hi, lo, after]);
     match (hex_value(hi), hex_value(lo)) {
-        (Some(h), Some(l)) => assert!(got == Some(h * 16 + l)),
-        _ => assert!(got.is_none()),
+        (Some(h), Some(l)) => {
+            assert!(got == Some(h * 16 + l));
+        }
+        _ => {
+            assert!(got.is_none());
+        }
     }
     assert!(percent_byte(&[hi, lo]) == got);
     assert!(percent_byte(&[hi]).is_none() && percent_byte(&[]).is_none());
@@ -919,8 +923,12 @@ fn a_percent_sequence_decodes_strictly_to_its_byte() {
     let (x, y): (u8, u8) = (kani::any(), kani::any());
     let got = percent_decode_bytes(&[b'%', x, y]);
     match hex_value(x).zip(hex_value(y)).map(|(h, l)| h * 16 + l) {
-        Some(v) if v < 0x80 => assert!(got.as_deref().map(str::as_bytes) == Some([v].as_slice())),
-        _ => assert!(got.is_none()),
+        Some(v) if v < 0x80 => {
+            assert!(got.as_deref().map(str::as_bytes) == Some([v].as_slice()));
+        }
+        _ => {
+            assert!(got.is_none());
+        }
     }
     kani::cover!(got.as_deref() == Some("\u{7f}"), "the last control of ASCII");
 }
@@ -1138,8 +1146,12 @@ fn a_glued_end_names_a_connection_point_row_exactly_from_part_one_hundred() {
     let c = diacraft_doc::Connect { to_part: kani::any(), ..Default::default() };
     let got = crate::draw::glue_index(&c);
     match c.to_part {
-        Some(part) if part >= 100 => assert!(got == Some(part - 100)),
-        _ => assert!(got.is_none()),
+        Some(part) if part >= 100 => {
+            assert!(got == Some(part - 100));
+        }
+        _ => {
+            assert!(got.is_none());
+        }
     }
     kani::cover!(got == Some(0), "the first row");
     kani::cover!(c.to_part.is_some() & got.is_none(), "a part of the shape that is no connection point");
@@ -1267,8 +1279,12 @@ fn a_calls_code_is_a_whole_number_below_a_million_and_nothing_is_cut_from_it() {
     let code: f64 = kani::any();
     let got = crate::draw::ties::whole_code(code);
     match got {
-        Some(n) => assert!(n < 1_000_000 && f64::from(n) == code),
-        None => assert!(!(code >= 0.0 && code < 1.0e6) || code != f64::from(code as u32)),
+        Some(n) => {
+            assert!(n < 1_000_000 && f64::from(n) == code);
+        }
+        None => {
+            assert!(!(code >= 0.0 && code < 1.0e6) || code != f64::from(code as u32));
+        }
     }
     kani::cover!(got == Some(999_999), "the last code");
     kani::cover!(got.is_none() & (code > 0.0) & (code < 1.0), "a fraction");

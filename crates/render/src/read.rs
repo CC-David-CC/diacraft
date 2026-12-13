@@ -10,10 +10,13 @@
 //!   sheet that asked, and the answer is kept. When the theme cannot answer, the cell reads as missing and the
 //!   caller's default stands, and the frame says so.
 //! * A cell with a formula and **no value saved anywhere on the way** (`holds_unsaved_formula`: a style's `THEMEVAL()` with no `V` beside it, say) saved nothing to
-//!   draw: its formula is worked out, on the sheet that asked and with the cells it reads worked out as well, and the answer is kept. Nothing
-//!   else is evaluated: a cell with a saved value stands as saved. A result that is no value leaves the cell as it was read.
+//!   draw: its formula is worked out, on the sheet that asked and with the cells it reads worked out as well, and the answer is kept. A result that is
+//!   no value leaves the cell as it was read.
+//! * A cell whose value is **a master's or a style's, beside a call that answers for the shape** (`Resolved::inherits_instance_cache`: `THEMEVAL` and the rest of
+//!   `INSTANCE_ANSWERED_CALLS`) is worked out the same way, on the shape, and the saved value stands where the shape has no answer.
+//!   Nothing else is evaluated: a cell with a value of its own stands as saved.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -74,6 +77,8 @@ pub(crate) struct Cx<'a, 'c> {
     ev: RefCell<Evaluator<'a, 'c>>,
     themed: RefCell<HashMap<(SheetRef, CellAddr), Val>>,
     skips: RefCell<Skips>,
+    /// How many [`Quiet`]s are held.
+    quiet: Cell<u32>,
     /// The drawing's language (`lang::document_language`), read the first time a run asks for it.
     document_language: OnceCell<Tag>,
     /// The context the cells with a formula and no saved value are worked out in, with steps of its own ([`UNSAVED_STEPS`]) (`unsaved`). Read operands as worked out.
@@ -82,6 +87,15 @@ pub(crate) struct Cx<'a, 'c> {
     kept: Option<Arc<WorkedCache>>,
     /// The steps `own` was given: what it spent is this less what it has left, and is charged to the cache when the reading ends (`Drop`).
     allotted: u64,
+}
+
+/// While one is held, [`Cx::note`] notes nothing but a frame that ran out of work. Dropped, even by a panic that unwinds, it lets the notes through again.
+pub(crate) struct Quiet<'q>(&'q Cell<u32>);
+
+impl Drop for Quiet<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get().saturating_sub(1));
+    }
 }
 
 /// The state `calc`'s evaluator borrows for a frame.
@@ -110,6 +124,7 @@ impl<'a, 'c> Cx<'a, 'c> {
             ev: RefCell::new(Evaluator::new(doc, ctx)),
             themed: RefCell::new(HashMap::new()),
             skips: RefCell::new(Skips::default()),
+            quiet: Cell::new(0),
             document_language: OnceCell::new(),
             own: RefCell::new(unsaved_ctx(UNSAVED_STEPS)),
             kept: None,
@@ -149,17 +164,28 @@ impl<'a, 'c> Cx<'a, 'c> {
 
     /// Notes a text block drawn by `used` in place of the face `requested` that the machine lacks ([`SkipKind::FaceStandIn`]).
     pub(crate) fn note_face(&self, requested: &str, used: &str) {
-        self.skips.borrow_mut().note_face(requested, used);
+        if self.quiet.get() == 0 {
+            self.skips.borrow_mut().note_face(requested, used);
+        }
     }
 
     /// Notes a text block with more missing faces than its layout names ([`SkipKind::FaceStandIn`]).
     pub(crate) fn note_faces_unnamed(&self) {
-        self.skips.borrow_mut().note_faces_unnamed();
+        if self.quiet.get() == 0 {
+            self.skips.borrow_mut().note_faces_unnamed();
+        }
+    }
+
+    /// Keeps the frame from noting anything but that its work ran out ([`SkipKind::WorkLimit`]) while the answer is held: for a second
+    /// drawing of what has been drawn and reported already, as a reflection's copy of a shape is.
+    pub(crate) fn quietly(&self) -> Quiet<'_> {
+        self.quiet.set(self.quiet.get().saturating_add(1));
+        Quiet(&self.quiet)
     }
 
     /// Notes `n` of a kind. See [`Cx::note`].
     pub(crate) fn note_n(&self, kind: SkipKind, n: usize, first: impl FnOnce() -> String) {
-        if n == 0 {
+        if n == 0 || (self.quiet.get() > 0 && kind != SkipKind::WorkLimit) {
             return;
         }
         let is_first = self.skips.borrow_mut().count(kind, n);
@@ -202,11 +228,44 @@ impl<'a, 'c> Cx<'a, 'c> {
             // A row or section deleted on the way (`Del`): nothing in it is inherited either.
             return Val::Missing;
         };
-        // A formula with no value saved anywhere on the way is worked out first: it is not a cell that finds nothing, and so it does not read the root style's value.
-        if found.holds_unsaved_formula() {
+        // A formula with no value saved anywhere on the way is worked out first: it is not a cell that finds nothing, and so it does not read the root style's value. So is one
+        // whose saved value is another sheet's answer, and one that reads such a cell.
+        if self.needs_working_out(at, addr, &found) {
             return self.unsaved(at, addr, &found);
         }
         self.val_found(at, addr, &found)
+    }
+
+    /// **The question of this reading about a cell it has resolved** (`calc`'s `Evaluator::needs_working_out`): whether the cell is worked out on its shape in place of read as
+    /// saved. The first part of it costs nothing and the rest is asked only of a cache of another sheet's formula, with the steps of the cells with no saved value.
+    pub(crate) fn needs_working_out(&self, at: &SheetRef, addr: &CellAddr, found: &Resolved<'_>) -> bool {
+        if found.needs_working_out() {
+            return true;
+        }
+        if !found.inherits_formula_cache() {
+            return false;
+        }
+        let asked = CellAddress::new(at.clone(), addr.clone());
+        let mut own = self.own.borrow_mut();
+        self.ev.borrow_mut().needs_working_out_in(&mut own, &asked, found)
+    }
+
+    /// What the cell at `addr` of `at` is worked out to on its shape, when this reading works it out (`needs_working_out`) and the formula gives a value; `None` where it reads the
+    /// cell as saved. The reader of the text a field shows (`text.rs`) asks it for the field's `Value`.
+    pub(crate) fn worked_value(&self, at: &SheetRef, addr: &CellAddr) -> Option<Calc> {
+        let found = self.res.resolve(at, addr)?;
+        if !self.needs_working_out(at, addr, &found) {
+            return None;
+        }
+        let asked = CellAddress::new(at.clone(), addr.clone());
+        let answer = {
+            let mut own = self.own.borrow_mut();
+            self.ev.borrow_mut().evaluate_worked_out_in(&mut own, &asked)
+        };
+        if self.unsaved_exhausted() {
+            return None;
+        }
+        answer.filter(|v| !matches!(v, Calc::Unsupported(_)))
     }
 
     /// The drawing's language, which a run with no `LangID` anywhere is in.
@@ -225,7 +284,7 @@ impl<'a, 'c> Cx<'a, 'c> {
         self.val_of(at, addr, found, 0)
     }
 
-    /// What a cell holds that has a formula and no saved value: **the formula is worked out**, on the sheet that asked and with the cells it reads
+    /// What a cell holds that has a formula and no saved value, or a saved value that is another sheet's answer: **the formula is worked out**, on the sheet that asked and with the cells it reads
     /// worked out as well (a cell it reads may have no saved value either), and the answer is kept per cell. A viewer draws what a file saved, and a cell
     /// with no `V` anywhere on the way saved nothing: the formula found by inheritance is all that says what it holds, and a default drawn in its place would
     /// be a value nobody wrote. Written for the `THEMEVAL()` of a style (a file that leaves the value out beside it is drawn themed, as the same formula with the
@@ -325,7 +384,7 @@ impl<'a, 'c> Cx<'a, 'c> {
         let Some(base) = self.res.resolve(at, &addr) else {
             return Val::Missing;
         };
-        let read = if base.holds_unsaved_formula() { self.unsaved(at, &addr, &base) } else { self.val_of(at, &addr, &base, depth + 1) };
+        let read = if self.needs_working_out(at, &addr, &base) { self.unsaved(at, &addr, &base) } else { self.val_of(at, &addr, &base, depth + 1) };
         match read {
             Val::Num(n) => Val::Num(n * factor),
             _ => Val::Missing,
@@ -365,7 +424,7 @@ impl<'a, 'c> Cx<'a, 'c> {
     /// MS-VSDX's no-theme column of colours is for a call that names a property, which `calc` answers when
     /// it runs the cell's formula, and which is never read from here. `calc` answers where it can: where no theme is selected (the root's cell
     /// too), and where the file's theme part holds the entry. What is left here is a file with scheme cells above 0 and no theme part at all,
-    /// a part or entry the reader could not read, a custom scheme (65535), and the properties that are not worked out (bevel, glow and the like).
+    /// a part or entry the reader could not read, a custom scheme (65535), and the properties `calc` does not work out.
     fn theme_fallback(&self, addr: &CellAddr) -> Val {
         // The text colour of any `Character` row reads the root's first row, as `calc` does (its `root_cell` for the text colour).
         let in_character = addr.section.as_ref().is_some_and(|s| s.name.as_str() == "Character");

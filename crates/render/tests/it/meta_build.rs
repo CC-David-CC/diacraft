@@ -96,6 +96,22 @@ pub fn end_plus() -> Vec<u8> {
     c(&[p(0x4002, 0, &[])])
 }
 
+/// A rectangle (20, 10) to (60, 30) filled with a path-gradient brush whose boundary is that rectangle as a
+/// closed path of four points, light `#30C030` in the centre, `#081F0E` around, and the centre field holding `centre`.
+pub fn path_gradient_rect(centre: [f32; 2]) -> Vec<u8> {
+    let boundary: [[f32; 2]; 4] = [[20.0, 10.0], [60.0, 10.0], [60.0, 30.0], [20.0, 30.0]];
+    let mut path = u32s(&[0xDBC0_1002, 4, 0]);
+    path.extend(boundary.iter().flat_map(|q| f32s(q)));
+    path.extend([0u8, 1, 1, 0x81]);
+    let mut brush = u32s(&[0xDBC0_1002, 3, 1, 0, argb(0x30, 0xC0, 0x30, 255)]);
+    brush.extend(f32s(&centre));
+    brush.extend(u32s(&[1, argb(0x08, 0x1F, 0x0E, 255), path.len() as u32]));
+    brush.extend(path);
+    let mut fill = u32s(&[1, 1]);
+    fill.extend(f32s(&[20.0, 10.0, 40.0, 20.0]));
+    emf(&[hp_flags(0), c(&[p(0x4008, 0x0101, &brush)]), c(&[p(0x400A, 0, &fill)]), end_plus()])
+}
+
 /// A solid brush as object `i`, selected, and the null pen selected: the next shapes are filled with the colour and have no outline.
 pub fn brush_no_pen(i: u32, color: u32) -> Vec<Vec<u8>> {
     vec![r(39, &u32s(&[i, 0, color, 0])), r(37, &u32s(&[i])), r(37, &u32s(&[0x8000_0008]))]

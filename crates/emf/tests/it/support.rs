@@ -265,3 +265,122 @@ pub fn poly(points: &[(f64, f64)], closed: bool) -> BezPath {
 pub fn line(pt: f64, cap: Cap, join: Join) -> Stroke {
     Stroke::new(pt / 72.0).with_caps(cap).with_join(join).with_miter_limit(3.0)
 }
+
+/// Holds a file. The map is in units of a whole number d of twips only between two viewport extent records, between which stand
+/// only the records of a run's text (so no clip, picture, path or save, and every coordinate but a text record's is in twips), no font crosses
+/// a change of the map, each text record says the scale of its units, and the file ends in twips. Answers how many text records are in units
+/// above a twip.
+pub fn check_the_text_map(bytes: &[u8]) -> usize {
+    let recs = records(bytes);
+    let head = recs[0].words();
+    let (w, h) = (head[2] + 1, head[3] + 1);
+    let mut viewport = [w, h];
+    // Each live font's slot, the map it was made in and its height.
+    let mut fonts: std::collections::HashMap<u32, ([u32; 2], i32)> = std::collections::HashMap::new();
+    let mut selected: Option<u32> = None;
+    let mut scaled_texts = 0;
+    for (i, r) in recs.iter().enumerate() {
+        let words = r.words();
+        let scaled = viewport != [w, h];
+        match r.ty {
+            11 => {
+                let new = [words[0], words[1]];
+                let d = new[0] / w;
+                assert!(d >= 1 && new == [d * w, d * h], "record {i}: a viewport extent of {new:?} on {w} by {h}");
+                if new != viewport {
+                    assert!(selected.is_none() && fonts.is_empty(), "record {i}: a font carried across a change of the map");
+                }
+                viewport = new;
+            }
+            82 => {
+                fonts.insert(words[0], (viewport, words[1] as i32));
+            }
+            37 => match words[0] {
+                5 | 6 => selected = Some(words[0]),
+                0x8000_000E => selected = None,
+                other => assert!(!scaled, "record {i}: object {other:#x} selected in a run's units"),
+            },
+            40 => {
+                if fonts.remove(&words[0]).is_some() {
+                    selected = selected.filter(|s| *s != words[0]);
+                } else {
+                    assert!(!scaled, "record {i}: object {} deleted in a run's units", words[0]);
+                }
+            }
+            84 => {
+                let (made, height) = fonts[&selected.expect("a font selected")];
+                assert_eq!(made, viewport, "record {i}: the font was made under another map");
+                let d = viewport[0] / w;
+                let scale = (d * 2540) as f32 / 1440.0;
+                assert_eq!((words[5], words[6]), (scale.to_bits(), scale.to_bits()), "record {i}: the scales of {d} twips to a unit");
+                if d > 1 {
+                    assert!((0..=240).contains(&-height), "record {i}: a font of height {height} in units of {d} twips");
+                    scaled_texts += 1;
+                }
+            }
+            24 => {}
+            14 => assert!(!scaled, "the file ends in twips"),
+            ty => assert!(!scaled, "record {i} of type {ty} in a run's units"),
+        }
+    }
+    scaled_texts
+}
+
+/// Holds every text record of a file to and answers their `Bounds`, in the order of the file. Each record's `Bounds` must be the box of
+/// its piece's cell in device pixels, computed again from what the file holds: the record's reference point and advances, the height and the
+/// angle of the font selected for it, the twips to a unit of the map it is drawn under (the viewport extent over the picture's pixels), and the
+/// line of the test faces, 0.8 em above the baseline and 0.2 em below it. A box made from stale data, another piece's or the whole picture's
+/// fails.
+pub fn check_the_text_bounds(bytes: &[u8]) -> Vec<[i32; 4]> {
+    let (ascent, descent) = (0.8, 0.2);
+    let recs = records(bytes);
+    let pixels = recs[0].words()[2] + 1;
+    let mut viewport = pixels;
+    let mut saved: Vec<u32> = Vec::new();
+    // Each live font's slot, with its height and its angle in tenths of a degree.
+    let mut fonts: std::collections::HashMap<u32, (i32, i32)> = std::collections::HashMap::new();
+    let mut selected: Option<u32> = None;
+    let mut out = Vec::new();
+    for (i, r) in recs.iter().enumerate() {
+        match r.ty {
+            11 => viewport = r.u32_at(0),
+            33 => saved.push(viewport),
+            34 => viewport = saved.pop().expect("a save to restore"),
+            82 => {
+                fonts.insert(r.u32_at(0), (r.i32_at(4), r.i32_at(12)));
+            }
+            37 if fonts.contains_key(&r.u32_at(0)) => selected = Some(r.u32_at(0)),
+            37 if r.u32_at(0) == 0x8000_000E => selected = None,
+            40 => {
+                fonts.remove(&r.u32_at(0));
+            }
+            84 => {
+                let (height, escapement) = fonts[&selected.expect("a font selected")];
+                assert_eq!(viewport % pixels, 0, "record {i}: a viewport extent of {viewport} on {pixels} pixels");
+                let d = f64::from(viewport / pixels);
+                let h = f64::from(height.unsigned_abs());
+                let (ascent, descent) = (ascent * h * d, descent * h * d);
+                let at = [f64::from(r.i32_at(28)) * d, f64::from(r.i32_at(32)) * d];
+                let n = r.u32_at(36) as usize;
+                let dx = r.u32_at(64) as usize - 8;
+                let along = d * (0..n).map(|k| f64::from(r.i32_at(dx + 4 * k))).sum::<f64>();
+                let turn = f64::from(escapement).to_radians() / 10.0;
+                let (b, v) = ([turn.cos(), -turn.sin()], [-turn.sin(), -turn.cos()]);
+                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                for s in [0.0, along] {
+                    for t in [ascent, -descent] {
+                        let (x, y) = ((at[0] + s * b[0] + t * v[0]) / 15.0, (at[1] + s * b[1] + t * v[1]) / 15.0);
+                        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                    }
+                }
+                let on = |v: f64| if (v - v.round()).abs() <= 1.0e-9 { v.round() } else { v };
+                let want = [on(x0).floor() as i32, on(y0).floor() as i32, on(x1).ceil() as i32, on(y1).ceil() as i32];
+                let bounds = [r.i32_at(0), r.i32_at(4), r.i32_at(8), r.i32_at(12)];
+                assert_eq!(bounds, want, "record {i}: the text record's Bounds");
+                out.push(bounds);
+            }
+            _ => {}
+        }
+    }
+    out
+}

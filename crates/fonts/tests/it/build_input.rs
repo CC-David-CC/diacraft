@@ -7,7 +7,9 @@ mod under_test;
 use std::path::{Path, PathBuf};
 
 use diacraft_fonts::synth::SynthFont;
-use under_test::{Row, build, checked_dir, is_excluded_family, parse_manifest, read_manifest, rerun_directives, resolve_file};
+use under_test::{
+    HANDWRITING_FILE, Row, build, checked_dir, handwriting, is_excluded_family, parse_manifest, read_manifest, rerun_directives, resolve_file,
+};
 
 struct Checkout(PathBuf);
 
@@ -156,6 +158,18 @@ fn a_checkout_with_no_manifests_gives_an_empty_list() {
     let (src, warnings) = build(Some(missing), false);
     assert!(!src.contains("include_bytes!"));
     assert!(!warnings.is_empty());
+}
+
+/// The handwriting face DiaCraft carries: the desktop program holds the committed file, and the web module holds none of it
+/// (the browser fetches it).
+#[test]
+fn the_desktop_build_carries_the_handwriting_face_and_the_web_build_does_not() {
+    assert_eq!(handwriting(true), "pub(crate) static HANDWRITING_FACE: Option<&[u8]> = None;\n", "no bytes in the web module");
+    let desktop = handwriting(false);
+    assert!(desktop.starts_with("pub(crate) static HANDWRITING_FACE: Option<&[u8]> = Some(include_bytes!("), "{desktop}");
+    assert!(desktop.contains(HANDWRITING_FILE), "{desktop}");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(HANDWRITING_FILE);
+    assert!(std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() > 0), "{}", file.display());
 }
 
 #[test]

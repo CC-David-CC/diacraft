@@ -28,6 +28,8 @@ pub enum Ink {
     Mist,
     Rust,
     Ochre,
+    /// The pale ink of the Sketch Paper's fibres and specks.
+    Fibre,
 }
 
 impl Ink {
@@ -40,6 +42,7 @@ impl Ink {
             Ink::Mist => (0xC3, 0xDC, 0xD6),
             Ink::Rust => (0xAE, 0x65, 0x49),
             Ink::Ochre => (0xCC, 0xA2, 0x52),
+            Ink::Fibre => (0xD9, 0xCF, 0xBC),
         }
     }
 
@@ -147,6 +150,11 @@ pub(super) enum Seg {
         to: (Co, Co),
         via: (Co, Co),
     },
+    /// A circular arc to `to` whose middle stands `bow` units off the chord's middle, to the right of travel when positive (an `ArcTo` row).
+    Bow {
+        to: (Co, Co),
+        bow: f64,
+    },
     /// A cubic Bézier in shares of the box: the two control points and the end.
     Curve {
         c1: (f64, f64),
@@ -155,6 +163,12 @@ pub(super) enum Seg {
     },
     /// A whole circle: its centre, and its radius as a share of the box's width.
     Circle {
+        x: Co,
+        y: Co,
+        radius: f64,
+    },
+    /// A whole circle of `radius` units about a centre. Its `Ellipse` row is the only row of its section, so a path holds one and no other segment.
+    Speck {
         x: Co,
         y: Co,
         radius: f64,
@@ -173,6 +187,11 @@ pub(super) struct Path {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Fill {
     Solid(Ink),
+    /// A solid fill that is see-through by `transparency`, 0 to 1.
+    Tinted {
+        ink: Ink,
+        transparency: f64,
+    },
     /// A gradient from `from` to `to`: its `FillGradientDir` and, for the linear layout, its angle in radians.
     Gradient {
         from: Ink,
@@ -298,6 +317,11 @@ fn section(ix: u32, path: &Path, places: &Places) -> Section {
                     ("D", cell_f(1.0)),
                 ],
             ),
+            Seg::Bow { to, bow } => row(
+                ix,
+                "ArcTo",
+                vec![("X", places.x(to.0)), ("Y", places.y(to.1)), ("A", formula_cell(&[(bow, UNIT)], bow * places.unit).with_unit("IN"))],
+            ),
             Seg::Curve { c1, c2, to } => row(
                 ix,
                 "RelCubBezTo",
@@ -324,6 +348,19 @@ fn section(ix: u32, path: &Path, places: &Places) -> Section {
                     vec![("X", places.x(x)), ("Y", places.y(y)), ("A", places.x(across)), ("B", places.y(y)), ("C", places.x(x)), ("D", top)],
                 )
             }
+            Seg::Speck { x, y, radius } => row(
+                ix,
+                "Ellipse",
+                vec![
+                    ("X", places.x(x)),
+                    ("Y", places.y(y)),
+                    ("A", places.x(past(x.f, x.u + radius))),
+                    ("B", places.y(y)),
+                    ("C", places.x(x)),
+                    // `y` runs down the box, so a radius up from the centre is that many units less.
+                    ("D", places.y(past(y.f, y.u - radius))),
+                ],
+            ),
         };
         section.rows.push(made);
     }
@@ -376,6 +413,12 @@ pub(super) fn piece_shape(id: u32, piece: &Piece, mark: &str, page: (f64, f64), 
         Some(Fill::Solid(ink)) => {
             put(sheet, "FillPattern", cell_f(1.0));
             put(sheet, "FillForegnd", ink.cell());
+            put(sheet, "FillGradientEnabled", cell_f(0.0));
+        }
+        Some(Fill::Tinted { ink, transparency }) => {
+            put(sheet, "FillPattern", cell_f(1.0));
+            put(sheet, "FillForegnd", ink.cell());
+            put(sheet, "FillForegndTrans", cell_f(transparency));
             put(sheet, "FillGradientEnabled", cell_f(0.0));
         }
         Some(Fill::Gradient { from, to, dir, angle }) => {

@@ -22,8 +22,9 @@ const DOCUMENT_REL: &str = "http://schemas.microsoft.com/visio/2010/relationship
 /// The folders of embedded objects and of ActiveX controls, lower case.
 const OBJECT_FOLDERS: [&str; 2] = ["/visio/embeddings/", "/visio/activex/"]; // brand-ok: part names the format defines
 /// The names of the parts the model holds, or whose content a drawing in another format carries in another way (the properties, the pages, the masters, the
-/// themes and the pictures), lower case: every other part is one the new file would not have.
-const MODELLED: [&str; 6] = ["/visio/pages/", "/visio/masters/", "/visio/theme/", "/visio/media/", "/docprops/", "/visio/document.xml"]; // brand-ok: part names the format defines
+/// themes, the pictures and the data sets), lower case: every other part is one the new file would not have.
+const MODELLED: [&str; 7] =
+    ["/visio/pages/", "/visio/masters/", "/visio/theme/", "/visio/media/", "/visio/data/", "/docprops/", "/visio/document.xml"]; // brand-ok: part names the format defines
 
 /// What a package holds. See the [module documentation](self).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,8 +34,8 @@ pub struct Holds {
     pub macro_parts: Vec<String>,
     /// How many parts are embedded objects or ActiveX controls, by their folders (not counting relationship parts).
     pub object_parts: usize,
-    /// How many parts are none of the project, the objects, the pictures, the pages, the masters, the themes, the properties and the document: parts a
-    /// drawing in another format would not carry (solutions, recordsets, custom XML, the windows part and the like). Relationship parts are not counted.
+    /// How many parts are none of the project, the objects, the pictures, the pages, the masters, the themes, the data parts, the properties and the document: parts a
+    /// drawing in another format would not carry (solutions, custom XML, the windows part and the like). Relationship parts are not counted.
     pub other_parts: usize,
 }
 

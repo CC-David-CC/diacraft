@@ -21,6 +21,7 @@
 //! | [`Value::Frame2d`], [`Value::CircleCentre`], [`Value::Frame1d`] | a shape's `draw:transform` with its `svg:x`, `svg:y`, `svg:width` and `svg:height` (a 1-D shape's `svg:x1` to `svg:y2`); the form a circle or ellipse given by its centre was written in; **an attribute the reader does not read as the attribute it is** (a length that is no length, a transform that does not close) **is not held**, and the report says it was read as absent ([`pairs_read`]) | none: judged by the pose on the page |
 //! | [`Value::Layer`] | `draw:layer` | none |
 //! | [`Value::EnhancedGeometry`] | **nothing but its stamp**: the element itself stays in the shape's kept markup (`odf.kept`), where the splice writer reads it | the `Geometry` sections and the `User` rows `ODFEq<i>` |
+//! | [`Value::Extrusion`] | the `draw:extrusion` the custom geometry says, when it says one | the cells an extrusion is made from (`crate::extrusion::CELLS`) |
 //! | [`Value::Route`], [`Value::ConnectorType`] | a connector's `svg:d`, `svg:viewBox` and `draw:line-skew`; its `draw:type` (or, when it has none, an empty value: its absence) | none |
 //! | [`Value::CornerRadii`] | a rectangle's `draw:corner-radius`, `svg:rx` and `svg:ry` | none |
 //! | [`Value::PlainOutline`] | an element holding the plain shape's own element name and the attributes that give its outline (`draw:kind`, the angles; `draw:corners`, `draw:concave`, `draw:sharpness`) | the `Geometry` sections |
@@ -97,6 +98,9 @@ pub(crate) enum Value {
     /// **The element of a callout, a dimension line or a 3-D scene** (the bullet on objects written again, item 1): the element name alone, **stamped by the
     /// `Geometry` sections** as a plain shape's outline is, so that a writer writes the element again while the shape has none (a callout, a dimension line and a scene have no outline of their own).
     ObjectElement,
+    /// **A custom shape's geometry element holds an extrusion**: the `draw:extrusion` it says, stamped by the cells an extrusion is made from ([`crate::extrusion::CELLS`]), so that a
+    /// writer that writes the held element tells whether an effect changed since the read. The element itself stays in the kept markup, as for [`Value::EnhancedGeometry`].
+    Extrusion,
     /// **The turn and the flips the reader gave a callout, a dimension line or a 3-D scene** (item 1): `Angle` in radians and `FlipX` and `FlipY` as 0 or 1, beside the held frame. The element says no flips
     /// of its own, so the writer toggles what the model has now against these. Not stamped: it says what was read.
     Pose,
@@ -120,7 +124,8 @@ impl Value {
             | Value::ViewBox
             | Value::PathData
             | Value::Element
-            | Value::ObjectElement => HeldGroup::Geometry,
+            | Value::ObjectElement
+            | Value::Extrusion => HeldGroup::Geometry,
         }
     }
 
@@ -128,7 +133,7 @@ impl Value {
     pub(crate) fn cells(self) -> &'static [&'static str] {
         match self {
             // `FillGradientAngle` too: the stand-in of a linear or axial gradient has one, and an edit of it alone ends the keeping as an edit of the layout does.
-            Value::FillStyle => &["FillPattern", "FillGradientEnabled", "FillGradientDir", "FillGradientAngle"],
+            Value::FillStyle => &diacraft_doc::FILL_STYLE_CELLS,
             Value::HatchFill => &["FillPattern", "FillGradientEnabled", "FillGradientDir", "FillForegnd"],
             Value::FillOpacity => &["FillForegndTrans"],
             Value::LineJoin => &["LineCap"],
@@ -142,6 +147,7 @@ impl Value {
             Value::TextJustify => &["VerticalAlign"],
             Value::TextPadding => &["TopMargin", "BottomMargin", "LeftMargin", "RightMargin"],
             Value::TextWriting => &["TextDirection"],
+            Value::Extrusion => &crate::extrusion::CELLS,
             Value::Dash
             | Value::TabStops
             | Value::Frame2d
@@ -164,7 +170,7 @@ impl Value {
     /// The sections whose rows the value rests on, beside its cells.
     pub(crate) fn sections(self) -> &'static [&'static str] {
         match self {
-            Value::FillStyle | Value::HatchFill => &["FillGradient"],
+            Value::FillStyle | Value::HatchFill => &diacraft_doc::FILL_STYLE_SECTIONS,
             // A connector's route is judged by its rows too: the model writer writes the file's path only while the rows are as they were read.
             Value::EnhancedGeometry | Value::PlainOutline | Value::PathData | Value::Route | Value::ObjectElement => &["Geometry"],
             _ => &[],
@@ -198,6 +204,14 @@ impl Value {
 
 /// The attributes a value is made of, as written: the name and the value of each.
 type Pairs<'t> = Vec<(&'t str, &'t str)>;
+
+/// The attribute a held [`Value::Extrusion`] says, by which a writer finds it.
+pub(crate) const EXTRUSION: &str = "draw:extrusion";
+/// Beside it, the cells of each part of the extrusion as they were read (`crate::extrusion::parts_digest`): a writer of the model keeps the file's attributes of a part whose cells still say that.
+/// A name of the model's own data, which no writer puts on an element.
+pub(crate) const EXTRUSION_PARTS: &str = "diacraft:extrusion-parts";
+/// And the record of an extrusion made from inherited values (`shape-effects.md`), when it stood at the read.
+pub(crate) const EXTRUSION_RECORD: &str = "diacraft:inherited-extrusion";
 
 /// A value found among the properties of a style, before it is charged: what it is, its attributes, and the tab stops' element when it has one.
 type Found<'t> = (Value, Pairs<'t>, Option<&'t El>);
@@ -461,12 +475,23 @@ pub(crate) struct Source<'a, 't> {
     pub one_d: bool,
     /// Whether the shape's custom geometry element was found (`draw:enhanced-geometry`).
     pub enhanced_geometry: bool,
+    /// What that element says of `draw:extrusion`, when it says anything.
+    pub extrusion: Option<&'t str>,
+    /// The record of an extrusion made from inherited values that DiaCraft's data holds and the element still matches.
+    pub record: Option<&'a str>,
     /// The element is a frame that shows a text box (its outline is the rectangle's).
     pub frame_text: bool,
     /// The shape's text is empty and its element held a bare `text:p` (no attribute, no content), which the model keeps no text of.
     pub bare_text: bool,
     /// DiaCraft's data carried the shape's `Geometry` sections (tier 2), which are then not what the element's outline gives: **no value that stands beside them is held**.
     pub geometry_carried: bool,
+}
+
+/// What a held [`Value::Extrusion`] holds: what the element says, the cells of each part as read, and the record that stands.
+fn extrusion_pairs<'a>(says: &'a str, parts: &'a str, record: Option<&'a str>) -> Vec<(&'a str, &'a str)> {
+    let mut pairs = vec![(EXTRUSION, says), (EXTRUSION_PARTS, parts)];
+    pairs.extend(record.map(|record| (EXTRUSION_RECORD, record)));
+    pairs
 }
 
 /// The values a shape's own element gives (the Frame and Geometry rows), pushed to `out`, charged before they are made; their stamps are those of `sheet`.
@@ -508,7 +533,11 @@ pub(crate) fn from_element(r: &mut Reader, shared: &mut Shared, src: &Source<'_,
     }
     match src.kind {
         Kindof::Custom if src.enhanced_geometry && !src.geometry_carried => {
-            put(r, shared, out, Value::EnhancedGeometry, Vec::new(), Passthrough::new())?
+            put(r, shared, out, Value::EnhancedGeometry, Vec::new(), Passthrough::new())?;
+            if let Some(says) = src.extrusion {
+                let parts = crate::extrusion::parts_digest(sheet);
+                put(r, shared, out, Value::Extrusion, extrusion_pairs(says, &parts, src.record), Passthrough::new())?;
+            }
         }
         Kindof::Connector => {
             if let Some(route) =
@@ -933,6 +962,10 @@ pub(crate) struct Facts<'a, 't> {
     pub bare_text: bool,
     /// DiaCraft's data carried the shape's `Geometry` sections.
     pub geometry_carried: bool,
+    /// DiaCraft's data carried the rows of the shape's `FillGradient`: the cells are not the stand-in the reader made of the gradient.
+    pub gradient_carried: bool,
+    /// The record of an extrusion made from inherited values that stands.
+    pub record: Option<String>,
 }
 
 /// The `.odg` data of a shape, made from what the reader knew of it and put in its slots (`Shape.ext`, and the slot of its text): the values its style and its element hold beside their
@@ -946,17 +979,50 @@ pub(crate) fn shape_data<'t>(
     sheet: &Sheet,
     facts: Facts<'_, 't>,
 ) -> Result<(), OdgError> {
-    let Facts { kind, el, attrs, graphic, transform, one_d, style_name, kept, paragraphs, frame_text, bare_text, geometry_carried } = facts;
+    let Facts {
+        kind,
+        el,
+        attrs,
+        graphic,
+        transform,
+        one_d,
+        style_name,
+        kept,
+        paragraphs,
+        frame_text,
+        bare_text,
+        geometry_carried,
+        gradient_carried,
+        record,
+    } = facts;
     let mut held_values = Vec::new();
     from_style(r, set, graphic, sheet, &mut held_values)?;
-    let enhanced_geometry = kind == Kindof::Custom
-        && el.elements().any(|c| {
+    // A gradient of DiaCraft's own whose data gave the cells is no value the cells stand for: the writer says it from the cells and the box,
+    // and the renderer lays it out as the cells say it.
+    if gradient_carried {
+        held_values.retain(|held| {
+            diacraft_doc::held_fill_attr(std::slice::from_ref(held), "fill-gradient-name")
+                .is_none_or(|(_, name)| !name.starts_with(diacraft_doc::OWN_GRADIENT_PREFIX))
+        });
+    }
+    // Whether there is a custom geometry element, and what it says of an extrusion.
+    let (mut enhanced_geometry, mut extrusion) = (false, None);
+    if kind == Kindof::Custom {
+        for c in el.elements() {
             let mark = names.enter(c);
             let is = names.is(c, Ns::Draw, "enhanced-geometry");
+            if is {
+                extrusion = names.attrs(c).iter().find(|a| a.ns == Ns::Draw && a.local == "extrusion").map(|a| a.value);
+            }
             names.leave(mark);
-            is
-        });
-    let source = Source { kind, el, attrs, transform, one_d, enhanced_geometry, frame_text, bare_text, geometry_carried };
+            if is {
+                enhanced_geometry = true;
+                break;
+            }
+        }
+    }
+    let record = record.as_deref();
+    let source = Source { kind, el, attrs, transform, one_d, enhanced_geometry, extrusion, record, frame_text, bare_text, geometry_carried };
     from_element(r, shared, &source, sheet, &mut held_values)?;
     held_values.shrink_to_fit();
     let frame: &[((Ns, &str), &str)] = if one_d {

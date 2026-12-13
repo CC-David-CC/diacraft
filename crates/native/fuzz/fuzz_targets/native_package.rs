@@ -52,10 +52,6 @@ fn seed() -> Vec<u8> {
     write(&doc, &State::default(), None, &WriteOptions { preview: Some(preview), ..WriteOptions::default() }).expect("the seed is written").bytes
 }
 
-/// The namespace the builds before the id moved to `diacraft.app` wrote, and the one now (APPID).
-const BEFORE: &str = "urn:io.github.one_bit.diacraft:extension";
-const NOW: &str = "urn:app.diacraft:extension";
-
 fn small() -> Limits {
     let mut limits = Limits { max_file_bytes: 4 << 20, max_memory: 256 << 20, ..Limits::default() };
     limits.container.max_package_bytes = 2 << 20;
@@ -68,10 +64,7 @@ fuzz_target!(|data: &[u8]| {
     let seed = seed();
     let mut archive = Archive::read(&seed, &ContainerLimits::default()).expect("the seed is a package");
     let count = archive.entries().len();
-    // The high bit of the first byte puts every XML entry of the seed in the namespace of the builds before the id moved (GATE.b94e.F1: the document part of such a file is no longer the bytes a save
-    // makes, and its preview is copied still).
-    let before = *first & 0x80 != 0;
-    let target = usize::from(*first & 0x7f) % count;
+    let target = usize::from(*first) % count;
     let mut work = Work::default();
     let mut out = ArchiveWriter::new();
     for index in 0..count {
@@ -80,12 +73,7 @@ fuzz_target!(|data: &[u8]| {
             (entry.name.clone(), entry.compression().unwrap_or(Method::Deflated))
         };
         let content = archive.inflate(index, &mut work).expect("an entry of the seed inflates");
-        let spelled: Vec<u8> = match String::from_utf8(content) {
-            Ok(text) if before && name.ends_with(".xml") => text.replace(NOW, BEFORE).into_bytes(),
-            Ok(text) => text.into_bytes(),
-            Err(bytes) => bytes.into_bytes(),
-        };
-        let content: &[u8] = if index == target { rest } else { &spelled };
+        let content: &[u8] = if index == target { rest } else { &content };
         out.add(&name, content, method).expect("an entry is added");
     }
     let bytes = out.finish().expect("the package is finished");
@@ -99,7 +87,7 @@ fuzz_target!(|data: &[u8]| {
     };
     assert!(doc.check_limits().is_ok(), "a model that was read holds the model's caps");
     let options = WriteOptions { limits: limits.clone(), ..WriteOptions::default() };
-    // Copied from the package as it was read, whichever namespace it is in: it reads back as the model, and a picture it has is the picture the package had.
+    // Copied from the package as it was read: it reads back as the model, and a picture it has is the picture the package had.
     if let Ok(saved) = write(&doc, &opened.state, Some(&diacraft_native::Previous { bytes: &bytes, decoded: &opened.decoded }), &options) {
         let Ok((model, _)) = read(&saved.bytes, &limits) else { panic!("a package made from the one read is read") };
         assert!(model == doc, "a package made from the one read reads back as the model");

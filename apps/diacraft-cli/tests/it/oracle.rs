@@ -73,6 +73,21 @@ fn a_file_that_is_not_a_package_is_a_report_with_its_class_and_the_exit_status_i
 }
 
 #[test]
+fn a_legacy_compound_file_is_refused_with_its_class_and_the_exit_status_is_zero() {
+    // The legacy refusal rule: the class word scripts read stays in the line where it was.
+    let dir = TempDir::new("oracle-legacy");
+    let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    bytes.resize(512, 0);
+    let path = dir.write("plan.vsd", &bytes);
+    let out = cli(&["oracle", s(&path), "--json"], None);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let r = &json_lines(&out.stdout)[0];
+    assert_eq!(r["read"], false);
+    assert_eq!(r["refusal"]["class"], "ole_with_package_extension", "{r}");
+    assert_eq!(r["refusal"]["kind"], "not_a_package", "{r}");
+}
+
+#[test]
 fn several_files_are_one_line_each_and_one_that_cannot_be_read_is_named_and_ends_with_status_one() {
     let dir = TempDir::new("oracle-many");
     let a = dir.write("a.vsdx", &drawing());

@@ -1,6 +1,6 @@
-//! An old file whose whole-shape glue holds plain places is given the glue formulas when it is saved again.
+//! A file whose whole-shape glue holds plain places is given the glue formulas when it is saved again.
 //!
-//! A drawing that an earlier build wrote holds a `Connect` row with `ToPart` 3 and plain values in the end cells it names, on a connector with the route marker. The VSDX application
+//! A connector pasted from a draw.io diagram or copied from an `.odg` drawing holds a `Connect` row with `ToPart` 3, plain values in the end cells it names and the route marker. The VSDX application
 //! drops such glue. A save across to a VSDX type gives those ends their formulas already. These tests hold a save into the VSDX
 //! file itself to the same cells, after an edit that touches neither a connector nor a shape it is glued to, and hold a save with no edit to the bytes it read. A file's own
 //! connector, with no marker, keeps what the other program wrote (only DiaCraft's ends).
@@ -11,21 +11,23 @@ use std::collections::BTreeMap;
 
 use diacraft_doc::{Document, Owner};
 use diacraft_engine::Session;
+use diacraft_engine::external::Kind;
 use diacraft_opc::{Limits, Package};
 use diacraft_testkit::package::{PageSpec, Pkg, VsdxBuilder, shape, shape_with};
 use serde_json::json;
 
 use crate::connect_walkglue::{cell_tag, connect_row, page_part, written};
 use crate::connect_whole::{box_of, end_at, on_outline, reopened};
+use crate::drawio_paste::{RICH, model, paste, shapes_of};
 use crate::edit::doc;
 use crate::edit_foreign::Dir;
-use crate::{check_session, run};
+use crate::{blank_session, check_session, run};
 
 /// The formula of the begin's cells and of the end's.
 const BEGIN: &str = "_WALKGLUE(BegTrigger,EndTrigger,WalkPreference)";
 const END: &str = "_WALKGLUE(EndTrigger,BegTrigger,WalkPreference)";
 
-/// The marker row of a connector of DiaCraft's, which a connector made by an earlier build holds.
+/// The marker row of a connector of DiaCraft's.
 const MARKER: &str = r#"<Section N="User"><Row N="DiaCraftRoute"><Cell N="Value" V="1"/></Row></Section>"#;
 
 /// The cells of a box of 2 by 1 with its pin at (`x`, `y`), no connection point.
@@ -48,7 +50,7 @@ fn derived() -> &'static str {
     r#"<Cell N="PinX" V="5" F="(BeginX+EndX)/2"/><Cell N="PinY" V="2" F="(BeginY+EndY)/2"/><Cell N="Width" V="4" F="SQRT((EndX-BeginX)^2+(EndY-BeginY)^2)"/><Cell N="Height" V="0"/><Cell N="LocPinX" V="2" F="Width*0.5"/><Cell N="LocPinY" V="0" F="Height*0.5"/><Cell N="Angle" V="0" F="ATAN2(EndY-BeginY,EndX-BeginX)"/>"#
 }
 
-/// An end cell as an earlier build wrote it: a plain value in inches.
+/// An end cell of a plain value in inches.
 fn plain(name: &str, v: f64) -> String {
     format!(r#"<Cell N="{name}" V="{v}" U="IN"/>"#)
 }
@@ -133,8 +135,8 @@ fn second_page() -> (String, String) {
     (shapes, [whole(3, "BeginX", 1), whole(3, "EndX", 2)].concat())
 }
 
-/// The old drawing: the two pages, a third with no glue, a part and a solution of another program.
-fn old_drawing() -> Vec<u8> {
+/// The drawing of plain ends: two pages, a third with no glue, a part and a solution of another program.
+fn plain_drawing() -> Vec<u8> {
     let (one, one_rows) = first_page();
     let (two, two_rows) = second_page();
     VsdxBuilder::new()
@@ -146,10 +148,10 @@ fn old_drawing() -> Vec<u8> {
         .build()
 }
 
-/// A session that has opened the old drawing, and the path of its file.
-fn opened_old(dir: &Dir) -> (Session, String) {
-    let path = dir.path("old.vsdx");
-    std::fs::write(&path, old_drawing()).unwrap();
+/// A session that has opened that drawing, and the path of its file.
+fn opened_plain(dir: &Dir) -> (Session, String) {
+    let path = dir.path("plain.vsdx");
+    std::fs::write(&path, plain_drawing()).unwrap();
     (reopened(&path), path)
 }
 
@@ -196,7 +198,7 @@ fn assert_trigger(xml: &str, id: u32, name: &str, shape: u32) {
     assert_eq!((v.as_deref(), u), (Some("2"), None), "connector {id} {name}");
 }
 
-/// Page 1 holds every connector as a save of the old drawing writes it.
+/// Page 1 holds every connector as a save of that drawing writes it.
 #[track_caller]
 fn assert_first_page_dressed(xml: &str, before: &str) {
     // 3: both ends, with what DiaCraft does not know kept.
@@ -260,7 +262,7 @@ fn unrelated_edit(s: &mut Session) {
 #[test]
 fn a_save_with_no_edit_writes_the_old_file_as_it_was_read() {
     let dir = Dir::new();
-    let (mut s, path) = opened_old(&dir);
+    let (mut s, path) = opened_plain(&dir);
     let before = std::fs::read(&path).unwrap();
     run(&mut s, "file.save", json!({}));
     let after = std::fs::read(&path).unwrap();
@@ -271,7 +273,7 @@ fn a_save_with_no_edit_writes_the_old_file_as_it_was_read() {
 #[test]
 fn an_unrelated_edit_and_a_save_in_place_write_the_glue_formulas_and_triggers_of_every_page() {
     let dir = Dir::new();
-    let (mut s, path) = opened_old(&dir);
+    let (mut s, path) = opened_plain(&dir);
     let before = std::fs::read(&path).unwrap();
     unrelated_edit(&mut s);
     run(&mut s, "file.save", json!({}));
@@ -304,7 +306,7 @@ fn an_unrelated_edit_and_a_save_in_place_write_the_glue_formulas_and_triggers_of
 #[test]
 fn the_saved_drawing_reopens_with_its_glue_and_the_ends_follow_their_shapes() {
     let dir = Dir::new();
-    let (mut s, path) = opened_old(&dir);
+    let (mut s, path) = opened_plain(&dir);
     unrelated_edit(&mut s);
     run(&mut s, "file.save", json!({}));
     let saved = std::fs::read(&path).unwrap();
@@ -350,7 +352,7 @@ fn the_saved_drawing_reopens_with_its_glue_and_the_ends_follow_their_shapes() {
 #[test]
 fn a_second_edited_save_and_a_save_with_no_edit_after_it_keep_the_connectors_as_the_first_wrote_them() {
     let dir = Dir::new();
-    let (mut s, path) = opened_old(&dir);
+    let (mut s, path) = opened_plain(&dir);
     unrelated_edit(&mut s);
     run(&mut s, "file.save", json!({}));
     let first = page_part(&std::fs::read(&path).unwrap());
@@ -372,25 +374,25 @@ fn a_second_edited_save_and_a_save_with_no_edit_after_it_keep_the_connectors_as_
 #[test]
 fn undo_after_the_save_and_a_save_again_still_writes_the_formulas() {
     let dir = Dir::new();
-    let (mut s, path) = opened_old(&dir);
+    let (mut s, path) = opened_plain(&dir);
     let before = doc(&s).clone();
     unrelated_edit(&mut s);
     run(&mut s, "file.save", json!({}));
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(*doc(&s), before, "undo is the drawing before the edit");
+    assert_eq!(*doc(&s), crate::native_common::with_time_of(before, doc(&s)), "undo is the drawing before the edit, but for the time of the save");
     assert!(s.is_dirty());
     run(&mut s, "file.save", json!({}));
     let xml = page_part(&std::fs::read(&path).unwrap());
-    assert_first_page_dressed(&xml, &page_part(&old_drawing()));
+    assert_first_page_dressed(&xml, &page_part(&plain_drawing()));
     assert!(!s.is_dirty());
     assert_eq!(check_session(&s), Ok(()));
 }
 
 #[test]
 fn a_save_as_to_another_vsdx_file_writes_the_formulas_though_nothing_was_edited() {
-    // A save that writes the file again is the one that gives old files what the application needs, as for DiaCraft's own part (`write/diacraft.rs`).
+    // A save that writes the file again is the one that gives the ends what the application needs.
     let dir = Dir::new();
-    let (mut s, path) = opened_old(&dir);
+    let (mut s, path) = opened_plain(&dir);
     let before = std::fs::read(&path).unwrap();
     let other = dir.path("other.vsdx");
     run(&mut s, "file.save_as", json!({ "path": other }));
@@ -398,4 +400,23 @@ fn a_save_as_to_another_vsdx_file_writes_the_formulas_though_nothing_was_edited(
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file that was opened is not touched");
     assert!(!s.is_dirty());
     assert_eq!(check_session(&s), Ok(()));
+}
+
+/// A connector pasted from a draw.io diagram holds plain places at its glued ends. The save into the VSDX file is the step that writes the glue formulas.
+#[test]
+fn a_connector_pasted_from_a_diagram_into_a_vsdx_drawing_is_given_its_glue_formulas_by_the_save() {
+    let dir = Dir::new();
+    let path = dir.path("drawing.vsdx");
+    let mut s = blank_session();
+    run(&mut s, "file.save_as", json!({ "path": path }));
+    paste(&mut s, &shapes_of(Kind::Text, model(RICH).as_bytes()), json!({}));
+    let page = doc(&s).pages.iter().next().unwrap();
+    let connector = page.connects.iter().next().expect("the pasted edge is glued").from_sheet;
+    let at = doc(&s).find_shape(Owner::Page(page.id), connector).unwrap();
+    let begin = doc(&s).shape(&at).unwrap().sheet.cell("BeginX").expect("a connector");
+    assert_eq!(begin.formula.text(), None, "the control: the paste leaves a plain place");
+    run(&mut s, "file.save", json!({}));
+    let xml = page_part(&std::fs::read(&path).unwrap());
+    assert_eq!(written(&xml, connector, "BeginX").0.as_deref(), Some(BEGIN), "{xml}");
+    assert_eq!(written(&xml, connector, "EndX").0.as_deref(), Some(END), "{xml}");
 }

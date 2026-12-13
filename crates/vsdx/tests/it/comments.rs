@@ -256,7 +256,8 @@ fn parents(doc: &Document) -> Vec<(u32, Option<u32>)> {
     doc.comments.iter().map(|c| (c.id, c.parent)).collect()
 }
 
-// The 0.2.4 writer (a1fed9856) emitted this stamp and link for these entries in file order.
+// Entries whose order in the part is not the order of their numbers, with a record of one link. The stamp of a record is made over the entries in the order of
+// their numbers, so it fits them in whatever order the part has them.
 const V32_LINK: &str = r#"<link id="4" parent="12"/>"#;
 const V33_THREADS: [(u32, Option<u32>); 4] = [(9, None), (12, Some(9)), (4, Some(9)), (2, None)];
 const V32_ENTRIES: [(u32, &str, &str); 4] = [
@@ -266,7 +267,9 @@ const V32_ENTRIES: [(u32, &str, &str); 4] = [
     (2, "2031-04-01T09:00:00Z", "page"),
 ];
 
-fn legacy_comments_file(links: &str) -> Vec<u8> {
+const V32_STAMP: &str = "035738e129078313";
+
+fn comments_with_a_record(links: &str) -> Vec<u8> {
     let entries = V32_ENTRIES
         .map(|(id, date, text)| {
             let shape = if id == 2 { "" } else { r#" ShapeID="5""# };
@@ -276,7 +279,7 @@ fn legacy_comments_file(links: &str) -> Vec<u8> {
     let xml = comments_xml(&format!(r#"<AuthorList><AuthorEntry ID="1" Name="Ada" Initials="A"/></AuthorList><CommentList>{entries}</CommentList>"#));
     let extra = Pkg::new().part(COMMENTS, CT, xml).rel(DOC, "rId91", &format!("{VIS}comments"), "comments.xml");
     let solution = format!(
-        r#"<SolutionXML Name="DiaCraft"><dc:Data xmlns:dc="urn:app.diacraft:extension" dc:version="1"><dc:item kind="comments" fp="e75b79f248618163"><comments>{links}</comments></dc:item></dc:Data></SolutionXML>"#
+        r#"<SolutionXML Name="DiaCraft"><dc:Data xmlns:dc="urn:app.diacraft:extension" dc:version="1"><dc:item kind="comments" fp="{V32_STAMP}"><comments>{links}</comments></dc:item></dc:Data></SolutionXML>"#
     );
     VsdxBuilder::new()
         .page(PageSpec::new(1, "P").shapes(&diacraft_testkit::package::shape(5, "")))
@@ -296,9 +299,9 @@ fn check_v32_threads(doc: &Document, reply_parent: Option<u32>) {
 }
 
 #[test]
-fn legacy_comments_keep_the_explicit_threads_across_saves_even_with_zero_links() {
+fn a_record_keeps_the_explicit_threads_across_saves_even_with_zero_links() {
     for (links, reply_parent) in [(V32_LINK, Some(12)), ("", None)] {
-        let original = legacy_comments_file(links);
+        let original = comments_with_a_record(links);
         let (base, report) = read_ok(&original);
         assert_eq!((report.carry.kept, report.carry.stale), (1, 0), "{:?}", parents(&base));
         check_v32_threads(&base, reply_parent);
@@ -327,8 +330,8 @@ fn legacy_comments_keep_the_explicit_threads_across_saves_even_with_zero_links()
 }
 
 #[test]
-fn legacy_comments_with_changed_text_date_or_anchor_use_the_standard_threads() {
-    let original = legacy_comments_file(V32_LINK);
+fn a_record_over_comments_with_changed_text_date_or_anchor_gives_the_standard_threads() {
+    let original = comments_with_a_record(V32_LINK);
     for (before, after, parent) in
         [(">answer<", ">changed<", 9), ("09:02:00Z", "09:03:00Z", 9), (r#"ShapeID="5" Date="2031-04-01T09:02"#, r#"Date="2031-04-01T09:02"#, 2)]
     {
@@ -349,7 +352,7 @@ fn legacy_comments_with_changed_text_date_or_anchor_use_the_standard_threads() {
 }
 
 #[test]
-fn legacy_comments_with_a_bad_later_link_discard_the_whole_record() {
+fn a_record_with_a_bad_later_link_is_discarded_whole() {
     for invalid in [
         r#"<link id="9" parent="x"/>"#,
         r#"<link id="9" parent="99"/>"#,
@@ -362,7 +365,7 @@ fn legacy_comments_with_a_bad_later_link_discard_the_whole_record() {
         r#"<link id="9" parent="12"><link id="2" parent="99"/></link>"#,
         "</comments><comments>",
     ] {
-        let (doc, report) = read_ok(&legacy_comments_file(&format!("{V32_LINK}{invalid}")));
+        let (doc, report) = read_ok(&comments_with_a_record(&format!("{V32_LINK}{invalid}")));
         assert_eq!(report.warning_count("diacraft_item_damaged"), 1, "{invalid}: {:?}", report.carry);
         assert_eq!((report.carry.kept, report.carry.stale, report.carry.left_out), (0, 0, 1));
         assert_eq!(parents(&doc), V33_THREADS);
@@ -374,8 +377,8 @@ fn legacy_comments_with_a_bad_later_link_discard_the_whole_record() {
 }
 
 #[test]
-fn legacy_comments_without_a_readable_unique_record_use_the_standard_threads() {
-    let original = legacy_comments_file(V32_LINK);
+fn comments_without_a_readable_unique_record_use_the_standard_threads() {
+    let original = comments_with_a_record(V32_LINK);
     let absent = edit_part(&original, SOLUTION, |_| r#"<SolutionXML Name="DiaCraft"/>"#.to_owned());
     let unreadable = edit_part(&original, SOLUTION, |_| "<SolutionXML".to_owned());
     let ambiguous = edit_part(&original, SOLUTION, |xml| {
@@ -393,21 +396,19 @@ fn legacy_comments_without_a_readable_unique_record_use_the_standard_threads() {
 }
 
 #[test]
-fn legacy_comments_retry_only_with_budget_for_the_second_stamp_and_link() {
-    let original = legacy_comments_file(V32_LINK);
-    // Four entries and their count cost five steps per stamp. Applying the record costs one more for its link.
-    for (budget, stamped, kept) in [(5, 5, false), (10, 10, false), (11, 10, true)] {
-        work::reset();
-        let (doc, report) = read(&original, &diacraft_vsdx::Limits { max_carry_steps: budget, ..Default::default() }).unwrap();
-        assert_eq!(work::carry_items_stamped(), stamped, "{budget}");
-        assert_eq!(doc.comments.get(4).unwrap().parent, Some(if kept { 12 } else { 9 }));
-        assert_eq!(report.carry.stale, 0, "{budget}");
-        assert_eq!(report.warning_count("diacraft_items_not_read"), u64::from(!kept), "{budget}");
-    }
+fn a_stamp_made_over_the_entries_in_file_order_does_not_fit() {
+    // The stamp that 0.2.4 wrote for these entries and this link. Nothing is made a second time over the part's order, so the record does not fit.
+    let original = edit_part(&comments_with_a_record(V32_LINK), SOLUTION, |xml| xml.replace(V32_STAMP, "e75b79f248618163"));
+    work::reset();
+    let (doc, report) = read_ok(&original);
+    assert_eq!(work::carry_items_stamped(), 5, "four entries and their count, once");
+    assert_eq!((report.carry.kept, report.carry.stale), (0, 1), "{:?}", parents(&doc));
+    assert_eq!(parents(&doc), V33_THREADS);
+    assert_eq!(part(&save(&doc, &original, &doc), COMMENTS), part(&original, COMMENTS));
 }
 
 #[test]
-fn a_canonical_comments_stamp_still_fits_reordered_entries_on_the_first_pass() {
+fn a_comments_stamp_fits_reordered_entries_in_one_pass() {
     let written = write_with(&two_threads(), None, &WriteOptions::default()).unwrap().bytes;
     let reordered = edit_part(&written, COMMENTS, |xml| {
         let first = xml.find("<CommentEntry ").unwrap();

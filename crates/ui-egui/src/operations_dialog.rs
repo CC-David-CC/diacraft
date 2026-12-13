@@ -181,7 +181,7 @@ impl DiacraftApp {
                 }
             });
             ui.add_space(6.0);
-            buttons_and_error(ui, &t, "offset", dialog.error.as_deref(), &mut seen, &mut ok, &mut cancel);
+            buttons_and_error(ui, &t, ("offset", "offset"), dialog.error.as_deref(), &mut seen, &mut ok, &mut cancel);
         });
         self.finish_dialog(ctx, modal.response.rect, seen, typing, &mut ok, &mut cancel);
         self.ui.offset_dialog = Some(dialog);
@@ -223,7 +223,7 @@ impl DiacraftApp {
                 seen.push((name.to_owned(), r.rect, true));
             }
             ui.add_space(6.0);
-            buttons_and_error(ui, &t, "fit", dialog.error.as_deref(), &mut seen, &mut ok, &mut cancel);
+            buttons_and_error(ui, &t, ("fit", "fit_curve"), dialog.error.as_deref(), &mut seen, &mut ok, &mut cancel);
         });
         self.finish_dialog(ctx, modal.response.rect, seen, typing, &mut ok, &mut cancel);
         self.ui.fit_dialog = Some(dialog);
@@ -263,7 +263,7 @@ impl DiacraftApp {
 fn buttons_and_error(
     ui: &mut egui::Ui,
     t: &Tokens,
-    prefix: &str,
+    (prefix, help): (&str, &'static str),
     error: Option<&str>,
     seen: &mut Vec<(String, egui::Rect, bool)>,
     ok: &mut bool,
@@ -275,6 +275,7 @@ fn buttons_and_error(
         ui.add_space(4.0);
     }
     ui.horizontal(|ui| {
+        crate::widgets::dialog_help(ui, help, None);
         for (label, key, primary) in [("OK", "ok", true), ("Cancel", "cancel", false)] {
             let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
             seen.push((format!("{prefix}.{key}"), b.rect, true));

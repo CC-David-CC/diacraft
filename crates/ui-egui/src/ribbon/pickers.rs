@@ -76,16 +76,24 @@ pub(crate) fn colour_of(app: &DiacraftApp, key: &str) -> Mix<Option<Rgb>> {
                 None => Mix::Nothing,
             }
         }
+        "glow_colour" => some_colour(app.glow_colour_mix()),
+        "depth_colour" => some_colour(app.depth_colour_mix()),
+        "contour_colour" => some_colour(app.contour_colour_mix()),
         "shadow_color" => match app.shadow_mix() {
             Mix::One(Some(shadow)) => Mix::One(Some(shadow.colour)),
             Mix::One(None) | Mix::Mixed => Mix::Mixed,
             Mix::Nothing => Mix::Nothing,
         },
-        _ => match app.text_colour_mix() {
-            Mix::One(rgb) => Mix::One(Some(rgb)),
-            Mix::Mixed => Mix::Mixed,
-            Mix::Nothing => Mix::Nothing,
-        },
+        _ => some_colour(app.text_colour_mix()),
+    }
+}
+
+/// A colour every shape selected has, as a colour control reads one that can also be none.
+fn some_colour(mix: Mix<Rgb>) -> Mix<Option<Rgb>> {
+    match mix {
+        Mix::One(rgb) => Mix::One(Some(rgb)),
+        Mix::Mixed => Mix::Mixed,
+        Mix::Nothing => Mix::Nothing,
     }
 }
 

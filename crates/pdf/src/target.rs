@@ -2,8 +2,10 @@
 //!
 //! Every path is written in points with the page's transform applied (y down: Krilla puts the origin at the page's top-left corner and
 //! flips for the file), so a path needs no matrix of its own; a gradient, a picture and a text run carry the one matrix they need. A clip is
-//! a clipping path around what it clips. **Blurs are not written** (PDF has no blur): the walk draws a blurred shadow hard-edged and says so
-//! ([`Target::can_blur`] is false).
+//! a clipping path around what it clips. **A blur and a masked layer** (the effects of a shape) are written down as they are told, and then
+//! as PDF can say them: soft masks, with pictures of the blurs (`soft`).
+
+mod soft;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -12,7 +14,7 @@ use std::sync::Arc;
 use craft_pdf::write::backend as krilla;
 use diacraft_color::Rgba;
 use diacraft_render::export::{ExportError, TextMode, pixmap_png};
-use diacraft_render::{Face, Gradient, GradientKind, Paint, Pixmap, Target, TextRun};
+use diacraft_render::{Face, Gradient, GradientKind, Layer, Paint, Pixmap, Recorder, Target, TextRun};
 use krilla::color::rgb;
 use krilla::geom::{Path, PathBuilder, Size, Transform};
 use krilla::image::Image;
@@ -39,13 +41,15 @@ pub(crate) const BYTES_PER_GLYPH: u64 = 48;
 /// [`PdfTarget::with_print_limits`]): a polyline of thousands of points across thirty tiles would otherwise be written whole on each.
 const CUT_ABOVE_ELEMENTS: usize = 64;
 
-/// A clip pushed and not yet popped.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Clip {
-    /// On the surface: a `pop` takes it off.
+/// A clip or a transform pushed and not yet popped.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// A clip on the surface: a `pop` takes it off.
     Pushed,
     /// A clip that leaves nothing (an empty path): nothing is drawn until it is popped, and nothing was pushed.
     Nothing,
+    /// A transform, with `to_px` as it was before it: nothing is on the surface for it.
+    Moved(Affine),
 }
 
 pub(crate) struct PdfTarget<'a> {
@@ -54,9 +58,13 @@ pub(crate) struct PdfTarget<'a> {
     size: (f64, f64),
     /// Points to a paper inch.
     scale: f64,
-    clips: Vec<Clip>,
-    /// How many of `clips` are [`Clip::Nothing`]: while there is one, nothing is drawn.
+    /// `to_px` as the target was made, with no transform in force: what a print's clip is seen through.
+    page_to_px: Affine,
+    scopes: Vec<Scope>,
+    /// How many of `scopes` are [`Scope::Nothing`]: while there is one, nothing is drawn.
     nothing: usize,
+    /// How many of `scopes` are [`Scope::Moved`].
+    moved: usize,
     text: TextMode,
     /// The fonts written so far, by face id: `None` for a face that may not be embedded or could not be read for it.
     fonts: HashMap<u64, Option<Font>>,
@@ -67,6 +75,8 @@ pub(crate) struct PdfTarget<'a> {
     print: Option<PrintLimits>,
     /// What the content written so far is counted as costing, in bytes.
     written: u64,
+    /// What is drawn inside a blur or a masked layer, written down until the outermost of them is closed.
+    capture: Option<Box<Recorder>>,
 }
 
 /// What a sheet of a print is held to.
@@ -104,7 +114,22 @@ fn in_range(values: &[f64]) -> bool {
 impl<'a> PdfTarget<'a> {
     pub(crate) fn new(surface: Surface<'a>, to_px: Affine, size: (f64, f64), text: TextMode) -> PdfTarget<'a> {
         let scale = to_px.determinant().abs().sqrt();
-        PdfTarget { surface, to_px, size, scale, clips: Vec::new(), nothing: 0, text, fonts: HashMap::new(), failed: None, print: None, written: 0 }
+        PdfTarget {
+            surface,
+            to_px,
+            size,
+            scale,
+            page_to_px: to_px,
+            scopes: Vec::new(),
+            nothing: 0,
+            moved: 0,
+            text,
+            fonts: HashMap::new(),
+            failed: None,
+            print: None,
+            written: 0,
+            capture: None,
+        }
     }
 
     /// Makes this the target of a print's sheet. **What lies outside `clip` (paper inches) is not written**: a path whose box (and stroke) misses
@@ -135,9 +160,10 @@ impl<'a> PdfTarget<'a> {
     }
 
     /// The path as it is to be written on a print's sheet: `None` when none of it can show (it, with the stroke's reach, misses the sheet's
-    /// printable part), cut to the part when it is straight-sided and long, else as it is. An export writes every path as it is.
+    /// printable part), cut to the part when it is straight-sided and long, else as it is. An export writes every path as it is, and so does a
+    /// print inside a transform (a reflection's mirror), where a path's own inches are not the sheet's.
     fn fitted<'p>(&self, path: &'p BezPath, stroke: Option<&kurbo::Stroke>) -> Option<Cow<'p, BezPath>> {
-        let Some(limits) = &self.print else { return Some(Cow::Borrowed(path)) };
+        let Some(limits) = self.print.as_ref().filter(|_| self.moved == 0) else { return Some(Cow::Borrowed(path)) };
         // A stroke reaches past its path by half its width, and a mitre by up to its limit times that: ten times the width is more than any line's.
         let reach = stroke.map_or(0.0, |s| s.width * s.miter_limit.clamp(1.0, 10.0) + 0.05);
         let area = limits.clip.inflate(reach, reach);
@@ -249,6 +275,130 @@ impl<'a> PdfTarget<'a> {
         self.surface.draw_path(&path);
     }
 
+    /// Strokes `path`, whose width and dashes are paper inches.
+    fn stroke_with(&mut self, path: &BezPath, stroke: &kurbo::Stroke, paint: &Paint) {
+        if !self.visible() {
+            return;
+        }
+        let Some(path) = self.fitted(path, Some(stroke)) else { return };
+        if !self.charge(BYTES_PER_PAINT + BYTES_PER_ELEMENT * path.elements().len() as u64) {
+            return;
+        }
+        let (Some((paint, opacity)), Some(path)) = (self.paint_of(paint, Affine::IDENTITY), self.path_of(&path)) else {
+            return;
+        };
+        let k = self.scale;
+        let width = stroke.width * k;
+        if !(width.is_finite() && width > 0.0 && width <= MAX_COORD) {
+            return;
+        }
+        let dash = dash_of(stroke, k);
+        let stroke = Stroke {
+            paint,
+            width: width as f32,
+            miter_limit: stroke.miter_limit.clamp(1.0, 1.0e4) as f32,
+            line_cap: match stroke.start_cap {
+                Cap::Butt => LineCap::Butt,
+                Cap::Square => LineCap::Square,
+                Cap::Round => LineCap::Round,
+            },
+            line_join: match stroke.join {
+                Join::Bevel => LineJoin::Bevel,
+                Join::Miter => LineJoin::Miter,
+                Join::Round => LineJoin::Round,
+            },
+            opacity,
+            dash,
+        };
+        self.surface.set_fill(None);
+        self.surface.set_stroke(Some(stroke));
+        self.surface.draw_path(&path);
+    }
+
+    /// Clips what follows to `path`, until the scope is popped.
+    fn clip(&mut self, path: &BezPath) {
+        // A print's sheet writes nothing once its budget is spent, a clip no more than a fill: the clip is pushed as one that leaves nothing, so
+        // that its pop balances it and nothing reaches the surface for it. (Inside a clip that leaves nothing nothing can show, and the clip is
+        // not written either.)
+        if self.print.is_some() && !(self.visible() && self.charge(BYTES_PER_PAINT + BYTES_PER_ELEMENT * path.elements().len() as u64)) {
+            self.nothing += 1;
+            self.scopes.push(Scope::Nothing);
+            return;
+        }
+        match self.path_of(path) {
+            Some(p) => {
+                // Clipped by the odd-crossings rule, as the fills the clips are made of are drawn.
+                self.surface.push_clip_path(&p, &FillRule::EvenOdd);
+                self.scopes.push(Scope::Pushed);
+            }
+            None => {
+                self.nothing += 1;
+                self.scopes.push(Scope::Nothing);
+            }
+        }
+    }
+
+    /// Moves what follows by `transform` (paper inches to paper inches), until the scope is popped.
+    fn move_by(&mut self, transform: Affine) {
+        self.scopes.push(Scope::Moved(self.to_px));
+        self.moved += 1;
+        self.to_px *= transform;
+        self.scale = self.to_px.determinant().abs().sqrt();
+    }
+
+    /// Takes the innermost clip or transform off.
+    fn pop_scope(&mut self) {
+        match self.scopes.pop() {
+            Some(Scope::Pushed) => self.surface.pop(),
+            Some(Scope::Nothing) => self.nothing = self.nothing.saturating_sub(1),
+            Some(Scope::Moved(before)) => {
+                self.to_px = before;
+                self.scale = before.determinant().abs().sqrt();
+                self.moved = self.moved.saturating_sub(1);
+            }
+            None => {}
+        }
+    }
+
+    /// Takes off the clips and transforms pushed since there were `scopes` of them.
+    fn unwind(&mut self, scopes: usize) {
+        while self.scopes.len() > scopes {
+            self.pop_scope();
+        }
+    }
+
+    /// Draws a picture (premultiplied RGBA, y down) through `place`, its pixel space to paper inches.
+    fn picture(&mut self, image: &Arc<Pixmap>, place: Affine) {
+        if !self.visible() {
+            return;
+        }
+        let png = match pixmap_png(image) {
+            Ok(png) => png,
+            Err(e) => {
+                self.failed.get_or_insert(e);
+                return;
+            }
+        };
+        // A picture's bytes are written into the file whole each time it is drawn, so they are counted each time.
+        if !self.charge(BYTES_PER_PAINT + png.len() as u64) {
+            return;
+        }
+        let m = self.to_px * place;
+        let (Some(size), true) = (Size::from_wh(f32::from(image.width()), f32::from(image.height())), in_range(&m.as_coeffs())) else {
+            return;
+        };
+        match Image::from_png(png.into(), true) {
+            Ok(img) => {
+                self.surface.push_transform(&xf(m));
+                self.surface.draw_image(img, size);
+                self.surface.pop();
+            }
+            Err(why) => {
+                self.failed.get_or_insert(ExportError::Encode(format!("a picture could not be written: {why}")));
+            }
+        }
+    }
+
     /// Closes what the walk left open and finishes the page's surface; the first failure, if there was one.
     pub(crate) fn finish(mut self) -> Result<(), ExportError> {
         self.rewind(0);
@@ -313,138 +463,148 @@ fn gradient_of(g: &Gradient, to_px: Affine) -> Option<krilla::paint::Paint> {
 
 impl Target for PdfTarget<'_> {
     fn to_px(&self) -> Affine {
-        self.to_px
+        self.capture.as_ref().map_or(self.to_px, |c| c.to_px())
     }
 
     fn size(&self) -> (f64, f64) {
         self.size
     }
 
+    fn print_ink_bounds(&mut self, bounds: Rect) {
+        if let Some(limits) = &mut self.print {
+            limits.clip = bounds;
+        }
+    }
+
     fn fill(&mut self, path: &BezPath, paint: &Paint, even_odd: bool) {
-        self.fill_with(path, paint, even_odd, Affine::IDENTITY);
+        match &mut self.capture {
+            Some(c) => c.fill(path, paint, even_odd),
+            None => self.fill_with(path, paint, even_odd, Affine::IDENTITY),
+        }
     }
 
     fn fill_with_paint_transform(&mut self, path: &BezPath, paint: &Paint, even_odd: bool, paint_transform: Affine) {
-        self.fill_with(path, paint, even_odd, paint_transform);
+        match &mut self.capture {
+            Some(c) => c.fill_with_paint_transform(path, paint, even_odd, paint_transform),
+            None => self.fill_with(path, paint, even_odd, paint_transform),
+        }
     }
 
     fn stroke(&mut self, path: &BezPath, stroke: &kurbo::Stroke, paint: &Paint) {
-        if !self.visible() {
-            return;
+        match &mut self.capture {
+            Some(c) => c.stroke(path, stroke, paint),
+            None => self.stroke_with(path, stroke, paint),
         }
-        let Some(path) = self.fitted(path, Some(stroke)) else { return };
-        if !self.charge(BYTES_PER_PAINT + BYTES_PER_ELEMENT * path.elements().len() as u64) {
-            return;
-        }
-        let (Some((paint, opacity)), Some(path)) = (self.paint_of(paint, Affine::IDENTITY), self.path_of(&path)) else {
-            return;
-        };
-        let k = self.scale;
-        let width = stroke.width * k;
-        if !(width.is_finite() && width > 0.0 && width <= MAX_COORD) {
-            return;
-        }
-        let dash = dash_of(stroke, k);
-        let stroke = Stroke {
-            paint,
-            width: width as f32,
-            miter_limit: stroke.miter_limit.clamp(1.0, 1.0e4) as f32,
-            line_cap: match stroke.start_cap {
-                Cap::Butt => LineCap::Butt,
-                Cap::Square => LineCap::Square,
-                Cap::Round => LineCap::Round,
-            },
-            line_join: match stroke.join {
-                Join::Bevel => LineJoin::Bevel,
-                Join::Miter => LineJoin::Miter,
-                Join::Round => LineJoin::Round,
-            },
-            opacity,
-            dash,
-        };
-        self.surface.set_fill(None);
-        self.surface.set_stroke(Some(stroke));
-        self.surface.draw_path(&path);
     }
 
-    fn blurred<F: FnOnce(&mut Self)>(&mut self, _sigma: f64, draw: F) {
-        // Not called: the walk asks `can_blur` first. If it is, the shadow is drawn sharp.
+    fn blurred<F: FnOnce(&mut Self)>(&mut self, sigma: f64, draw: F) {
+        let mark = self.mark();
+        self.push_blur(sigma);
         draw(self);
-    }
-
-    fn can_blur(&self) -> bool {
-        false
-    }
-
-    fn push_clip(&mut self, path: &BezPath) {
-        // A print's sheet writes nothing once its budget is spent, a clip no more than a fill: the clip is pushed as one that leaves nothing, so
-        // that its pop balances it and nothing reaches the surface for it. (Inside a clip that leaves nothing nothing can show, and the clip is
-        // not written either.)
-        if self.print.is_some() && !(self.visible() && self.charge(BYTES_PER_PAINT + BYTES_PER_ELEMENT * path.elements().len() as u64)) {
-            self.nothing += 1;
-            self.clips.push(Clip::Nothing);
-            return;
-        }
-        match self.path_of(path) {
-            Some(p) => {
-                // Clipped by the odd-crossings rule, as the fills the clips are made of are drawn.
-                self.surface.push_clip_path(&p, &FillRule::EvenOdd);
-                self.clips.push(Clip::Pushed);
-            }
-            None => {
-                self.nothing += 1;
-                self.clips.push(Clip::Nothing);
-            }
+        // The blur this call opened, with whatever the drawing inside it left open.
+        if self.mark() > mark {
+            self.rewind(mark + 1);
+            self.pop_blur();
         }
     }
 
-    fn pop_clip(&mut self) {
-        match self.clips.pop() {
-            Some(Clip::Pushed) => self.surface.pop(),
-            Some(Clip::Nothing) => self.nothing = self.nothing.saturating_sub(1),
+    fn push_blur(&mut self, sigma: f64) {
+        self.capturing().push_blur(sigma);
+    }
+
+    fn pop_blur(&mut self) {
+        if let Some(c) = &mut self.capture {
+            c.pop_blur();
+        }
+        self.write_when_whole();
+    }
+
+    fn blur_pixels_per_unit(&self) -> f64 {
+        soft::PIXELS_PER_POINT
+    }
+
+    fn can_mask(&self) -> bool {
+        true
+    }
+
+    fn push_mask(&mut self, layer: &Layer) {
+        self.capturing().push_mask(layer);
+    }
+
+    fn mask_content(&mut self) {
+        if let Some(c) = &mut self.capture {
+            c.mask_content();
+        }
+    }
+
+    fn pop_mask(&mut self) {
+        if let Some(c) = &mut self.capture {
+            c.pop_mask();
+        }
+        self.write_when_whole();
+    }
+
+    fn push_transform(&mut self, transform: Affine) {
+        match &mut self.capture {
+            Some(c) => c.push_transform(transform),
+            None => self.move_by(transform),
+        }
+    }
+
+    fn pop_transform(&mut self) {
+        match &mut self.capture {
+            Some(c) => c.pop_transform(),
+            None if matches!(self.scopes.last(), Some(Scope::Moved(_))) => self.pop_scope(),
             None => {}
         }
     }
 
+    fn layer_pixels(&self, layer: &Layer) -> Option<u64> {
+        self.samples_of_layer(layer)
+    }
+
+    fn blur_layer_pixels(&self, paper: Rect, spread_px: f64) -> u64 {
+        self.samples_of_blur(paper, spread_px)
+    }
+
+    fn push_clip(&mut self, path: &BezPath) {
+        match &mut self.capture {
+            Some(c) => c.push_clip(path),
+            None => self.clip(path),
+        }
+    }
+
+    fn pop_clip(&mut self) {
+        match &mut self.capture {
+            Some(c) => c.pop_clip(),
+            None => self.pop_scope(),
+        }
+    }
+
     fn image(&mut self, image: &Arc<Pixmap>, place: Affine) {
-        if !self.visible() {
-            return;
-        }
-        let png = match pixmap_png(image) {
-            Ok(png) => png,
-            Err(e) => {
-                self.failed.get_or_insert(e);
-                return;
-            }
-        };
-        // A picture's bytes are written into the file whole each time it is drawn, so they are counted each time.
-        if !self.charge(BYTES_PER_PAINT + png.len() as u64) {
-            return;
-        }
-        let m = self.to_px * place;
-        let (Some(size), true) = (Size::from_wh(f32::from(image.width()), f32::from(image.height())), in_range(&m.as_coeffs())) else {
-            return;
-        };
-        match Image::from_png(png.into(), true) {
-            Ok(img) => {
-                self.surface.push_transform(&xf(m));
-                self.surface.draw_image(img, size);
-                self.surface.pop();
-            }
-            Err(why) => {
-                self.failed.get_or_insert(ExportError::Encode(format!("a picture could not be written: {why}")));
-            }
+        match &mut self.capture {
+            Some(c) => c.image(image, place),
+            None => self.picture(image, place),
         }
     }
 
     fn mark(&self) -> usize {
-        self.clips.len()
+        self.scopes.len() + self.capture.as_ref().map_or(0, |c| c.mark())
     }
 
     fn rewind(&mut self, mark: usize) {
-        while self.clips.len() > mark {
-            self.pop_clip();
+        // What is being written down opened above the scopes on the surface, and nothing is pushed there while it is.
+        let below = self.scopes.len();
+        if let Some(c) = &mut self.capture {
+            if mark > below {
+                c.rewind(mark - below);
+                return;
+            }
+            // Closed as the recording closes them: a blur cut short is kept, a masked layer cut short is dropped.
+            c.rewind(0);
+            self.write_captured();
         }
+        self.unwind(mark);
     }
 
     fn wants_text(&self) -> bool {
@@ -452,7 +612,8 @@ impl Target for PdfTarget<'_> {
     }
 
     fn text_run(&mut self, run: &TextRun<'_>) -> bool {
-        crate::text::write_run(self, run)
+        // Letters inside a blur or a layer (a reflection's copy of a shape's words) are outlines: the shape's own words are the text.
+        self.capture.is_none() && crate::text::write_run(self, run)
     }
 }
 
@@ -499,7 +660,7 @@ mod tests {
                 target.fill(&area, &Paint::Solid(Rgba::rgb(255, 0, 0)), false);
                 target.pop_clip();
             }
-            assert!(target.clips.is_empty(), "every clip pushed was popped");
+            assert!(target.scopes.is_empty(), "every clip pushed was popped");
             target.finish()
         };
         page.finish();

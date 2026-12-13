@@ -1,1 +1,9 @@
 *.sh text eol=lf
+# The generated stencil index is compared byte for byte (`cargo xtask stencils --check`).
+crates/engine/stencil-index/*.tsv text eol=lf
+# The handwriting face and its licence are the upstream files, byte for byte (a test holds their digests).
+crates/fonts/faces/handwriting/* -text
+docs/licenses/fonts/Caveat-OFL.txt -text
+# DejaVu Sans and its licence are the upstream files of release 2.37, byte for byte (a test holds their digests).
+crates/fonts/faces/dejavu/* -text
+docs/licenses/fonts/DejaVu-LICENSE.txt -text

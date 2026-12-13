@@ -769,14 +769,14 @@ fn pres_v6_the_menu_is_previous_next_go_to_and_close_and_go_to_is_one_flat_list(
     assert_eq!(w.state().ui_panics(), 0);
 }
 
-/// The Page dialog as it opens with `selected` selected: the rows `pages` in one column, Cancel usable, Help quiet (no Help pane yet), and OK active unless the row selected
-/// is the page shown.
+/// The Page dialog as it opens with `selected` selected: the rows `pages` in one column, Cancel and Help usable, and OK active unless the row selected is the page
+/// shown.
 fn the_page_dialog_opens_on(w: &Window, pages: &[&str], selected: u32) {
     assert_eq!(rows_named(w, "pageDialog.page."), pages, "every page in one column, in the drawing's order");
     assert_eq!(page_dialog(w)["selected"], selected);
     assert_eq!(usable(w, "pageDialog.ok"), shown(w) != Some(u64::from(selected)), "OK is inactive while the row selected is the page shown");
     assert!(usable(w, "pageDialog.cancel"));
-    assert!(!usable(w, "pageDialog.help"), "Help is quiet until the window has a Help pane");
+    assert!(usable(w, "pageDialog.help"), "Help opens the dialog's topic");
     w.get_by_label("OK");
     w.get_by_label("Cancel");
 }
@@ -1130,8 +1130,9 @@ fn enter_on_a_button_of_the_page_dialog_presses_that_button() {
     tap(&mut w, Key::End, Modifiers::NONE);
     tab_to(&mut w, "Help");
     tap(&mut w, Key::Enter, Modifiers::NONE);
-    assert!(page_dialog(&w).is_object(), "Enter on the quiet Help does nothing");
+    assert!(page_dialog(&w).is_object(), "Help leaves the dialog open");
     assert_eq!(shown(&w), Some(2));
+    assert_eq!(w.state().window_state()["help"]["context"], "dialog:page", "and takes the Page dialog's help");
 
     tab_to(&mut w, "OK");
     tap(&mut w, Key::Enter, Modifiers::NONE);

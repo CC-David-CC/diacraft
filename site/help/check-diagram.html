@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en" data-generated="help">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Check a diagram · DiaCraft</title>
+  <meta name="description" content="Check a drawing against rules, list issues in the Issues pane, fix a loose connector or overlapping shapes, ignore what you accept, and import rule sets." />
+  <link rel="canonical" href="https://diacraft.dev/help/check-diagram" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="DiaCraft" />
+  <meta property="og:title" content="Check a diagram · DiaCraft" />
+  <meta property="og:description" content="Check a drawing against rules, list issues in the Issues pane, fix a loose connector or overlapping shapes, ignore what you accept, and import rule sets." />
+  <meta property="og:url" content="https://diacraft.dev/help/check-diagram" />
+  <meta property="og:image" content="https://diacraft.dev/assets/social.jpg" />
+  <meta property="og:image:alt" content="DiaCraft diagramming software, illustrated with an octopus connecting shapes." />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Check a diagram · DiaCraft" />
+  <meta name="twitter:description" content="Check a drawing against rules, list issues in the Issues pane, fix a loose connector or overlapping shapes, ignore what you accept, and import rule sets." />
+  <meta name="twitter:image" content="https://diacraft.dev/assets/social.jpg" />
+  <meta name="twitter:image:alt" content="DiaCraft diagramming software, illustrated with an octopus connecting shapes." />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#efe9dc" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0b0c" />
+  <link rel="icon" href="/assets/icon-32.png" type="image/png" sizes="32x32" />
+  <link rel="apple-touch-icon" href="/assets/icon-180.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="preload" href="/assets/hashed/besley-roman.f57f2cfa6c84.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="application/ld+json" data-generated="">
+    {
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      "description": "Check a drawing against rules, list issues in the Issues pane, fix a loose connector or overlapping shapes, ignore what you accept, and import rule sets.",
+      "headline": "Check a diagram",
+      "image": "https://diacraft.dev/assets/social.jpg",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "DiaCraft",
+        "url": "https://diacraft.dev/"
+      },
+      "url": "https://diacraft.dev/help/check-diagram"
+    }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast mast-ruled">
+    <div class="wrap mast-inner">
+      <a class="brand" href="/" aria-label="DiaCraft home"><img src="/assets/icon-64.png" alt="" width="64" height="64" />DiaCraft</a>
+      <nav class="links" aria-label="Main navigation">
+        <a href="/features.html">Features</a>
+        <a href="/guides/">Guides</a>
+        <a href="/changelog.html">Changelog</a>
+        <a class="nav-download" href="/#download">Downloads <span class="arrow arrow-down" aria-hidden="true"></span></a>
+        <a data-repo="" href="https://github.com/intergrado/diacraft" referrerpolicy="strict-origin" class="nav-github" aria-label="DiaCraft on GitHub"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M 6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C 13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg></a>
+      </nav>
+    </div>
+    <div class="ruler" aria-hidden="true"><div class="wrap"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span></div></div>
+  </header>
+  <main id="main">
+    <header class="page-head">
+      <div class="wrap page-head-inner">
+        <div class="page-title">
+          <p class="label label-wire crumb"><a href="/help/">Help</a><i aria-hidden="true">/</i><span>Diagrams</span></p>
+          <h1>Check a diagram</h1>
+          <p class="lead">A drawing can break rules that no one writes down: a connector that joins nothing, a step that no line reaches, two shapes drawn on top of each other. DiaCraft checks a drawing against a set of rules and lists each break as an <strong>issue</strong>. Nothing in the drawing changes until you choose to fix an issue.</p>
+        </div>
+      </div>
+    </header>
+    <div class="wrap doc">
+      <article class="prose">
+        <section id="check">
+          <h2>Check the drawing</h2>
+          <p>On the Process tab, in the Diagram Validation group, choose Check Diagram. The check looks at every foreground page and lists the issues in the <strong>Issues</strong> pane, which opens at the right of the drawing area. The pane does not check again by itself: choose Check Diagram again after you change the drawing. Undo takes a check back, and the list returns to what it was.</p>
+          <p>When the drawing breaks none of its rules, a box says so and the pane stays closed.</p>
+          <p>A drawing that holds no rule set is checked against the <strong>DiaCraft Rule Set</strong>, which the check imports into it first.</p>
+        </section>
+        <section id="rules">
+          <h2>What the rules look for</h2>
+          <p>A drawing holds <strong>rule sets</strong>. Each rule set holds rules, and each rule has a category. DiaCraft ships two:</p>
+          <div class="table-scroll" tabindex="0" role="group" aria-label="What the rules look for">
+            <table>
+              <thead>
+                <tr><th scope="col">Rule set</th><th scope="col">What it looks for</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">DiaCraft Rule Set</th><td>A connector that is not glued to a shape at one end or both (<strong>Loose connector</strong>); a shape that overlaps another shape on the same page (<strong>Overlapping shapes</strong>)</td></tr>
+                <tr><th scope="row">Flowchart Rule Set</th><td>A connector not glued at both ends; a step with no connector in or no connector out; a page with no start shape or no end shape; a shape that nothing joins; a start or end shape with connectors both in and out; a decision with fewer than two ways out; a connector glued to a shape that is not a flowchart shape; a flowchart shape with no text; a shape in no swimlane of a cross-functional flowchart</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>The Flowchart Basic and Cross-Functional Flowchart templates hold the Flowchart Rule Set already.</p>
+          <p>Two shapes overlap when both are at the top of the page, both have an area, and the area they share is larger than a hundredth of a square inch. A shape inside a container, a callout and its shape, and a shape that stays on the border of another are not counted. The check follows the outline of a shape, so a shape that only has the other's box over it does not count.</p>
+        </section>
+        <section id="pane">
+          <h2>Go through the issues</h2>
+          <p>The <strong>Issues</strong> pane lists each issue with the <strong>Rule</strong> that raised it and its <strong>Category</strong>. Choose an issue to go to its page and select its shape. An issue of a page has no shape, and selects none.</p>
+          <ul>
+            <li>Right-click an issue to ignore it, ignore its rule, show the ignored issues, or arrange the list by rule, by category or by page.</li>
+            <li>The line at the bottom of the pane says when the drawing was last checked and how many issues are listed and ignored.</li>
+            <li>An issue whose shape or page has been deleted since the check stays on the list, greyed, until you check again.</li>
+          </ul>
+          <p>You can open and close the pane with Issues Window. The issues are saved with the drawing, so the pane shows them again when you open the file.</p>
+        </section>
+        <section id="fix">
+          <h2>Fix an issue</h2>
+          <p>An issue can have one button in its row. It does one thing and one undo step takes it back.</p>
+          <ul>
+            <li><strong>Delete Connector</strong> deletes the connector of a loose connector issue.</li>
+            <li><strong>Select Both</strong> selects the shape and every shape it overlaps, so that you can move them apart.</li>
+          </ul>
+          <p>The list does not change when you fix an issue. Check the diagram again to see what is left.</p>
+        </section>
+        <section id="ignore">
+          <h2>Ignore an issue or a rule</h2>
+          <p>Use Ignore This Issue on the Process tab, or the right-click menu of the pane, for what you accept.</p>
+          <ul>
+            <li><strong>Ignore This Issue</strong> hides one issue.</li>
+            <li><strong>Ignore Rule</strong> hides every issue of the issue's rule.</li>
+            <li><strong>Show Ignored Issues</strong> lists the ignored issues too, in a shaded row, with a column that says whether the issue or its rule is ignored.</li>
+            <li><strong>Stop Ignoring This Issue</strong> and <strong>Stop Ignoring Rule</strong> bring the issues back.</li>
+          </ul>
+          <p>An issue you ignored stays ignored when you check again, and so does a rule. Each of these is one undo step. A lock on a layer never stops you from ignoring an issue, because ignoring changes no shape.</p>
+        </section>
+        <section id="rules-to-check">
+          <h2>Choose the rules</h2>
+          <p>Choose Rules to Check to see the rule sets of the drawing. A ticked rule set is checked. Untick one to leave it out; its issues leave the list and come back if you tick it again.</p>
+          <p>Choose Import Rules From to put the Flowchart Rule Set or the DiaCraft Rule Set into the drawing, or every rule set of another open drawing. A rule set that the drawing already holds under the same name is replaced, so importing twice leaves one.</p>
+        </section>
+        <section id="files">
+          <h2>What a file keeps</h2>
+          <p>A <code>.vsdx</code> file may carry rule sets that DiaCraft cannot run, such as the BPMN 2.0 rule set or a company's own. They are kept as they are, listed in Rules to Check and saved again with the file, and the check leaves their issues in place. DiaCraft runs a rule when every function in its expressions is one it knows.</p>
+          <p>Saving as a <code>.vsdx</code> drawing writes the rule sets, the issues and when the drawing was last checked into the file. A DiaCraft drawing and an OpenDocument drawing keep them too.</p>
+        </section>
+        <section id="not-yet">
+          <h2>What is not available yet</h2>
+          <p>The check does not look for missing alt text. For that, see <a href="/help/accessibility-check.html">Check a drawing's accessibility</a>. It also does not offer a fix that glues a connector or moves a shape for you.</p>
+        </section>
+      </article>
+      <aside class="rail">
+        <nav class="toc" aria-label="On this page">
+          <p class="label">On this page</p>
+          <ol>
+            <li><a href="#check"><span>Check the drawing</span></a></li>
+            <li><a href="#rules"><span>What the rules look for</span></a></li>
+            <li><a href="#pane"><span>Go through the issues</span></a></li>
+            <li><a href="#fix"><span>Fix an issue</span></a></li>
+            <li><a href="#ignore"><span>Ignore an issue or a rule</span></a></li>
+            <li><a href="#rules-to-check"><span>Choose the rules</span></a></li>
+            <li><a href="#files"><span>What a file keeps</span></a></li>
+            <li><a href="#not-yet"><span>What is not available yet</span></a></li>
+          </ol>
+        </nav>
+      </aside>
+    </div>
+    <section class="closing closing-slim" aria-labelledby="closing-title">
+      <div class="wrap closing-inner">
+        <div class="closing-copy">
+          <h2 id="closing-title">Get <em>DiaCraft.</em></h2>
+          <div class="actions"><a class="btn" href="/#download">Download DiaCraft <span class="arrow arrow-down" aria-hidden="true"></span></a><a data-app="" href="https://diacraft.app/" class="btn btn-ghost">Open DiaCraft in your browser <span class="arrow" aria-hidden="true"></span></a></div>
+          <p class="closing-note">Linux · Windows · macOS · Browser</p>
+        </div>
+        <img class="closing-art" src="/assets/hashed/octopus.79b55756b738.webp" alt="An engraved octopus holds a process rectangle and a decision diamond, joined by a connector." width="720" height="720" loading="lazy" />
+      </div>
+    </section>
+  </main>
+  <footer class="mast">
+    <div class="ruler" aria-hidden="true"><div class="wrap"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span></div></div>
+    <div class="wrap foot-inner foot-block">
+      <div class="foot-brand">
+        <a class="brand" href="/"><img src="/assets/icon-64.png" alt="" width="64" height="64" loading="lazy" />DiaCraft</a>
+        <p>Free diagram software for Linux, Windows, macOS and the browser. Open source, under the MIT or Apache 2.0 licence.</p>
+      </div>
+      <nav aria-label="Footer">
+        <div><p class="label">Product</p><a href="/features.html">Features</a><a href="/feature-comparison.html">Feature comparison</a><a href="/vsdx-editor.html">Visio alternative</a><a href="/#download">Downloads</a><a href="/browser.html">In your browser</a><a href="/changelog.html">Changelog</a></div>
+        <div><p class="label">Diagrams</p><a href="/flowcharts.html">Flowcharts</a><a href="/org-charts.html">Org charts</a><a href="/architecture-diagrams.html">Architecture</a></div>
+        <div><p class="label">Guides</p><a href="/guides/">All guides</a><a href="/guides/getting-started.html">First diagram</a><a href="/guides/file-formats.html">File formats</a><a href="/guides/native-format.html">Native format</a><a href="/guides/command-line.html">Command line</a><a href="/guides/agents.html">AI agents</a></div>
+        <div><p class="label">Project</p><a data-repo="" href="https://github.com/intergrado/diacraft" referrerpolicy="strict-origin">GitHub</a><a data-repo="/issues" href="https://github.com/intergrado/diacraft/issues" referrerpolicy="strict-origin">Issues</a><a href="/privacy.html">Privacy</a></div>
+      </nav>
+      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd.</p>
+    </div>
+  </footer>
+</body>
+</html>

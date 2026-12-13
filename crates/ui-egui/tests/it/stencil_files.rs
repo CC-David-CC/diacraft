@@ -94,6 +94,14 @@ fn stencil_bytes() -> Vec<u8> {
     VsdxBuilder::new().document_type(CT_STENCIL).master(with_icon).master(triangle).master(hidden).master(odd).master(empty).build()
 }
 
+/// A stencil file of one master `master`, whose one shape (`ID` 5) holds `cells`.
+pub(crate) fn write_one_master(dir: &TempDir, name: &str, master: &str, cells: &str) -> PathBuf {
+    let path = dir.file(name);
+    let bytes = VsdxBuilder::new().document_type(CT_STENCIL).master(MasterSpec::new(1, master).shapes(&shape(5, cells))).build();
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
 pub(crate) fn write_stencil(dir: &TempDir, name: &str) -> PathBuf {
     let path = dir.file(name);
     std::fs::write(&path, stencil_bytes()).unwrap();
@@ -115,14 +123,14 @@ pub(crate) fn tile_names(w: &Window) -> Vec<String> {
     tiles.into_iter().map(|(n, ..)| n.trim_start_matches("shapes.tile.").to_owned()).collect()
 }
 
-/// The stencils' title rows, from the top: the Quick Shapes row and the search results are the window's own and are left out. A row the list
+/// The stencils' title rows, from the top: the Quick Shapes row is the window's own and is left out. A row the list
 /// shows no part of is listed too.
 pub(crate) fn rows(w: &mut Window) -> Vec<String> {
     w.rest();
     let mut rows = elements_named(w, "shapes.stencil.");
     rows.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
     let names = rows.into_iter().map(|(n, ..)| n.trim_start_matches("shapes.stencil.").to_owned());
-    names.filter(|n| n != "Quick Shapes" && n != "Search Results").collect()
+    names.filter(|n| n != "Quick Shapes").collect()
 }
 
 /// A click on the control `name`, then the window comes to rest (the dialog's thread and what follows are waited for).
@@ -574,6 +582,15 @@ pub(crate) fn many_masters(n: u32) -> Vec<u8> {
     let mut builder = VsdxBuilder::new().document_type(CT_STENCIL);
     for k in 1..=n {
         builder = builder.master(MasterSpec::new(k, &format!("M{k}")).shapes(&diacraft_testkit::package::typical_shape(k)));
+    }
+    builder.build()
+}
+
+/// A stencil of a master for each of `names`, in order.
+pub(crate) fn masters_named(names: &[String]) -> Vec<u8> {
+    let mut builder = VsdxBuilder::new().document_type(CT_STENCIL);
+    for (id, name) in (1_u32..).zip(names) {
+        builder = builder.master(MasterSpec::new(id, name).shapes(&diacraft_testkit::package::typical_shape(id)));
     }
     builder.build()
 }

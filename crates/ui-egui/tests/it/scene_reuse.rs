@@ -32,7 +32,7 @@ fn cost() -> Cost {
 /// A session whose page holds `n` bundled crops, dropped in rows on a grid, the crops of every bundled stencil that has many masters in turn.
 fn session_of_crops(n: usize) -> (Session, u32, Vec<serde_json::Value>) {
     let mut session = diacraft_testkit::fixtures::landscape_session();
-    let rows: Vec<_> = diacraft_engine::stencil::bundled::BUNDLED.iter().filter(|row| row.masters > 20).collect();
+    let rows: Vec<_> = diacraft_engine::stencil::bundled_rows::rows().iter().filter(|row| row.masters > 20).collect();
     for row in &rows {
         session.execute("stencil.open", &json!({"id": row.id})).unwrap();
     }

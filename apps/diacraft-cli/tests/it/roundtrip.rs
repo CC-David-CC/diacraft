@@ -32,8 +32,15 @@ fn roundtrip(args: &[&str]) -> (Value, std::process::Output) {
     (report, out)
 }
 
+/// The one change a round trip expects is the time of its Save As, in the core properties.
+fn assert_the_save_time_expected(report: &Value) {
+    let expected = report["parts"]["expected"].as_array().unwrap_or_else(|| panic!("no expected list: {report}"));
+    assert_eq!(expected.len(), 1, "{report}");
+    assert_eq!((expected[0]["what"].clone(), expected[0]["part"].clone()), (json!("save_time"), json!("/docProps/core.xml")), "{report}");
+}
+
 #[test]
-fn an_unchanged_round_trip_says_every_part_is_the_same_but_the_writers_name_and_the_model_reads_back_equal() {
+fn an_unchanged_round_trip_says_every_part_is_the_same_but_the_writers_name_and_the_save_time_and_the_model_reads_back_equal() {
     let dir = TempDir::new("rt");
     let input = dir.write("in.vsdx", &drawing("application/vnd.ms-visio.drawing.main+xml"));
     let output = dir.path("out.vsdx");
@@ -43,7 +50,9 @@ fn an_unchanged_round_trip_says_every_part_is_the_same_but_the_writers_name_and_
     assert_eq!(report["saved"], true);
     assert_eq!(report["variant"], "vsdx");
     assert_eq!(report["sha256"].as_str().unwrap().len(), 64);
-    assert_eq!(report["parts"]["changed"], json!(["/docProps/app.xml"]), "{report}");
+    // Every Save As writes its time, and the line names that change as expected.
+    assert_eq!(report["parts"]["changed"], json!(["/docProps/core.xml", "/docProps/app.xml"]), "{report}");
+    assert_the_save_time_expected(&report);
     assert_eq!(report["parts"]["added_count"], 0);
     assert_eq!(report["parts"]["removed_count"], 0);
     assert_eq!(report["parts"]["content_types"]["equal"], true);
@@ -73,6 +82,8 @@ fn a_move_changes_the_cells_of_the_one_shape_and_nothing_else_and_the_report_nam
     assert_eq!(cells, ["PinX", "PinY"], "{report}");
     let changed: Vec<&str> = report["parts"]["changed"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
     assert!(changed.contains(&"/visio/pages/page1.xml") && changed.contains(&"/docProps/app.xml"), "{changed:?}");
+    // The move is counted as a change; only the time of the save is expected.
+    assert_the_save_time_expected(&report);
     assert!(!changed.contains(&"/visio/masters/master1.xml"), "{changed:?}");
     assert_eq!(report["model"]["equal"], false, "the model differs by the move, as it should");
 }
@@ -85,7 +96,7 @@ fn a_template_round_trips_as_the_file_itself_and_a_save_as_another_type_says_bot
     let (report, _) = roundtrip(&[s(&input), "--out", s(&output)]);
     assert_eq!(report["variant"], "vstx");
     assert_eq!(report["save"]["variant"], "vstx");
-    assert_eq!(report["parts"]["changed"], json!(["/docProps/app.xml"]));
+    assert_eq!(report["parts"]["changed"], json!(["/docProps/core.xml", "/docProps/app.xml"]));
     let other = dir.path("out.vsdx");
     let (report, _) = roundtrip(&[s(&input), "--out", s(&other)]);
     assert_eq!(report["save"]["variant"], "vsdx");
@@ -108,7 +119,7 @@ fn a_macro_enabled_file_saved_as_a_macro_free_type_is_a_report_with_the_error_an
     let input = dir.write("in.vsdm", &bytes);
     let same = dir.path("out.vsdm");
     let (report, _) = roundtrip(&[s(&input), "--out", s(&same)]);
-    assert_eq!(report["parts"]["identical"].as_u64().unwrap() + 1, report["parts"]["in"].as_u64().unwrap(), "{report}");
+    assert_eq!(report["parts"]["identical"].as_u64().unwrap() + 2, report["parts"]["in"].as_u64().unwrap(), "{report}");
     let plain = dir.path("out.vsdx");
     let (report, out) = roundtrip(&[s(&input), "--out", s(&plain)]);
     assert!(out.status.success());

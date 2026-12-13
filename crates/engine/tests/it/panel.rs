@@ -4,7 +4,6 @@
 //! The parts are synthetic: shapes that hold the marker, the rows and the connection points the design gives each part, which is what the stencil's masters hold.
 //! The place of a space is worked out here from the design's grid and not from the engine's code, so that the tests hold the two to the same numbers.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use diacraft_doc::{
@@ -67,7 +66,7 @@ fn formula(source: &str, value: f64) -> Cell {
     Cell::with_formula(source, Some(CellValue::from_text(&value.to_string()))).with_unit("IN")
 }
 
-fn cells(list: Vec<(&str, Cell)>) -> BTreeMap<CellName, Cell> {
+fn cells(list: Vec<(&str, Cell)>) -> diacraft_doc::Cells {
     list.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect()
 }
 

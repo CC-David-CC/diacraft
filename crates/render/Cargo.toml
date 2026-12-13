@@ -10,7 +10,14 @@ publish = false
 [lints]
 workspace = true
 
+[package.metadata.kani.flags]
+unstable = ["stubbing"]
+
 [dependencies]
+# The solid of a 3-D turn, built, culled and ordered back to front (`three_d.rs`).
+craft-effects = { workspace = true }
+# The inward offset of a shape's silhouette, which soft edges are made of (`effects.rs`).
+craft-pathops = { workspace = true }
 diacraft-calc = { workspace = true }
 diacraft-color = { workspace = true }
 # The count of the threads of a frame and how many the address space has room for (`diacraft_container::par`, `spare`): the ones a save and an open take.

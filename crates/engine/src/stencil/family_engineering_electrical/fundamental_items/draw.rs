@@ -4,6 +4,7 @@
 
 use super::super::kit::{Cv, F, Step};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 /// A body's half length on a line of half length `half`, held to the room across it.
 fn body(c: &Cv, f: &F, share: f64, aspect: f64) -> (f64, f64) {
@@ -514,7 +515,7 @@ pub(in crate::stencil) fn pickup_head(c: &mut Cv) {
     let r = (f.half * 0.45).min(c.across(&f) * 0.8);
     c.leads(&f, r);
     let o = f.o;
-    let at = |deg: f64| (o.0 + r * deg.to_radians().cos(), o.1 + r * deg.to_radians().sin());
+    let at = |deg: f64| (o.0 + r * deg.to_radians().same_cos(), o.1 + r * deg.to_radians().same_sin());
     c.run(at(-60.0), &[Step::A(at(90.0), at(240.0))]);
     c.line(&[(o.0 - r * 0.3, o.1 - r * 1.25), (o.0 + r * 0.3, o.1 - r * 1.25)]);
 }
@@ -577,7 +578,7 @@ pub(in crate::stencil) fn explosive_squib(c: &mut Cv) {
     for deg in [30.0_f64, 60.0, 90.0, 120.0, 150.0] {
         let a = deg.to_radians();
         let (i, j) = (r * 0.25, r * 0.75);
-        c.line(&[(o.0 + i * a.cos(), o.1 + i * a.sin()), (o.0 + j * a.cos(), o.1 + j * a.sin())]);
+        c.line(&[(o.0 + i * a.same_cos(), o.1 + i * a.same_sin()), (o.0 + j * a.same_cos(), o.1 + j * a.same_sin())]);
     }
 }
 

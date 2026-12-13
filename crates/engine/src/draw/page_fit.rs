@@ -6,7 +6,7 @@
 //!
 //! **Where it hooks.** [`fit_page`] is called by the commands that put a shape somewhere or change where it reaches, inside the command's own
 //! edit, so the growth is part of its one undo step: `shape.drop` (and a drop from a stencil file), `shape.move`, `shape.resize`, `shape.rotate`,
-//! `shape.flip`, `shape.align`, `edit.paste`, `shape.duplicate`, `text.box` and `connector.autoconnect`. It is given the shapes the command named or made, and no other: a shape that
+//! `shape.flip`, `shape.align`, `edit.paste`, `shape.duplicate`, `shape.transfer_page` (the page the shapes go to), `text.box` and `connector.autoconnect`. It is given the shapes the command named or made, and no other: a shape that
 //! was past the edge before is left where it is, and the page does not grow for it.
 //!
 //! Our rule. The page grows by **whole sheets** of its printer paper: one sheet is the paper (`PaperKind`) held the way
@@ -134,7 +134,7 @@ pub(super) fn shift_contents(doc: &mut Document, page: u32, (dx, dy): P) -> Resu
         return Err(Problem::failed("the page holds too many shapes to be carried"));
     }
     // A shape held to guides is carried by its guides, which are carried: its pins are left to them.
-    let (held, mut cells) = crate::snap::hold::shift_holds(doc, page, (dx, dy))?;
+    let (held, mut changed) = crate::snap::hold::shift_holds(doc, page, (dx, dy))?;
     let mut items: Vec<Lift> = Vec::with_capacity(tops);
     if let Some(p) = doc.page(page) {
         for (place, shape) in p.shapes.iter().enumerate() {
@@ -150,9 +150,9 @@ pub(super) fn shift_contents(doc: &mut Document, page: u32, (dx, dy): P) -> Resu
     let written = lift(doc, &items, &glued)?;
     for (item, names) in items.iter().zip(&written) {
         let sheet = SheetRef::Shape(item.at.clone());
-        cells.extend(names.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
+        changed.extend(names.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
     }
-    Ok(cells)
+    Ok(changed)
 }
 
 /// Makes the growth `sheets` of sheets `sheet` big. → whether the page grew (not when its size is protected by `GUARD`).
@@ -175,12 +175,12 @@ fn grow(doc: &mut Document, page: u32, sheets: Sheets, sheet: (f64, f64)) -> Res
     if outcomes.contains(&WriteOutcome::KeptGuarded) {
         return Ok(false);
     }
-    let mut cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(name, _)| (size.clone(), CellAddr::direct(name))).collect();
+    let mut changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(name, _)| (size.clone(), CellAddr::direct(name))).collect();
     let carry = (f64::from(sheets.left) * sheet.0, f64::from(sheets.bottom) * sheet.1);
     if carry != (0.0, 0.0) {
-        cells.extend(shift_contents(doc, page, carry)?);
+        changed.extend(shift_contents(doc, page, carry)?);
     }
-    settle_kept(doc, page, &Changes { cells, ..Changes::default() })?;
+    settle_kept(doc, page, &Changes { cells: changed, ..Changes::default() })?;
     Ok(true)
 }
 

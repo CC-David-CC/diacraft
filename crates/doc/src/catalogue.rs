@@ -22,6 +22,7 @@
 
 mod display;
 mod table;
+pub(crate) mod write_order;
 
 pub use display::{
     DISPLAY_ORDER, DisplaySection, SECTION_SPELLINGS, SectionKind, SectionRules, SheetKind, display_group, display_section, ix_to_row_number,

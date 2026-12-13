@@ -221,7 +221,7 @@ pub struct VsdxHeld {
 }
 
 /// The name DiaCraft states as the application that wrote a file (`docProps/app.xml`, `Application`): the writers of the VSDX format set it, and
-/// [`VsdxHeld::names_diacraft`] and the save into a file read it back.
+/// [`VsdxHeld::names_diacraft`] reads it back.
 pub const DIACRAFT_APPLICATION: &str = "DiaCraft";
 
 impl VsdxHeld {

@@ -103,10 +103,16 @@ pub(super) fn check_text(text: &str) -> Result<(), Problem> {
     if text.chars().take(MAX_TEXT_CHARS + 1).count() > MAX_TEXT_CHARS {
         return Err(Problem::bad(format!("`text` must be at most {MAX_TEXT_CHARS} characters")));
     }
-    if text.chars().any(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || matches!(c, '\u{fffe}' | '\u{ffff}')) {
+    if text.chars().any(unfit_char) {
         return Err(Problem::bad("`text` must not contain control characters other than line breaks and tabs, nor U+FFFE or U+FFFF"));
     }
     Ok(())
+}
+
+/// Whether a shape's text or tip, or a printed header's or footer's text, may not hold `c`: a control other than a line feed or a tab (the C0 range,
+/// DEL and the C1 range), or U+FFFE or U+FFFF, which no XML document may contain.
+pub(crate) fn unfit_char(c: char) -> bool {
+    (c.is_control() && !matches!(c, '\n' | '\t')) || matches!(c, '\u{fffe}' | '\u{ffff}')
 }
 
 /// The `Text` of the master shape that the shape `at` inherits from, found through `res`: a caller that asks for many shapes gives them one reader, which maps each master once. `None` for a shape
@@ -330,3 +336,6 @@ pub(crate) fn replaced(parts: &[TextPart], start: usize, end: usize, text: &str)
     }
     Ok(Some(out))
 }
+
+#[cfg(kani)]
+mod kani_proofs;

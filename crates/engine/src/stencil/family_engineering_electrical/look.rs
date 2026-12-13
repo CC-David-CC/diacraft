@@ -185,13 +185,14 @@ fn text_block(ee: &Ee, (w_mm, h_mm): (f64, f64), tips: &[&str]) -> Vec<(&'static
     let least_h = look.text_pt / 72.0 * LINE + 2.0 * look.margins_pt / 72.0;
     let n = number_text;
     // The least side is held by the formula, not only as the part drops: a part made narrower keeps it (a fixed length, which follows the drop scale).
+    // A side of the box of a run is signed, and the spec's share of it is signed with it.
     let side = |of: &str, share: f64, size: f64, least: f64| {
         let least = fixed_mm(least * MM_PER_INCH);
-        if size > 0.0 { format!("MAX({of}*{},{least})", n(share)) } else { least }
+        if size != 0.0 { format!("MAX({of}*{},{least})", n(share)) } else { least }
     };
     let width = side("Width", bw, w_in, LEAST_WIDTH_IN);
     let height = side("Height", bh, h_in, least_h);
-    let place = |of: &str, share: f64, size: f64| if size > 0.0 { format!("{of}*{}", n(share)) } else { "0".to_owned() };
+    let place = |of: &str, share: f64, size: f64| if size != 0.0 { format!("{of}*{}", n(share)) } else { "0".to_owned() };
     let (pin_x, pin_y) = match handle {
         Some(row) => (format!("Controls.{row}"), format!("Controls.{row}.Y")),
         None => (place("Width", x, w_in), place("Height", y, h_in)),

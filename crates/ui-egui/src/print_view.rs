@@ -24,10 +24,10 @@ use diacraft_engine::print::JobPlan;
 use egui::{Align2, CornerRadius, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::print::{Destination, Duplex, MAX_COPIES, MAX_ZOOM, MIN_ZOOM, PageRange, Spinner, spin};
 
 /// What the quiet controls' tips say: why DiaCraft does not do it yet.
-const HEADER_FOOTER_TIP: &str = "Edit Header & Footer: DiaCraft does not print headers or footers yet (not available yet)";
 const ADD_PRINTER_TIP: &str =
     "Add Printer...: DiaCraft does not add printers yet. Add one in your system's settings, then press Refresh (not available yet)";
 const PRINT_TO_FILE_TIP: &str =
@@ -88,7 +88,7 @@ impl DiacraftApp {
         paint_button_bg(ui, rect, &resp, enabled, false, t, 4);
         paint_glyph(ui, rect, glyph, if enabled { t.icon_ink } else { t.icon_ink_disabled });
         self.note(name, rect, enabled);
-        resp.on_hover_text(tip(label, enabled)).clicked() && enabled
+        resp.menu_tip(tip(label, enabled)).clicked() && enabled
     }
 
     /// A row of buttons, one pressed. Each is noted as `name.key`. → the key pressed.
@@ -114,7 +114,7 @@ impl DiacraftApp {
             paint_button_bg(ui, r, &resp, enabled, selected, t, 4);
             ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, theme::font(size::LABEL), widgets::label_colour(t, enabled));
             self.note(format!("{name}.{key}"), r, enabled);
-            if resp.on_hover_text(tip(label, enabled)).clicked() && enabled {
+            if resp.menu_tip(tip(label, enabled)).clicked() && enabled {
                 chosen = Some(*key);
             }
         }
@@ -177,7 +177,7 @@ impl DiacraftApp {
                 ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, t.input_border), StrokeKind::Inside);
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, "Cancel", theme::font(size::TAB + 1.0), t.text);
                 self.note("print.cancel", r, true);
-                if resp.on_hover_text("Stop the print before it reaches the printer").clicked() {
+                if resp.menu_tip("Stop the print before it reaches the printer").clicked() {
                     self.cancel_print();
                 }
             } else {
@@ -198,8 +198,9 @@ impl DiacraftApp {
                     theme::font(size::TAB + 2.0),
                     if enabled { t.accent_text } else { t.text_disabled },
                 );
+                self.keytips_row("print.start", resp.id, enabled);
                 self.note("print.start", r, enabled);
-                if resp.on_hover_text(tip(label, enabled)).clicked() && enabled {
+                if resp.menu_tip(tip(label, enabled)).clicked() && enabled {
                     self.begin_print(&ctx, None);
                 }
             }
@@ -220,6 +221,9 @@ impl DiacraftApp {
                 }
                 let colour = widgets::label_colour(t, editable);
                 ui.painter().text(row.center(), Align2::CENTER_CENTER, copies.to_string(), theme::font(size::TAB + 1.0), colour);
+                // Its key puts the keyboard on More copies, or on Fewer copies once there are as many as there can be.
+                let button = if copies < MAX_COPIES { "print.copies.up" } else { "print.copies.down" };
+                self.keytips_row("print.copies", ui.scope_id().with(button), editable);
                 self.note("print.copies", row, editable);
             });
         });
@@ -241,7 +245,7 @@ impl DiacraftApp {
                     if enabled { t.accent } else { t.text_disabled },
                 );
                 self.note("print.refresh", r, enabled);
-                if resp.on_hover_text("List the printers again").clicked() && enabled {
+                if resp.menu_tip("List the printers again").clicked() && enabled {
                     self.ui.print.forget_printers();
                 }
             }
@@ -319,26 +323,34 @@ impl DiacraftApp {
             .wrap(),
         );
         // The page's own paper, orientation and scale are changed in the Page Setup dialog, which opens over this view. Edit Header & Footer
-        // comes first, as R23 has them, and is quiet: no header or footer is built.
+        // comes first, as R23 has them, and opens the separate document-wide print settings.
         ui.add_space(4.0);
         let can_set_up = self.command_enabled("window.pageSetup").is_ok();
+        let can_edit_header_footer = self.command_enabled("window.headerFooter").is_ok();
         let (header_footer, set_up) = ui
             .horizontal_wrapped(|ui| {
-                let quiet = ui
+                let header_footer = ui
                     .add_enabled(
-                        false,
+                        can_edit_header_footer,
                         egui::Button::new(egui::RichText::new("Edit Header & Footer").font(theme::font(size::LABEL)))
                             .min_size(egui::vec2(140.0, 24.0)),
                     )
-                    .on_disabled_hover_text(HEADER_FOOTER_TIP);
+                    .disabled_menu_tip("Open a drawing to edit its print header and footer.");
                 let set_up = ui.add_enabled(
                     can_set_up,
                     egui::Button::new(egui::RichText::new("Page Setup...").font(theme::font(size::LABEL))).min_size(egui::vec2(110.0, 24.0)),
                 );
-                (quiet, set_up)
+                (header_footer, set_up)
             })
             .inner;
-        self.note("print.headerFooter", header_footer.rect, false);
+        self.keytips_row("print.headerFooter", header_footer.id, can_edit_header_footer);
+        self.keytips_row("print.page_setup", set_up.id, can_set_up);
+        self.note("print.headerFooter", header_footer.rect, can_edit_header_footer);
+        if header_footer.clicked()
+            && let Err(e) = self.execute("window.headerFooter", &serde_json::json!({}))
+        {
+            self.set_notice(&e.to_string());
+        }
         self.note("print.page_setup", set_up.rect, can_set_up);
         if set_up.clicked()
             && let Err(e) = self.execute("window.pageSetup", &serde_json::json!({"tab": "Print Setup"}))
@@ -377,7 +389,7 @@ impl DiacraftApp {
             } else {
                 range.says().to_owned()
             };
-            if resp.on_hover_text(words).clicked() && enabled {
+            if resp.menu_tip(words).clicked() && enabled {
                 chosen = Some(range);
             }
         }
@@ -419,6 +431,9 @@ impl DiacraftApp {
                 ui.painter().text(row.center(), Align2::CENTER_CENTER, value.to_string(), theme::font(size::TAB), colour);
                 let resp = ui.interact(row.shrink2(vec2(24.0, 0.0)), ui.scope_id().with(("print_spin", key)), Sense::hover());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, !running, format!("{label} {value}")));
+                // Its key puts the keyboard on the button that raises it, or on the one that lowers it at the last page.
+                let button = if value < count { up_name.as_str() } else { down_name.as_str() };
+                self.keytips_row(&format!("print.{key}"), ui.scope_id().with(button), !running);
                 self.note(format!("print.{key}"), row, !running);
                 ui.add_space(4.0);
             }
@@ -451,18 +466,19 @@ impl DiacraftApp {
                             ("uncollated", false, "1,1,1 2,2,2 3,3,3: the copies of each sheet come out together"),
                         ] {
                             let r = ui.selectable_value(&mut collate, collated, egui::RichText::new(label(collated)).font(theme::font(size::LABEL)));
-                            items.push((word, r.on_hover_text(says).rect));
+                            items.push((word, r.menu_tip(says).rect));
                         }
                     })
             })
             .inner;
         let shown = label(self.ui.print.choices.collate);
         combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, can_collate, format!("Collation: {shown}")));
-        let response = combo.response.on_hover_text(if can_collate {
+        let response = combo.response.menu_tip(if can_collate {
             "Collation: how several copies come out"
         } else {
             "Collation: only for several copies sent to a printer"
         });
+        self.keytips_row("print.collate", response.id, can_collate);
         self.note("print.collate", response.rect, can_collate);
         for (word, r) in items {
             self.note(format!("print.collate.{word}"), r, can_collate);
@@ -506,11 +522,11 @@ impl DiacraftApp {
                 ui.separator();
                 let add = ui
                     .add_enabled(false, egui::Button::selectable(false, egui::RichText::new("Add Printer...").font(theme::font(size::LABEL))))
-                    .on_disabled_hover_text(ADD_PRINTER_TIP);
+                    .disabled_menu_tip(ADD_PRINTER_TIP);
                 let mut to_file = false;
                 let file = ui
                     .add_enabled(false, egui::Checkbox::new(&mut to_file, egui::RichText::new("Print to File").font(theme::font(size::LABEL))))
-                    .on_disabled_hover_text(PRINT_TO_FILE_TIP);
+                    .disabled_menu_tip(PRINT_TO_FILE_TIP);
                 quiet_rows = Some((add.rect, file.rect));
             });
         if let Some((add, file)) = quiet_rows {
@@ -518,6 +534,7 @@ impl DiacraftApp {
             self.note("print.toFile", file, false);
         }
         combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, "Printer"));
+        self.keytips_row("print.printer", combo.response.id, enabled);
         self.note("print.printer", combo.response.rect, enabled);
         for (name, r) in items {
             self.note(format!("print.printer.{name}"), r, enabled);
@@ -604,7 +621,8 @@ impl DiacraftApp {
         let ppi = crate::print_preview::resolution(f64::from(w), f64::from(ctx.pixels_per_point()), (sheet.width, sheet.height), max_side);
         if let Some(doc) = self.session().document().cloned() {
             let color = self.ui.print.choices.color();
-            self.ui.print.preview.want(&ctx, &doc, (generation, revision, self.ui.print.scope_serial), n, &sheet, (ppi, color));
+            let of = (generation, revision, self.ui.print.scope_serial, self.ui.print.clock_serial);
+            self.ui.print.preview.want(&ctx, &doc, of, n, &sheet, (ppi, color));
         }
         if let Some(shown) = self.ui.print.preview.shown_for(generation, self.ui.print.scope_serial, n) {
             painter.image(shown.texture.id(), sheet_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), t.picture_tint);
@@ -672,7 +690,7 @@ impl DiacraftApp {
             };
             ui.painter().rect(r, CornerRadius::same(2), fill, Stroke::new(1.0, if selected { t.accent } else { t.page_border }), StrokeKind::Inside);
             self.note(format!("print.map.{}", sheet.number + 1), r, true);
-            if resp.on_hover_text(format!("Sheet {} (column {}, row {})", sheet.number + 1 - first + 1, sheet.col + 1, sheet.row + 1)).clicked() {
+            if resp.menu_tip(format!("Sheet {} (column {}, row {})", sheet.number + 1 - first + 1, sheet.col + 1, sheet.row + 1)).clicked() {
                 self.go_to_sheet(sheet.number);
             }
         }
@@ -727,8 +745,9 @@ impl DiacraftApp {
         name_toggle(&resp, true, self.ui.print.zoom.is_none(), "Fit the sheet");
         paint_button_bg(ui, fit_rect, &resp, true, self.ui.print.zoom.is_none(), t, 4);
         ui.painter().text(fit_rect.center(), Align2::CENTER_CENTER, "Fit", theme::font(size::LABEL), t.text);
+        self.keytips_row("print.fit", resp.id, true);
         self.note("print.fit", fit_rect, true);
-        if resp.on_hover_text("Show the whole sheet").clicked() {
+        if resp.menu_tip("Show the whole sheet").clicked() {
             self.ui.print.zoom = None;
             self.ui.print.pan = egui::Vec2::ZERO;
         }

@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 
+use diacraft_sort::SharedSort as _;
 /// A list of attribute `(name, value)` pairs in file order, names with their prefix as written. Cheap to clone and empty
 /// (a null pointer) for the common case of none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -220,7 +221,7 @@ impl Passthrough {
         self.reposition(offset, old.len(), new_len, |b| boundaries.get(b).copied().unwrap_or(new_len));
         let in_order = self.iter().map(|node| node.after).is_sorted();
         if !in_order {
-            self.nodes_mut().sort_by_key(|node| node.after);
+            self.nodes_mut().shared_sort_by_key(|node| node.after);
         }
     }
 }
@@ -300,3 +301,6 @@ pub(crate) fn after_edit(after: u32, offset: usize, old_len: usize, new_len: usi
         if inside <= old_len { offset.saturating_add(boundary(inside).min(new_len)) } else { at.saturating_add(new_len).saturating_sub(old_len) };
     u32::try_from(moved).unwrap_or(u32::MAX)
 }
+
+#[cfg(kani)]
+mod kani_k12;

@@ -2,7 +2,7 @@
 //! Style gallery, put on a structure's frame, lists and lanes in one step (`swimlane.style`). `docs/editing-commands.md` ("Swimlanes") has the rules.
 //!
 //! * The row is ours. A structure's style is the `User.DiaCraftSwimlaneStyle` row of its frame, one of [`FLOWCHART_STYLES`]' ids. **A new structure is Style No Fill 1**
-//!   ("A new flowchart is Style No Fill 1"). A frame with no such row (a drawing saved before a change, or one of another program) has no style, and keeps the look it was drawn with
+//!   ("A new flowchart is Style No Fill 1"). A frame with no such row (a pool's, or one of another program) has no style, and keeps the look it was drawn with
 //!   until a person applies one.
 //! * Our rule: a shape has one fill, and the table has two inks on a part, the bars #115472 and the inside white or #7098AA. **The frame fills its bars and nothing else**: its
 //!   title bar (its heading strip, as thick as it is, across the top for the four ordinary styles and down the left for the four Side Title ones) and, for a style with one, an edge band a third as
@@ -18,7 +18,7 @@
 
 use diacraft_doc::{CellAddr, Document, Lookup, RowKey, ShapeRef, SheetRef};
 
-use super::lists::{Anchor, Role, Trigger, is_pool, own_role, relayout};
+use super::lists::{Anchor, Role, Trigger, direction, is_pool, own_role, relayout, right_to_left};
 use super::page::Page;
 use super::settings::{length_cell, number_cell, put as put_row, text_cell};
 use super::{restyle, restyling};
@@ -93,7 +93,7 @@ fn fills_a_bar(doc: &Document, at: &ShapeRef) -> bool {
 /// cross-functional frame's title bar, a lane's label strip: a look whose `Bars` are some) **are white**, as [`white_words`] makes the words of a part a style is put on. A style puts no colour on a
 /// part with no words, and a new structure wears Style No Fill 1 from the start, when its frame has none: so the colour goes on when the words come. A text set on such a part
 /// (`draw::text_edit`'s `set_text` and `set_text_range`, in the same edit) whose first `Character` row holds no colour of its own takes [`BAR_TEXT`], a constant as `white_words` writes it; a
-/// colour the person gave stays, and a part with no bar (a phase, a frame a drawing saved before holds) is not touched. The row is one its characters use, so an `.odg` saved in place
+/// colour the person gave stays, and a part with no bar (a phase, a frame with no style) is not touched. The row is one its characters use, so an `.odg` saved in place
 /// writes it.
 pub(crate) fn words_on_bars(doc: &mut Document, page: u32, at: &ShapeRef) -> Result<(), Problem> {
     let colour_at = CellAddr::in_row("Character", None, RowKey::Ix(0), "Color");
@@ -193,7 +193,7 @@ pub fn apply(doc: &mut Document, page: u32, target: Option<u32>, style: &Flowcha
 /// [`apply`] whose lane title bands are measured in `inch` drawing units to an inch where the structure has none yet: the paper inch for a command, and a master's own inch for a drop on a
 /// page of another scale (`swimlane::create_in_unit`), whose lanes are drawn at the master's measure.
 pub(super) fn apply_in_unit(doc: &mut Document, page: u32, target: Option<u32>, style: &FlowchartStyle, inch: f64) -> Result<(), Problem> {
-    let (s, phases, lanes, was) = {
+    let (s, phases, lanes, was, backwards) = {
         let p = Page::read(doc, page)?;
         let s = super::swimlane::structure_for(&p, target)?;
         let frame = s.frame.ok_or_else(|| Problem::failed(format!("the list of lanes {} is in no frame, so it has no style to change", s.lanes)))?;
@@ -211,12 +211,21 @@ pub(super) fn apply_in_unit(doc: &mut Document, page: u32, target: Option<u32>, 
         }
         let lanes = p.list_members_of(s.lanes)?;
         let was = style_of(&p, frame)?;
-        (s, phases, lanes, was)
+        // A structure that runs from right to left has a side title down its right edge.
+        let backwards = match direction(&p, s.lanes)? {
+            Some(dir) => right_to_left(&p, &s, dir)?,
+            None => false,
+        };
+        (s, phases, lanes, was, backwards)
     };
     let frame = s.frame.ok_or_else(|| Problem::failed("the structure lost its frame"))?;
     lanes_behind_phases(doc, page, s.lanes, &phases)?;
     // The frame: its bars, the title bar on the style's side.
-    let side = if style.side_title { Side::Left } else { Side::Top };
+    let side = match (style.side_title, backwards) {
+        (true, true) => Side::Right,
+        (true, false) => Side::Left,
+        (false, _) => Side::Top,
+    };
     let look = if style.edge { &FRAME_BAR_EDGE_STYLE } else { &FRAME_BAR_STYLE };
     for r in restyling(doc, page, &[frame], false)? {
         restyle_keeping(doc, page, r.at, look, side, r.size, r.settings.band)?;
@@ -308,6 +317,7 @@ pub fn sample(id: &str) -> Result<Document, Problem> {
             lane_labels: &[],
             thicknesses: &[],
             margin: None,
+            phase_band: None,
             above: 0,
         },
     )?;

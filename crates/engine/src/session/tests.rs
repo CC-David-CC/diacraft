@@ -1411,7 +1411,7 @@ mod guard_of_an_edit {
         s.save_room = small(1, 64 << 20);
         // What the window draws while the words of a new box are typed, or a shape is dragged, is made on a copy by the engine's reads: no edit, whatever the keys and the pointer.
         for text in ["h", "he", "hello"] {
-            assert!(s.preview_text_box(1, (2.0, 2.0), (None, None), text).is_some());
+            assert!(s.preview_text_box(1, (2.0, 2.0), (None, None), text, false).is_some());
         }
         assert_eq!(s.save_checks, 0);
         s.execute("text.box", &json!({"page": 1, "x": 2.0, "y": 2.0, "text": "hello"})).unwrap();

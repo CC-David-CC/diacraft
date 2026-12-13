@@ -8,7 +8,7 @@
 //! * [`build`] is the finisher: it draws a master with the General batch's pen (`family_general::figure`) and the drawing of its stencil, and gives it its words, text format, style,
 //!   kind cells and hidden Shape Data.
 //! * The drawings are our own: [`brainstorming`], [`legend`], [`frameworks`], [`sticky`], [`charting`], [`marketing`], [`cycle`], [`matrix`] and [`pyramid`], on the shapes of [`kit`].
-//! * [`topics`] holds the topic commands of the brainstorming topics.
+//! * `hooks::topics` holds the topic commands of the brainstorming topics.
 //!
 //! * Owner's ruling: the Business Model Canvas is left out: no master, drop, menu row, search hit or tile, and its reference
 //!   name maps to nothing, so a drawing that holds it keeps its own copy.
@@ -32,7 +32,6 @@ mod matrix;
 mod pyramid;
 mod spec;
 mod sticky;
-mod topics;
 
 use diacraft_doc::Shape;
 
@@ -145,20 +144,6 @@ pub(super) fn own_ids() -> impl Iterator<Item = &'static str> {
 /// The search words DiaCraft adds to a master of this family (field M1), by its id.
 fn keywords(id: &str) -> &'static str {
     masters::WORDS.iter().find(|(known, _)| *known == id).map_or("", |(_, words)| words)
-}
-
-/// The drag law of a master of the family: a legend mark's handle let go on a connection point makes the mark ride on that shape; `None` leaves the drag
-/// to the generic rule.
-pub(super) fn control_drag_writes(
-    spec: &MasterSpec,
-    doc: &diacraft_doc::Document,
-    page: u32,
-    id: u32,
-    row: &str,
-    delta: (f64, f64),
-) -> Option<serde_json::Value> {
-    let mark = spec.id.starts_with("legend.") && spec.id != "legend.legend";
-    if mark { legend::ride_writes(doc, page, id, row, delta) } else { None }
 }
 
 /// The registration of the family: its stencils follow the earlier ones in More Shapes, under Business.

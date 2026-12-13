@@ -328,7 +328,7 @@ type Cells = Vec<(SheetRef, CellAddr)>;
 
 /// What placing the rows of a round did: the cells written, the shapes whose rows were looked at (the followers glued to them are routed after), and those whose rows were written.
 pub(super) struct Placed {
-    pub cells: Cells,
+    pub changed: Cells,
     pub targets: BTreeSet<u32>,
     pub moved: BTreeSet<u32>,
 }
@@ -449,8 +449,8 @@ impl Follow {
             targets.extend(self.changed.iter().copied().filter(|id| self.has_followers(*id)));
         }
         self.done.extend(routed.iter().copied());
-        let (cells, moved) = place_rows(doc, before, page, &targets)?;
-        Ok(Placed { cells, targets, moved })
+        let (changed, moved) = place_rows(doc, before, page, &targets)?;
+        Ok(Placed { changed, targets, moved })
     }
 }
 
@@ -549,19 +549,19 @@ fn place_rows(doc: &mut Document, before: &Document, page: u32, targets: &BTreeS
     if writes.is_empty() {
         return Ok((Vec::new(), BTreeSet::new()));
     }
-    let cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, addr, _)| (sheet.clone(), addr.clone())).collect();
+    let changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, addr, _)| (sheet.clone(), addr.clone())).collect();
     write_cells(doc, writes)?;
-    Ok((cells, moved))
+    Ok((changed, moved))
 }
 
 /// Places again the rows of plain values that ends are glued to, on each of `targets` that is a connector or a line on the page before and now (Reverse Ends, which routes its own followers).
 pub(super) fn place_again(doc: &mut Document, before: &Document, page: u32, targets: &BTreeSet<u32>) -> Result<Vec<(SheetRef, CellAddr)>, Problem> {
-    place_rows(doc, before, page, targets).map(|(cells, _)| cells)
+    place_rows(doc, before, page, targets).map(|(changed, _)| changed)
 }
 
 /// The changes a placing of rows made, for the recalculation that brings the ends glued to them up to date.
-pub(super) fn changes_of(cells: Vec<(SheetRef, CellAddr)>) -> Changes {
-    Changes { cells, only_if_read: true, ..Changes::default() }
+pub(super) fn changes_of(changed: Vec<(SheetRef, CellAddr)>) -> Changes {
+    Changes { cells: changed, only_if_read: true, ..Changes::default() }
 }
 
 #[cfg(test)]

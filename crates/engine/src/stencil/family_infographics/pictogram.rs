@@ -14,8 +14,7 @@
 
 use std::sync::Arc;
 
-use diacraft_doc::{Cell, CellName, Document, Owner, Resolver, Row, RowKey, Section, SheetRef, Value};
-use serde_json::{Value as Json, json};
+use diacraft_doc::{Cell, CellName, Row, Section, Value};
 
 use super::kit::{self, GROUP, Look};
 use crate::iconset::IconSeg;
@@ -219,39 +218,4 @@ pub(super) fn draw(facts: &'static Facts, pen: &mut Pen, look: &mut Look) {
     // The handle stands on the row at the share's place.
     pen.handle_at(0, f(format!("Width*{}", kit::own_share("Data1"))), h(0.0));
     let _ = E::N(0.0);
-}
-
-/// A number a cell of the shape `id` works out to.
-fn number(doc: &Document, page: u32, id: u32, addr: &CellAddr) -> Option<f64> {
-    let at = doc.find_shape(Owner::Page(page), id)?;
-    Resolver::new(doc).resolve(&SheetRef::Shape(at), addr)?.value.cell?.value.as_ref()?.number()
-}
-
-use diacraft_doc::CellAddr;
-
-/// The share a handle at `x` of a row `width` long stands for, in whole per cents.
-pub(super) fn share_at(x: f64, width: f64) -> f64 {
-    if width <= 0.0 || !x.is_finite() {
-        return 0.0;
-    }
-    ((x / width).clamp(0.0, 1.0) * 100.0).round() / 100.0
-}
-
-/// The writes of `Data 1` and `Data 2` for the share `share` (and the charts' share handles).
-pub(super) fn share_writes(page: u32, id: u32, share: f64) -> Json {
-    let per_cent = |s: f64| format!("{}%", number_text((s * 100.0).round()));
-    json!({"writes": [
-        {"page": page, "id": id, "cell": "Prop.Data1", "formula": per_cent(share)},
-        {"page": page, "id": id, "cell": "Prop.Data2", "formula": per_cent(1.0 - share)},
-    ]})
-}
-
-/// The drag law of a pictogram's handle: `delta` is the drag in the shape's frame.
-pub(super) fn drag_writes(_facts: &Facts, doc: &Document, page: u32, id: u32, row: &str, delta: (f64, f64)) -> Option<Json> {
-    if row != "Row_1" && row != "0" {
-        return None;
-    }
-    let x = number(doc, page, id, &CellAddr::in_row("Control", None, RowKey::name("Row_1"), "X"))?;
-    let width = number(doc, page, id, &CellAddr::direct("Width"))?;
-    Some(share_writes(page, id, share_at(x + delta.0, width)))
 }

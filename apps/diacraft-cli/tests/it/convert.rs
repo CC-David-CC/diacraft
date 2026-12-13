@@ -120,8 +120,7 @@ fn a_vsdx_drawing_goes_to_diacraft_and_back_with_the_same_content() {
     let second = converted(&native, &back, &[]);
     assert_eq!((second["in"].clone(), second["format"].clone()), (json!("diacraft"), json!("vsdx")));
     assert_eq!(second["bytes"].as_u64(), Some(std::fs::metadata(&back).unwrap().len()), "{second}");
-    let content = content_of(&input, &back);
-    assert_eq!((content["compared"].clone(), content["same"].clone(), content["count"].clone()), (json!(true), json!(true), json!(0)), "{content}");
+    crate::assert_same_but_for_the_save_time(&content_of(&input, &back));
     assert_eq!(files_in(&dir), ["a.diacraft", "back.vsdx", "in.vsdx"], "no temporary file is left beside what was written");
     // The names a person made up are not in a line.
     assert!(!first.to_string().contains("Secret") && !second.to_string().contains("Secret"));
@@ -136,8 +135,7 @@ fn a_drawing_the_engine_wrote_goes_through_diacraft_and_back_with_the_same_conte
     let back = dir.path("z.vsdx");
     converted(&written, &native, &[]);
     converted(&native, &back, &[]);
-    let content = content_of(&written, &back);
-    assert_eq!((content["compared"].clone(), content["same"].clone()), (json!(true), json!(true)), "{content}");
+    crate::assert_same_but_for_the_save_time(&content_of(&written, &back));
     // A `.diacraft` drawing the engine wrote goes to a VSDX type from its model, and to `.diacraft` again.
     let native_written = made_by_the_engine(&dir, "n.diacraft");
     let line = converted(&native_written, &dir.path("n.vsdx"), &[]);
@@ -157,7 +155,12 @@ fn an_odg_goes_to_diacraft_and_reopens_as_an_equal_model() {
     let (mut from_odg, mut from_native) = (Session::new(), Session::new());
     from_odg.execute("file.open", &json!({ "path": input })).unwrap();
     from_native.execute("file.open", &json!({ "path": native })).unwrap();
-    assert!(from_odg.document().unwrap() == from_native.document().unwrap(), "the model the `.diacraft` file reads as is the `.odg`'s");
+    // The Save As gives the drawing its time: the model is the `.odg`'s but for that.
+    let mut want = from_odg.document().unwrap().clone();
+    let time = from_native.document().unwrap().props.modified.clone();
+    assert!(time.is_some(), "the time of the save");
+    std::sync::Arc::make_mut(&mut want.props).modified = time;
+    assert!(&want == from_native.document().unwrap(), "the model the `.diacraft` file reads as is the `.odg`'s");
     assert_eq!(files_in(&dir), ["a.diacraft", "in.odg"]);
 }
 
@@ -218,8 +221,7 @@ fn an_odg_goes_to_an_odg_with_the_same_content() {
     let line = converted(&input, &out, &[]);
     assert_eq!((line["in"].clone(), line["format"].clone()), (json!("odg"), json!("odg")));
     assert_eq!(line["bytes"].as_u64(), Some(std::fs::metadata(&out).unwrap().len()));
-    let content = content_of(&input, &out);
-    assert_eq!((content["compared"].clone(), content["same"].clone()), (json!(true), json!(true)), "{content}");
+    crate::assert_same_but_for_the_save_time(&content_of(&input, &out));
 }
 
 /// The type is the extension of `--out`, in any case, and the line says it in lower case.
@@ -408,8 +410,10 @@ fn a_diacraft_drawing_goes_to_an_odg_and_an_otg_and_back() {
     let content = content_of(&dir.path("old.odg"), &dir.path("again.odg"));
     assert_eq!(content["compared"], json!(true), "{content}");
     let differences = content["differences"].as_array().unwrap();
+    // Every Save As writes its time, in `meta.xml`.
+    let time = |d: &Value| d["part"] == json!("meta.xml") && d["path"].as_str().is_some_and(|path| path.contains("/date["));
     assert!(
-        content["same"] == json!(true) || differences.iter().all(|d| d["part"] == json!("content.xml")),
+        content["same"] == json!(true) || differences.iter().all(|d| d["part"] == json!("content.xml") || time(d)),
         "only the shapes' own markup differs until the shapes are written back as read: {content}"
     );
     // A template (an `.otg`) is converted as the file itself, to `.odg` too.
@@ -738,7 +742,7 @@ fn the_types_convert_names_are_the_types_the_engine_allows_for_some_drawing() {
 
 // ------------------------------------------------------------------------------------------------------------------------ the warnings
 
-/// The demo video's drawing (issue 10): a Basic Network Diagram drawing with a theme, of three devices that show their network name and address as fields, two connectors, saved as `name` (by its extension).
+/// The demo video's drawing (issue 10): a Basic Network Diagram drawing with a theme, of three devices, one of which shows its network name and address as fields, two connectors, saved as `name` (by its extension).
 fn made_from_the_network_template(dir: &TempDir, name: &str) -> std::path::PathBuf {
     let path = dir.path(name);
     let steps = [
@@ -746,7 +750,7 @@ fn made_from_the_network_template(dir: &TempDir, name: &str) -> std::path::PathB
         ("theme.apply", json!({ "theme": "fernwood" })),
         ("shape.drop", json!({ "master": "network.router", "page": 1, "x": 2.0, "y": 5.0 })),
         ("shape.drop", json!({ "master": "network.switch", "page": 1, "x": 5.0, "y": 5.0 })),
-        ("shape.drop", json!({ "master": "computers.desktop", "page": 1, "x": 8.0, "y": 5.0 })),
+        ("shape.drop", json!({ "master": "computers.storage", "page": 1, "x": 8.0, "y": 5.0 })),
         ("connector.add", json!({ "from": { "id": 1 }, "to": { "id": 2 } })),
         ("connector.add", json!({ "from": { "id": 2 }, "to": { "id": 3 } })),
         ("file.save_as", json!({ "path": path })),

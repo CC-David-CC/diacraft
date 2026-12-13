@@ -1,15 +1,16 @@
-//! The tables of `diacraft_doc::lang`: LCID numbers, English names of languages, quotation marks and the script of a language.
+//! The tables of `diacraft_doc::lang`: LCID numbers, English names of languages, quotation marks, the script of a language and the first day of the week.
 //!
-//! The tables are generated from ICU4C's `locmap.cpp` (the numbers) and Unicode CLDR's JSON (names, marks, scripts) by `cargo xtask langdata`; the generator's own
-//! tests are `xtask/tests/it/langdata.rs`. These tests read what the generated tables answer, and every one names the wrong answer it catches.
+//! The tables are generated from ICU4C's `locmap.cpp` (the numbers) and Unicode CLDR's JSON (names, marks, scripts, week data) by `cargo xtask langdata`; the generator's
+//! own tests are `xtask/tests/it/langdata.rs`. These tests read what the generated tables answer, and every one names the wrong answer it catches.
 
 use std::sync::Arc;
 
 use diacraft_doc::lang::{
-    self, Effective, Quotes, ScriptKind, Tag, document_language, effective, english_name, from_lcid, known, parse, quotes, script_of_language,
-    to_lcid,
+    self, Effective, Quotes, ScriptKind, Tag, Weekday, document_language, effective, english_name, fallback_language, first_weekday, from_lcid,
+    known, parse, quotes, script_of_language, to_lcid,
 };
 use diacraft_doc::{Cell, CellAddr, Document, Value};
+use diacraft_prefs::LocaleSource;
 use proptest::prelude::*;
 
 fn tag(text: &str) -> Tag {
@@ -461,6 +462,7 @@ proptest! {
         if let Ok(found) = parse(&text) {
             let _ = to_lcid(&found);
             let _ = script_of_language(&found);
+            let _ = first_weekday(Some(&found));
             prop_assert!(!english_name(&found).is_empty());
             let marks = quotes(&found);
             prop_assert!(!marks.open.is_empty());
@@ -469,4 +471,97 @@ proptest! {
             }
         }
     }
+}
+
+// ---- the first day of the week ------------------------------------------------------------------------------------------------------
+
+/// The day a week begins on for the locale `text`.
+fn week_of(text: &str) -> Weekday {
+    first_weekday(Some(&tag(text)))
+}
+
+#[test]
+fn the_first_day_of_the_week_follows_the_region_of_the_locale() {
+    // The vectors of the system's region, word for word. Naive: the language (`ar` and `pt` say nothing of the day: Egypt's weeks begin on Saturday, Portugal's on
+    // Sunday), or Monday everywhere.
+    for (text, day) in [
+        ("en-US", Weekday::Sunday),
+        ("en-GB", Weekday::Monday),
+        ("ar-EG", Weekday::Saturday),
+        ("pt-PT", Weekday::Sunday),
+        ("dv-MV", Weekday::Friday),
+        ("fa-IR", Weekday::Saturday),
+    ] {
+        assert_eq!(week_of(text), day, "`{text}`");
+    }
+    // A script between the language and the region changes nothing.
+    assert_eq!(week_of("zh-Hant-TW"), Weekday::Sunday);
+    assert_eq!(week_of("sr-Latn-RS"), Weekday::Monday);
+}
+
+#[test]
+fn a_tag_with_no_region_takes_the_worlds_day_and_so_does_a_region_the_table_lacks() {
+    // `de` has no region: CLDR's `001`, Monday. `en` alone is Monday too, though the likely region of English is the United States. Naive: the likely region, or
+    // the day of the fallback language.
+    for text in ["de", "en", "ar", "zxx", "x-private"] {
+        assert_eq!(week_of(text), Weekday::Monday, "`{text}`");
+    }
+    // A region CLDR's table does not list (Antarctica, Latin America as a whole) has the world's day.
+    for text in ["en-AQ", "es-419", "en-ZZ"] {
+        assert_eq!(week_of(text), Weekday::Monday, "`{text}`");
+    }
+}
+
+#[test]
+fn with_no_locale_at_all_the_week_begins_on_the_day_of_the_fallback_language() {
+    // `C`, `POSIX` or a system that says nothing: Sunday, the day of `en-US`. Naive: the world's Monday.
+    assert_eq!(first_weekday(None), Weekday::Sunday);
+    assert_eq!(first_weekday(None), first_weekday(Some(&fallback_language())));
+}
+
+#[test]
+fn the_unicode_keyword_of_a_tag_wins_over_its_region() {
+    // `-u-fw-` is the person's own say, and comes before the region's day, with other keywords before or after it.
+    assert_eq!(week_of("en-US-u-fw-mon"), Weekday::Monday);
+    assert_eq!(week_of("en-GB-u-fw-sun"), Weekday::Sunday);
+    assert_eq!(week_of("en-US-u-ca-gregory-fw-sat-nu-latn"), Weekday::Saturday);
+    assert_eq!(week_of("de-u-fw-fri"), Weekday::Friday);
+    for (name, day) in [
+        ("mon", Weekday::Monday),
+        ("tue", Weekday::Tuesday),
+        ("wed", Weekday::Wednesday),
+        ("thu", Weekday::Thursday),
+        ("fri", Weekday::Friday),
+        ("sat", Weekday::Saturday),
+        ("sun", Weekday::Sunday),
+    ] {
+        assert_eq!(week_of(&format!("en-US-u-fw-{name}")), day, "{name}");
+        assert_eq!(week_of(&format!("EN-us-U-FW-{}", name.to_uppercase())), day, "{name} in capitals");
+    }
+}
+
+#[test]
+fn a_keyword_that_names_no_day_or_is_private_use_leaves_the_regions_day() {
+    // A value that is no day, a keyword with no value, another extension, and what follows `-x-` (private use, which only its writer reads) say nothing.
+    for text in ["en-US-u-fw-xyz", "en-US-u-fw", "en-US-u-fw-ca-gregory", "en-US-x-u-fw-mon", "en-US-t-fw-mon", "en-US-u-ca-gregory-x-fw-mon"] {
+        assert_eq!(week_of(text), Weekday::Sunday, "`{text}`");
+    }
+    // A tag of private use alone has no region and no keyword: the world's day.
+    assert_eq!(week_of("x-u-fw-sat"), Weekday::Monday);
+}
+
+#[test]
+fn the_variables_of_dates_decide_before_the_systems_own_locale() {
+    // `LC_TIME=en_GB.UTF-8` with `LANG=en_US.UTF-8`, which is what the system's own locale gives: the weeks begin on Monday. Naive: the system's language alone.
+    let system = LocaleSource::Fixed(Some("en_US.UTF-8".to_owned()));
+    let lc_time = |name: &str| (name == "LC_TIME").then(|| "en_GB.UTF-8".to_owned());
+    let found = system.date_tag_with(lc_time).map(|text| tag(&text));
+    assert_eq!(first_weekday(found.as_ref()), Weekday::Monday);
+    // With no such variable the system's locale is the answer: Sunday.
+    let found = system.date_tag_with(|_| None).map(|text| tag(&text));
+    assert_eq!(first_weekday(found.as_ref()), Weekday::Sunday);
+    // `LC_ALL=C` is no locale, so the day is the fallback's, whatever the system's locale is.
+    let c_locale = |name: &str| (name == "LC_ALL").then(|| "C".to_owned());
+    let found = LocaleSource::Fixed(Some("de_DE.UTF-8".to_owned())).date_tag_with(c_locale).map(|text| tag(&text));
+    assert_eq!(first_weekday(found.as_ref()), Weekday::Sunday);
 }

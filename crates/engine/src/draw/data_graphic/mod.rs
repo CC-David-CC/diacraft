@@ -1,5 +1,7 @@
 //! Data graphics: the sixteen data graphic styles of DiaCraft's own, drawn as editable shapes beside the shapes whose data they show (`data_graphic.designs`,
-//! `data_graphic.apply`, `data_graphic.remove`, `data_graphic.list`; `docs/editing-commands.md`, "Data graphics"; the recipes are `docs/design/decorative-sets/0.2.6/MANIFEST.md`'s).
+//! `data_graphic.apply`, `data_graphic.remove`, `data_graphic.list`; `docs/editing-commands.md`, "Data graphics"; the recipes are `docs/design/decorative-sets/0.2.6/MANIFEST.md`'s),
+//! and the data graphic definitions of the drawing drawn on shapes (`host`; `definition`), their Text styles (`callout`, `text_styles`), Progress bars (`progress`), the other data bars
+//! (`bar_styles`) and icon sets (`icon_set`, `own_sets`), held on the page in the reference application's saved form (`page`, `instance`). A shape has one data graphic, of either kind.
 //!
 //! * Our rule. Sixteen designs in the board order. **Five follow a field**: Estuary Gauge, Ink Reservoir, Tidal Orbit and Harbor Dial draw the number of a field between a
 //!   minimum and a maximum, and Sail Tag shows the text of a field. **The other eleven show the values of their boards**, as ordinary shapes a person may change, and read no field: no
@@ -12,19 +14,48 @@
 //!   `User.DataFraction` reads the field, `User.DataMin` and `User.DataMax`. The minimum is 0 and the maximum 100 of the field's unit unless given, which is 0% and 100% for a percentage.
 //!   A number with no value reads as 0, as a text field of it does.
 //! * Our rule. A shape has one graphic: a design applied again takes the place of the one it has. A graphic goes when its shape is deleted or cut and is copied with it.
-//! * The shape a graphic shows is never written: no cell, no row, no text.
+//! * The shape a design graphic shows is never written: no cell, no row, no text. A graphic of a definition writes its shape.
+//! * The owner's ruling of 2026-12-11. A design graphic, with every shape inside it, is on the page's `Data Graphic` layer, as the members of a definition are.
 
+pub mod bar_styles;
+mod board;
 mod build;
+mod callout;
+pub mod catalog;
+mod colour;
+mod colour_text;
+pub mod data_fields;
+pub mod definition;
+mod host;
+mod icon_rule;
+mod icon_set;
+mod instance;
+pub mod legend;
+pub mod look;
+mod own_sets;
+mod page;
+mod place;
+mod progress;
 mod recipes;
+mod saved;
+mod settings;
+pub mod style_master;
+pub mod text_styles;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_doc::{
-    Cell, CellAddr, CellEdit, Document, FormulaSlot, MAX_SHAPES_PER_PAGE, Owner, RowKey, SectionKey, Shape, ShapeRef, ShapeType, SheetRef, Value,
+    Cell, CellAddr, CellEdit, Document, FormulaSlot, MAX_SHAPES_PER_PAGE, Owner, Row, RowKey, SectionKey, Shape, ShapeRef, ShapeType, SheetRef, Value,
 };
+use diacraft_sort::SharedSort as _;
 
 pub use build::UNITS_PER_INCH;
+pub(crate) use colour::theme_of_rgb;
+pub use colour::{offered_fill, open_fills, shown_fill};
+pub(crate) use host::{apply_definition, bring_definitions, carry_gap, definition_masters, holders, redraw};
+pub use own_sets::own_icon_page;
+pub(crate) use page::{has_graphic, is_member, keep_icon_numbers, only_members};
 
 use self::build::{GAP, Graphic, Part, Share, Stand, group, member, stand_formulas, user_formula, user_number, user_text};
 use super::decor::Ink;
@@ -50,6 +81,8 @@ pub const PART_ROW: &str = "DiaCraftPart";
 pub const FIELD_PART: &str = "field";
 /// The part of Sail Tag that holds the text.
 const TAG_PART: &str = "tag";
+/// The start of the name of the `User` row of a shape with a data graphic of a definition that works out the value of one of its items.
+const VALUE_ROW: &str = "DiaCraftDgValue";
 
 /// The most shapes one call applies a design to, or takes it off.
 pub const MAX_HOSTS: usize = 256;
@@ -140,6 +173,11 @@ pub fn share_of(value: f64, min: f64, max: f64) -> Option<f64> {
 
 // ---- what a graphic says ------------------------------------------------------------------------------------------------------
 
+/// The name of the row that works out the value of item `n` (counted from 1).
+fn value_row(n: usize) -> String {
+    format!("{VALUE_ROW}{n}")
+}
+
 fn user_cell<'a>(shape: &'a Shape, row: &str) -> Option<&'a Cell> {
     shape.sheet.section(&SectionKey::new("User", None))?.row(&RowKey::name(row))?.cells.get("Value")
 }
@@ -209,7 +247,7 @@ enum Stands {
     Shape(u32),
 }
 
-/// What each of `ids` stands for. An `ID` that is not on the page is refused.
+/// What each of `ids` stands for. An `ID` that is not on the page is refused. A member of a data graphic of a definition, or what is inside one, stands for its shape.
 fn stand_for(doc: &Document, page: u32, ids: &[u32], graphics: &[Found<'_>]) -> Result<Vec<Stands>, Problem> {
     require_page(doc, page)?;
     let named = super::scan::Named::of(doc, page, ids.iter().copied())?;
@@ -218,7 +256,7 @@ fn stand_for(doc: &Document, page: u32, ids: &[u32], graphics: &[Found<'_>]) -> 
             let at = named.require(*id)?;
             Ok(match graphics.iter().find(|g| at.path.starts_with(&g.path)) {
                 Some(g) => Stands::Graphic { graphic: g.id, host: g.host },
-                None => Stands::Shape(*id),
+                None => Stands::Shape(page::owner_of(doc, &at).unwrap_or(*id)),
             })
         })
         .collect()
@@ -275,18 +313,20 @@ pub struct Applied {
     pub highest: u32,
 }
 
-/// The data of one shape a design follows.
+/// The data of one shape a design follows: the Shape Data row it is, when it is a field's, and the formula it is read by.
 enum Linked {
     /// The shape's own sample.
     No,
     Number {
-        row: String,
+        row: Option<String>,
+        source: String,
         min: f64,
         max: f64,
         share: f64,
     },
     Text {
-        row: String,
+        row: Option<String>,
+        source: String,
         format: Option<String>,
         kind: Kind,
     },
@@ -326,7 +366,8 @@ fn linked(doc: &Document, at: &ShapeRef, id: u32, request: &Request<'_>) -> Resu
         // The field's picture, where it has one, else its kind's (a list's `Format` holds its items, and an empty one is no picture).
         let picture = (!field.kind.is_list() && !field.format.trim().is_empty()).then(|| field.format.clone());
         let format = Some(picture.unwrap_or_else(|| fields::default_format(fields::prop_kind(field.type_code.map(|c| c as f64))).to_owned()));
-        return Ok(Linked::Text { row, format, kind: field.kind });
+        let source = format!("Sheet.{id}!Prop.{row}");
+        return Ok(Linked::Text { row: Some(row), source, format, kind: field.kind });
     }
     if !field.known || !matches!(field.kind, Kind::Number | Kind::Currency) {
         return Err(Problem::bad(format!(
@@ -359,14 +400,14 @@ fn linked(doc: &Document, at: &ShapeRef, id: u32, request: &Request<'_>) -> Resu
     let (min, max) = (stored(request.min.unwrap_or(0.0) / scale), stored(request.max.unwrap_or(100.0) / scale));
     let share = share_of(value, min, max)
         .ok_or_else(|| Problem::bad(format!("shape {id}: the maximum must be above the minimum, and their difference a finite number")))?;
-    Ok(Linked::Number { row, min, max, share })
+    let source = format!("Sheet.{id}!Prop.{row}");
+    Ok(Linked::Number { row: Some(row), source, min, max, share })
 }
 
-/// The formula of the field of a tag: the row of the shape. **A date that was never set is a plain 0**, which a date picture would show as the end of 1899, so it shows nothing, as
+/// The formula of the field of a tag: the value it reads. **A date that was never set is a plain 0**, which a date picture would show as the end of 1899, so it shows nothing, as
 /// the Shape Data window does.
-fn text_formula(host: u32, row: &str, kind: Kind) -> String {
-    let value = format!("Sheet.{host}!Prop.{row}");
-    if kind == Kind::Date { format!("IF({value}=0,\"\",{value})") } else { value }
+fn text_formula(source: &str, kind: Kind) -> String {
+    if kind == Kind::Date { format!("IF({source}=0,\"\",{source})") } else { source.to_owned() }
 }
 
 /// The size of a design in the drawing units of a page, `k` of them to a paper inch.
@@ -382,44 +423,73 @@ fn parts_of(design: &Design, share: &Share) -> Vec<Part> {
     parts
 }
 
-/// The graphic `id` of `design` with its members numbered after it, for the shape `shown` or as a sample.
-fn graphic_shape(id: u32, design: &Design, k: f64, shown: Option<(&Linked, u32, (f64, f64), f64)>, stand: &Stand) -> Shape {
-    let size = size_of(design, k);
-    let (share, words) = match shown {
-        Some((Linked::Number { share, .. }, ..)) => (*share, false),
-        Some((Linked::Text { .. }, ..)) => (design.sample, true),
-        _ => (design.sample, false),
+/// The members of the group `id` that draws `design`, numbered after it, as `linked` has the data they show.
+fn design_members(id: u32, design: &Design, k: f64, linked: &Linked) -> Vec<Shape> {
+    let (share, words) = match linked {
+        Linked::Number { share, .. } => (*share, false),
+        Linked::Text { .. } => (design.sample, true),
+        Linked::No => (design.sample, false),
     };
     let share = Share { reference: format!("Sheet.{id}!User.{SHARE_ROW}"), value: share, words };
-    let graphic = Graphic { id, field: design.size, size };
-    let members: Vec<Shape> = parts_of(design, &share).iter().zip(1_u32..).map(|(part, n)| member(id.saturating_add(n), part, graphic)).collect();
-    let mut user = vec![user_text(MARK_ROW, design.id)];
-    if let Some((linked, host, _, host_width)) = shown {
-        user.push(user_formula(HOST_ROW, format!("Sheet.{host}!Width"), host_width));
-        match linked {
-            Linked::No => {}
-            Linked::Text { row, .. } => user.push(user_text(FIELD_ROW, row)),
-            Linked::Number { row, min, max, share } => {
-                user.push(user_text(FIELD_ROW, row));
-                user.push(user_number(MIN_ROW, *min));
-                user.push(user_number(MAX_ROW, *max));
-                let formula = format!(
-                    "IFERROR(IF(User.{MAX_ROW}>User.{MIN_ROW},MIN(1,MAX(0,(Sheet.{host}!Prop.{row}-User.{MIN_ROW})/(User.{MAX_ROW}-User.{MIN_ROW}))),0),0)"
-                );
-                user.push(user_formula(SHARE_ROW, formula, *share));
-            }
+    let graphic = Graphic { id, field: design.size, size: size_of(design, k) };
+    parts_of(design, &share).iter().zip(1_u32..).map(|(part, n)| member(id.saturating_add(n), part, graphic)).collect()
+}
+
+/// How many parts a design draws.
+fn item_parts(design: &Design) -> usize {
+    parts_of(design, &Share { reference: String::new(), value: design.sample, words: design.follows == Some(Follows::Text) }).len()
+}
+
+/// The formula of the share of its range the value `source` reads is, the ends in the `User` rows `low` and `high`.
+fn range_formula(source: &str, low: &str, high: &str) -> String {
+    format!("IFERROR(IF(User.{high}>User.{low},MIN(1,MAX(0,({source}-User.{low})/(User.{high}-User.{low}))),0),0)")
+}
+
+/// The `User` rows of a group that reads a value: the row it follows, and for a number its range and the share of it the value is.
+fn linked_rows(linked: &Linked) -> Vec<Arc<Row>> {
+    match linked {
+        Linked::No => Vec::new(),
+        Linked::Text { row, .. } => row.iter().map(|row| user_text(FIELD_ROW, row)).collect(),
+        Linked::Number { row, source, min, max, share } => {
+            let formula = range_formula(source, MIN_ROW, MAX_ROW);
+            let mut user: Vec<Arc<Row>> = row.iter().map(|row| user_text(FIELD_ROW, row)).collect();
+            user.push(user_number(MIN_ROW, *min));
+            user.push(user_number(MAX_ROW, *max));
+            user.push(user_formula(SHARE_ROW, formula, *share));
+            user
         }
+    }
+}
+
+/// The group `id` an item of a definition draws with `design`: the design in a box of its own size. Its place is the caller's.
+fn item_group(id: u32, design: &Design, k: f64, linked: &Linked) -> Shape {
+    group(id, design_members(id, design, k, linked), size_of(design, k), &Stand::At(0.0, 0.0), linked_rows(linked))
+}
+
+/// The graphic `id` of `design` with its members numbered after it, for the shape `shown` or as a sample.
+fn graphic_shape(id: u32, design: &Design, k: f64, shown: Option<(&Linked, u32, f64)>, stand: &Stand) -> Shape {
+    let members = design_members(id, design, k, shown.map_or(&Linked::No, |(linked, ..)| linked));
+    let mut user = vec![user_text(MARK_ROW, design.id)];
+    if let Some((linked, host, host_width)) = shown {
+        user.push(user_formula(HOST_ROW, format!("Sheet.{host}!Width"), host_width));
+        user.extend(linked_rows(linked));
     } else if design.follows == Some(Follows::Number) {
         user.push(user_number(SHARE_ROW, design.sample));
     }
-    group(id, members, size, stand, user)
+    group(id, members, size_of(design, k), stand, user)
+}
+
+/// Puts the graphics about to be added to the page on its `Data Graphic` layer.
+fn on_the_layer(doc: &mut Document, page: u32, made: &mut [(u32, u32, Shape)]) -> Result<(), Problem> {
+    let layer = page::data_layer(doc, page)?;
+    made.iter_mut().try_for_each(|(_, _, shape)| page::put_on_layer(shape, layer))
 }
 
 /// Applies a design to the shapes `request.ids` stand for, each its own graphic, in place of any graphic a shape had. Everything is checked before anything is written.
 pub fn apply(doc: &mut Document, page: u32, request: &Request<'_>) -> Result<Applied, Problem> {
     require_page(doc, page)?;
     check_request(request)?;
-    let (plans, old, old_count) = {
+    let (plans, old, old_count, defined) = {
         let graphics = graphics_on(doc, page)?;
         let hosts = hosts(doc, page, request.ids, &graphics)?;
         let named = super::scan::Named::of(doc, page, hosts.iter().copied())?;
@@ -434,11 +504,17 @@ pub fn apply(doc: &mut Document, page: u32, request: &Request<'_>) -> Result<App
         let wanted: HashSet<u32> = hosts.iter().copied().collect();
         let replaced: Vec<&Found<'_>> = graphics.iter().filter(|g| g.host.is_some_and(|h| wanted.contains(&h))).collect();
         let old_count: usize = replaced.iter().map(|g| subtree_ids(g.shape).len()).sum();
-        (plans, replaced.iter().map(|g| g.id).collect::<Vec<u32>>(), old_count)
+        let defined: Vec<u32> =
+            hosts.iter().copied().filter(|id| named.get(*id).and_then(|at| doc.shape(at)).is_some_and(|s| page::has_graphic(doc, s))).collect();
+        (plans, replaced.iter().map(|g| g.id).collect::<Vec<u32>>(), old_count, defined)
     };
+    // A graphic of a definition a shape had goes first: a shape has one data graphic.
+    if !defined.is_empty() {
+        host::strip(doc, page, &defined)?;
+    }
     let (highest, count) = page_stats(doc, page).ok_or_else(|| Problem::bad(format!("there is no page {page}")))?;
     let design = request.design;
-    let per = parts_of(design, &Share { reference: String::new(), value: design.sample, words: design.follows == Some(Follows::Text) }).len() + 1;
+    let per = item_parts(design) + 1;
     if count.saturating_sub(old_count).saturating_add(per.saturating_mul(plans.len())) > MAX_SHAPES_PER_PAGE {
         return Err(Problem::failed(format!("a page holds at most {MAX_SHAPES_PER_PAGE} shapes")));
     }
@@ -466,9 +542,10 @@ pub fn apply(doc: &mut Document, page: u32, request: &Request<'_>) -> Result<App
             let id = next.checked_add(1).ok_or_else(|| Problem::failed("no shape ids are left on the page"))?;
             next = u32::try_from(per - 1).ok().and_then(|n| id.checked_add(n)).ok_or_else(|| Problem::failed("no shape ids are left on the page"))?;
             let stand = Stand::Below { host: *host, gap, now };
-            made.push((*host, id, graphic_shape(id, design, k, Some((linked, *host, now, width)), &stand)));
+            made.push((*host, id, graphic_shape(id, design, k, Some((linked, *host, width)), &stand)));
         }
     }
+    on_the_layer(doc, page, &mut made)?;
     let base = doc.page(page).map_or(0, |p| p.shapes.len());
     let mut applied = Applied { made: Vec::with_capacity(made.len()), highest: next };
     let mut ids = Vec::with_capacity(made.len());
@@ -479,8 +556,8 @@ pub fn apply(doc: &mut Document, page: u32, request: &Request<'_>) -> Result<App
     }
     super::settle::settle(doc, &before, page, &ids, &[])?;
     // The text of a field is a field of the tag's text, which reads the shape's row and follows it.
-    for (n, (plan, made)) in plans.iter().zip(&applied.made).enumerate() {
-        let (_, Linked::Text { row, format, kind }) = plan else { continue };
+    for (n, (_, plan)) in plans.iter().enumerate() {
+        let Linked::Text { source, format, kind, .. } = plan else { continue };
         let place = u32::try_from(base.saturating_add(n)).map_err(|_| Problem::failed("a page holds too many shapes"))?;
         let (at_member, tag_id) = doc
             .page(page)
@@ -491,30 +568,61 @@ pub fn apply(doc: &mut Document, page: u32, request: &Request<'_>) -> Result<App
             })
             .ok_or_else(|| Problem::failed("the tag went away"))?;
         let tag = ShapeRef { owner: Owner::Page(page), path: vec![place, at_member] };
-        let formula = text_formula(made.shape, row, *kind);
+        let formula = text_formula(source, *kind);
         let planned = fields::plan(doc, &tag, "custom", None, Some(&formula), format.as_deref())?;
         fields::insert_field(doc, page, tag_id, None, &planned, &fields::Env::none())?;
     }
     Ok(applied)
 }
 
-/// Takes the graphics off: those that `ids` name (or hold the `ID`s of), and those that show the shapes `ids` name. → the graphics taken away, in document order.
-pub fn remove(doc: &mut Document, page: u32, ids: &[u32]) -> Result<Vec<u32>, Problem> {
-    let going: Vec<u32> = {
+/// What `data_graphic.remove` took off.
+#[derive(Debug, Default)]
+pub struct Removed {
+    /// The design graphics, in document order, then the members of the graphics of definitions.
+    pub graphics: Vec<u32>,
+    /// The shapes whose graphics of a definition were taken off, in the order named.
+    pub shapes: Vec<u32>,
+}
+
+impl Removed {
+    pub fn changed(&self) -> bool {
+        !(self.graphics.is_empty() && self.shapes.is_empty())
+    }
+}
+
+/// Takes the data graphics off: the design graphics that `ids` name (or hold the `ID`s of) and those that show the shapes `ids` name, and the graphic of a definition of each of those
+/// shapes, which gets back the colours and the text it had.
+pub fn remove(doc: &mut Document, page: u32, ids: &[u32]) -> Result<Removed, Problem> {
+    let (going, defined) = {
         let graphics = graphics_on(doc, page)?;
-        let (mut named_graphics, mut named_shapes) = (HashSet::new(), HashSet::new());
+        let (mut named_graphics, mut named_shapes, mut seen) = (HashSet::new(), Vec::new(), HashSet::new());
         for stands in stand_for(doc, page, ids, &graphics)? {
             match stands {
-                Stands::Graphic { graphic, .. } => named_graphics.insert(graphic),
-                Stands::Shape(id) => named_shapes.insert(id),
-            };
+                Stands::Graphic { graphic, .. } => {
+                    named_graphics.insert(graphic);
+                }
+                Stands::Shape(id) => {
+                    if seen.insert(id) {
+                        named_shapes.push(id);
+                    }
+                }
+            }
         }
-        graphics.iter().filter(|g| named_graphics.contains(&g.id) || g.host.is_some_and(|h| named_shapes.contains(&h))).map(|g| g.id).collect()
+        let going: Vec<u32> =
+            graphics.iter().filter(|g| named_graphics.contains(&g.id) || g.host.is_some_and(|h| seen.contains(&h))).map(|g| g.id).collect();
+        let at = super::scan::Named::of(doc, page, named_shapes.iter().copied())?;
+        let defined: Vec<u32> =
+            named_shapes.into_iter().filter(|id| at.get(*id).and_then(|at| doc.shape(at)).is_some_and(|s| page::has_graphic(doc, s))).collect();
+        (going, defined)
     };
     if !going.is_empty() {
         delete_shapes(doc, page, &going)?;
     }
-    Ok(going)
+    let mut graphics = going;
+    if !defined.is_empty() {
+        graphics.extend(host::strip(doc, page, &defined)?);
+    }
+    Ok(Removed { graphics, shapes: defined })
 }
 
 /// What a graphic of a page shows.
@@ -606,6 +714,16 @@ pub fn sample(id: &str) -> Result<Document, Problem> {
 
 // ---- a tag follows the data it shows ------------------------------------------------------------------------------------------
 
+/// Whether a cell works out the value of an item of a data graphic of a definition.
+fn is_value_cell(addr: &CellAddr) -> bool {
+    addr.section.as_ref().is_some_and(|s| s.name.as_str() == "User") && matches!(&addr.row, Some(RowKey::Name(name)) if name.starts_with(VALUE_ROW))
+}
+
+/// Whether a cell is a cell of Shape Data.
+fn is_data_cell(addr: &CellAddr) -> bool {
+    addr.section.as_ref().is_some_and(|s| s.name.as_str() == "Property")
+}
+
 /// The drawing before a commit, when the commit changes Shape Data (a cell of a `Property` section): the one change that can alter the text a tag shows.
 pub(super) fn watch(doc: &Document, changes: &diacraft_calc::Changes) -> Option<Document> {
     let data = |addr: &CellAddr| addr.section.as_ref().is_some_and(|s| s.name.as_str() == "Property");
@@ -614,8 +732,27 @@ pub(super) fn watch(doc: &Document, changes: &diacraft_calc::Changes) -> Option<
 
 /// After a commit that changed Shape Data: the text of each tag whose field the commit worked out is shown again. A field that reads another shape's cell is a cell of its own shape that no edit
 /// wrote, so the refresh of the edited shapes does not reach it. Only the members of data graphics and the data callouts that show rows are looked at.
-pub(super) fn refresh_tags(doc: &mut Document, page: u32, before: &Document) -> Result<(), Problem> {
+///
+/// `written` is what the commit was asked to work out: a cell of Shape Data it names is a change of data even where no formula of the shape worked out to another value (a colour row of the
+/// reference's, whose formula calls THEME with a colour, keeps its saved value).
+pub(super) fn refresh_tags(doc: &mut Document, page: u32, before: &Document, written: &diacraft_calc::Changes) -> Result<(), Problem> {
     let worked = diacraft_calc::changes_between(before, doc, page);
+    // The shapes whose values a Color by Value or icon set item compares are coloured and given their icons again: the rows that work them out were worked out.
+    let mut seen: HashSet<&[u32]> = HashSet::new();
+    let coloured: Vec<ShapeRef> = worked
+        .cells
+        .iter()
+        .chain(written.cells.iter())
+        .filter_map(|(sheet, addr)| match sheet {
+            SheetRef::Shape(at)
+                if at.owner == Owner::Page(page) && (is_value_cell(addr) || is_data_cell(addr)) && seen.insert(at.path.as_slice()) =>
+            {
+                Some(at.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    host::follow_values(doc, page, &coloured)?;
     let tags: Vec<(SheetRef, CellAddr)> = worked
         .cells
         .into_iter()
@@ -673,7 +810,7 @@ pub(super) fn with_graphics(doc: &Document, page: u32, shapes: Vec<(u32, ShapeRe
     }
     let mut out = shapes;
     out.extend(more);
-    out.sort_by(|a, b| a.1.path.cmp(&b.1.path));
+    out.shared_sort_by(|a, b| a.1.path.cmp(&b.1.path));
     Ok(out)
 }
 
@@ -715,9 +852,9 @@ pub(super) fn reanchor(doc: &mut Document, page: u32, copies: &HashSet<u32>) -> 
     if writes.is_empty() {
         return Ok(());
     }
-    let cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, addr, _)| (sheet.clone(), addr.clone())).collect();
+    let changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, addr, _)| (sheet.clone(), addr.clone())).collect();
     write_cells(doc, writes)?;
-    super::settle::settle_cells(doc, page, cells)
+    super::settle::settle_cells(doc, page, changed)
 }
 
 /// Takes out of a move the graphics that stand below a shape that is moved: their formulas take them along.
@@ -742,6 +879,69 @@ pub(super) fn drop_followers<T>(doc: &Document, moved: &mut Vec<(u32, ShapeRef, 
     let hosts_moved: HashSet<u32> =
         moved.iter().filter(|(id, ..)| !graphic_hosts.contains_key(id)).filter_map(|(_, at, _)| doc.shape(at)).flat_map(|s| subtree_ids(s)).collect();
     moved.retain(|(id, ..)| graphic_hosts.get(id).is_none_or(|host| !hosts_moved.contains(host)));
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! The share a Data Bar or a Progress Bar fills, `share_of`.
+    use super::share_of;
+
+    /// Whether three numbers make no range: one of them is not finite, the maximum is not above the minimum, or the span between them is too large for a number.
+    fn no_range(value: f64, min: f64, max: f64) -> bool {
+        !value.is_finite() || !min.is_finite() || !max.is_finite() || max <= min || !(max - min).is_finite()
+    }
+
+    /// `share_of` for **every** three numbers, NaN and both infinities included: no share exactly when they make no range.
+    #[kani::proof]
+    fn a_share_is_none_exactly_where_there_is_no_range() {
+        let (value, min, max): (f64, f64, f64) = (kani::any(), kani::any(), kani::any());
+        assert_eq!(share_of(value, min, max).is_none(), no_range(value, min, max));
+        // The span is worked out only between two finite ends (`inf - inf` would be a NaN, which Kani refuses).
+        let too_wide = max.is_finite() && min.is_finite() && max > min && (max - min).is_infinite();
+        kani::cover!(value.is_nan(), "a value that is no number");
+        kani::cover!(max == min, "a range of one number");
+        kani::cover!(too_wide, "a span too large for a number");
+        kani::cover!(!no_range(value, min, max), "a range");
+    }
+
+    /// `share_of` for **every** three numbers: a share is a number from 0 to 1, never NaN, however far outside the range the value is.
+    #[kani::proof]
+    fn a_share_is_a_number_from_0_to_1() {
+        let (value, min, max): (f64, f64, f64) = (kani::any(), kani::any(), kani::any());
+        if let Some(share) = share_of(value, min, max) {
+            assert!((0.0..=1.0).contains(&share));
+        }
+        kani::cover!(share_of(value, min, max).is_some_and(|s| (s > 0.0) & (s < 1.0)), "a share inside");
+    }
+
+    /// Nothing at or below the minimum and the whole at or above the maximum, on one range at a time, the value any number. (The law for every three numbers ran past
+    /// 600 s: three symbolic numbers through a division.) The ranges are the unit test's 15 to 150 and one of large ends.
+    macro_rules! ends_of {
+        ($name:ident, $min:expr, $max:expr) => {
+            /// `share_of` for **every** value against one range: nothing at or below its minimum, the whole at or above its maximum, and a share from 0 to 1 between.
+            #[kani::proof]
+            fn $name() {
+                let value: f64 = kani::any();
+                let (min, max): (f64, f64) = ($min, $max);
+                let share = share_of(value, min, max);
+                assert_eq!(share.is_none(), !value.is_finite());
+                if let Some(s) = share {
+                    assert!((0.0..=1.0).contains(&s));
+                    if value <= min {
+                        assert!(s == 0.0);
+                    }
+                    if value >= max {
+                        assert!(s == 1.0);
+                    }
+                }
+                kani::cover!(share.is_some_and(|s| (s > 0.0) & (s < 1.0)), "a share inside");
+                kani::cover!(value == f64::MAX, "the largest value");
+            }
+        };
+    }
+
+    ends_of!(a_share_of_the_range_15_to_150_is_0_below_and_1_above, 15.0, 150.0);
+    ends_of!(a_share_of_a_range_of_large_ends_is_0_below_and_1_above, -1.0e300, 1.0e300);
 }
 
 #[cfg(test)]

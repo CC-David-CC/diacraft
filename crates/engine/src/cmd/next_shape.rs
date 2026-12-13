@@ -173,8 +173,9 @@ fn next_format(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => label_of(p).to_owned(),
     };
+    let follow = s.apply_theme_to_new_shapes();
     let changed = s.edit_if(&label, |doc| {
-        let changed = format_next_shape(doc, page, &shape, &text).map_err(|problem| problem.into_engine(ID))?;
+        let changed = format_next_shape(doc, page, &shape, &text, follow).map_err(|problem| problem.into_engine(ID))?;
         Ok((changed, changed))
     })?;
     Ok(json!({ "page": page, "label": label, "changed": changed, "cells": cells_held(s) }))
@@ -186,7 +187,7 @@ fn next_formatting(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "document.next_formatting";
     let page = page_of(s, p, ID)?;
     let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
-    let look = next_shape_look(doc, page).map_err(|problem| problem.into_engine(ID))?;
+    let look = next_shape_look(doc, page, s.apply_theme_to_new_shapes()).map_err(|problem| problem.into_engine(ID))?;
     let mut formatting = look_json(&look, units_per_inch(doc, page));
     if let Value::Object(map) = &mut formatting {
         map.remove("id");

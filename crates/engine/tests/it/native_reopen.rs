@@ -267,8 +267,7 @@ fn a_visit_through_diacraft_gives_no_font_table_to_a_file_that_had_none_and_keep
     let mut t = opened(&dir.path("x.diacraft"));
     run(&mut t, "file.save_as", json!({ "path": dir.path("b.vsdx") }));
     let written = dir.read("b.vsdx");
-    let same = diacraft_vsdx::compare_content(&source, &written, &diacraft_vsdx::Limits::default()).unwrap();
-    assert!(same.same(), "the visit changed the content: {:?}", same.shown);
+    crate::native_common::same_but_for_the_save_time(&source, &written);
     assert!(!part_text(&written, "/visio/document.xml").contains("FaceNames"), "{}", part_text(&written, "/visio/document.xml"));
     // After an edit, the rows the model does not explain are made from it: the page uses no master and has no background page.
     let mut w = opened(&dir.path("x.diacraft"));
@@ -301,9 +300,10 @@ fn template_with_bookkeeping() -> Vec<u8> {
 }
 
 #[test]
-fn a_template_opened_as_itself_and_visited_through_diacraft_keeps_its_thumbnail_and_its_times() {
+fn a_template_opened_as_itself_and_visited_through_diacraft_keeps_its_thumbnail_and_its_application() {
     // The design's 4.4 for the template types: the template file itself (`edit_template`) is read from a foreign file, so its content stamp is made, and an unedited visit writes the
-    // thumbnail, `Application` and `modified` as they were read. (A template opened as a new drawing is a new drawing, with no stamp: its first foreign save is a new file's.)
+    // thumbnail and `Application` as they were read, and `modified` as the time of the Save As back. (A template opened as a new drawing is a new drawing, with no stamp:
+    // its first foreign save is a new file's.)
     let dir = Dir::new();
     let source = template_with_bookkeeping();
     let modified = ">2021-02-03T04:05:06Z</dcterms:modified>";
@@ -316,9 +316,9 @@ fn a_template_opened_as_itself_and_visited_through_diacraft_keeps_its_thumbnail_
     run(&mut t, "file.save_as", json!({ "path": dir.path("b.vstx") }));
     let written = dir.read("b.vstx");
     assert_eq!(bookkeeping_of(&written), (true, Some("Some Writer".to_owned())), "the thumbnail and the application are the file's");
-    assert!(part_text(&written, "/docProps/core.xml").contains(modified), "{}", part_text(&written, "/docProps/core.xml"));
-    let same = diacraft_vsdx::compare_content(&source, &written, &diacraft_vsdx::Limits::default()).unwrap();
-    assert!(same.same(), "the visit changed the content: {:?}", same.shown);
+    let core = part_text(&written, "/docProps/core.xml");
+    assert!(core.contains(">2030-03-17T17:46:40Z</dcterms:modified>"), "the time of the Save As: {core}");
+    crate::native_common::same_but_for_the_save_time(&source, &written);
     // An edit is an edited save: the thumbnail goes, and the time is the save's.
     let mut e = pinned();
     run(&mut e, "file.open", json!({ "path": dir.path("x.diacraft-template"), "edit_template": true }));

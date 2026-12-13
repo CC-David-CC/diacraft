@@ -12,34 +12,41 @@ use std::sync::Arc;
 
 use diacraft_doc::Shape;
 
+#[cfg(feature = "stencil-tables")]
+use super::decorative;
 use super::family::{Alias, Family};
 use super::meta::{self, Units};
-use super::{MasterSpec, StencilSpec, basic, decorative, names, tree};
+use super::{MasterSpec, StencilSpec, basic, names, tree};
 use figure::{Facts, Pen};
 
 pub(super) mod figure;
 pub(super) mod tables;
+#[cfg(feature = "stencil-tables")]
 pub(super) mod blocks {
     pub(in crate::stencil) mod draw;
     pub(in crate::stencil) mod facts;
     pub(in crate::stencil) mod masters;
     pub(in crate::stencil) mod shared;
 }
+#[cfg(feature = "stencil-tables")]
 pub(super) mod blocks_raised {
     pub(in crate::stencil) mod draw;
     pub(in crate::stencil) mod facts;
     pub(in crate::stencil) mod masters;
 }
+#[cfg(feature = "stencil-tables")]
 pub(super) mod blocks_perspective {
     pub(in crate::stencil) mod draw;
     pub(in crate::stencil) mod facts;
     pub(in crate::stencil) mod masters;
 }
+#[cfg(feature = "stencil-tables")]
 pub(super) mod graph_math {
     pub(in crate::stencil) mod draw;
     pub(in crate::stencil) mod facts;
     pub(in crate::stencil) mod masters;
 }
+#[cfg(feature = "stencil-tables")]
 pub(super) mod venn {
     pub(in crate::stencil) mod draw;
     pub(in crate::stencil) mod facts;
@@ -56,6 +63,7 @@ const STENCIL_NAMES: [(&str, &str); 5] = [
     ("venn", "Venn Diagram Shapes"),
 ];
 
+#[cfg(feature = "stencil-tables")]
 static STENCILS: [StencilSpec; 5] = [
     StencilSpec::closed("blocks", names::in_table(&STENCIL_NAMES, "blocks"), &tree::GENERAL, &blocks::masters::MASTERS)
         .quick(&[
@@ -133,7 +141,12 @@ static ALIASES: [Alias; 11] = [
 /// A drawing function of a family's figures.
 type Draw = fn(&str, &mut Pen);
 
+/// The observed facts and the drawing function of the figures of Basic Shapes, which every program has.
+#[cfg(not(feature = "stencil-tables"))]
+static FIGURES: [(&[Facts], Draw); 1] = [(&basic::facts::FACTS, basic::draw::draw)];
+
 /// The observed facts and the drawing function of each set of figures.
+#[cfg(feature = "stencil-tables")]
 static FIGURES: [(&[Facts], Draw); 7] = [
     (&basic::facts::FACTS, basic::draw::draw),
     (&decorative::facts::FACTS, decorative::draw::draw),
@@ -180,6 +193,11 @@ fn finish(spec: &MasterSpec, units: Units, shape: &mut Shape) {
     }
 }
 
+/// What every program has of this family: the figures of Basic Shapes and what the catalogue knows of its masters. Names, aliases and search words are the stencil index's.
+#[cfg(not(feature = "stencil-tables"))]
+pub(super) static FAMILY: Family = Family { catalog: &tables::CATALOG, finish: Some(finish), ..Family::EMPTY };
+
+#[cfg(feature = "stencil-tables")]
 pub(super) static FAMILY: Family = Family {
     stencils: &STENCILS,
     stencil_names: &STENCIL_NAMES,

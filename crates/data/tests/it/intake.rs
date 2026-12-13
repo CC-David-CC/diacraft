@@ -7,9 +7,9 @@ fn quoted_employee_table_preserves_field_identity() {
             .unwrap();
     assert_eq!(source.choices()[0].kind, SourceKind::Text);
     let table = source.table(0, true).unwrap();
-    assert_eq!(table.headers, ["Identifier", "Reports To", "Name", "Name"]);
+    assert_eq!(table.headers, ["Identifier", "Reports To", "Name", "Name1"]);
     assert_eq!(table.field("Reports To").unwrap(), 1);
-    assert!(table.field("Name").is_err());
+    assert_eq!((table.field("Name").unwrap(), table.field("Name1").unwrap()), (2, 3));
     assert!(table.field("Absent").is_err());
     assert_eq!(table.rows[0], [Cell::Text("001".into()), Cell::Blank, Cell::Text("Mina, A".into()), Cell::Text("Director".into())]);
     assert_eq!(table.rows[1][2], Cell::Text("Jae\nB".into()));

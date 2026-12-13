@@ -2,7 +2,7 @@
 //! and what they use, and nothing else of their drawing; and the copy a fragment read from another drawing is.
 //!
 //! Our rule. *What goes*: the shapes copied with everything inside them, the `Connect` rows between two of them (an end glued to a shape left behind
-//! is a plain point, as a paste makes it), the masters they use and the line, fill and arrow pattern masters their formulas name by `USE()`, the styles those reach,
+//! is a plain point, as a paste makes it), the masters they use, the masters their formulas name by `USE()` (a line, fill or arrow pattern, say), the data graphic definitions they name, the styles those reach,
 //! the colour table entries and faces their cells name, the page's scale and size cells, the rows of the layers they are on, and their pictures. *What stays*:
 //! every other shape, master, style, layer and picture of the drawing, its comments, themes, document settings and package parts, and every relationship and
 //! package name the shapes held (`clean.rs`).
@@ -10,13 +10,14 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use diacraft_doc::{CellAddr, ColorEntry, Connect, Document, FaceName, FormulaSlot, Master, Page, SectionKey, Shape, ShapeList, SharedVec, Sheet};
+use diacraft_doc::{CellAddr, ColorEntry, Connect, Document, FaceName, Master, Page, SectionKey, Shape, ShapeList, SharedVec, Sheet};
 use diacraft_native::fragment::{self, Fragment, Lifted, MasterIdentity};
+use diacraft_vsdx::{MasterNames, sheet_use_names};
 
 use super::{Contents, Entry, Foreign, MAX_COPY_SHAPES, clean, each_shape, end_of, unglued};
 use crate::draw::arrange::Rect;
 use crate::draw::lift::Affine;
-use crate::draw::{Problem, layers, pictures, remap};
+use crate::draw::{Problem, data_graphic, layers, pictures};
 use crate::stencil::{Identity, guid_key, used_by};
 
 /// The cells of a page's sheet that say how its drawing units and its paper relate.
@@ -50,74 +51,30 @@ impl Identities {
     }
 }
 
-/// The names `USE()` calls in `formula`: a quoted name (`""` is a quote in it) or a `{GUID}`.
-fn used_names(formula: &str, found: &mut BTreeSet<String>) {
-    let bytes = formula.as_bytes();
-    let mut at = 0_usize;
-    while let Some(next) = bytes.get(at..).and_then(|rest| rest.windows(4).position(|w| w.eq_ignore_ascii_case(b"USE("))) {
-        let start = at.saturating_add(next);
-        at = start.saturating_add(4);
-        if start.checked_sub(1).and_then(|before| bytes.get(before)).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_') {
-            continue;
-        }
-        let Some(rest) = formula.get(at..).map(str::trim_start) else { continue };
-        if let Some(quoted) = rest.strip_prefix('"') {
-            let mut name = String::new();
-            let mut chars = quoted.chars().peekable();
-            while let Some(c) = chars.next() {
-                if c == '"' {
-                    if chars.peek() != Some(&'"') {
-                        break;
-                    }
-                    chars.next();
-                }
-                name.push(c);
-            }
-            found.insert(name);
-        } else if rest.starts_with('{')
-            && let Some(end) = rest.find('}')
-            && let Some(guid) = rest.get(..=end)
-        {
-            found.insert(guid.to_owned());
-        }
-    }
-}
-
-/// The names the formulas of a sheet call `USE()` with.
-fn sheet_uses(sheet: &Sheet, found: &mut BTreeSet<String>) {
-    for (_, cell) in remap::cells(sheet) {
-        if let FormulaSlot::Local(formula) = &cell.formula {
-            used_names(&formula.source, found);
-        }
-    }
-}
-
-/// The masters a fragment carries: the ones the shapes are instances of, and the pattern masters their formulas (and those masters') name by `USE()`, in the order the drawing lists them.
+/// The masters a fragment carries: the ones the shapes are instances of, the masters their formulas (and those masters') name by `USE()`, by name or by `UniqueID` and in any letter case
+/// And the data graphic definitions the shapes name, in the order the drawing lists them.
 fn masters_of(from: &Document, shapes: &[Arc<Shape>]) -> Result<Vec<Arc<Master>>, Problem> {
     let mut wanted: HashSet<u32> = HashSet::new();
     let mut names: BTreeSet<String> = BTreeSet::new();
     for shape in shapes {
         each_shape(shape, |s| {
             wanted.extend(s.master);
-            sheet_uses(&s.sheet, &mut names);
+            sheet_use_names(&s.sheet, &mut names);
             Ok(())
         })?;
     }
     let mut by_id: HashMap<u32, &Arc<Master>> = HashMap::new();
-    let mut by_name: HashMap<&str, &Arc<Master>> = HashMap::new();
     for master in from.masters.iter() {
         by_id.entry(master.id).or_insert(master);
-        for name in [master.name_u.as_deref(), master.unique_id.as_deref()].into_iter().flatten() {
-            by_name.entry(name).or_insert(master);
-        }
     }
+    let called = MasterNames::of(from.masters.iter());
     // Each master is looked at once for the names it uses itself.
     let mut pending: Vec<u32> = wanted.iter().copied().collect();
     let mut looked: HashSet<u32> = HashSet::new();
     let mut named: Vec<String> = names.into_iter().collect();
     while !pending.is_empty() || !named.is_empty() {
         for name in std::mem::take(&mut named) {
-            if let Some(master) = by_name.get(name.as_str())
+            if let Some(master) = called.find(&name)
                 && wanted.insert(master.id)
             {
                 pending.push(master.id);
@@ -132,16 +89,17 @@ fn masters_of(from: &Document, shapes: &[Arc<Shape>]) -> Result<Vec<Arc<Master>>
                 return Err(Problem::failed("the shapes use more masters through their patterns than a copy follows"));
             }
             let mut inside: BTreeSet<String> = BTreeSet::new();
-            sheet_uses(&master.sheet, &mut inside);
+            sheet_use_names(&master.sheet, &mut inside);
             for shape in master.shapes.iter() {
                 each_shape(shape, |s| {
-                    sheet_uses(&s.sheet, &mut inside);
+                    sheet_use_names(&s.sheet, &mut inside);
                     Ok(())
                 })?;
             }
             named.extend(inside);
         }
     }
+    wanted.extend(data_graphic::definition_masters(from, shapes));
     let mut taken: HashSet<u32> = HashSet::new();
     Ok(from.masters.iter().filter(|m| wanted.contains(&m.id) && taken.insert(m.id)).cloned().collect())
 }
@@ -318,6 +276,7 @@ pub(super) fn read(bytes: &[u8], limits: &diacraft_native::Limits) -> Result<(Co
         from: Arc::new(document),
         foreign: Some(Arc::new(foreign)),
         taken: None,
+        links: Vec::new(),
     };
     Ok((contents, source))
 }

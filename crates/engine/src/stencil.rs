@@ -50,6 +50,16 @@
 //! as a [`look::ConnectorLook`] on its own shape, and its instances inherit them. **A group master** (`Outline::Group`: [`group_master`]) is a `Group` with no geometry of its own and members that follow it
 //! by guarded formulas (compartments as tall as their text among them); it is dropped through `instance.rs`, with every member listed, as a stencil file's group master is. **A container master** is a master whose dress has the
 //! container role: a container like any other, whose outline no container command makes again.
+//!
+//! **What a shipped program holds**: the tables and builders of the basic set (Basic Shapes, Basic Flowchart Shapes and the hidden line ends) and
+//! nothing of any other stencil. Those are descriptors made of the stencil index (`records.rs`), and their masters are read from their `.diacraft-stencil` files (`store.rs`).
+//! The tables of the others, and the code that builds masters from them, compile only with the feature `stencil-tables`, which tests and the generator turn on.
+
+// The helpers of the builders that only the tables of the feature use are unused without it; with it, and in every test build, an unused one is still reported.
+#![cfg_attr(
+    not(feature = "stencil-tables"),
+    allow(dead_code, unused_imports, unused_macros, reason = "the tables of the stencil-tables feature use them")
+)]
 
 use std::sync::{Arc, LazyLock};
 
@@ -64,80 +74,136 @@ macro_rules! scaled {
     };
 }
 
+#[cfg(feature = "stencil-tables")]
 mod arrows;
 mod basic;
+#[cfg(feature = "stencil-tables")]
 mod bpmn;
 mod bring;
-pub mod bundled;
+pub mod bundled_rows;
+#[cfg(feature = "stencil-tables")]
 mod c4;
 mod callout;
 mod catalogue;
+#[cfg(feature = "stencil-tables")]
 mod chen;
+#[cfg(feature = "stencil-tables")]
 mod cloud;
+mod cloud_import;
+#[cfg(feature = "stencil-tables")]
 mod computers;
 pub(crate) mod container;
+#[cfg(feature = "stencil-tables")]
 mod crows_foot;
+#[cfg(feature = "stencil-tables")]
 mod decorative;
 mod drawn;
 pub(crate) mod dress;
+#[cfg(feature = "stencil-tables")]
 mod embellishments;
 pub(crate) mod family;
-pub(crate) mod family_business_org;
+#[cfg(feature = "stencil-tables")]
+mod family_business_org;
+#[cfg(feature = "stencil-tables")]
 mod family_business_process;
+#[cfg(feature = "stencil-tables")]
 mod family_business_visual;
+#[cfg(feature = "stencil-tables")]
 mod family_cloud;
-pub(crate) mod family_drawing_aids;
+#[cfg(feature = "stencil-tables")]
+mod family_drawing_aids;
+#[cfg(feature = "stencil-tables")]
 mod family_engineering_electrical;
-pub(crate) mod family_engineering_process;
+#[cfg(feature = "stencil-tables")]
+mod family_engineering_process;
+#[cfg(feature = "stencil-tables")]
 mod family_extras;
 mod family_flowchart;
+#[cfg(feature = "stencil-tables")]
 mod family_galleries;
+#[cfg(feature = "stencil-tables")]
 mod family_garden;
 mod family_general;
+#[cfg(feature = "stencil-tables")]
 mod family_icons;
-pub(crate) mod family_infographics;
+#[cfg(feature = "stencil-tables")]
+mod family_infographics;
+#[cfg(feature = "stencil-tables")]
 mod family_kubernetes;
+#[cfg(feature = "stencil-tables")]
 mod family_maps_building;
-pub(crate) mod family_maps_services;
+#[cfg(feature = "stencil-tables")]
+mod family_maps_services;
+#[cfg(feature = "stencil-tables")]
 mod family_maps_site;
+#[cfg(feature = "stencil-tables")]
 mod family_network;
+#[cfg(feature = "stencil-tables")]
 mod family_residential;
+#[cfg(feature = "stencil-tables")]
 mod family_schedule;
+#[cfg(feature = "stencil-tables")]
 mod family_software_icons;
+#[cfg(feature = "stencil-tables")]
 mod family_software_notation;
+#[cfg(feature = "stencil-tables")]
 pub(crate) mod family_software_systems;
-pub(crate) mod family_wireframe;
+#[cfg(feature = "stencil-tables")]
+mod family_wireframe;
+#[cfg(feature = "stencil-tables")]
 mod family_workflow;
+#[cfg(feature = "stencil-tables")]
+pub mod files;
 mod flowchart;
+#[cfg(feature = "stencil-tables")]
 mod gane_sarson;
 pub(crate) mod group_master;
+pub(crate) mod hooks;
 mod icon;
+#[cfg(feature = "stencil-tables")]
 pub(crate) mod icon_data;
+pub mod index;
 mod instance;
+#[cfg(feature = "stencil-tables")]
 mod keywords;
 pub(crate) mod kit;
 mod line_ends;
+pub(crate) mod link_frame;
 pub(crate) mod look;
+mod maths;
 mod meta;
 mod names;
+#[cfg(feature = "stencil-tables")]
 mod network;
 mod opened;
 pub(crate) mod orgchart;
+#[cfg(feature = "stencil-tables")]
+mod own_frames;
 mod picture;
+mod pool_data;
 pub mod quick;
+mod records;
 pub(crate) mod refs;
 pub(crate) mod scale;
 mod search;
+pub mod store;
+mod subject_words;
 pub(crate) mod swimlane;
 #[cfg(feature = "test-support")]
 pub mod synthetic;
 mod text_box;
 pub mod tree;
+#[cfg(feature = "stencil-tables")]
 mod uml_activity;
+#[cfg(feature = "stencil-tables")]
 pub(crate) mod uml_class;
+#[cfg(feature = "stencil-tables")]
 mod uml_component;
+#[cfg(feature = "stencil-tables")]
 mod uml_sequence;
+#[cfg(feature = "stencil-tables")]
 mod uml_state;
+#[cfg(feature = "stencil-tables")]
 mod uml_usecase;
 mod unique;
 pub mod work;
@@ -149,20 +215,34 @@ pub use bring::{Brought, Identity, MAX_BRING_NODES, Refusal, bring_master, find_
 pub(crate) use bring::{bring_carried, bring_shapes, guid_key, left_out_words, used_by};
 pub use callout::{CALLOUT_HEIGHT, CALLOUT_TEXT, CALLOUT_WIDTH, CalloutStyle, STYLES as CALLOUT_STYLES, find_style as find_callout_style};
 pub(crate) use callout::{CalloutFrame, callout_shape, free_tip_cells, tied_tip_cells};
-pub(crate) use drawn::{DrawnFrame, drawn_shape};
+pub(crate) use drawn::{DrawnFrame, drawn_line_shape, drawn_shape};
 #[allow(unused_imports)]
 pub(crate) use family::{Alias, Built, BuiltGroup, Context, Family, Member, ShapeChange};
 /// Whether a fresh drop of `spec` gives the new shape a solid fill of its own: a link of the Extras with a closed filled body or a piece of the rack's equipment.
 pub(crate) fn drops_filled(spec: &MasterSpec) -> bool {
+    match spec.record() {
+        Some(record) => record.filled,
+        None => tables_drop_filled(spec),
+    }
+}
+
+/// [`drops_filled`] as the tables answer it: what the generator writes into the index. No master of the basic set is one.
+#[cfg(feature = "stencil-tables")]
+fn tables_drop_filled(spec: &MasterSpec) -> bool {
     family_extras::drops_filled(spec)
         || family_network::drops_filled(spec)
         || family_maps_site::drops_filled(spec)
         || family_infographics::drops_filled(spec)
 }
+
+#[cfg(not(feature = "stencil-tables"))]
+fn tables_drop_filled(_: &MasterSpec) -> bool {
+    false
+}
 #[allow(unused_imports)]
 pub(crate) use meta::{ActionRow, Catalog, Points, Sizes, UserRow, UserValue, mm};
 pub use meta::{Size, Units};
-pub(crate) use unique::{prefix_key, renewed, repair_old_ids, unique_id_for};
+pub(crate) use unique::{prefix_key, renewed, unique_id_for};
 // The words a family's table is written in (STENCIL2): the family modules import them from here, and a stub names none yet.
 #[allow(unused_imports)]
 pub(crate) use dress::{CharRow, Dress, FieldDef, FieldKind, FieldText, More, PartKind, Role, TextSpec, join_page_data};
@@ -172,18 +252,21 @@ pub(crate) use instance::{attach_members, drop_group_master};
 #[allow(unused_imports)]
 pub(crate) use look::{ConnectorLook, Flag, LineEnd, Route};
 pub(crate) use names::master as master_name;
-pub use names::{FOLDER_NAMES, MASTER_NAMES, STENCIL_NAMES, master_names, stencil_names};
-pub(crate) use opened::note_model_parse;
+pub use names::{FOLDER_NAMES, MASTER_NAMES, STENCIL_NAMES};
+#[cfg(feature = "stencil-tables")]
+pub use names::{master_names, stencil_names};
 pub use opened::{
-    AddError, IconError, IconState, MAX_LISTED_MASTERS, MAX_OPEN_ITEMS, MAX_OPEN_MEDIA_BYTES, MAX_OPEN_STENCILS, MAX_OPEN_XML_BYTES, MasterEntry,
-    ModelCost, OpenedStencil, OpenedStencils, models_parsed,
+    AddError, Awaited, IconError, IconState, MAX_LISTED_MASTERS, MAX_OPEN_ITEMS, MAX_OPEN_MEDIA_BYTES, MAX_OPEN_STENCILS, MAX_OPEN_XML_BYTES,
+    MasterEntry, ModelCost, OpenedStencil, OpenedStencils, models_parsed,
 };
+pub(crate) use opened::{Listing, note_model_parse};
 pub(crate) use picture::picture_shape;
 pub use search::{
     MAX_KEYWORD_BYTES, MAX_LISTED, MAX_QUERY_CHARS, MAX_QUERY_WORDS, MAX_SEARCHED_BYTES, MAX_SEARCHED_MASTERS, MAX_WORD_CHARS,
     Outcome as SearchOutcome, Query as SearchQuery, QueryProblem, Stop as SearchStop, answer as search_answer, search as search_stencils,
 };
-pub use text_box::{TEXT_BOX_HEIGHT, TEXT_BOX_WIDTH};
+pub use store::MasterError;
+pub use text_box::{TEXT_BOX_HEIGHT, TEXT_BOX_WIDTH, text_box_click_offset, text_box_size};
 pub(crate) use text_box::{text_box_shape, text_transform_cells};
 pub use tree::{Folder, MAX_FOLDER_DEPTH};
 
@@ -404,6 +487,8 @@ enum Outline {
     Code { build: fn() -> Vec<OwnedPath>, text: TextBox },
     /// A group of members (builds it: until then the master has its top-level shape and no members).
     Group { members: &'static [MemberSpec], text: TextBox },
+    /// No outline in the program: the master is a record of the stencil index (`records.rs`), which answers what is asked of it. Its drawing is in its stencil's file.
+    Record(&'static index::Master),
 }
 
 /// The most `Geometry` sections, rows and connection points one master may hold (the catalogue test holds every master to them, and a build never goes past them).
@@ -555,27 +640,37 @@ pub fn masters() -> &'static [MasterSpec] {
     &MASTERS
 }
 
+/// Basic Shapes, of the basic set.
+const BASIC_STENCIL: StencilSpec = StencilSpec::new(STENCIL_ID, STENCIL_NAME, &tree::GENERAL, &MASTERS, true).quick(&[
+    "rectangle",
+    "square",
+    "circle",
+    "ellipse",
+    "right_triangle",
+    "triangle",
+    "rotated_triangle",
+    "pentagon",
+]);
+/// Basic Flowchart Shapes, of the basic set.
+const FLOWCHART_STENCIL: StencilSpec = StencilSpec::new(FLOWCHART_ID, FLOWCHART_NAME, &tree::FLOWCHART, &flowchart::FLOWCHART, true).quick(&[
+    "process",
+    "decision",
+    "predefined_process",
+    "terminator",
+    "document",
+    "data",
+]);
+
+/// The stencils of the first batches that a shipped program has tables of: the basic set. Every other stencil is a descriptor of the stencil index (`records.rs`).
+#[cfg(not(feature = "stencil-tables"))]
+static LEGACY_STENCILS: [StencilSpec; 2] = [BASIC_STENCIL, FLOWCHART_STENCIL];
+
 /// The stencils of the first batches, in the order the Shapes window lists them: the seven open in a new session, the thirteen of the second batch (STENCIL2: UML, BPMN, C4, network,
 /// cloud, crow's foot and Chen), registered with no masters and closed by default, which a family task fills, and the Embellishments, closed by default.
+#[cfg(feature = "stencil-tables")]
 static LEGACY_STENCILS: [StencilSpec; 21] = [
-    StencilSpec::new(STENCIL_ID, STENCIL_NAME, &tree::GENERAL, &MASTERS, true).quick(&[
-        "rectangle",
-        "square",
-        "circle",
-        "ellipse",
-        "right_triangle",
-        "triangle",
-        "rotated_triangle",
-        "pentagon",
-    ]),
-    StencilSpec::new(FLOWCHART_ID, FLOWCHART_NAME, &tree::FLOWCHART, &flowchart::FLOWCHART, true).quick(&[
-        "process",
-        "decision",
-        "predefined_process",
-        "terminator",
-        "document",
-        "data",
-    ]),
+    BASIC_STENCIL,
+    FLOWCHART_STENCIL,
     StencilSpec::new("decorative", names::stencil("decorative"), &tree::GENERAL, &decorative::MASTERS, true)
         .quick(&["decorative.folded-corner", "decorative.smiling-face"]),
     // The reference lists Arrow Shapes in Flowchart and in Business > Business Process.
@@ -705,14 +800,10 @@ type GuidEntry = (Option<&'static str>, &'static MasterSpec);
 fn guid_table() -> &'static std::collections::HashMap<String, GuidEntry> {
     static TABLE: LazyLock<std::collections::HashMap<String, GuidEntry>> = LazyLock::new(|| {
         let mut table = std::collections::HashMap::new();
-        for stencil in shipped_stencils() {
-            for master in stencil.masters() {
-                // The first stencil that holds a master names it, which is the stencil it is in when it is in one only.
-                for guid in master.identities() {
-                    table.entry(guid.to_ascii_uppercase()).or_insert((Some(stencil.id), master));
-                }
-            }
-        }
+        // The first stencil that holds a master names it, which is the stencil it is in when it is in one only.
+        catalogue::shipped().each_identity(|guid, stencil, master| {
+            table.entry(guid).or_insert((Some(stencil), master));
+        });
         for master in line_ends::MASTERS.iter() {
             for guid in master.identities() {
                 table.entry(guid.to_ascii_uppercase()).or_insert((None, master));
@@ -723,26 +814,24 @@ fn guid_table() -> &'static std::collections::HashMap<String, GuidEntry> {
     &TABLE
 }
 
-/// The id of the shipped built-in stencil that holds the master whose `BaseID` (or `UniqueID`, as 0.2.3 and the first builds of 0.2.4 wrote it: the same text) is `guid` (`MasterSpec::guid`,
-/// compared whole, in any case, with white space round it), if one does: what a drawing's masters say about the stencils they came from. A master that is in no stencil
+/// The id of the shipped built-in stencil that holds the master whose identity is `guid` (`MasterSpec::identities`, compared whole, in any case, with white space round it), if one does: what a drawing's masters say about the stencils they came from. A master that is in no stencil
 /// (the hidden line ends) is none's. One table, made once (`catalogue`).
 pub(crate) fn stencil_of_guid(guid: &str) -> Option<&'static str> {
+    by_guid(guid).map(|(stencil, _)| stencil)
+}
+
+/// The id of the built-in master whose identity is `guid`, as [`stencil_of_guid`] compares it: what a master of a drawing is, whatever `UniqueID` the drawing gave it.
+pub(crate) fn builtin_master_id(guid: &str) -> Option<&'static str> {
+    by_guid(guid).map(|(_, spec)| spec.id)
+}
+
+/// The shipped stencil and its master that `guid` names, as [`stencil_of_guid`] compares it.
+fn by_guid(guid: &str) -> Option<(&'static str, &'static MasterSpec)> {
     // No built-in guid is longer than 38 characters (`{D1AC0001-0000-4000-8000-000000000001}`): a longer text is none of them and is not copied.
     if guid.len() > 64 {
         return None;
     }
-    catalogue::current().stencil_of_identity(&guid.trim().to_ascii_uppercase())
-}
-
-/// The built-in master whose `BaseID` is exactly `guid`, shipped or hidden: **the text as DiaCraft wrote it** (capitals, braces, no white space), and no other spelling of it. What the repair
-/// of a master of the old form asks (`unique::repair_old_ids`), which acts on the text 0.2.3 wrote and on nothing that only looks like it.
-pub(crate) fn builtin_of_guid(guid: &str) -> Option<&'static MasterSpec> {
-    // `{D1AC0001-0000-4000-8000-000000000001}`: 38 characters, and the first of the form a built-in master has (a cheap look before the table).
-    if guid.len() != 38 || !guid.starts_with("{D1AC") {
-        return None;
-    }
-    let (_, spec) = guid_table().get(guid)?;
-    (spec.guid() == guid || spec.old_guid().as_deref() == Some(guid)).then_some(*spec)
+    catalogue::current().by_identity(&guid.trim().to_ascii_uppercase())
 }
 
 /// Whether `guid` is the `BaseID` of a built-in master, shipped or hidden (compared as [`stencil_of_guid`] does): a master that holds one is a built-in master of some build, whatever `UniqueID`
@@ -752,7 +841,7 @@ pub(crate) fn is_builtin_guid(guid: &str) -> bool {
 }
 
 /// A built-in master by its exact id, shipped or hidden: what [`More::brings`] names.
-fn find_any(id: &str) -> Option<&'static MasterSpec> {
+pub(crate) fn find_any(id: &str) -> Option<&'static MasterSpec> {
     catalogue::current().find_exact(id)
 }
 
@@ -787,8 +876,8 @@ pub fn list_with(opened: &OpenedStencils) -> serde_json::Value {
             entry
         })
         .collect();
-    available.extend(bundled::BUNDLED.iter().filter(|row| opened.bundled_open(row.id).is_none()).map(|row| {
-        let mut entry = bundled::listing_json(row);
+    available.extend(bundled_rows::rows().iter().filter(|row| opened.bundled_open(row.id).is_none()).map(|row| {
+        let mut entry = bundled_rows::listing_json(row);
         if let Some(map) = entry.as_object_mut() {
             map.insert("masters_total".to_owned(), serde_json::json!(row.masters));
         }
@@ -854,10 +943,10 @@ fn master_json_in(stencil: &StencilSpec, m: &MasterSpec) -> serde_json::Value {
     if stencil.members.is_empty() {
         return value;
     }
-    let context = catalogue::current().context_of(stencil.id, m.id);
-    if let (Some(context), Some(map)) = (context, value.as_object_mut()) {
+    let membership = catalogue::current().membership(stencil.id, m.id);
+    if let (Some(membership), Some(map)) = (membership, value.as_object_mut()) {
         map.insert("member_of".to_owned(), serde_json::json!(stencil.id));
-        if let Some(observed) = context.sizes.and_then(observed_json) {
+        if let Some(observed) = membership.sizes.and_then(observed_json) {
             map.insert("observed".to_owned(), observed);
         }
     }
@@ -883,7 +972,7 @@ fn observed_json(sizes: Sizes) -> Option<serde_json::Value> {
 fn master_json(m: &MasterSpec) -> serde_json::Value {
     work::entry();
     // A master of a stencil the scale table holds is listed at the size a drop makes, in drawing units; every other at its own, as before.
-    let (width, height) = if scale::of(m, Units::Us).is_some() { m.size_in(Units::Us) } else { (m.width, m.height) };
+    let (width, height) = if m.is_scaled() { m.size_in(Units::Us) } else { (m.width, m.height) };
     let mut value = serde_json::json!({ "id": m.id, "name": m.name, "width": width, "height": height, "connection_points": m.point_count() });
     if let Some(map) = value.as_object_mut() {
         if m.has_unit_sizes() {
@@ -895,14 +984,13 @@ fn master_json(m: &MasterSpec) -> serde_json::Value {
             map.insert("units".into(), serde_json::json!(Units::Us.word()));
             map.insert("variants".into(), serde_json::json!({ "us": size(Units::Us), "metric": size(Units::Metric) }));
         }
-        if let Some(observed) = m.catalog().and_then(|c| observed_json(c.sizes)) {
+        if let Some(observed) = m.observed_sizes().and_then(observed_json) {
             map.insert("observed".into(), observed);
         }
         if m.is_connector() {
             map.insert("one_d".into(), serde_json::json!(true));
         }
-        if let Some(look) = m.look() {
-            let (begin, end, pattern) = look.numbers();
+        if let Some((begin, end, pattern)) = m.ends() {
             map.insert("ends".into(), serde_json::json!({ "begin": begin, "end": end, "pattern": pattern }));
         }
         if m.is_part() {
@@ -933,21 +1021,58 @@ fn stencils_not_in<'a>(open: &'a [&'static str]) -> impl Iterator<Item = &'stati
 }
 
 impl MasterSpec {
-    /// The connection points this master has.
-    pub fn point_count(&self) -> usize {
-        self.points.len()
+    /// The record of the stencil index the descriptor is made of, for a master the program holds no table of.
+    fn record(&self) -> Option<&'static index::Master> {
+        match self.outline {
+            Outline::Record(record) => Some(record),
+            _ => None,
+        }
     }
 
-    /// The `BaseID` of this master, which is also the `UniqueID` that 0.2.3 and the first builds of 0.2.4 wrote for it ([`MasterSpec::unique_id`] is the one written now): fixed, so a
-    /// drawing that already holds the master is found again (a copy keeps its `BaseID`). Ours: no spec gives a form.
+    /// Whether the master's stencil holds it at a drawing scale (`scale.rs`), so that a listing says its size in drawing units.
+    fn is_scaled(&self) -> bool {
+        match self.record() {
+            Some(record) => record.scaled,
+            None => scale::of(self, Units::Us).is_some(),
+        }
+    }
+
+    /// The sizes a source gives that make no variant of the master, where it holds some.
+    fn observed_sizes(&self) -> Option<Sizes> {
+        match self.record() {
+            Some(record) => records::observed(record.observed_us, record.observed_metric),
+            None => {
+                self.catalog().map(|c| c.sizes).filter(|sizes| matches!(sizes, Sizes::Observed { us, metric } if us.is_some() || metric.is_some()))
+            }
+        }
+    }
+
+    /// The line-end numbers and the pattern of a one-dimensional master.
+    fn ends(&self) -> Option<(u8, u8, u8)> {
+        match self.record() {
+            Some(record) => record.ends,
+            None => self.look().map(|look| look.numbers()),
+        }
+    }
+
+    /// The connection points this master has.
+    pub fn point_count(&self) -> usize {
+        match self.record() {
+            Some(record) => record.points.len(),
+            None => self.points.len(),
+        }
+    }
+
+    /// The `BaseID` of this master: fixed, so a drawing that already holds the master is found again (a copy keeps its `BaseID`). The `UniqueID` is another
+    /// ([`MasterSpec::unique_id`]). Ours: no spec gives a form.
     /// `{D1AC<series as four hex digits>-0000-4000-8000-<ordinal as twelve>}`: Basic Shapes are `D1AC0001`, Basic
     /// Flowchart `D1AC0002`, each numbered from 1, and the second batch's stencils series 9 to 21 and the hidden line ends 22. A series past 255 is spelt the same way (`D1AC0100` for 256,
-    /// up to `D1ACFFFF` for 65,535). Series 1 to 9 spell the text they had when the form was `D1AC000<series>`, so no saved drawing loses its masters (a series past 9 has more than one
-    /// digit, which that form could not hold as a GUID). A master with a US and a metric size has a `BaseID` for each ([`MasterSpec::guid_for`]).
-    /// The ordinal is the one the master writes: for the 119 masters of and the 21 renewed (`meta::renewed`) it is not the one the descriptor declares ([`MasterSpec::written_identity`]).
+    /// up to `D1ACFFFF` for 65,535). A master with a US and a metric size has a `BaseID` for each ([`MasterSpec::guid_for`]).
+    /// The ordinal is the one the master writes: for the masters `meta::renewed` lists (the 119, the 21 of and those 0.2.7 changed) it is not the one the descriptor
+    /// declares ([`MasterSpec::written_identity`]).
     pub(crate) fn guid(&self) -> String {
         let (series, at) = self.written_identity();
-        format!("{{D1AC{series:04X}-0000-4000-8000-{at:012X}}}")
+        meta::guid_text(series, 0, at)
     }
 
     /// Where this master's connection points are, from the lower left corner of its box at its default size: `(x, y)` in inches, in the order of the `Connection` section
@@ -960,18 +1085,30 @@ impl MasterSpec {
     /// [`MasterSpec::connection_offsets`] for a box of `width` by `height`: the places that follow the size (shares of it) move with it, a fixed distance does not. A drop beyond the
     /// range of eight of the page's drawing scale has the master's size times the ratio.
     pub fn connection_offsets_at(&self, width: f64, height: f64) -> Vec<(f64, f64)> {
-        self.points.iter().map(|p| (p.x.value(width, height), p.y.value(width, height))).collect()
+        match self.record() {
+            Some(record) => {
+                let value = |[w, h, min, k, rad, rs]: index::Coordinate| Co { w, h, min, k, rad, rs }.value(width, height);
+                record.points.iter().map(|[x, y]| (value(*x), value(*y))).collect()
+            }
+            None => self.points.iter().map(|p| (p.x.value(width, height), p.y.value(width, height))).collect(),
+        }
     }
 
     /// Whether the master is one-dimensional: a connector, or a figure that is drawn along a line (`Fixed1D`). Its ends glue and it has a width and no height; the AutoConnect strip never
     /// offers it, and it needs no connection point of its own.
     pub fn is_connector(&self) -> bool {
-        matches!(self.outline, Outline::Connector(_) | Outline::Fixed1D { .. })
+        match self.outline {
+            Outline::Record(record) => record.connector,
+            _ => matches!(self.outline, Outline::Connector(_) | Outline::Fixed1D { .. }),
+        }
     }
 
     /// Whether the master is a one-dimensional figure that is **not routed** (`Fixed1D`): its geometry is its own and a move of a shape it is glued to stretches it.
     pub fn is_fixed_1d(&self) -> bool {
-        matches!(self.outline, Outline::Fixed1D { .. })
+        match self.outline {
+            Outline::Record(record) => record.fixed_1d,
+            _ => matches!(self.outline, Outline::Fixed1D { .. }),
+        }
     }
 
     /// The line ends, pattern and route of a one-dimensional master.
@@ -984,7 +1121,10 @@ impl MasterSpec {
 
     /// Whether the window and the listing leave the master out (a hidden line end).
     pub fn is_hidden(&self) -> bool {
-        self.more.hidden
+        match self.record() {
+            Some(record) => record.hidden,
+            None => self.more.hidden,
+        }
     }
 
     /// The dress of the master, when it has one.
@@ -995,33 +1135,42 @@ impl MasterSpec {
     /// Whether a drop of this master is put in a structure and is no shape of its outline: a Swimlane is inserted in a list of lanes, a Separator splits a phase (`xfunc.rs`), and BPMN's Pool
     /// and Lane are parts too (their dress says so).
     pub fn is_part(&self) -> bool {
-        xfunc::is_part(self.id) || self.dress().is_some_and(|d| matches!(d.role, Role::Part(_)))
+        match self.record() {
+            Some(record) => record.part,
+            None => xfunc::is_part(self.id) || self.dress().is_some_and(|d| matches!(d.role, Role::Part(_))),
+        }
     }
 
     /// Whether the master is a container (the container role of its dress: a package, a subject): a shape dropped inside it joins it, and the AutoConnect strip passes over it.
     pub fn is_container(&self) -> bool {
-        self.dress().is_some_and(|d| matches!(d.role, Role::Container { .. }))
+        match self.record() {
+            Some(record) => record.container,
+            None => self.dress().is_some_and(|d| matches!(d.role, Role::Container { .. })),
+        }
     }
 
     /// Whether a drop of this master on a bare page is no one shape of the master: it makes a structure of several shapes (BPMN's Pool: a frame, a list of lanes and a lane; a Swimlane of the
     /// Cross-Functional Flowchart: its frame, lists, lane and phase) or is refused (a Separator, which only splits a phase). The checks that drop a master and look at the one shape it makes
     /// pass it over, and its own tests look at the structure.
     pub fn makes_structure(&self) -> bool {
-        self.part_kind() == Some(PartKind::Pool) || xfunc::is_part(self.id)
+        match self.record() {
+            Some(record) => record.structure,
+            None => self.part_kind() == Some(PartKind::Pool) || xfunc::is_part(self.id),
+        }
     }
 
     /// What part of a structure the master is, when its drop is put in one: BPMN's Pool and Lane (their dress says so). The Swimlane and the Separator of the Cross-Functional Flowchart stencil are
     /// parts by their ids (`xfunc::is_part`) and say none here.
     pub(crate) fn part_kind(&self) -> Option<PartKind> {
-        match self.dress().map(|d| d.role) {
-            Some(Role::Part(kind)) => Some(kind),
-            _ => None,
-        }
+        hooks::part_kind(self)
     }
 
     /// Whether the AutoConnect strip may offer this master: it is no connector, no part of a structure, no container, **no shape that no connector joins** (a title or a key: the strip adds
     /// a shape and joins it to the one it came from), and in a stencil that feeds the strip.
     pub fn on_strip(&self) -> bool {
+        if let Some(record) = self.record() {
+            return record.strip;
+        }
         !self.is_connector()
             && !self.is_part()
             && !self.is_container()
@@ -1036,7 +1185,10 @@ impl MasterSpec {
 
     /// Whether the master is a group of members (a class's compartments, a lifeline's head and stem): dropped as a group with its members listed (`group_master`).
     pub fn is_group(&self) -> bool {
-        matches!(self.outline, Outline::Group { .. })
+        match self.outline {
+            Outline::Record(record) => record.group,
+            _ => matches!(self.outline, Outline::Group { .. }),
+        }
     }
 }
 
@@ -1048,19 +1200,16 @@ pub(crate) fn builtin_of_shape(doc: &diacraft_doc::Document, page: u32, id: u32)
 }
 
 /// The built-in master a drawing's master stands for: the one whose identity it holds (`BaseID`, else `UniqueID`), else, for a master another program made,
-/// the generic cloud master its name is an import key of (`family_cloud::import`: read only here, when a drawing's master is looked at).
+/// the generic cloud master its name is an import key of (`cloud_import`: read only here, when a drawing's master is looked at).
 pub(crate) fn builtin_of_master(master: &diacraft_doc::Master) -> Option<&'static MasterSpec> {
-    let by_identity = master.raw.get("BaseID").or(master.unique_id.as_deref()).and_then(|guid| {
-        let stencil = builtin_stencil(stencil_of_guid(guid)?)?;
-        stencil.masters().iter().find(|spec| spec.identities().iter().any(|own| own.eq_ignore_ascii_case(guid.trim())))
-    });
-    by_identity.or_else(|| family_cloud::import::master_of(master))
+    let by_identity = master.raw.get("BaseID").or(master.unique_id.as_deref()).and_then(by_guid).map(|(_, spec)| spec);
+    by_identity.or_else(|| cloud_import::master_of(master))
 }
 
 /// The built-in stencil a drawing's master that is no copy of a built-in one opens: the stencil of the generic cloud master its name is an import key of
 /// `None` for any other name.
 pub(crate) fn stencil_of_imported(master: &diacraft_doc::Master) -> Option<&'static str> {
-    family_cloud::import::master_of(master).and_then(|spec| stencil_of_guid(&spec.guid()))
+    cloud_import::master_of(master).and_then(|spec| stencil_of_guid(&spec.guid_for(Units::Us)))
 }
 
 impl MasterSpec {
@@ -1069,13 +1218,7 @@ impl MasterSpec {
     /// of `draw::controls`. **The one place a stencil family gives a master a construction of its own**: a family adds its master here, and the window's
     /// gesture and `shape.move_control` reach it unchanged. Silt Chain's Length is the one so far.
     pub fn control_drag_writes(&self, doc: &diacraft_doc::Document, page: u32, id: u32, row: &str, delta: (f64, f64)) -> Option<serde_json::Value> {
-        family_maps_building::control_drag_writes(self, doc, page, id, row, delta)
-            .or_else(|| family_maps_site::control_drag_writes(self, doc, page, id, row, delta))
-            .or_else(|| family_business_visual::control_drag_writes(self, doc, page, id, row, delta))
-            .or_else(|| self.border_control_writes(doc, page, id, None, row, delta))
-            .or_else(|| family_network::arms::arm_writes(self, doc, page, id, row, delta))
-            .or_else(|| family_infographics::control_drag_writes(self, doc, page, id, row, delta))
-            .or_else(|| uml_class::lists::control_drag_writes(self, doc, page, id, row, delta))
+        hooks::control_drag_writes(self, doc, page, id, row, delta)
     }
 }
 
@@ -1090,7 +1233,7 @@ pub fn find_master(key: &str) -> Option<&'static MasterSpec> {
 
 /// The shipped built-in stencil with this exact id (a stencil that is registered and has no masters is no stencil to any caller).
 pub fn builtin_stencil(id: &str) -> Option<&'static StencilSpec> {
-    stencils().iter().find(|s| s.id == id)
+    catalogue::current().stencil(id)
 }
 
 /// The shipped built-in stencil a person or a program means by `key`: its id, in any case, with white space round it, else a title a family keeps for one. A key longer
@@ -1110,7 +1253,7 @@ pub(crate) fn named_stencil(key: &str) -> Option<&'static StencilSpec> {
 
 /// The id of the stencil a template's or a drawing's list names by `key`: a shipped built-in stencil's or a bundled one's. A name is never a path.
 pub(crate) fn listed_id(key: &str) -> Option<&'static str> {
-    find_stencil(key).map(|s| s.id).or_else(|| bundled::find(key).map(|row| row.id))
+    find_stencil(key).map(|s| s.id).or_else(|| bundled_rows::find(key).map(|row| row.id))
 }
 
 /// The master a person or a program means by `key` in one built-in stencil: as [`find_master`], but only what that stencil lists is looked at, and the aliases held in it.
@@ -1333,6 +1476,8 @@ fn outline_sections(outline: &Outline, (w, h): (f64, f64), of: Factor) -> Vec<Se
         }
         // A group has no geometry of its own: its members draw (`group_master`).
         Outline::Group { .. } => Vec::new(),
+        // A record has no outline in the program: its drawing is in its stencil's file.
+        Outline::Record(_) => Vec::new(),
     }
 }
 
@@ -1349,7 +1494,7 @@ fn outline_size(outline: &Outline) -> (usize, usize) {
             let built = build();
             (built.len(), built.iter().map(|p| p.segs.len()).fold(0, usize::saturating_add))
         }
-        Outline::Group { .. } => (0, 0),
+        Outline::Group { .. } | Outline::Record(_) => (0, 0),
     }
 }
 
@@ -1469,10 +1614,13 @@ fn master_shape(spec: &MasterSpec, units: Units) -> Shape {
         group_master::group_cells(members, &mut sheet);
     }
     // A position of the Organization Chart Shapes also holds its look, its Shape Data, its marker and the text that shows two of the fields. Any other master's dress does the same by data.
-    let text = if orgchart::is_position(spec) {
-        Some(Arc::new(orgchart::decorate(spec, &mut sheet)))
-    } else {
-        spec.dress().and_then(|dress| dress::decorate(dress, &mut sheet, Factor::Shape)).map(Arc::new)
+    #[cfg(feature = "stencil-tables")]
+    let position = orgchart::is_position(spec).then(|| Arc::new(orgchart::decorate(spec, &mut sheet)));
+    #[cfg(not(feature = "stencil-tables"))]
+    let position: Option<Arc<diacraft_doc::Text>> = None;
+    let text = match position {
+        Some(text) => Some(text),
+        None => spec.dress().and_then(|dress| dress::decorate(dress, &mut sheet, Factor::Shape)).map(Arc::new),
     };
     let (kind, children) = match &spec.outline {
         Outline::Group { members, .. } => (ShapeType::Group, ShapeList::from_vec(group_master::build_members(spec, members))),
@@ -1489,6 +1637,7 @@ fn master_shape(spec: &MasterSpec, units: Units) -> Shape {
         ..Shape::new(MASTER_SHAPE_ID)
     };
     // The inks, weights and ends of an Embellishments master, on the shape and each member: no table of outlines says them.
+    #[cfg(feature = "stencil-tables")]
     embellishments::paint(spec, &mut shape);
     // The rows and the exact size a master of the catalogue holds besides its figure and its dress (`meta`).
     let dressed = meta::catalog_of(spec).is_some_and(|catalog| meta::dress_master(catalog, units, (w, h), &mut shape));
@@ -1499,23 +1648,26 @@ fn master_shape(spec: &MasterSpec, units: Units) -> Shape {
         finish(spec, units, &mut shape);
         cap_shape(&mut shape);
     }
+    // The one-dimensional masters whose size follows a rule of their own take their frame and figure from it (`own_frames.rs`).
+    #[cfg(feature = "stencil-tables")]
+    own_frames::apply(spec, units, &mut shape);
+    // A one-dimensional master whose size cells hold the run of its ends or a thickness of their own.
+    let framed = link_frame::apply(spec, &mut shape);
     // A text a cell of the master holds says `STR` (the unit of a string): the master's cells are the ones an instance inherits, and a program that reads the `U`
     // takes a text with none for a number it cannot read. The tables say it where they make a cell, and this is what no table forgot.
     shape.fit_string_units();
-    if resized {
+    if resized || framed {
         meta::forget_values(&mut shape);
     }
+    // After the values to work out again are forgotten: what a theme answers has none to work out in a build.
+    #[cfg(feature = "stencil-tables")]
+    uml_class::ask_the_theme(spec.id, &mut shape);
     shape
 }
 
-/// The cells a drop of `spec` from the stencil `stencil` writes on the instance, where its membership there says some.
-pub(crate) fn member_change(stencil: &str, spec: &MasterSpec) -> Option<ShapeChange> {
-    catalogue::current().context_of(stencil, spec.id).and_then(|context| context.instance)
-}
-
-/// Whether a drop of `spec` on a page of `units` makes a group: a group master, or a master whose family's finisher gives it members.
+/// Whether a drop of `spec` on a page of `units` makes a group: a group master, or a master whose family's finisher gives it members. The store answers (`store.rs`).
 pub(crate) fn drops_as_group(spec: &MasterSpec, units: Units) -> bool {
-    spec.is_group() || (catalogue::current().finisher_of(spec).is_some() && !master_shape(spec, units).children.is_empty())
+    store::drops_as_group(spec, units)
 }
 
 /// What a family's finisher made, cut to the caps of one master: [`MAX_SECTIONS`] `Geometry` sections, [`MAX_ROWS`] rows of them and [`MAX_POINTS`] connection points over the shape and its
@@ -1584,7 +1736,8 @@ fn settle_values(master: Master) -> Master {
     if scratch.add_master(master.clone()).is_err() {
         return master;
     }
-    let report = diacraft_calc::commit(&mut scratch, &diacraft_calc::Budget::default(), diacraft_calc::EvalOptions::default());
+    let report =
+        maths::with_same_maths(|| diacraft_calc::commit(&mut scratch, &diacraft_calc::Budget::default(), diacraft_calc::EvalOptions::default()));
     if report.budget_exhausted {
         return master;
     }
@@ -1602,6 +1755,13 @@ fn build_master(spec: &MasterSpec, id: u32) -> Master {
 
 /// The master `spec` describes, as it is written under `id` into a drawing whose page is of `units`.
 fn build_master_in(spec: &MasterSpec, id: u32, units: Units) -> Master {
+    // A descriptor made of the index is built from the tables of its master, which only a build with them has (the store asks no other to build one).
+    #[cfg(feature = "stencil-tables")]
+    if spec.record().is_some()
+        && let Some(table) = catalogue::table_spec(spec.id)
+    {
+        return catalogue::with_tables(|| build_master_in(table, id, units));
+    }
     work::master();
     let (width, height) = spec.size_in(units);
     let mut page_sheet = Sheet::default();
@@ -1678,47 +1838,42 @@ fn whole_text_rows(shape: &mut Shape) {
     }
 }
 
-/// The text a shape dropped from `spec` holds when the master's text has fields (the shown form of a field lives in the text that holds it): `None` for any other master.
-pub(crate) fn dropped_text(spec: &MasterSpec) -> Option<diacraft_doc::Text> {
-    spec.dress().and_then(dress::dropped_text)
-}
-
 /// The most masters a master brings in a chain (a master that brings another that brings another): a chain past it is left as far as it went.
 const MAX_BRING_DEPTH: usize = 4;
 
 /// The `ID` of the master `spec` is in `doc`, copying the master in when the document has none of it, in the size of the units of the drawing's own page ([`Units::of_drawing`]). Whether it has
-/// is decided by the one matcher ([`find_same_master`]): a built-in master is known by its fixed `BaseID`, and by a `UniqueID` of the same text, which is what 0.2.3 and the first
-/// builds of 0.2.4 wrote for it (the `UniqueID` of a master this build makes is another, `unique.rs`: a drawing of either kind is found by the `BaseID`). A master of the document that has that
-/// `UniqueID` and another `BaseID` is another master, and the copy keeps its own `UniqueID` unless the first three groups of it are another master's (`bring::unique_id_for`).
+/// is decided by the one matcher ([`find_same_master`]): a built-in master is known by its fixed `BaseID`, whatever `UniqueID` the drawing's copy holds. The copy this adds keeps
+/// its own `UniqueID` (`unique.rs`) unless the first three groups of it are another master's (`bring::unique_id_for`).
 /// **The masters it brings** (`More::brings`: a connector's line end) are copied in first, each by the same rule.
-pub fn ensure_master(doc: &mut Document, spec: &MasterSpec) -> Result<u32, DocError> {
+/// **The master comes from the store** (`store.rs`): built from the tables, or read from its stencil's file, which can fail.
+pub fn ensure_master(doc: &mut Document, spec: &MasterSpec) -> Result<u32, MasterError> {
     let units = Units::of_drawing(Some(doc));
     ensure_master_in(doc, spec, units)
 }
 
 /// [`ensure_master`] for a page of `units`: a master with a US and a metric size is the one of those units, and a drawing keeps one of each it was given.
-pub fn ensure_master_in(doc: &mut Document, spec: &MasterSpec, units: Units) -> Result<u32, DocError> {
+pub fn ensure_master_in(doc: &mut Document, spec: &MasterSpec, units: Units) -> Result<u32, MasterError> {
     ensure_master_within(doc, spec, units, MAX_BRING_DEPTH)
 }
 
-fn ensure_master_within(doc: &mut Document, spec: &MasterSpec, units: Units, depth: usize) -> Result<u32, DocError> {
-    // The probe names the master by the text it had in drawings of earlier builds (a `UniqueID` that is the `BaseID`'s text) and by its `BaseID`: the one a build now makes is no key, which a
-    // drawing of an earlier build does not hold and which costs the master built to make.
-    let guid = spec.guid_for(units);
-    let mut probe = Master { unique_id: Some(Arc::from(guid.as_str())), ..Master::default() };
-    probe.raw.push("BaseID", &guid);
-    if let Some(found) = find_same_master(doc, &probe, Identity { unique_is_unique: true, base_is_unique: true }) {
+fn ensure_master_within(doc: &mut Document, spec: &MasterSpec, units: Units, depth: usize) -> Result<u32, MasterError> {
+    // The probe names the master by its `BaseID` alone: the `UniqueID` this build would give it costs the master built to make.
+    let mut probe = Master::default();
+    probe.raw.push("BaseID", &spec.guid_for(units));
+    if let Some(found) = find_same_master(doc, &probe, Identity { unique_is_unique: false, base_is_unique: true }) {
         return Ok(found);
     }
+    // What the master needs is had before anything is added, so that a stencil file that cannot be used leaves the drawing as it was.
+    store::ready(spec, units)?;
     if depth > 0 {
-        for id in spec.more.brings {
+        for id in store::brings(spec) {
             if let Some(brought) = find_any(id).filter(|m| !std::ptr::eq(*m, spec)) {
                 ensure_master_within(doc, brought, units, depth - 1)?;
             }
         }
     }
     let id = doc.masters.iter().map(|m| m.id).max().map_or(Some(1), |highest| highest.checked_add(1)).ok_or(DocError::IdsExhausted)?;
-    let mut master = build_master_in(spec, id, units);
+    let mut master = store::master(spec, id, units)?;
     master.unique_id = bring::unique_id_for(doc, master.unique_id.as_deref());
     doc.add_master(master)?;
     Ok(id)

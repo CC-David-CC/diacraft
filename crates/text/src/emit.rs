@@ -177,10 +177,19 @@ impl<'a, 'r> LineBuilder<'a, 'r> {
         // The glyphs live in the paragraph, not in `self`, so borrowing them doesn't hold `self` while a run is opened.
         let env = self.env;
         let glyphs = env.para.shaped.glyphs.get(c.glyphs.clone()).unwrap_or(&[]);
+        // The letter this cluster draws, when its one character is its one glyph: a writer of text names that, not the stored letter.
+        let drawn = if c.cells.len() == 1 && glyphs.len() == 1 { env.cells.cells.get(c.cells.start).map(|cell| cell.ch) } else { None };
         let mut x = pen;
         if let Some(open) = self.run_for(c, pen) {
             for g in glyphs {
-                open.run.glyphs.push(PlacedGlyph { gid: g.gid, x: x + g.dx, y: baseline + c.y_off + g.dy, advance: g.adv, chars: src.clone() });
+                open.run.glyphs.push(PlacedGlyph {
+                    gid: g.gid,
+                    x: x + g.dx,
+                    y: baseline + c.y_off + g.dy,
+                    advance: g.adv,
+                    chars: src.clone(),
+                    drawn,
+                });
                 x += g.adv;
             }
         } else {
@@ -206,7 +215,7 @@ impl<'a, 'r> LineBuilder<'a, 'r> {
         let src = self.source(c);
         let (baseline, gid) = (self.baseline, self.env.entries.get(c.face).map_or(0, |e| e.face.glyph_for('-')));
         if let Some(open) = self.run_for(c, pen) {
-            open.run.glyphs.push(PlacedGlyph { gid, x: pen, y: baseline + c.y_off, advance: c.hyphen, chars: src });
+            open.run.glyphs.push(PlacedGlyph { gid, x: pen, y: baseline + c.y_off, advance: c.hyphen, chars: src, drawn: Some('-') });
         }
         pen + c.hyphen
     }
@@ -219,7 +228,7 @@ fn bullet_run(env: &Env<'_, '_>, plan: &LinePlan, baseline: f64) -> Option<Glyph
     let mut x = plan.bullet_x?;
     let mut glyphs = Vec::with_capacity(mark.glyphs.len());
     for (gid, adv) in &mark.glyphs {
-        glyphs.push(PlacedGlyph { gid: *gid, x, y: baseline, advance: *adv, chars: 0..0 });
+        glyphs.push(PlacedGlyph { gid: *gid, x, y: baseline, advance: *adv, chars: 0..0, drawn: None });
         x += adv;
     }
     Some(glyph_run(entry, mark.size, 1.0, mark.color, mark.opacity, glyphs))

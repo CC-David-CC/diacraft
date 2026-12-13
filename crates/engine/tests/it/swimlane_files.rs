@@ -9,7 +9,7 @@ use serde_json::{Value as Json, json};
 use crate::container::{boxed, members, ties};
 use crate::edit::{doc, drop_shape};
 use crate::odg_build::Dir;
-use crate::swimlane::{ids, role, structure};
+use crate::swimlane::{ids, role, structure, user_text};
 use crate::{blank_session, run};
 
 /// A page with a structure of three lanes and two phases, a shape in the second lane, the first lane's label rotated and its text typed. → the session
@@ -113,6 +113,37 @@ fn a_structure_read_from_a_file_is_laid_out_again_and_saved_in_its_own_format() 
         run(&mut s, "file.save", json!({}));
         let mut back = reopened(&path);
         assert_eq!(state(&mut back), want, "{ext}: a member deleted and saved in place");
+    }
+}
+
+/// A flowchart that runs from right to left comes back so in each format, with the phase list's direction value and the page's routing; and the mirror back, saved
+/// into the file, comes back too.
+#[test]
+fn a_flowchart_that_runs_from_right_to_left_comes_back_from_each_format() {
+    for ext in ["diacraft", "vsdx", "odg"] {
+        let mut s = made();
+        run(&mut s, "page.set_routing", json!({"style": "flowchart", "direction": "left_to_right"}));
+        run(&mut s, "swimlane.direction", json!({"direction": "right_to_left"}));
+        let want = state(&mut s);
+        assert_eq!(want["structure"]["direction"], "right_to_left");
+        let phase_list = u32::try_from(want["structure"]["phase_list"].as_u64().unwrap()).unwrap();
+        let dir = Dir::new();
+        let path = dir.path(&format!("mirrored.{ext}"));
+        run(&mut s, "file.save_as", json!({ "path": path }));
+        let mut back = reopened(&path);
+        let got = state(&mut back);
+        assert_eq!(got["boxes"], want["boxes"], "{ext}: the boxes");
+        assert_eq!(got["structure"], want["structure"], "{ext}: the direction and the labels' sides");
+        assert_eq!(user_text(doc(&back), phase_list, "msvSDListDirection"), "1", "{ext}: the phase list's direction value");
+        assert_eq!(run(&mut back, "page.routing", json!({}))["direction"], "right_to_left", "{ext}: the page's routing");
+        run(&mut back, "swimlane.direction", json!({"direction": "left_to_right"}));
+        let want = state(&mut back);
+        run(&mut back, "file.save", json!({}));
+        let mut again = reopened(&path);
+        let got = state(&mut again);
+        assert_eq!(got["boxes"], want["boxes"], "{ext}: the boxes after the mirror back, saved in place");
+        assert_eq!(got["structure"], want["structure"], "{ext}: the structure after the mirror back");
+        assert_eq!(user_text(doc(&again), phase_list, "msvSDListDirection"), "0", "{ext}");
     }
 }
 

@@ -579,19 +579,23 @@ fn an_end_glued_to_the_whole_of_a_shape_goes_to_the_nearest_point_when_the_shape
             run(&mut s, "shape.move", json!({"ids": [moved], "dx": dx, "dy": dy}));
             let d = doc(&s);
             let what = format!("shape {moved} moved by ({dx}, {dy})");
-            // Connector 21 joins the whole of C (12, with four points) to the whole of D (13, with none): D's end is the point of its box nearest
-            // the middle of C, and C's end is the point of C nearest that.
+            // Connector 21 joins the whole of C (12, with four points) to the whole of D (13, with none), both 2 by 1. On a slant, the boxes apart on both axes (a move up or
+            // down, 1 in apart up and down), C's end leaves by its top or bottom side and D's end meets that leg in one bend, at the middles of their sides. Otherwise D's end is the
+            // point of its box nearest the middle of C, and C's end is the point of C nearest that.
             let (c, dd) = (pin(d, 12), pin(d, 13));
-            let d_end = box_nearest(dd, 2.0, 1.0, c);
-            let c_end = (0..4).map(|ix| point_of(c.0, c.1, ix)).fold(None, |best: Option<P>, p| match best {
-                Some(b) if (b.0 - d_end.0).hypot(b.1 - d_end.1) <= (p.0 - d_end.0).hypot(p.1 - d_end.1) => Some(b),
-                _ => Some(p),
-            });
+            let (dx, dy) = (dd.0 - c.0, dd.1 - c.1);
+            let (c_end, d_end) = if dx.abs() > 2.0 && dy.abs() > 1.0 {
+                ((c.0, c.1 + 0.5 * dy.signum()), (dd.0 - dx.signum(), dd.1))
+            } else {
+                let d_end = box_nearest(dd, 2.0, 1.0, c);
+                let c_end = (0..4).map(|ix| point_of(c.0, c.1, ix)).fold(None, |best: Option<P>, p| match best {
+                    Some(b) if (b.0 - d_end.0).hypot(b.1 - d_end.1) <= (p.0 - d_end.0).hypot(p.1 - d_end.1) => Some(b),
+                    _ => Some(p),
+                });
+                (c_end.unwrap(), d_end)
+            };
             let (begin, end) = end_of(d, 21);
-            assert!(
-                near_point(begin, c_end.unwrap()) && near_point(end, d_end),
-                "{what}: connector 21 is at {begin:?} {end:?}, not {c_end:?} {d_end:?}"
-            );
+            assert!(near_point(begin, c_end) && near_point(end, d_end), "{what}: connector 21 is at {begin:?} {end:?}, not {c_end:?} {d_end:?}");
             // Connector 23 joins point 0 of B (11) to the whole of D: D's end is the point of its box nearest B's point.
             let (begin, end) = end_of(d, 23);
             let b_point = point(d, 11, 0);

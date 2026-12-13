@@ -1,10 +1,12 @@
 //! **A bundled stencil that one session has open is taken by another as it is** (`Session::adopt_bundled`): one model in memory, however many sessions hold it, and none of
 //! them writes it. The window's preview draws a master's outline from a session of its own; before this it read the stencil a second time for it.
 
-use diacraft_doc::Document;
+use std::sync::Arc;
+
 use diacraft_engine::Session;
 use diacraft_engine::memory::Budget;
-use diacraft_engine::stencil::bundled::BUNDLED;
+use diacraft_engine::stencil::OpenedStencil;
+use diacraft_engine::stencil::bundled_rows;
 use serde_json::{Value, json};
 
 use crate::run;
@@ -39,9 +41,9 @@ fn with_open(id: &str) -> Session {
     s
 }
 
-/// The model of the bundled stencil `id` as `s` holds it.
-fn model(s: &Session, id: &str) -> *const Document {
-    std::ptr::from_ref(s.stencils().bundled_open(id).expect("the stencil is open").document())
+/// The model of the bundled stencil `id` as `s` holds it: the one opened stencil, which holds it.
+fn model(s: &Session, id: &str) -> *const OpenedStencil {
+    Arc::as_ptr(s.stencils().bundled_open(id).expect("the stencil is open"))
 }
 
 /// The ids of the stencils `stencil.list` says are open in `s`.
@@ -128,7 +130,7 @@ fn only_a_bundled_stencil_the_other_session_has_open_is_taken() {
     open(&mut first, &file);
     let mut second = Session::isolated();
     let long = "x".repeat(10_000);
-    let bundled = BUNDLED.iter().map(|row| row.id);
+    let bundled = bundled_rows::rows().iter().map(|row| row.id);
     for id in bundled.chain(["file-1", "basic", "no-such", "", &long]) {
         assert!(!second.adopt_bundled(&first, id), "{id:.40}");
     }
@@ -159,8 +161,8 @@ fn a_session_with_no_room_takes_nothing() {
 fn a_drop_and_an_edit_of_the_master_in_the_drawing_leave_the_shared_model_as_it_was() {
     let first = with_open(LIGHT);
     let shared = first.stencils().bundled_open(LIGHT).unwrap();
-    let before = shared.document().clone();
     let entry = shared.entries().first().expect("a master").clone();
+    let before = shared.master(&entry).unwrap();
     let listing = shared.to_json();
 
     let mut second = Session::isolated();
@@ -182,7 +184,7 @@ fn a_drop_and_an_edit_of_the_master_in_the_drawing_leave_the_shared_model_as_it_
         .unwrap();
     assert_eq!(second.document().unwrap().masters.iter().next().unwrap().name.as_deref(), Some("Renamed"));
 
-    assert!(*first.stencils().bundled_open(LIGHT).unwrap().document() == before, "the model is as it was read");
+    assert!(first.stencils().bundled_open(LIGHT).unwrap().master(&entry).unwrap() == before, "the master is as it was read");
     assert_eq!(first.stencils().bundled_open(LIGHT).unwrap().to_json(), listing, "and the listing with it");
     assert_eq!(second.stencils().bundled_open(LIGHT).unwrap().to_json(), listing);
 }
@@ -191,8 +193,8 @@ fn a_drop_and_an_edit_of_the_master_in_the_drawing_leave_the_shared_model_as_it_
 // file was read when the person opened it and is not read again.
 
 /// The model of the stencil `id` as `s` holds it, bundled or a file's.
-fn file_model(s: &Session, id: &str) -> *const Document {
-    std::ptr::from_ref(s.stencils().get(id).expect("the stencil is open").document())
+fn file_model(s: &Session, id: &str) -> *const OpenedStencil {
+    Arc::as_ptr(s.stencils().get(id).expect("the stencil is open"))
 }
 
 /// **Parsed once, charged once.** A session that takes a stencil file parses nothing (`stencil::models_parsed`), holds the one model the first session read, and the memory goes only when
@@ -278,7 +280,7 @@ fn a_stencil_file_is_taken_only_as_the_other_session_holds_it_now() {
     open(&mut bundled, &file);
     let long = "x".repeat(10_000);
     let mut fourth = Session::isolated();
-    for id in BUNDLED.iter().map(|row| row.id).chain(["basic", "no-such", "", "file-", "file-x", &long]) {
+    for id in bundled_rows::rows().iter().map(|row| row.id).chain(["basic", "no-such", "", "file-", "file-x", &long]) {
         assert!(!fourth.adopt_file(&bundled, id), "{id:.40}");
     }
     assert!(fourth.stencils().is_empty());

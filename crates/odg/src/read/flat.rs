@@ -233,13 +233,7 @@ impl Reader<'_> {
                 let (items, bytes) = raw_cost(el);
                 self.take_items(items)?;
                 self.take_bytes(bytes)?;
-                let mut data = shapes::raw_element(el);
-                // The extension of a file that a build made before the id moved to `diacraft.app` wrote is held as the one this build writes (APPID).
-                diacraft_doc::use_current_namespace(&mut data);
-                // A prefix the extension takes from the root's declaration of the old namespace is declared by the extension itself, in the current one: the model's data stands alone, and a save
-                // that writes it writes the current namespace, whatever the root of the file binds.
-                diacraft_doc::declare_inherited_namespace(&mut data, tree.attrs.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-                Some(Arc::new(data))
+                Some(Arc::new(shapes::raw_element(el)))
             }
             None => None,
         };

@@ -20,13 +20,18 @@
 //! `ShapeShdwOffsetY` as the negated distance times its sine; so 90 is straight down, and what a theme gives and what the pane shows agree).
 //! Any shadow setting turns the shadow on unless `on` is false (ours). A shadow that is off is turned on with every cell written (the preset's
 //! values where a setting is not given); one that is on has only the settings given written, so a shadow that follows its theme keeps following it for the rest.
+//! **A shadow that follows the theme** (`shadow_theme` of `shape.formatting`, `theme` of `shape.shadow`) is the cells of the shadow that hold the call
+//! `THEMEVAL()`, which the theme answers from the entry and the colour the shape's Quick Style cells name: a [`ThemeLink`] says which cells and which numbers, so that the Format Painter
+//! can give another shape the same link and not the shadow's worked-out values (ours: the reference does the same for a shadow it takes from a theme).
 
 use std::collections::BTreeMap;
 
 use diacraft_doc::{Cell, CellAddr, CellName, Document, RowKey, SheetRef};
+use diacraft_sort::SharedSort as _;
 
 use super::look::{Reader, eval_ctx, pattern_shown};
 use super::shape_cells::{MAX_STOP_ROWS, effective_stop_rows, row_addr, share, stop_rows};
+use super::theme_link::{ThemeLink, ThemedEffect, calls_theme, link_of, linked, plan_theme_link};
 use super::{Edits, New, Rgb, fill_is_line, holds_exactly, holds_row, keeps_none, targets, targets_reached};
 use crate::draw::Problem;
 
@@ -190,7 +195,7 @@ pub(crate) fn radians_within_turn(turned: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
-fn rounded(n: f64, places: i32) -> f64 {
+pub(super) fn rounded(n: f64, places: i32) -> f64 {
     let k = 10_f64.powi(places);
     let r = (n * k).round() / k;
     if r == 0.0 || !r.is_finite() { 0.0 } else { r }
@@ -285,7 +290,7 @@ fn plan_gradient(
     };
     let Some(mut stops) = stops else { return };
     // Position order, equal positions in the order given.
-    stops.sort_by(|a, b| a.position.total_cmp(&b.position));
+    stops.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
     for (ix, stop) in stops.iter().enumerate() {
         let ix = ix as u32;
         let mut cells: BTreeMap<CellName, Cell> = BTreeMap::new();
@@ -323,6 +328,8 @@ pub struct ShadowFormat {
     pub angle: Option<f64>,
     /// Points.
     pub distance: Option<f64>,
+    /// The cells that follow the theme: written as the call `THEMEVAL()`, with the numbers it reads, and the settings above are not written to them.
+    pub theme: Option<ThemeLink>,
 }
 
 impl ShadowFormat {
@@ -331,9 +338,11 @@ impl ShadowFormat {
     }
 }
 
-/// The least a shadow is wide a size says, as a percent, and the most: a shadow of no size is none, and a thousand times a shape is past any page.
-pub const SHADOW_SIZE_RANGE: (f64, f64) = (1.0, 1_000.0);
-/// The most a blur or a distance is, in points.
+/// The least and the most a shadow's size is, as a percent of the shape's. `shape.shadow` holds a number to the range.
+pub const SHADOW_SIZE_RANGE: (f64, f64) = (0.0, 200.0);
+/// The most a shadow's blur is, in points. `shape.shadow` holds a number to the range.
+pub const SHADOW_MAX_BLUR_POINTS: f64 = 100.0;
+/// The most a shadow's distance is, in points.
 pub const SHADOW_MAX_POINTS: f64 = 1_000.0;
 
 /// What a shadow starts as when it is turned on and a setting is not given: black, 60 percent clear, the size of the shape, 4 points blurred, 4 points away
@@ -346,6 +355,7 @@ const START: ShadowFormat = ShadowFormat {
     blur: Some(4.0),
     angle: Some(45.0),
     distance: Some(4.0),
+    theme: None,
 };
 
 /// The presets of the Shadow gallery, by the words `shape.shadow` takes for `preset`: `none`, and an outer shadow in each direction (ours:
@@ -398,14 +408,14 @@ pub fn format_shadow(doc: &mut Document, page: u32, ids: &[u32], f: &ShadowForma
 
 fn plan_shadow(doc: &Document, r: &Reader<'_, '_>, page: u32, sheet: &SheetRef, f: &ShadowFormat, edits: &mut Edits) {
     let direct = CellAddr::direct;
-    let now = shadow_of(r, sheet, page);
     if f.on == Some(false) {
-        // No pattern, no shadow. The other cells stay. A shape that shows none is left as it is.
-        if now.is_some() {
-            edits.put(doc, sheet, direct("ShdwPattern"), &New::whole(0));
-        }
+        // No pattern, no shadow. The other cells stay. **Written on the shape even where none shows**, so that a theme's shadow does not show there either.
+        edits.put(doc, sheet, direct("ShdwPattern"), &New::whole(0));
         return;
     }
+    let now = shadow_of(r, sheet, page);
+    // The cells that follow the theme are the call and no setting's constant.
+    let themed = |name: &str| linked(f.theme.as_ref(), name);
     // A shadow that is off is made whole from the starting one; one that is on has only what is given written, except that a shadow whose type is
     // not 1 (the page's, `ShapeShdwType` 0) is given the shape's own cells with what it shows now, because the shape's own offsets and size are not read until
     // its type is 1.
@@ -413,32 +423,46 @@ fn plan_shadow(doc: &Document, r: &Reader<'_, '_>, page: u32, sheet: &SheetRef, 
     let own_type = r.num(sheet, &direct("ShapeShdwType"), 0.0).round() as i64;
     let carry = whole || own_type != 1;
     let start = |of: Option<f64>| of.unwrap_or(0.0);
-    if whole {
+    if whole && !themed("ShdwPattern") {
         edits.put(doc, sheet, direct("ShdwPattern"), &New::whole(1));
     }
-    if own_type != 1 {
+    if own_type != 1 && !themed("ShapeShdwType") {
         edits.put(doc, sheet, direct("ShapeShdwType"), &New::whole(1));
     }
-    if let Some(colour) = f.colour.or_else(|| whole.then_some(START.colour).flatten()) {
+    if !themed("ShdwForegnd")
+        && let Some(colour) = f.colour.or_else(|| whole.then_some(START.colour).flatten())
+    {
         edits.put(doc, sheet, direct("ShdwForegnd"), &New::Colour(colour));
     }
-    if let Some(t) = f.transparency.or_else(|| whole.then_some(START.transparency).flatten()) {
+    if !themed("ShdwForegndTrans")
+        && let Some(t) = f.transparency.or_else(|| whole.then_some(START.transparency).flatten())
+    {
         edits.put(doc, sheet, direct("ShdwForegndTrans"), &New::number(share(t)));
     }
-    if (f.size.is_some() || carry)
+    if !themed("ShapeShdwScaleFactor")
+        && (f.size.is_some() || carry)
         && let Some(s) = f.size.or(now.as_ref().map(|n| n.size)).or(START.size)
     {
         edits.put(doc, sheet, direct("ShapeShdwScaleFactor"), &New::number(rounded(s / 100.0, 6)));
     }
-    if let Some(b) = f.blur.or_else(|| whole.then_some(START.blur).flatten()) {
+    if !themed("ShapeShdwBlur")
+        && let Some(b) = f.blur.or_else(|| whole.then_some(START.blur).flatten())
+    {
         edits.put(doc, sheet, direct("ShapeShdwBlur"), &New::number(rounded(b / 72.0, 9)));
     }
     if f.angle.is_some() || f.distance.is_some() || carry {
         let d = f.distance.or(now.as_ref().map(|n| n.distance)).or(START.distance);
         let a = f.angle.or(now.as_ref().map(|n| n.angle)).or(START.angle);
         let (x, y) = offset_of(start(d), start(a));
-        edits.put(doc, sheet, direct("ShapeShdwOffsetX"), &New::number(x));
-        edits.put(doc, sheet, direct("ShapeShdwOffsetY"), &New::number(y));
+        if !themed("ShapeShdwOffsetX") {
+            edits.put(doc, sheet, direct("ShapeShdwOffsetX"), &New::number(x));
+        }
+        if !themed("ShapeShdwOffsetY") {
+            edits.put(doc, sheet, direct("ShapeShdwOffsetY"), &New::number(y));
+        }
+    }
+    if let Some(link) = &f.theme {
+        plan_theme_link(doc, r, sheet, link, edits);
     }
 }
 
@@ -550,7 +574,7 @@ fn stops_of(r: &Reader<'_, '_>, sheet: &SheetRef, section: &str) -> Vec<StopLook
             transparency: rounded(r.num(sheet, &row_addr(section, ix, "GradientStopColorTrans"), 0.0) * 100.0, 2),
         });
     }
-    out.sort_by(|a, b| a.position.total_cmp(&b.position));
+    out.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
     out
 }
 
@@ -635,6 +659,10 @@ pub(super) fn fx_look(r: &Reader<'_, '_>, sheet: &SheetRef, page: u32) -> super:
     let pattern = pattern_shown(r.num(sheet, &direct("FillPattern"), 0.0)).round().clamp(0.0, 254.0) as u32;
     let filled = pattern != 0;
     let stroked = pattern_shown(r.num(sheet, &direct("LinePattern"), 0.0)).round() as i64 != 0;
+    let shadow = if filled || stroked { shadow_of(r, sheet, page) } else { None };
+    // What follows the theme is said of a shadow that is drawn, and of one the theme decides is not (its pattern is the theme's call): a shape painted from it asks the theme
+    // too.
+    let shadow_theme = (shadow.is_some() || calls_theme(r, sheet, "ShdwPattern")).then(|| link_of(r, sheet, ThemedEffect::Shadow)).flatten();
     super::look::FxLook {
         fill_pattern: pattern,
         fill_transparency: if filled { percent("FillForegndTrans") } else { 0.0 },
@@ -644,9 +672,15 @@ pub(super) fn fx_look(r: &Reader<'_, '_>, sheet: &SheetRef, page: u32) -> super:
         compound: if stroked { r.num(sheet, &direct("CompoundType"), 0.0).round().clamp(0.0, 4.0) as u8 } else { 0 },
         gradient: gradient_of(r, sheet, GradientTarget::Fill),
         line_gradient: if stroked { gradient_of(r, sheet, GradientTarget::Line) } else { None },
-        shadow: if filled || stroked { shadow_of(r, sheet, page) } else { None },
+        shadow,
+        shadow_theme,
+        sketch: super::sketch::sketch_of(r, sheet),
+        sketch_held: super::sketch::held_of(r, sheet),
         fill_pattern_master: if pattern == 254 { pattern_master(r, sheet, "FillPattern") } else { None },
         line_pattern_master: if stroked { pattern_master(r, sheet, "LinePattern") } else { None },
+        // The other effects are the shape's own, a group's included: `look.rs` reads them where the shape named is known.
+        effects: super::fx_read::EffectLooks::default(),
+        effect_themes: Vec::new(),
     }
 }
 

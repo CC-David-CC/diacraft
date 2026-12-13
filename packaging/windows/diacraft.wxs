@@ -3,7 +3,8 @@
   The Windows installer of DiaCraft, for WiX 5 (packaging/windows/make-msi.sh runs `wix build` on it, once for x64 and once for ARM64).
 
   What it does:
-  * installs for the person who runs it, and needs no administrator rights, into %LocalAppData%\Programs\DiaCraft: both programs and the licence files;
+  * installs for the person who runs it, and needs no administrator rights, into %LocalAppData%\Programs\DiaCraft: both programs, the licence files, and the stencil files in
+    `stencils` beside the programs, where they look for them (the fragment stencils.wxs, which make-msi.sh makes from the stencil files of the build);
   * puts a shortcut to DiaCraft in the Start menu;
   * adds that folder to the person's own PATH, so that diacraft-cli runs from any terminal;
   * makes DiaCraft a choice in "Open with" for .diacraft, .vsdx, .vssx, .vstx and .odg files, and never the program a file opens with by itself: the registrations below are an
@@ -13,7 +14,8 @@
     installer of the other CPU replaces this one as well.
 
   The command line passes these preprocessor variables (-d NAME=value): Version (MAJOR.MINOR.PATCH), BinDir (the folder of diacraft.exe and diacraft-cli.exe), RepoRoot
-  (the licence files), IconFile (an .ico of the application's icon), and, if wanted, HomePage (the address the Programs and Features list links to).
+  (the licence files), IconFile (an .ico of the application's icon), StencilDir (the folder of the stencil files, which stencils.wxs names), and, if wanted, HomePage (the address the
+  Programs and Features list links to).
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
@@ -77,13 +79,16 @@
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="LocalProgramsFolder" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="DiaCraft" />
+        <Directory Id="INSTALLFOLDER" Name="DiaCraft">
+          <Directory Id="StencilsFolder" Name="stencils" />
+        </Directory>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
     <Feature Id="Main" Title="DiaCraft" Level="1">
       <ComponentGroupRef Id="Programs" />
+      <ComponentGroupRef Id="StencilFiles" />
       <ComponentGroupRef Id="StartMenu" />
       <ComponentGroupRef Id="CommandLinePath" />
       <ComponentGroupRef Id="OpenWith" />

@@ -19,6 +19,7 @@ use super::build::Figure;
 use super::kit::{self, GROUP, filled, framed, oval, part, poly, polyline, rect, rounded, tidy, unpainted, words};
 use super::spec::Extra;
 use crate::stencil::family_general::figure::{E, Facts, Member, Path, UserValue, f, h, w};
+use crate::stencil::maths::SameMaths;
 
 /// The list of 1 to `n` as a list row holds it.
 fn counting(from: usize, to: usize) -> String {
@@ -90,7 +91,7 @@ pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figu
                 .map(|k| {
                     let x = f64::from(k) / 12.0;
                     let t = (x - 0.5) * 6.0;
-                    (x, tidy((-t * t / 2.0).exp()))
+                    (x, tidy((-t * t / 2.0).same_exp()))
                 })
                 .collect();
             fig.pen.path(polyline(&bell));
@@ -100,7 +101,7 @@ pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figu
             let curve: Vec<(f64, f64)> = (0..=10)
                 .map(|k| {
                     let x = f64::from(k) / 10.0;
-                    (x, tidy(((x * 3.0).exp() - 1.0) / (3.0f64.exp() - 1.0)))
+                    (x, tidy(((x * 3.0).same_exp() - 1.0) / (3.0f64.same_exp() - 1.0)))
                 })
                 .collect();
             fig.pen.member(part("Axes", (0.0, 0.0, 1.0, 1.0), vec![polyline(&[(0.0, 1.0), (0.0, 0.0), (1.0, 0.0)])]));
@@ -173,7 +174,8 @@ pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figu
             fig.pen.text_block(1.0, 0.8);
             fig.pen.length("TxtPinY", "Height*0.6");
         }
-        "charting.1-d-word-balloon" | "charting.horizontal-callout" | "charting.annotation" => callout_line(fig, id),
+        // The one-dimensional callouts have a size rule of their own: `own_frames.rs` draws them on the frame it gives.
+        "charting.1-d-word-balloon" | "charting.horizontal-callout" | "charting.annotation" => {}
         _ => fig.pen.path(rect(0.0, 0.0, 1.0, 1.0)),
     }
 }
@@ -570,41 +572,5 @@ fn ruled_grid(fig: &mut Figure) {
     }
     for member in kit::in_chunks(&["Cells 1", "Cells 2", "Cells 3"], &whole_frame(), rules) {
         fig.pen.member(member);
-    }
-}
-
-/// A one-dimensional callout: a box at the begin end or about the text, and a leader to the end point.
-fn callout_line(fig: &mut Figure, id: &str) {
-    match id {
-        "charting.1-d-word-balloon" => {
-            fig.pen.path(
-                Path::from(w(0.0), f(format!("-{}", kit::fixed(0.3))))
-                    .line(w(0.4), f(format!("-{}", kit::fixed(0.3))))
-                    .line(w(0.4), f(kit::fixed(0.3)))
-                    .line(w(0.0), f(kit::fixed(0.3)))
-                    .line(w(0.0), f(format!("-{}", kit::fixed(0.3)))),
-            );
-            fig.pen.path(Path::from(w(0.4), f(format!("-{}", kit::fixed(0.08)))).line(w(1.0), E::N(0.0)).line(w(0.4), f(kit::fixed(0.08))));
-        }
-        "charting.horizontal-callout" => {
-            fig.pen.path(
-                Path::from(w(0.0), f(format!("-{}", kit::fixed(0.2))))
-                    .line(w(0.55), f(format!("-{}", kit::fixed(0.2))))
-                    .line(w(0.55), f(kit::fixed(0.2)))
-                    .line(w(0.0), f(kit::fixed(0.2)))
-                    .line(w(0.0), f(format!("-{}", kit::fixed(0.2)))),
-            );
-            fig.pen.path(Path::from(w(0.55), E::N(0.0)).line(w(1.0), E::N(0.0)).open());
-        }
-        _ => {
-            fig.pen.path(
-                Path::from(w(0.12), f(format!("-{}", kit::fixed(0.5))))
-                    .line(w(0.0), f(format!("-{}", kit::fixed(0.5))))
-                    .line(w(0.0), f(kit::fixed(0.5)))
-                    .line(w(0.12), f(kit::fixed(0.5)))
-                    .open(),
-            );
-            fig.pen.path(Path::from(w(0.0), E::N(0.0)).line(w(1.0), E::N(0.0)).open());
-        }
     }
 }

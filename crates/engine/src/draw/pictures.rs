@@ -16,12 +16,16 @@
 //!   decoded, and pictures that together hold more than [`MAX_DRAWING_MEDIA_BYTES`] (what the VSDX reader copies into one drawing). Each is refused in words, before the file is read where its
 //!   size says so. The same bytes are **one picture however many shapes show them**.
 //!
+//! **No visible pixels** (the owner's rule of 2026-12-09). A BMP whose every pixel is see-through (alpha 0, the fourth byte of a 32-bit pixel
+//! being alpha by the owner's ruling) is kept as its bytes are and draws nothing, and the person is told: the answer of an insertion and the notes of a paste say
+//! [`NO_VISIBLE_PIXELS_NOTE`], and an open or an import counts the shapes of its pages that show such a picture ([`no_visible_pixels_count`], [`no_visible_pixels_words`]).
+//!
 //! **Hostile input.** A header is read at fixed places, within the bytes there are (a JPEG's segments within [`MAX_SEGMENTS`], a TIFF's entries within [`MAX_TIFF_ENTRIES`]), and the pixels
 //! are counted from it before anything is made. The walk that sums the drawing's pictures stops at [`MAX_WALK`] shapes.
 
 use std::sync::Arc;
 
-use diacraft_doc::{Document, Media, ShapeList};
+use diacraft_doc::{Document, MAX_SHAPE_DEPTH, Media, Owner, Resolver, Shape, ShapeList, ShapeRef, ShapeType};
 
 use super::{Problem, checked, page_mut, require_page};
 
@@ -474,6 +478,83 @@ pub(crate) fn distinct(doc: &Document) -> Result<Vec<Arc<Media>>, Problem> {
         }
     }
     Ok(out)
+}
+
+/// What the answer of an insertion and the notes of a paste say of a picture with no visible pixels.
+pub const NO_VISIBLE_PIXELS_NOTE: &str =
+    "the picture has no visible pixels: every pixel of it is see-through, so it shows nothing, and it is kept as it is";
+
+/// Whether the bytes of a picture have no visible pixels: a BMP whose every pixel is see-through, read by the renderer's own reader of
+/// BMP files within its picture limits. Other formats are not looked at.
+pub fn has_no_visible_pixels(bytes: &[u8]) -> bool {
+    diacraft_render::no_visible_pixels(bytes)
+}
+
+/// The sentence of an open's notes that counts `n` picture shapes showing a picture with no visible pixels, with no full stop.
+pub fn no_visible_pixels_words(n: u64) -> String {
+    if n == 1 {
+        "1 picture has no visible pixels and shows nothing: every pixel is see-through".to_owned()
+    } else {
+        format!("{n} pictures have no visible pixels and show nothing: every pixel is see-through")
+    }
+}
+
+/// How many shapes on the drawing's pages show a picture with no visible pixels: their own picture, or their master's as the renderer
+/// finds it, each shape once and the same bytes counted for every shape that shows them. Each picture's bytes are looked at once. The walk
+/// looks at most at [`MAX_WALK`] shapes, and counts what it met by then.
+pub fn no_visible_pixels_count(doc: &Document) -> u64 {
+    let res = Resolver::new(doc);
+    let mut seen: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
+    let (mut count, mut walked) = (0u64, 0usize);
+    for page in doc.pages.iter() {
+        let owner = Owner::Page(page.id);
+        // The lists being walked, each with the place of the next shape, and the path of the shape that holds each list but the first.
+        let mut stack: Vec<(&ShapeList, usize)> = vec![(&page.shapes, 0)];
+        let mut path: Vec<u32> = Vec::new();
+        while let Some(frame) = stack.last_mut() {
+            let (list, at) = *frame;
+            let Some(shape) = list.get(at) else {
+                stack.pop();
+                path.pop();
+                continue;
+            };
+            frame.1 = at.saturating_add(1);
+            walked += 1;
+            if walked > MAX_WALK {
+                return count;
+            }
+            let Ok(place) = u32::try_from(at) else { continue };
+            // A deleted member is no shape and shows nothing.
+            if shape.del {
+                continue;
+            }
+            if let Some(media) = shown_media(&res, owner, &path, place, shape)
+                && *seen.entry(Arc::as_ptr(&media) as usize).or_insert_with(|| has_no_visible_pixels(&media.bytes))
+            {
+                count = count.saturating_add(1);
+            }
+            if stack.len() < MAX_SHAPE_DEPTH {
+                path.push(place);
+                stack.push((&shape.children, 0));
+            }
+        }
+    }
+    count
+}
+
+/// The picture a shape shows, as the renderer finds it: its own, or its master shape's, for a picture shape (`Type` `Foreign`, or one holding
+/// foreign data); `None` for any other shape. `path` is the path of the list the shape is at `place` in.
+fn shown_media(res: &Resolver<'_>, owner: Owner, path: &[u32], place: u32, shape: &Shape) -> Option<Arc<Media>> {
+    if let Some(own) = &shape.foreign {
+        return own.picture.clone();
+    }
+    if shape.kind != ShapeType::Foreign {
+        return None;
+    }
+    let mut full = path.to_vec();
+    full.push(place);
+    let step = res.master_step(&ShapeRef { owner, path: full }).ok().flatten()?;
+    res.shape(&step.shape)?.foreign.as_ref()?.picture.clone()
 }
 
 /// What an insertion made.

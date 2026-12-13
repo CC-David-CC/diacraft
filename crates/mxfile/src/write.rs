@@ -49,6 +49,9 @@ pub enum Shape {
     Vertex { x: f64, y: f64, width: f64, height: f64 },
     /// A connector: its free ends (`sourcePoint`, `targetPoint`), its waypoints, and the cells its ends are glued to.
     Edge { source: Option<String>, target: Option<String>, source_point: Point, target_point: Point, points: Vec<Point> },
+    /// A connector's label cell, a child of the edge that is not connected to: its relative geometry's `x` (-1 to 1 along the route) and `y` (px beside it), the
+    /// offset in px, and the box's `width` and `height` in px, written when they are not 0 (W-R11).
+    Label { x: f64, y: f64, offset: Point, size: Point },
 }
 
 /// One cell of the model.
@@ -214,6 +217,24 @@ fn write_cell(out: &mut String, cell: &Cell) {
                     let _ = write!(out, r#"<mxPoint x="{}" y="{}"/>"#, number(*x), number(*y));
                 }
                 out.push_str("</Array>");
+            }
+            out.push_str("</mxGeometry></mxCell>");
+        }
+        Shape::Label { x, y, offset, size } => {
+            let _ = write!(out, r#" vertex="1" connectable="0" parent="{}"><mxGeometry"#, attr(&cell.parent));
+            let at = (number(*x), number(*y));
+            if at.0 != "0" || at.1 != "0" {
+                let _ = write!(out, r#" x="{}" y="{}""#, at.0, at.1);
+            }
+            for (name, value) in [("width", size.0), ("height", size.1)] {
+                let value = number(value.max(0.0));
+                if value != "0" {
+                    let _ = write!(out, r#" {name}="{value}""#);
+                }
+            }
+            out.push_str(r#" relative="1" as="geometry">"#);
+            if number(offset.0) != "0" || number(offset.1) != "0" {
+                let _ = write!(out, r#"<mxPoint x="{}" y="{}" as="offset"/>"#, number(offset.0), number(offset.1));
             }
             out.push_str("</mxGeometry></mxCell>");
         }

@@ -5,7 +5,8 @@
 //! "a shape that isn't one never reroutes; its glued ends follow their targets by their formulas", and a connector is a one-dimensional shape
 //! whose `ObjType` holds the routable flag 2, which DiaCraft's connector, with no master and no `ObjType`, did not hold (the root style's 0). Glue to the whole of a
 //! shape is dynamic glue, which `GlueType` 0 gives only to the application's own dynamic connector and 2 allows, and the routable connectors of the
-//! corpus hold `GlueType` 2 on 17,268 of 17,359. So a connector DiaCraft makes holds `ObjType` 2 and `GlueType` 2, and so does one of its own that it routes again.
+//! corpus hold `GlueType` 2 on 17,268 of 17,359. So a connector DiaCraft makes holds `ObjType` 2 and `GlueType` 2.
+//! A save across to a VSDX type and a Save As give the two to a connector of its own that lacks them; routing such a connector again does not.
 //!
 //! These tests read the bytes of the file each writer writes: the model writer (a drawing with no VSDX file to splice into) and the splice into the VSDX file a drawing was opened from.
 
@@ -130,7 +131,7 @@ fn box_cells(x: f64) -> String {
 }
 
 /// The cells of a straight connector from (`bx`, `by`) to (`ex`, `ey`), its begin glued by `begin` (a formula, or `None` for a free end) and its end by `end`, with `more` cells after
-/// them and a route of one leg. `marked` gives it DiaCraft's route marker, as a connector an earlier build made holds it.
+/// them and a route of one leg. `marked` gives it DiaCraft's route marker.
 fn line_cells(b: (f64, f64), e: (f64, f64), begin: Option<&str>, end: Option<&str>, more: &str, marked: bool) -> String {
     let cell = |name: &str, v: f64, f: Option<&str>| match f {
         Some(f) => format!(r#"<Cell N="{name}" V="{v}" F="{f}"/>"#),
@@ -156,7 +157,7 @@ fn on_point(s: u32, n: u32) -> String {
     format!("PAR(PNT(Sheet.{s}!Connections.X{n},Sheet.{s}!Connections.Y{n}))")
 }
 
-/// What an earlier build wrote, and what another program's plain line is: boxes 1 (pin (2, 2)) and 2 (pin (8, 2)); connector 3 of DiaCraft's (the route marker, no `ObjType`) from box 1's
+/// A connector of DiaCraft's with no `ObjType`, and another program's plain line: boxes 1 (pin (2, 2)) and 2 (pin (8, 2)); connector 3 of DiaCraft's (the route marker, no `ObjType`) from box 1's
 /// right point to box 2's left point; line 4, no connector of DiaCraft's (no marker) and no routable one, from box 1's left point to a free place; connector 5 of DiaCraft's that holds
 /// `ObjType` 4 (neither, as a person may set it) from box 2's right point to a free place.
 fn earlier_drawing() -> Vec<u8> {
@@ -210,7 +211,8 @@ fn a_files_own_connectors_are_left_as_they_are_by_a_save_with_no_edit_and_by_an_
 }
 
 #[test]
-fn a_connector_of_ours_that_a_move_routes_again_is_given_the_cells_and_a_files_plain_line_is_not() {
+fn a_connector_of_ours_without_the_cells_is_routed_again_by_a_move_and_is_not_given_them() {
+    // No compatibility with older DiaCraft before 1.0.0 (owner, 2026-12-05): an edit that routes an old connector again does not repair it. A save across to a VSDX type still gives the cells.
     let dir = Dir::new();
     let (mut s, bytes) = opened_earlier(&dir);
     let path = dir.path("in.vsdx");
@@ -219,26 +221,21 @@ fn a_connector_of_ours_that_a_move_routes_again_is_given_the_cells_and_a_files_p
     run(&mut s, "shape.move", json!({"page": 1, "ids": [1], "dx": 1.0, "dy": 0.5}));
     run(&mut s, "file.save", json!({}));
     let xml = page_xml(&path);
-    assert_routable(&xml, 3);
-    assert_ne!(shape_xml(&xml, 4), shape_xml(&page_part(&bytes), 4), "the line followed box 1 and was routed again");
-    assert_no_routable_cells(&xml, 4);
+    for id in [3, 4] {
+        assert_ne!(shape_xml(&xml, id), shape_xml(&page_part(&bytes), id), "shape {id} followed box 1 and was routed again");
+        assert_no_routable_cells(&xml, id);
+    }
     // Connector 5 did not move, and is as it was.
     assert_eq!(written(&xml, 5, "ObjType").1.as_deref(), Some("4"));
     assert!(cell_tag(&xml, 5, "GlueType").is_none());
-    // The cells are written with the route, in its undo step.
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(*doc(&s), before, "undo takes the route and the cells back");
-    // A connector of ours that holds 4 (neither) keeps it when it is routed again: a person's choice.
-    run(&mut s, "shape.move", json!({"page": 1, "ids": [2], "dx": 0.0, "dy": 1.0}));
-    let d = doc(&s);
-    assert_eq!(own(d, 5, "ObjType"), Some((false, Some(4.0))));
-    assert_eq!(own(d, 5, "GlueType"), None);
-    assert_eq!(own(d, 3, "ObjType"), Some((false, Some(2.0))), "connector 3 followed box 2 and was routed again");
+    let before = crate::native_common::with_time_of(before, doc(&s));
+    assert_eq!(*doc(&s), before, "undo takes the route back");
     assert_eq!(check_session(&s), Ok(()));
 }
 
 #[test]
-fn a_drawing_an_earlier_build_saved_as_diacraft_is_given_the_cells_when_saved_as_vsdx_and_keeps_them() {
+fn a_diacraft_drawing_whose_connectors_lack_the_cells_is_given_them_when_saved_as_vsdx_and_keeps_them() {
     let dir = Dir::new();
     let (mut s, _) = opened_earlier(&dir);
     let native = dir.path("old.diacraft");
@@ -298,23 +295,23 @@ fn bent_drawing() -> Vec<u8> {
 }
 
 #[test]
-fn a_leg_of_a_connector_of_ours_moved_by_hand_gives_it_the_cells_with_the_hand_edit() {
+fn a_leg_of_a_connector_of_ours_without_the_cells_moved_by_hand_is_not_given_them() {
     let dir = Dir::new();
     let path = dir.path("in.vsdx");
     std::fs::write(&path, bent_drawing()).unwrap();
     let mut s = reopened(&path);
     let before = doc(&s).clone();
-    assert_eq!(own(&before, 3, "ObjType"), None, "as an earlier build made it");
+    assert_eq!(own(&before, 3, "ObjType"), None, "a connector of ours with neither cell");
     let moved = run(&mut s, "connector.edit_path", json!({"id": 3, "leg": 2, "to": 3.5}));
     assert_eq!(moved["changed"], true, "{moved}");
     let d = doc(&s);
     assert_eq!(own(d, 3, "ConFixedCode"), Some((false, Some(3.0))), "the hand edit's mark");
-    assert_eq!(own(d, 3, "ObjType"), Some((false, Some(2.0))));
-    assert_eq!(own(d, 3, "GlueType"), Some((false, Some(2.0))));
+    assert_eq!((own(d, 3, "ObjType"), own(d, 3, "GlueType")), (None, None));
     run(&mut s, "file.save", json!({}));
-    assert_routable(&page_xml(&path), 3);
+    assert_no_routable_cells(&page_xml(&path), 3);
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(*doc(&s), before, "one undo step takes the leg and the cells back");
+    let before = crate::native_common::with_time_of(before, doc(&s));
+    assert_eq!(*doc(&s), before, "one undo step takes the leg back");
     assert_eq!(check_session(&s), Ok(()));
 }
 
@@ -331,7 +328,7 @@ fn detour(begin: &str, end: &str, more: &str) -> String {
     format!("{}{bent}", &one_leg[..route_at])
 }
 
-/// A VSDX file an earlier build saved, with every way a connector can lack the two cells. Boxes 1 and 2; connector 3 of ours with neither cell and markup no program of ours knows;
+/// A VSDX file with every way a connector can lack the two cells. Boxes 1 and 2; connector 3 of ours with neither cell and markup no program of ours knows;
 /// a plain line 4 (no marker); connector 5 of ours with `ObjType` 4; connector 6 of ours with a route fixed by hand (five legs, `ConFixedCode` 3); connector 7 of ours with
 /// `GlueType` 4; connector 8 of ours whose `ObjType` holds a formula; connector 9 of ours with an `ObjType` of 0 and a `GlueType` formula; another program's connector 10 (no marker)
 /// and connector 11 of ours, each glued to the whole of a box and holding plain places. The package holds a part no program of ours knows.
@@ -530,9 +527,9 @@ fn the_cells_a_save_as_gives_add_no_undo_step_and_the_next_save_as_gives_them_ag
     let other = dir.path("other.vsdx");
     run(&mut s, "file.save_as", json!({ "path": other }));
     assert_migrated(&page_xml(&other));
-    // One undo step takes the drop back and gives the drawing as it was opened: the Save As added no step.
+    // One undo step takes the drop back and gives the drawing as it was opened, but for the time of the save: the Save As added no step.
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(*doc(&s), opened);
+    assert_eq!(*doc(&s), crate::native_common::with_time_of(opened, doc(&s)));
     assert!(s.is_dirty(), "the drawing is not what the new file holds");
     // A Save writes that drawing into the new file; its connectors are as the file read had them (a Save gives no routable cells).
     run(&mut s, "file.save", json!({}));

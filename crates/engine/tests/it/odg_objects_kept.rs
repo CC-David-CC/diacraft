@@ -127,6 +127,26 @@ fn last(doc: &Document) -> &Shape {
     doc.pages.get(0).unwrap().shapes.iter().next_back().unwrap()
 }
 
+/// The `draw:frame` of the shape `name` in the package's content, from its start tag to its end tag.
+fn frame_element(bytes: &[u8], name: &str) -> String {
+    let content = part_of(bytes, "content.xml");
+    let at = content.find(&format!("draw:name=\"{name}\"")).unwrap_or_else(|| panic!("no frame {name}: {content}"));
+    let start = content[..at].rfind("<draw:frame").expect("a frame");
+    let mut depth = 0usize;
+    for (i, _) in content[start..].match_indices('<') {
+        let tag = &content[start + i..];
+        if tag.starts_with("<draw:frame") {
+            depth += usize::from(!tag[..tag.find('>').unwrap_or(0)].ends_with('/'));
+        } else if tag.starts_with("</draw:frame>") {
+            depth -= 1;
+            if depth == 0 {
+                return content[start..start + i + "</draw:frame>".len()].to_owned();
+            }
+        }
+    }
+    panic!("the frame of {name} does not close")
+}
+
 /// The names of the entries of a package.
 fn entries(bytes: &[u8]) -> Vec<String> {
     diacraft_odg::Package::read(bytes, &diacraft_odg::Limits::default()).unwrap().entries().map(|e| e.name.clone()).collect()
@@ -312,10 +332,19 @@ fn a_copy_of_a_group_that_holds_an_object_is_refused_as_an_object_and_a_group_of
         let (a, o) = (id_of(s.document().unwrap(), 0, "A"), id_of(s.document().unwrap(), 0, "O"));
         let before = dir.read("a.odg");
         let group = run(&mut s, "shape.group", json!({ "page": 0, "ids": [a, o] }));
-        // The file's own shapes put into a group: refused as that, and not as an object that is not in the file.
-        let said = refused(&mut s);
-        assert!(!said.contains("not copied"), "{what}: the file's own object in a new group is not a copy of an object: {said}");
-        assert_eq!(dir.read("a.odg"), before, "{what}: nothing was written");
+        // The file's own shapes put into a group (the last sentence): the frame's element moves into the new `draw:g` byte for byte, with its object and its package entries.
+        let (frame_was, entries_were) = (frame_element(&before, "O"), entries(&before));
+        assert_eq!(save(&mut s)["edited"], true, "{what}");
+        let after = dir.read("a.odg");
+        assert_eq!(frame_element(&after, "O"), frame_was, "{what}: the object's frame is byte for byte");
+        let held = entries(&after);
+        assert!(entries_were.iter().all(|entry| held.contains(entry)), "{what}: the package holds what it held: {held:?}");
+        let content = part_of(&after, "content.xml");
+        assert!(
+            content.contains("<draw:g draw:name=\"Group_") && content.find("<draw:g ") < content.find("draw:name=\"O\""),
+            "{what}: the frame is inside the group: {content}"
+        );
+        let before = after;
         // The group duplicated holds a copy of the object: refused as an object.
         run(&mut s, "shape.duplicate", json!({ "ids": [group["id"]] }));
         let said = refused(&mut s);
@@ -455,7 +484,7 @@ fn a_copy_of_a_text_frame_that_holds_no_object_is_saved_as_before() {
 
 /// **a copy of a group that holds a text frame that holds the frame of an object** is refused in the words of an object too, in either place the
 /// frame can be in: the members of a new group are looked at by the same `is_object` as the shapes of the page are (a text frame has no marker but the `User` row the reader
-/// gives it). The file's own `A` and `T` put into a group are refused as shapes put into a group, and not as an object that is not in the file.
+/// gives it). The file's own `A` and `T` put into a group are saved, their elements moved into the new `draw:g` byte for byte.
 #[test]
 fn a_copy_of_a_group_that_holds_a_text_frame_that_holds_the_frame_of_an_object_is_refused_as_an_object() {
     for place in [Place::DirectChild, Place::InParagraph] {
@@ -464,8 +493,11 @@ fn a_copy_of_a_group_that_holds_a_text_frame_that_holds_the_frame_of_an_object_i
         let (a, t) = (id_of(s.document().unwrap(), 0, "A"), id_of(s.document().unwrap(), 0, "T"));
         let before = dir.read("a.odg");
         let group = run(&mut s, "shape.group", json!({ "page": 0, "ids": [a, t] }));
-        let said = refused(&mut s);
-        assert!(!said.contains("not copied"), "{place:?}: the file's own text frame in a new group is not a copy of an object: {said}");
+        let frame_was = frame_element(&before, "T");
+        assert_eq!(save(&mut s)["edited"], true, "{place:?}");
+        let after = dir.read("a.odg");
+        assert_eq!(frame_element(&after, "T"), frame_was, "{place:?}: the text frame is byte for byte");
+        let before = after;
         run(&mut s, "shape.duplicate", json!({ "ids": [group["id"]] }));
         let said = refused(&mut s);
         assert_refused_as_an_object(&said);

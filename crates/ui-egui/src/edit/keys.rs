@@ -1,4 +1,4 @@
-//! The keyboard on the drawing: Escape, Delete, the arrow keys, F2 and typing on a selected shape.
+//! The keyboard on the drawing: Escape, Delete, the arrow keys, F2, typing on a selected shape, and Shift+F10 and the Menu key (`keyboard_menu.rs`).
 //!
 //! These keys act on the selection whatever the pointer is over, so that a shape clicked can be deleted with the pointer on the ribbon. They
 //! stand aside while a text box or any other text field has the keyboard, and while a menu is open or the card of a folded ribbon group is
@@ -47,7 +47,7 @@ impl DiacraftApp {
     }
 
     /// Whether the keys below should leave the keyboard to something else.
-    fn keyboard_taken(&self, ctx: &Context) -> bool {
+    pub(crate) fn keyboard_taken(&self, ctx: &Context) -> bool {
         // A field of a pane that has the focus, or has just lost it and is not yet finished: egui takes the focus from a box on an Escape as the frame begins, and
         // the Escape is the box's (it leaves the old value), not the drawing's (which would clear the selection).
         self.ui.backstage.is_some()
@@ -58,6 +58,8 @@ impl DiacraftApp {
             || self.comment_keys_held(ctx)
             || self.shape_filter_keys_held()
             || self.sheet_keys_held()
+            || self.help_keys_held()
+            || self.external_data_keys_held()
     }
 
     /// Runs the keys that act on the drawing, once per frame.
@@ -70,6 +72,12 @@ impl DiacraftApp {
         if self.menu_open(ctx) {
             return;
         }
+        // Shift+F10 and the Menu key open the drawing's own menu, with a selection or without (`keyboard_menu.rs`).
+        if self.run_menu_key(ctx, page) {
+            return;
+        }
+        // The vertex editor's keys, which the window took before egui read them (`points.rs`).
+        self.points_keys();
         if self.wants_escape() && !Self::magnifier_active(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.escape();
         }
@@ -107,7 +115,7 @@ impl DiacraftApp {
             || !edit.selection.is_empty()
             || edit.tile.is_some()
             || edit.ruler.is_some()
-            || edit.guide.is_some()
+            || !edit.guides.is_empty()
     }
 
     /// Escape: it undoes the innermost thing that is on. A drag (a guide out of a ruler too), then the Format Painter, then a tool that is not the Pointer Tool,
@@ -120,6 +128,10 @@ impl DiacraftApp {
         if self.ui.edit.tile.take().is_some() || self.cancel_gesture() || self.ui.edit.ruler.take().is_some() {
             return;
         }
+        // A vertex the Pencil has selected, or the handles of an arc it shows, are cleared before the tool is left.
+        if self.points_clear() {
+            return;
+        }
         // The painter is put down before the click that would use it ("Esc cancels before the click"), and the tool under it stays.
         if self.ui.edit.painter.take().is_some() {
             return;
@@ -128,7 +140,7 @@ impl DiacraftApp {
             self.set_tool(Tool::Pointer);
         } else {
             self.ui.edit.selection.clear();
-            self.ui.edit.guide = None;
+            self.ui.edit.guides.clear();
         }
     }
 
@@ -187,10 +199,27 @@ impl DiacraftApp {
     /// along with connectors attached to it). The engine's `shape.delete` takes those connectors itself, except one on a locked
     /// layer or on hidden ones only, which the pointer cannot pick and which stays with a free end.
     pub(crate) fn delete_selection(&mut self) {
+        // With the Pencil on and a vertex selected, Delete takes the vertex out and not the shape (`points.rs`).
+        if self.points_delete_vertex() {
+            return;
+        }
         let Some(page) = self.current_page() else { return };
-        // A guide selected is deleted as a guide (`guide.delete`), which refuses one that shapes are glued to.
-        if let Some(guide) = self.ui.edit.guide {
-            self.delete_guide(page, guide);
+        // The guides selected are deleted as guides (`guide.delete`): the shapes held to them stay where they are.
+        if !self.ui.edit.guides.is_empty() && self.ui.edit.selection.is_empty() {
+            let guides = self.ui.edit.guides.clone();
+            self.delete_guides(page, &guides);
+            return;
+        }
+        // Shapes and guides selected together (Select by Type with both ticked): one `shape.delete` of all of them, one step named Delete; a guide goes as a shape does.
+        if !self.ui.edit.guides.is_empty() {
+            let shapes = self.ui.edit.selection.clone();
+            let ids: Vec<u32> = shapes.iter().chain(self.ui.edit.guides.iter()).copied().collect();
+            if let Some(answer) = self.run_edit("shape.delete", &json!({"ids": ids, "page": page})) {
+                self.ui.edit.after_removal(page, &answer, &shapes);
+                self.ui.edit.guides.clear();
+                self.ui.edit.gesture = None;
+                self.ui.edit.after = None;
+            }
             return;
         }
         let ids = self.ui.edit.selection.clone();
@@ -199,8 +228,7 @@ impl DiacraftApp {
         }
         let params = json!({"ids": ids, "page": page});
         if let Some(answer) = self.run_edit("shape.delete", &params) {
-            let gone = super::removed_by(&answer, &ids);
-            self.ui.edit.drop_from_selection(page, &gone);
+            self.ui.edit.after_removal(page, &answer, &ids);
             self.ui.edit.gesture = None;
             self.ui.edit.after = None;
         }

@@ -511,9 +511,11 @@ fn what_the_writer_does_not_write_yet_is_refused_and_nothing_is_written() {
     Arc::make_mut(doc.pages.get_mut(0).unwrap()).name = Arc::from("Renamed");
     let saved = real(&doc, &base.bytes, &base.index).unwrap_or_else(|e| panic!("a page renamed was refused: {e}"));
     assert_eq!(open_bytes(saved.bytes).doc.pages.get(0).unwrap().name.as_ref(), "Renamed");
+    // The title changed is written in `meta.xml`.
     let mut doc = base.doc.clone();
     doc.title = Arc::from("Another");
-    refused(&doc, "document");
+    let saved = real(&doc, &base.bytes, &base.index).unwrap_or_else(|e| panic!("a title changed was refused: {e}"));
+    assert_eq!(&*open_bytes(saved.bytes).doc.title, "Another");
     // A drawing of no page is no drawing: the words say a drawing keeps one.
     let mut doc = base.doc.clone();
     doc.pages = diacraft_doc::SharedVec::new();

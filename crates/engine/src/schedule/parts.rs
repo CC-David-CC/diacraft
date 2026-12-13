@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use diacraft_doc::cells_of;
 use diacraft_doc::{
     Cell, CellAddr, CellEdit, CellName, CellWrite, Document, Links, Row, RowKey, Rows, Section, Shape, ShapeType, Sheet, SheetRef, Text, TextPart,
     Value, WriteOrigin,
@@ -185,12 +186,12 @@ impl Cellbox {
 }
 
 fn row(ix: Option<u32>, name: Option<&str>, row_type: Option<&str>, cells: Vec<(&str, Cell)>) -> Arc<Row> {
-    let cells = cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect();
+    let cells = cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)));
     Arc::new(Row { ix, name: name.map(Arc::from), row_type: row_type.map(Arc::from), cells, ..Row::default() })
 }
 
 fn section(name: &str, ix: Option<u32>, flags: Vec<(&str, Cell)>, rows: Vec<Arc<Row>>) -> Arc<Section> {
-    let cells = flags.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect();
+    let cells = cells_of(flags.into_iter().map(|(name, cell)| (CellName::new(name), cell)));
     Arc::new(Section { cells, rows: Rows::from(rows), ..Section::new(name, ix) })
 }
 
@@ -234,7 +235,7 @@ pub(crate) fn member_shape(id: u32, b: &Cellbox) -> Shape {
     }
     let mut sheet = Sheet {
         links: Links { line: Some(0), fill: Some(0), text: Some(0) },
-        cells: cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect(),
+        cells: cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(name), cell))),
         ..Sheet::default()
     };
     let v = |n: f64| length(n);

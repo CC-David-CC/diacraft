@@ -1,31 +1,41 @@
 //! Stencils opened from files: what a session keeps of one, and what it answers about it.
 //!
-//! An opened stencil is the document its file reads as (`diacraft_vsdx::read`), kept behind an `Arc` and never changed, and a list of its
-//! masters worked out once, when it is opened: each master's name, its size, whether it is one-dimensional, how many places a connector
-//! can join, and its icon (looked at, not decoded: `icon.rs`). Nothing is drawn from it and nothing in it runs: a stencil that allows
-//! macros is read like the rest, and its project is not a part the reader takes.
+//! An opened stencil is a list of its masters worked out once, when it is opened (each master's name, its size, whether it is one-dimensional,
+//! how many places a connector can join, and its icon, looked at and not decoded: `icon.rs`), and what its masters are had from, never changed:
+//!
+//! * for a `.vssx` or `.vssm`, the document the file reads as (`diacraft_vsdx::read`), kept whole behind an `Arc`;
+//! * for a `.diacraft-stencil` (a person's file, and the stencils the program holds as files), **the file's own bytes, compressed**
+//!   ([`diacraft_native::LazyPackage`]): its document part, and a master's part inflated and parsed when a drop, a tile or its icon asks
+//!   for it, the last used kept. The open reads each master once, one at a time, for the listing and the words a search and a lookup need, and
+//!   keeps those and no model of it.
+//!
+//! Nothing is drawn from a stencil and nothing in it runs: a stencil that allows macros is read like the rest, and its project is not a part the
+//! reader takes.
 //!
 //! **Costs.** The work of opening is the reader's, which is bounded by its limits, and then one pass over the masters, each with a handful
 //! of cell reads and a pass over its own icon text if that is short enough to be an icon. A listing holds at most [`MAX_LISTED_MASTERS`]
 //! masters of a stencil; the masters past it are still there to drop, by their `ID` or their name.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use diacraft_doc::{CellAddr, Document, Master, Owner, Resolver, ShapeRef, SheetRef};
+use diacraft_doc::{CellAddr, Document, Master, Owner, Resolver, ShapeRef, SharedVec, SheetRef};
+use diacraft_native::LazyPackage;
 use serde_json::{Value, json};
 
 use super::bring::{Identity, guid_key};
-use super::bundled::{self, Bundled};
+use super::bundled_rows::{self, Bundled};
 use super::icon::{self, IconInfo, IconProblem};
+use super::search;
 use crate::draw::worked::Worked;
 use crate::file::FileStamp;
 use crate::memory::Hold;
 use crate::text::shown;
 
-/// The most stencils open at once: each holds its file's whole model.
+/// The most stencils open at once: each holds its file's whole model, or its file's bytes.
 pub const MAX_OPEN_STENCILS: usize = 16;
 
 /// How many stencil models this process has read and parsed (a stencil file, or the bytes of a bundled one): counted where a read begins, whether or not it ends in a stencil.
@@ -89,6 +99,15 @@ const NAME_CHARS: usize = 128;
 
 /// The farthest a size an answer gives may be from 0, in inches: the editing commands' own bound (`draw::MAX_COORD`).
 const MAX_SIZE: f64 = 1.0e6;
+
+/// The longest name a lookup looks at, in bytes: a stencil of thousands of masters with names of megabytes costs a search for a master nothing.
+const MAX_KEY_NAME: usize = 1_024;
+
+/// The most characters of a master's prompt that are kept: what the window takes of one.
+const PROMPT_CHARS: usize = 512;
+
+/// How many of a master's shapes are looked at for its help entry.
+const HELP_SHAPES: usize = 64;
 
 /// What a master's icon is, as far as a listing can tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,7 +180,7 @@ pub struct OpenedStencil {
     file_name: String,
     /// Where the file is, with links resolved when it was opened: opening it again is answered with this stencil.
     canonical: Option<PathBuf>,
-    /// The row of [`bundled::BUNDLED`] the stencil is, for one the program holds; `None` for a file a person opened.
+    /// The row of [`bundled_rows::rows`] the stencil is, for a bundled one; `None` for a file a person opened.
     bundled: Option<&'static Bundled>,
     /// The size of the file it was read from.
     file_bytes: u64,
@@ -170,10 +189,10 @@ pub struct OpenedStencil {
     stamp: Option<FileStamp>,
     /// What its model took of the reader's limits, charged against [`MAX_OPEN_XML_BYTES`] and the others.
     cost: ModelCost,
-    /// The memory its model took (`cost.memory_bytes`), held in the process's ledger for as long as the stencil is open in any session: a read of another file, in whatever session,
+    /// The memory it takes ([`OpenedStencil::memory_bytes`]), held in the process's ledger for as long as the stencil is open in any session: a read of another file, in whatever session,
     /// leaves room for it.
-    _hold: Hold,
-    doc: Arc<Document>,
+    hold: Hold,
+    model: Model,
     entries: Vec<MasterEntry>,
     by_id: HashMap<u32, usize>,
     /// Masters whose `ID` an earlier master has: not addressable, and not listed.
@@ -183,38 +202,165 @@ pub struct OpenedStencil {
     base_counts: HashMap<String, u32>,
 }
 
+/// What an opened stencil's masters are had from.
+#[derive(Debug)]
+enum Model {
+    /// The document a `.vssx` or `.vssm` reads as, whole.
+    Whole(Arc<Document>),
+    /// A `.diacraft-stencil` file kept as its bytes, and what is kept of each master beside its entry, in the entries' order.
+    Lazy { file: Box<LazyPackage>, facts: Vec<Facts> },
+}
+
+/// What is kept of a master whose part is read only when it is asked for: what a lookup, a search, the matching of masters and the window say of it.
+#[derive(Debug, Default)]
+struct Facts {
+    name: Option<Box<str>>,
+    name_u: Option<Box<str>>,
+    unique_id: Option<Box<str>>,
+    base_id: Option<Box<str>>,
+    /// The words of a search ([`search::keyword_texts`]), each cut where a search stops reading it.
+    keywords: Vec<Box<str>>,
+    prompt: Option<Box<str>>,
+}
+
+/// A listing made a master at a time: the entries, which master each `ID` is, how many of the file's masters have each identity, and what is left of
+/// what a listing reads over the whole stencil.
+pub struct Listing {
+    entries: Vec<MasterEntry>,
+    by_id: HashMap<u32, usize>,
+    ignored: usize,
+    unique_counts: HashMap<String, u32>,
+    base_counts: HashMap<String, u32>,
+    /// What is left of the icon text a listing reads (`icon::MAX_ICON_SCAN`).
+    icon_text_left: usize,
+    sized_left: usize,
+    /// What is kept of each entry of a stencil that keeps no model of its masters.
+    facts: Vec<Facts>,
+    /// The bytes of names and search words a search would read of the entries so far, and the bytes the facts hold.
+    searched: usize,
+    facts_bytes: u64,
+}
+
+impl Default for Listing {
+    fn default() -> Listing {
+        Listing {
+            entries: Vec::new(),
+            by_id: HashMap::new(),
+            ignored: 0,
+            unique_counts: HashMap::new(),
+            base_counts: HashMap::new(),
+            icon_text_left: icon::MAX_ICON_SCAN,
+            sized_left: MAX_SIZED_SHAPES,
+            facts: Vec::new(),
+            searched: 0,
+            facts_bytes: 0,
+        }
+    }
+}
+
+impl Listing {
+    /// Takes the master at `position` of its file, read against `res` and `worked`: counted, and listed unless an earlier master has its `ID`.
+    /// → whether it is listed.
+    fn take(&mut self, res: &Resolver<'_>, worked: &Worked<'_>, position: usize, master: &Master) -> bool {
+        if let Some(u) = master.unique_id.as_deref() {
+            *self.unique_counts.entry(guid_key(u)).or_insert(0) += 1;
+        }
+        if let Some(b) = master.raw.get("BaseID") {
+            *self.base_counts.entry(guid_key(b)).or_insert(0) += 1;
+        }
+        if self.by_id.contains_key(&master.id) {
+            self.ignored += 1;
+            return false;
+        }
+        self.by_id.insert(master.id, self.entries.len());
+        self.entries.push(entry_of(res, worked, position, master, &mut self.icon_text_left, &mut self.sized_left));
+        true
+    }
+
+    /// [`Listing::take`] for a master that is read alone, against the document part of its file, and what is kept of it besides its entry: the model
+    /// is the caller's to let go.
+    pub(crate) fn take_alone(&mut self, skeleton: &Document, position: usize, master: &Arc<Master>) {
+        let one = alone(skeleton, master);
+        let res = Resolver::new(&one);
+        let worked = Worked::new(&one);
+        if !self.take(&res, &worked, position, master) {
+            return;
+        }
+        let Some(entry) = self.entries.last() else { return };
+        let short = |text: Option<&str>| text.filter(|t| t.len() <= MAX_KEY_NAME).map(Box::<str>::from);
+        // A search reads a master that is shown, in the order of the entries, and stops for good once it has read `MAX_SEARCHED_BYTES`: the words
+        // of the masters past that are never read.
+        let keywords: Vec<Box<str>> = if entry.hidden || self.searched > search::MAX_SEARCHED_BYTES {
+            Vec::new()
+        } else {
+            let texts = search::keyword_texts(master);
+            self.searched = self.searched.saturating_add(entry.name.len());
+            self.searched = texts.iter().fold(self.searched, |sum, t| sum.saturating_add(t.len().min(search::MAX_KEYWORD_BYTES)));
+            // Four bytes past the most a search reads, so that it still knows the words were longer.
+            texts.iter().map(|t| search::cut(t, search::MAX_KEYWORD_BYTES + 4).into()).collect()
+        };
+        let facts = Facts {
+            name: short(master.name.as_deref()),
+            name_u: short(master.name_u.as_deref()),
+            unique_id: short(master.unique_id.as_deref()),
+            base_id: short(master.raw.get("BaseID")),
+            keywords,
+            prompt: (self.facts.len() < MAX_LISTED_MASTERS)
+                .then(|| master.raw.get("Prompt"))
+                .flatten()
+                .map(|p| p.chars().take(PROMPT_CHARS).collect::<String>().into_boxed_str()),
+        };
+        let texts = [&facts.name, &facts.name_u, &facts.unique_id, &facts.base_id, &facts.prompt];
+        let held = texts.iter().filter_map(|t| t.as_deref()).map(str::len).chain(facts.keywords.iter().map(|k| k.len()));
+        let own = std::mem::size_of::<Facts>() + std::mem::size_of::<MasterEntry>() + entry.name.len();
+        self.facts_bytes = self.facts_bytes.saturating_add(u64::try_from(held.fold(own, usize::saturating_add)).unwrap_or(u64::MAX));
+        self.facts.push(facts);
+    }
+
+    /// What the listing holds of the masters, in bytes.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.facts_bytes
+    }
+}
+
+/// The document that holds `master` and nothing else of the file but its document part.
+fn alone(skeleton: &Document, master: &Arc<Master>) -> Document {
+    let mut one = skeleton.clone();
+    one.masters = SharedVec::from_vec(vec![Arc::clone(master)]);
+    one
+}
+
 impl OpenedStencil {
     /// The stencil the document `doc` is. The entries of its masters are worked out here, once.
     pub fn new(id: String, name: String, canonical: Option<PathBuf>, file_bytes: u64, cost: ModelCost, doc: Document) -> OpenedStencil {
-        let (entries, by_id, ignored) = {
+        let mut listing = Listing::default();
+        {
             let res = Resolver::new(&doc);
             // A master's size and kind are read as the picture reads them: a cell that holds a formula and no saved value is what the formula works out to.
             let worked = Worked::new(&doc);
-            let mut entries = Vec::with_capacity(doc.masters.len().min(4_096));
-            let mut by_id: HashMap<u32, usize> = HashMap::new();
-            let mut ignored = 0_usize;
-            // What is left of the icon text a listing reads (`icon::MAX_ICON_SCAN`).
-            let mut icon_text_left = icon::MAX_ICON_SCAN;
-            let mut sized_left = MAX_SIZED_SHAPES;
             for (position, master) in doc.masters.iter().enumerate() {
-                if by_id.contains_key(&master.id) {
-                    ignored += 1;
-                    continue;
-                }
-                by_id.insert(master.id, entries.len());
-                entries.push(entry_of(&res, &worked, position, master, &mut icon_text_left, &mut sized_left));
-            }
-            (entries, by_id, ignored)
-        };
-        let (mut unique_counts, mut base_counts): (HashMap<String, u32>, HashMap<String, u32>) = (HashMap::new(), HashMap::new());
-        for master in &doc.masters {
-            if let Some(u) = master.unique_id.as_deref() {
-                *unique_counts.entry(guid_key(u)).or_insert(0) += 1;
-            }
-            if let Some(b) = master.raw.get("BaseID") {
-                *base_counts.entry(guid_key(b)).or_insert(0) += 1;
+                listing.take(&res, &worked, position, master);
             }
         }
+        OpenedStencil::made(id, name, canonical, file_bytes, cost, Model::Whole(Arc::new(doc)), listing)
+    }
+
+    /// The stencil that is the lazy package `file`, whose masters a checked open handed to `listing`. `cost.memory_bytes` is what it
+    /// holds beside the masters it keeps parsed.
+    pub(crate) fn lazy(
+        id: String,
+        name: String,
+        canonical: Option<PathBuf>,
+        file_bytes: u64,
+        cost: ModelCost,
+        file: LazyPackage,
+        mut listing: Listing,
+    ) -> OpenedStencil {
+        let facts = std::mem::take(&mut listing.facts);
+        OpenedStencil::made(id, name, canonical, file_bytes, cost, Model::Lazy { file: Box::new(file), facts }, listing)
+    }
+
+    fn made(id: String, name: String, canonical: Option<PathBuf>, file_bytes: u64, cost: ModelCost, model: Model, listing: Listing) -> OpenedStencil {
         OpenedStencil {
             id,
             file_name: name.clone(),
@@ -224,13 +370,125 @@ impl OpenedStencil {
             file_bytes,
             stamp: None,
             cost,
-            _hold: Hold::new(cost.memory_bytes),
-            doc: Arc::new(doc),
-            entries,
-            by_id,
-            ignored,
-            unique_counts,
-            base_counts,
+            hold: Hold::new(cost.memory_bytes),
+            model,
+            entries: listing.entries,
+            by_id: listing.by_id,
+            ignored: listing.ignored,
+            unique_counts: listing.unique_counts,
+            base_counts: listing.base_counts,
+        }
+    }
+
+    /// The memory the stencil takes: what it took when it was opened (`ModelCost::memory_bytes`) and, for one that keeps the file's bytes, the
+    /// masters it keeps parsed.
+    pub fn memory_bytes(&self) -> u64 {
+        match &self.model {
+            Model::Whole(_) => self.cost.memory_bytes,
+            Model::Lazy { file, .. } => self.cost.memory_bytes.saturating_add(file.cached().bytes),
+        }
+    }
+
+    /// How many master parts this stencil has inflated, the ones its open read for the listing counted; none for one that keeps the whole model.
+    pub fn masters_inflated(&self) -> u64 {
+        match &self.model {
+            Model::Whole(_) => 0,
+            Model::Lazy { file, .. } => file.masters_inflated(),
+        }
+    }
+
+    /// The master of `entry`: of a stencil that keeps the file's bytes, its part is read now unless it is one of the last used.
+    ///
+    /// # Errors
+    /// In words: the part could not be read.
+    pub fn master(&self, entry: &MasterEntry) -> Result<Arc<Master>, String> {
+        let missing = || "the stencil file holds no such master".to_owned();
+        match &self.model {
+            Model::Whole(doc) => doc.masters.get(entry.position).cloned().ok_or_else(missing),
+            Model::Lazy { file, .. } => {
+                // A master too large to be kept is read each time it is asked for, and only where there is room for it now.
+                let large = file.master_bytes(entry.position);
+                let room = (large > diacraft_native::CACHED_BYTES).then(crate::memory::reserve_read_brief);
+                if room.as_ref().is_some_and(|room| large > room.bytes()) {
+                    return Err("there is not enough memory for it. Close a stencil or a drawing and try again".to_owned());
+                }
+                let read = file.master(entry.position);
+                self.hold.set(self.memory_bytes());
+                read.map_err(|e| format!("the master could not be read from the stencil file: {e}"))
+            }
+        }
+    }
+
+    /// A document that holds the master of `entry` and what a drawing takes of the stencil beside it (its styles, colours and fonts), and where the
+    /// master is in it: what a drop and Change Shape bring in.
+    ///
+    /// # Errors
+    /// As [`OpenedStencil::master`].
+    pub fn source(&self, entry: &MasterEntry) -> Result<(Cow<'_, Document>, usize), String> {
+        match &self.model {
+            Model::Whole(doc) => Ok((Cow::Borrowed(doc.as_ref()), entry.position)),
+            Model::Lazy { file, .. } => {
+                let master = self.master(entry)?;
+                Ok((Cow::Owned(alone(file.skeleton(), &master)), 0))
+            }
+        }
+    }
+
+    /// What is kept of the master of `entry`, where no model of it is.
+    fn facts(&self, entry: &MasterEntry) -> Option<&Facts> {
+        match &self.model {
+            Model::Whole(_) => None,
+            Model::Lazy { facts, .. } => self.by_id.get(&entry.id).and_then(|at| facts.get(*at)),
+        }
+    }
+
+    /// The master of `entry` in the whole model, where there is one.
+    fn held(&self, entry: &MasterEntry) -> Option<&Master> {
+        match &self.model {
+            Model::Whole(doc) => doc.masters.get(entry.position).map(Arc::as_ref),
+            Model::Lazy { .. } => None,
+        }
+    }
+
+    /// The master's `NameU` and `Name`, as the file gives them.
+    fn names(&self, entry: &MasterEntry) -> [Option<&str>; 2] {
+        match (self.held(entry), self.facts(entry)) {
+            (Some(master), _) => [master.name_u.as_deref(), master.name.as_deref()],
+            (None, Some(facts)) => [facts.name_u.as_deref(), facts.name.as_deref()],
+            (None, None) => [None, None],
+        }
+    }
+
+    /// The words a search reads of the master, each at least as far as a search reads it.
+    pub(crate) fn keywords(&self, entry: &MasterEntry) -> Vec<&str> {
+        match (self.held(entry), self.facts(entry)) {
+            (Some(master), _) => search::keyword_texts(master),
+            (None, Some(facts)) => facts.keywords.iter().map(AsRef::as_ref).collect(),
+            (None, None) => Vec::new(),
+        }
+    }
+
+    /// The help entry the master of `entry` names of its own: the `HelpTopic` of the first of its shapes that states one, cut at `most` characters.
+    /// DiaCraft keeps the cell and opens no help file it names: the Help pane only says what it is. Of a stencil that keeps the file's bytes the
+    /// master's part is read now.
+    ///
+    /// # Errors
+    /// As [`OpenedStencil::master`].
+    pub fn help_topic(&self, entry: &MasterEntry, most: usize) -> Result<Option<String>, String> {
+        let master = self.master(entry)?;
+        let named = master.shapes.iter().take(HELP_SHAPES).filter(|s| !s.del).find_map(|s| {
+            let cell = s.sheet.cell("HelpTopic")?;
+            cell.text().or_else(|| cell.value.as_ref().map(|v| v.text())).filter(|t| !t.trim().is_empty())
+        });
+        Ok(named.map(|text| text.chars().take(most).collect()))
+    }
+
+    /// The `Prompt` the file's master states.
+    pub fn prompt(&self, entry: &MasterEntry) -> Option<&str> {
+        match (self.held(entry), self.facts(entry)) {
+            (Some(master), _) => master.raw.get("Prompt"),
+            (None, Some(facts)) => facts.prompt.as_deref(),
+            (None, None) => None,
         }
     }
 
@@ -292,9 +550,9 @@ impl OpenedStencil {
         self.file_bytes
     }
 
-    /// The model the file reads as.
-    pub fn document(&self) -> &Document {
-        &self.doc
+    /// What its model took of the reader's limits.
+    pub(crate) fn cost(&self) -> ModelCost {
+        self.cost
     }
 
     /// The masters that can be dropped, in the file's order.
@@ -328,11 +586,8 @@ impl OpenedStencil {
         let wanted = simple(key);
         // A name longer than a key can be is not looked at: a stencil of thousands of masters with names of megabytes costs a search nothing.
         let named = |m: &MasterEntry| {
-            let master = self.doc.masters.get(m.position);
-            [Some(m.name.as_str()), master.and_then(|x| x.name_u.as_deref()), master.and_then(|x| x.name.as_deref())]
-                .into_iter()
-                .flatten()
-                .any(|n| n.len() <= 1_024 && simple(n) == wanted)
+            let [name_u, name] = self.names(m);
+            [Some(m.name.as_str()), name_u, name].into_iter().flatten().any(|n| n.len() <= MAX_KEY_NAME && simple(n) == wanted)
         };
         self.entries.iter().find(|m| named(m))
     }
@@ -344,22 +599,40 @@ impl OpenedStencil {
 
     /// What decides whether a master of this stencil may be matched by its `UniqueID` or its `BaseID` (`bring.rs`).
     pub fn identity(&self, entry: &MasterEntry) -> Identity {
-        let master = self.doc.masters.get(entry.position);
-        let unique = master.and_then(|m| m.unique_id.as_deref()).map(guid_key);
-        let base = master.and_then(|m| m.raw.get("BaseID")).map(guid_key);
+        let (unique, base) = match (self.held(entry), self.facts(entry)) {
+            (Some(master), _) => (master.unique_id.as_deref(), master.raw.get("BaseID")),
+            (None, Some(facts)) => (facts.unique_id.as_deref(), facts.base_id.as_deref()),
+            (None, None) => (None, None),
+        };
+        let (unique, base) = (unique.map(guid_key), base.map(guid_key));
         let one = |counts: &HashMap<String, u32>, key: Option<String>| key.is_some_and(|k| counts.get(&k).copied() == Some(1));
         Identity { unique_is_unique: one(&self.unique_counts, unique), base_is_unique: one(&self.base_counts, base) }
     }
 
+    /// The master that has the icon of `entry`: of a stencil that keeps the file's bytes, its part is read only where the listing took an icon from it.
+    fn master_with_icon(&self, entry: &MasterEntry) -> Result<Arc<Master>, IconError> {
+        if matches!(self.model, Model::Lazy { .. }) {
+            match entry.icon {
+                IconState::None => return Err(IconError::None),
+                // The listing's own word for it, but for one it did not look at, which is looked at now.
+                IconState::Refused(problem) if problem != IconProblem::Skipped => return Err(IconError::Problem(problem)),
+                IconState::Refused(_) | IconState::Listed(_) => {}
+            }
+        }
+        self.master(entry).map_err(|_| IconError::None)
+    }
+
     /// The master's icon, decoded.
     pub fn icon_bytes(&self, entry: &MasterEntry) -> Result<(icon::IconFormat, Vec<u8>), IconError> {
-        let text = self.doc.masters.get(entry.position).and_then(|m| m.icon.as_deref()).ok_or(IconError::None)?;
+        let master = self.master_with_icon(entry)?;
+        let text = master.icon.as_deref().ok_or(IconError::None)?;
         icon::decode(text).map_err(IconError::Problem)
     }
 
     /// The master's icon text without its white space, for an answer.
     pub fn icon_text(&self, entry: &MasterEntry) -> Option<String> {
-        let text = self.doc.masters.get(entry.position).and_then(|m| m.icon.as_deref())?;
+        let master = self.master_with_icon(entry).ok()?;
+        let text = master.icon.as_deref()?;
         // Only text that `inspect` took is passed on, so this is a pass over at most `MAX_ICON_TEXT` characters.
         icon::inspect(text).ok().map(|_| icon::compact(text))
     }
@@ -368,7 +641,7 @@ impl OpenedStencil {
     pub fn to_json(&self) -> Value {
         let masters: Vec<Value> = self.entries.iter().take(MAX_LISTED_MASTERS).map(MasterEntry::to_json).collect();
         let mut v = match self.bundled {
-            Some(row) => bundled::listing_json(row),
+            Some(row) => bundled_rows::listing_json(row),
             None => json!({ "id": self.id, "name": self.name, "builtin": false }),
         };
         if let Some(map) = v.as_object_mut() {
@@ -498,6 +771,8 @@ fn all_builtin_ids() -> Vec<&'static str> {
 #[derive(Clone, Debug)]
 pub struct OpenedStencils {
     items: Vec<Arc<OpenedStencil>>,
+    /// The bundled stencils that were read for one of their shapes and are not open ([`OpenedStencils::keep_aside`]): at most one of each of the program's own.
+    aside: Vec<Arc<OpenedStencil>>,
     /// The number the next stencil's id has. Ids are not given again in a session.
     next: u32,
     /// The built-in stencils that are open, in the order the Shapes window lists them, **the bundled ones among them** (they are built in, and each of them has a
@@ -507,11 +782,53 @@ pub struct OpenedStencils {
     /// The bundled stencils the drawing names that could not be opened (no room in the memory, a damaged file): **a save keeps them in the drawing's list**, as the person did not close
     /// them. Empty once the built-in stencils are set anew; a stencil that is opened since is none of them.
     unopened: Vec<&'static str>,
+    /// The bundled stencils whose files the page has not given yet, or could not get: listed by their titles until they are opened ([`Awaited`]). Empty once the built-in stencils are
+    /// set anew, as `unopened` is.
+    awaited: Vec<Awaited>,
 }
 
 impl Default for OpenedStencils {
     fn default() -> Self {
-        OpenedStencils { items: Vec::new(), next: 0, builtins: all_builtin_ids(), unopened: Vec::new() }
+        OpenedStencils { items: Vec::new(), aside: Vec::new(), next: 0, builtins: all_builtin_ids(), unopened: Vec::new(), awaited: Vec::new() }
+    }
+}
+
+/// A bundled stencil whose file the browser has not given yet: the drawing names it, or a person asked for it. The window lists it by its title, with "Loading…" or
+/// the failure where its shapes will be, until the file is here and it is opened ([`crate::Session::open_arrived_stencils`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Awaited {
+    row: &'static str,
+    /// The stencils listed before it: it is opened after the last of them that is open then, and first when none is.
+    before: Vec<&'static str>,
+    /// What the open of the drawing said of it in its warnings, which stops being true once it is open.
+    note: Option<String>,
+}
+
+impl Awaited {
+    /// The stencil's id.
+    pub fn id(&self) -> &'static str {
+        self.row
+    }
+
+    /// The stencils listed before it, in their order.
+    pub fn before(&self) -> &[&'static str] {
+        &self.before
+    }
+
+    /// What the open of the drawing said of it in its warnings.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
+    /// What a listing says of it while its file is not here: as a bundled stencil is listed, with no master (the index holds how many there are, and not which).
+    pub fn listing(&self) -> Option<Value> {
+        let row = bundled_rows::find(self.row)?;
+        let mut listing = bundled_rows::listing_json(row);
+        if let Some(map) = listing.as_object_mut() {
+            map.insert("masters".to_owned(), Value::Array(Vec::new()));
+            map.insert("masters_total".to_owned(), json!(row.masters));
+        }
+        Some(listing)
     }
 }
 
@@ -527,8 +844,9 @@ impl OpenedStencils {
         OpenedStencils::default()
     }
 
+    /// The stencil `id` that is open, or the bundled stencil `id` that was read for one of its shapes: what a command that takes a master of a stencil looks in.
     pub fn get(&self, id: &str) -> Option<&Arc<OpenedStencil>> {
-        self.items.iter().find(|s| s.id == id)
+        self.items.iter().chain(&self.aside).find(|s| s.id == id)
     }
 
     /// The built-in stencils that are open, by id, in the order the Shapes window lists them; a bundled stencil that is open is among them.
@@ -546,6 +864,49 @@ impl OpenedStencils {
         self.unopened = ids.iter().copied().filter(|id| !self.builtins.contains(id)).collect();
     }
 
+    /// The bundled stencils that wait for their files, in the order they were noted.
+    pub fn awaited(&self) -> &[Awaited] {
+        &self.awaited
+    }
+
+    /// Waits for the file of the bundled stencil `row`, which is opened after the last of `before` that is open. A stencil that is open, or awaited already, is left as it is.
+    pub(crate) fn await_file(&mut self, row: &'static str, before: Vec<&'static str>, note: Option<String>) {
+        if self.bundled_open(row).is_some() || self.awaited.iter().any(|a| a.row == row) {
+            return;
+        }
+        self.awaited.push(Awaited { row, before, note });
+    }
+
+    /// Waits no more for `id`: it is opened, or could not be. → what was awaited.
+    pub(crate) fn forget_awaited(&mut self, id: &str) -> Option<Awaited> {
+        let at = self.awaited.iter().position(|a| a.row == id)?;
+        Some(self.awaited.remove(at))
+    }
+
+    /// The person closed the awaited stencil `id`: the wait ends, and a save no longer names it (**a save takes from the list only what the person closed**). → whether it was awaited.
+    pub(crate) fn close_awaited(&mut self, id: &str) -> bool {
+        let was = self.forget_awaited(id).is_some();
+        if was {
+            self.unopened.retain(|kept| *kept != id);
+        }
+        was
+    }
+
+    /// Takes the awaited stencils of `other` (a drawing made in a session of its own, a wizard's, brings them with it).
+    pub(crate) fn adopt_awaited(&mut self, other: &OpenedStencils) {
+        self.awaited.clone_from(&other.awaited);
+    }
+
+    /// Moves the open built-in stencil `id` to just after the last stencil of `before` that is open, or to the front when none is: the place a list that was read before its file came
+    /// gave it.
+    pub(crate) fn place_builtin(&mut self, id: &str, before: &[&'static str]) {
+        let Some(from) = self.builtins.iter().position(|open| *open == id) else { return };
+        let id = self.builtins.remove(from);
+        let after = before.iter().rev().find_map(|earlier| self.builtins.iter().position(|open| open == earlier));
+        let at = after.map_or(0, |found| found.saturating_add(1)).min(self.builtins.len());
+        self.builtins.insert(at, id);
+    }
+
     /// Opens the built-in stencil `id` (at the end of the list) → `Some(true)`; `Some(false)` if it is open already; `None` if no built-in stencil has
     /// that id (in any case).
     pub fn open_builtin(&mut self, id: &str) -> Option<bool> {
@@ -560,10 +921,11 @@ impl OpenedStencils {
     /// The built-in stencils that are open become exactly `ids`, in that order: an id twice or that no built-in stencil has is left out, and so is the id of a bundled stencil that
     /// has not been read ([`OpenedStencils::add_bundled`]). A bundled stencil that is not among `ids` is closed.
     pub fn set_builtins(&mut self, ids: &[&str]) {
-        let mut next: Vec<&'static str> = Vec::with_capacity(ids.len().min(super::stencils().len() + bundled::BUNDLED.len()));
+        let mut next: Vec<&'static str> = Vec::with_capacity(ids.len().min(super::stencils().len() + bundled_rows::rows().len()));
         for id in ids {
-            let found =
-                super::find_stencil(id).map(|s| s.id).or_else(|| bundled::find(id).map(|row| row.id).filter(|row| self.bundled_open(row).is_some()));
+            let found = super::find_stencil(id)
+                .map(|s| s.id)
+                .or_else(|| bundled_rows::find(id).map(|row| row.id).filter(|row| self.bundled_open(row).is_some()));
             if let Some(found) = found
                 && !next.contains(&found)
             {
@@ -573,14 +935,17 @@ impl OpenedStencils {
         self.items.retain(|s| s.bundled.is_none_or(|row| next.contains(&row.id)));
         self.builtins = next;
         self.unopened.clear();
+        self.awaited.clear();
     }
 
     /// The built-in stencils that are open by default are open, in the order of the catalogue: what a new drawing, a drawing read from a file and a new session have. A bundled
     /// stencil is none of them and is closed.
     pub fn reset_builtins(&mut self) {
         self.items.retain(|s| s.bundled.is_none());
+        self.aside.clear();
         self.builtins = all_builtin_ids();
         self.unopened.clear();
+        self.awaited.clear();
     }
 
     /// The bundled stencil `id` as it is open, if it is.
@@ -594,11 +959,48 @@ impl OpenedStencils {
         if let Some(open) = self.bundled_open(row.id) {
             return Arc::clone(open);
         }
-        if !self.builtins.contains(&row.id) {
-            self.builtins.push(row.id);
-        }
-        self.unopened.retain(|id| *id != row.id);
+        self.list_bundled(row.id);
         self.add(stencil)
+    }
+
+    /// Notes that the bundled stencil `id` is open: it stands at the end of the built-in stencils, and is neither one that could not be opened nor one that is awaited, nor one that
+    /// is kept aside.
+    fn list_bundled(&mut self, id: &'static str) {
+        if !self.builtins.contains(&id) {
+            self.builtins.push(id);
+        }
+        self.unopened.retain(|kept| *kept != id);
+        self.awaited.retain(|a| a.row != id);
+        self.aside.retain(|s| s.id != id);
+    }
+
+    /// Keeps the bundled stencil `stencil`, read for one of its shapes, **without opening it**: a command and the Shapes window find it by its id ([`OpenedStencils::get`]), and no
+    /// list, no drawing's list and no limit of open stencils counts it. One that is open or kept already stays as it was.
+    pub(crate) fn keep_aside(&mut self, stencil: OpenedStencil) -> Arc<OpenedStencil> {
+        if let Some(held) = self.get(&stencil.id) {
+            return Arc::clone(held);
+        }
+        let stencil = Arc::new(stencil);
+        self.aside.push(Arc::clone(&stencil));
+        stencil
+    }
+
+    /// Whether the bundled stencil `id` is kept aside.
+    pub(crate) fn is_aside(&self, id: &str) -> bool {
+        self.aside.iter().any(|s| s.id == id)
+    }
+
+    /// Opens the bundled stencil `id` that is kept aside: **the same model, not read again**. → it, or `None` when it is not kept; refused when it does not fit beside the open
+    /// stencils.
+    pub(crate) fn open_aside(&mut self, id: &str) -> Option<Result<Arc<OpenedStencil>, AddError>> {
+        let held = self.aside.iter().find(|s| s.id == id).cloned()?;
+        let row = held.bundled?;
+        if let Err(no_room) = self.fits(&held.cost) {
+            return Some(Err(no_room));
+        }
+        self.list_bundled(row.id);
+        self.items.push(Arc::clone(&held));
+        Some(Ok(held))
     }
 
     /// Takes the bundled stencils of `other` that are not open here, so that [`OpenedStencils::set_builtins`] may name them (a drawing made in a session of its own, a wizard's,
@@ -611,11 +1013,11 @@ impl OpenedStencils {
         }
     }
 
-    /// Takes the bundled stencil `id` (its row's own id) as `other` has it open, **the same model, shared and not read again**, at the end of the built-in stencils, as opening it
-    /// puts it. A stencil of that id that is open here already is left as it is. → whether what is open here is what `other` has open: `false` where `other` does not have it open, this
-    /// session holds another read of it, or no more stencils fit.
+    /// Takes the bundled stencil `id` (its row's own id) as `other` has it, open or kept aside, **the same model, shared and not read again**, and opens it at the end of
+    /// the built-in stencils. A stencil of that id that is open here already is left as it is. → whether what is open here is what `other` has: `false` where `other` does not have it,
+    /// this session holds another read of it, or no more stencils fit.
     pub(crate) fn share_bundled(&mut self, other: &OpenedStencils, id: &str) -> bool {
-        let Some(theirs) = other.bundled_open(id) else { return false };
+        let Some(theirs) = other.get(id).filter(|s| s.bundled.is_some()) else { return false };
         if let Some(mine) = self.bundled_open(id) {
             return Arc::ptr_eq(mine, theirs);
         }
@@ -623,10 +1025,7 @@ impl OpenedStencils {
         if self.room_for_one().is_err() || self.fits(&theirs.cost).is_err() {
             return false;
         }
-        if !self.builtins.contains(&row.id) {
-            self.builtins.push(row.id);
-        }
-        self.unopened.retain(|id| *id != row.id);
+        self.list_bundled(row.id);
         self.items.push(Arc::clone(theirs));
         true
     }
@@ -689,9 +1088,9 @@ impl OpenedStencils {
         if within { Ok(()) } else { Err(AddError::TooMuch) }
     }
 
-    /// The memory the models of the open stencils took when they were read, summed ([`ModelCost::memory_bytes`]).
+    /// The memory the open stencils take, summed ([`OpenedStencil::memory_bytes`]).
     pub fn memory_bytes(&self) -> u64 {
-        self.items.iter().map(|s| s.cost.memory_bytes).fold(0_u64, u64::saturating_add)
+        self.items.iter().map(|s| s.memory_bytes()).fold(0_u64, u64::saturating_add)
     }
 
     /// The id the next stencil is given, and the list moves on: `file-1`, `file-2`, ...

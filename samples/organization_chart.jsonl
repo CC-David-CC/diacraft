@@ -1,0 +1,48 @@
+{"sample": {"name": "Organization chart", "description": "The people of a small studio and who they report to. Each box holds a name and a title as shape data, and one post is shown as open.", "stencils": ["orgchart"]}}
+{"command":"page.orientation","params":{"orientation":"landscape"}}
+{"command":"page.auto_size","params":{"on":false}}
+{"command":"theme.apply","params":{"theme":"tidepool"}}
+{"command":"text.box","params":{"page":1,"x":5.95,"y":7.55,"width":8.0,"height":0.45,"text":"Harbour Lane Studio"}}
+{"command":"text.format","params":{"ids":[1],"size":22,"bold":true}}
+{"command":"shape.drop","params":{"master":"orgchart.executive","stencil":"orgchart","page":1,"x":5.4,"y":6.4}}
+{"command":"shapedata.set","params":{"id":2,"row":"Name","value":"Ana Ribeiro"}}
+{"command":"shapedata.set","params":{"id":2,"row":"Title","value":"Director"}}
+{"command":"shape.drop","params":{"master":"orgchart.manager","stencil":"orgchart","page":1,"x":2.2,"y":4.9}}
+{"command":"shapedata.set","params":{"id":6,"row":"Name","value":"Sam Okafor"}}
+{"command":"shapedata.set","params":{"id":6,"row":"Title","value":"Head of design"}}
+{"command":"shape.drop","params":{"master":"orgchart.manager","stencil":"orgchart","page":1,"x":5.4,"y":4.9}}
+{"command":"shapedata.set","params":{"id":10,"row":"Name","value":"Lena Fischer"}}
+{"command":"shapedata.set","params":{"id":10,"row":"Title","value":"Head of build"}}
+{"command":"shape.drop","params":{"master":"orgchart.manager","stencil":"orgchart","page":1,"x":8.6,"y":4.9}}
+{"command":"shapedata.set","params":{"id":14,"row":"Name","value":"Priya Nair"}}
+{"command":"shapedata.set","params":{"id":14,"row":"Title","value":"Head of operations"}}
+{"command":"shape.drop","params":{"master":"orgchart.position","stencil":"orgchart","page":1,"x":2.2,"y":3.5}}
+{"command":"shapedata.set","params":{"id":18,"row":"Name","value":"Tom Byrne"}}
+{"command":"shapedata.set","params":{"id":18,"row":"Title","value":"Product designer"}}
+{"command":"shape.drop","params":{"master":"orgchart.position","stencil":"orgchart","page":1,"x":2.2,"y":2.2}}
+{"command":"shapedata.set","params":{"id":22,"row":"Name","value":"Mei Chen"}}
+{"command":"shapedata.set","params":{"id":22,"row":"Title","value":"Interaction designer"}}
+{"command":"shape.drop","params":{"master":"orgchart.position","stencil":"orgchart","page":1,"x":5.4,"y":3.5}}
+{"command":"shapedata.set","params":{"id":26,"row":"Name","value":"Omar Haddad"}}
+{"command":"shapedata.set","params":{"id":26,"row":"Title","value":"Engineer"}}
+{"command":"shape.drop","params":{"master":"orgchart.position","stencil":"orgchart","page":1,"x":5.4,"y":2.2}}
+{"command":"shapedata.set","params":{"id":30,"row":"Name","value":"Ines Duarte"}}
+{"command":"shapedata.set","params":{"id":30,"row":"Title","value":"Engineer"}}
+{"command":"shape.drop","params":{"master":"orgchart.position","stencil":"orgchart","page":1,"x":8.6,"y":3.5}}
+{"command":"shapedata.set","params":{"id":34,"row":"Name","value":"Jonas Berg"}}
+{"command":"shapedata.set","params":{"id":34,"row":"Title","value":"Office manager"}}
+{"command":"shape.drop","params":{"master":"orgchart.vacancy","stencil":"orgchart","page":1,"x":8.6,"y":2.2}}
+{"command":"shapedata.set","params":{"id":38,"row":"Title","value":"Finance analyst"}}
+{"command":"orgchart.link","params":{"id":6,"manager":2}}
+{"command":"orgchart.link","params":{"id":10,"manager":2}}
+{"command":"orgchart.link","params":{"id":14,"manager":2}}
+{"command":"orgchart.link","params":{"id":18,"manager":6}}
+{"command":"orgchart.link","params":{"id":22,"manager":6}}
+{"command":"orgchart.link","params":{"id":26,"manager":10}}
+{"command":"orgchart.link","params":{"id":30,"manager":10}}
+{"command":"orgchart.link","params":{"id":34,"manager":14}}
+{"command":"orgchart.link","params":{"id":38,"manager":14}}
+{"command":"orgchart.layout","params":{"layout":"top_to_bottom","spacing":0.3}}
+{"command":"orgchart.arrange","params":{"id":6,"arrangement":"vertical_right"}}
+{"command":"orgchart.arrange","params":{"id":10,"arrangement":"vertical_right"}}
+{"command":"orgchart.arrange","params":{"id":14,"arrangement":"vertical_right"}}

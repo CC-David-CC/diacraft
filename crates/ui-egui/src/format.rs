@@ -102,8 +102,9 @@ pub enum Pressed {
 
 /// The formatting of the selected shapes at one revision of the drawing.
 pub struct FormatView {
-    /// The drawing's generation and revision, the page, the shapes and **whether the faces of the machine were in hand** (`fonts_ready`) it was read for.
-    key: (u64, u64, u32, Vec<u32>, bool),
+    /// The drawing's generation and revision, the page, the shapes and **whether the faces of the machine were in hand** (`fonts_ready`) it was read for, and Apply Theme to New Shapes,
+    /// which changes the next shape's look and no revision.
+    key: (u64, u64, u32, Vec<u32>, bool, bool),
     /// One for each of the first [`MAX_LOOKED_AT`] shapes selected, in the order selected.
     pub looks: Vec<ShapeLook>,
 }
@@ -218,7 +219,8 @@ impl DiacraftApp {
             return;
         };
         ids.truncate(MAX_LOOKED_AT);
-        let key = (self.ui.generation, self.session.revision(), page, ids, fonts_ready());
+        // What a shape that is there looks like does not hang on Apply Theme to New Shapes.
+        let key = (self.ui.generation, self.session.revision(), page, ids, fonts_ready(), true);
         if self.ui.format.view.as_ref().is_some_and(|view| view.key == key) {
             return;
         }
@@ -239,12 +241,14 @@ impl DiacraftApp {
             self.ui.format.next = None;
             return;
         };
-        let key = (self.ui.generation, self.session.revision(), page, Vec::new(), fonts_ready());
+        let follow = self.session.apply_theme_to_new_shapes();
+        let key = (self.ui.generation, self.session.revision(), page, Vec::new(), fonts_ready(), follow);
         if self.ui.format.next.as_ref().is_some_and(|view| view.key == key) {
             return;
         }
         // A refusal (a page that went away a frame ago) leaves the controls with nothing to show for one frame.
-        let looks = self.session.document().and_then(|doc| diacraft_engine::formatting::next_shape_look(doc, page).ok()).into_iter().collect();
+        let looks =
+            self.session.document().and_then(|doc| diacraft_engine::formatting::next_shape_look(doc, page, follow).ok()).into_iter().collect();
         self.ui.format.next = Some(FormatView { key, looks });
     }
 
@@ -660,12 +664,17 @@ mod tests {
                 gradient: None,
                 line_gradient: None,
                 shadow: None,
+                shadow_theme: None,
+                sketch: None,
+                sketch_held: Default::default(),
                 fill_pattern_master: None,
                 line_pattern_master: None,
+                effects: Default::default(),
+                effect_themes: Vec::new(),
             },
         };
         let view = |bolds: &[bool]| FormatView {
-            key: (0, 0, 1, Vec::new(), true),
+            key: (0, 0, 1, Vec::new(), true, true),
             looks: bolds.iter().enumerate().map(|(i, b)| look(u32::try_from(i).unwrap_or(0), *b)).collect(),
         };
         assert_eq!(view(&[]).mix(|l| l.bold), Mix::Nothing);
@@ -674,5 +683,21 @@ mod tests {
         assert_eq!(view(&[true, true]).pressed(|l| l.bold), Pressed::On);
         assert_eq!(view(&[true, false]).pressed(|l| l.bold), Pressed::Part);
         assert_eq!(view(&[false, false]).pressed(|l| l.bold), Pressed::Off);
+    }
+
+    /// The next shape shown follows Apply Theme to New Shapes at once, though the change of it is no revision of the drawing.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn the_next_shapes_look_is_read_again_when_apply_theme_to_new_shapes_changes() {
+        let mut session = diacraft_engine::Session::new();
+        session.execute("file.new", &serde_json::json!({})).unwrap();
+        session.execute("theme.apply", &serde_json::json!({"theme": "tidepool"})).unwrap();
+        let mut app = DiacraftApp::new(session, None);
+        app.refresh_next_view();
+        let themed = app.ui.format.next.as_ref().unwrap().looks[0].fill;
+        app.session.set_apply_theme_to_new_shapes(false);
+        app.refresh_next_view();
+        let plain = app.ui.format.next.as_ref().unwrap().looks[0].fill;
+        assert_ne!(themed, plain);
     }
 }

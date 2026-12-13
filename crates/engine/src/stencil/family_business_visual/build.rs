@@ -43,7 +43,7 @@ fn number(n: f64) -> Cell {
 }
 
 /// A length in inches shown in points (a line weight, a text size).
-fn points(pt: f64) -> Cell {
+pub(super) fn points(pt: f64) -> Cell {
     Cell::constant(Value::from_text(&number_text(pt / 72.0))).with_unit("PT")
 }
 

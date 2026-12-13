@@ -322,7 +322,13 @@ impl Planner<'_, '_> {
     /// Whether the background page at `at` changed the shapes it holds (what a copy of its master page paints).
     fn shapes_changed(&self, at: usize) -> bool {
         self.i.diff.pages.get(at).is_some_and(|p| {
-            !p.shapes.is_empty() || !p.deleted.is_empty() || !p.levels.is_empty() || !p.new.is_empty() || !p.glue.is_empty() || !p.faces.is_empty()
+            !p.shapes.is_empty()
+                || !p.deleted.is_empty()
+                || !p.levels.is_empty()
+                || !p.new.is_empty()
+                || !p.glue.is_empty()
+                || !p.faces.is_empty()
+                || p.regroup.is_some()
         })
     }
 

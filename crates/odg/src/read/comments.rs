@@ -32,6 +32,7 @@ use diacraft_doc::{
 };
 use diacraft_sheetxml::passthrough::canonical_u32;
 use diacraft_sheetxml::price::raw_attr_bytes;
+use diacraft_sort::SharedSort as _;
 
 use super::Reader;
 use super::cost::{held, priced, slot};
@@ -247,7 +248,7 @@ fn parse_inner<'t>(r: &mut Reader, names: &mut Names<'t>, el: &'t El, room: usiz
         }
     }
     // The order of the model's own list, whatever the file's.
-    read.kept.sort_by_key(|(name, _)| KEPT_ATTRS.iter().position(|(k, _, _)| k == name).unwrap_or(usize::MAX));
+    read.kept.shared_sort_by_key(|(name, _)| KEPT_ATTRS.iter().position(|(k, _, _)| k == name).unwrap_or(usize::MAX));
     if !seen_version {
         // DiaCraft's attributes come with their version; without it they are another program's and are not read.
         (read.id, read.shape, read.parent, read.done, read.edited) = (None, None, None, false, None);

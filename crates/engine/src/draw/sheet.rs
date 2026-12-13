@@ -9,6 +9,8 @@
 //! * A bare number is read in the unit the cell shows (`3` in a cell showing `50 mm` is 3 mm), stored in the internal unit with the cell's `U`; a number
 //!   typed with a unit keeps it for display; a cell that shows no unit and needs one takes the default unit of its kind (a length in inches, an angle in degrees), and a cell that
 //!   shows none takes the number as it is. A literal whose unit is not of the cell's measure is a formula like any other, and calc fits it.
+//! * A number a person types into `SketchLineChange` or `SketchFillChange` is a percentage, whatever unit the cell
+//!   holds: it goes to the nearest half percent from 0 to 100 and is kept as a share with `U` `PER`. A formula, and what a command writes of itself, is left as it is.
 //! * What a person enters ([`apply_entered`]: `sheet.set_cell` and `sheet.set_cells`) is kept without the quotes round a shape's name that the formula does not need
 //!   (`entry_names.rs`; owner ruling Q-NAMEQUOTES (a)); [`apply`], for what a command writes of itself, keeps the text as it is given.
 //! * A write goes to a cell the sheet holds or inherits, or that the catalogue lists at that place for that kind of sheet; any other is refused in words.
@@ -36,6 +38,7 @@ use diacraft_units::{Unit, parse_unit};
 
 use super::scan::find_named;
 use super::{Problem, entry_names, settle};
+use crate::formatting::share;
 use crate::sheetview::{self, CellView, Counts, Ctx, Place, Target, cut_text, fault_of};
 
 /// The most bytes of one formula (no limit is published, and a file's formula may be up to 1 MiB and is kept).
@@ -241,9 +244,10 @@ fn same_or_formula(local: Option<&Cell>, found: &Resolved<'_>, formula: Arc<Form
     Some(formula_cell(local, found, formula, None))
 }
 
-/// The cell a number literal makes, or `None` when the literal is not for this cell and is a formula like any other.
-fn literal_cell(local: Option<&Cell>, found: &Resolved<'_>, number: f64, typed: Unit) -> Option<Cell> {
-    let attr = shown_unit_attr(found);
+/// The cell a number literal makes, or `None` when the literal is not for this cell and is a formula like any other. With `sketch_percent`, the literal is
+/// what a person typed into `SketchLineChange` or `SketchFillChange`: a percentage whatever unit the cell holds, on the nearest half-percent step from 0 to 100.
+fn literal_cell(local: Option<&Cell>, found: &Resolved<'_>, number: f64, typed: Unit, sketch_percent: bool) -> Option<Cell> {
+    let attr = if sketch_percent { Some(Arc::from(Unit::Percent.code())) } else { shown_unit_attr(found) };
     let shown = attr.as_deref().and_then(parse_unit).filter(|u| *u != Unit::Unitless).or(match found.default.kind {
         ValueKind::Length => Some(Unit::Inch),
         ValueKind::Angle => Some(Unit::Degree),
@@ -259,7 +263,8 @@ fn literal_cell(local: Option<&Cell>, found: &Resolved<'_>, number: f64, typed: 
         (typed, Some(Arc::from(typed.code())))
     };
     let number = if number == 0.0 { 0.0 } else { number };
-    let stored = literal_in_unit(number, unit)?;
+    // `share` can give `-0.0` for a number just below 0, and adding 0 makes it `0.0`.
+    let stored = if sketch_percent { share(number) + 0.0 } else { literal_in_unit(number, unit)? };
     let mut cell = local.cloned().unwrap_or_default();
     cell.formula = FormulaSlot::Absent;
     cell.value = Some(Held::from_number(stored)?);
@@ -549,11 +554,13 @@ fn plan(doc: &Document, writes: &[Write], batch: bool, entry: bool) -> Result<Ve
                 Some(formula_cell(was.as_ref(), &found, formula, Some(Held::from_text(&text))))
             }
             Typed::Formula(formula) => same_or_formula(was.as_ref(), &found, formula),
-            Typed::Literal { number, unit, formula } => match literal_cell(was.as_ref(), &found, number, unit) {
-                Some(cell) => Some(cell),
-                // A literal that is not for this cell is a formula like any other.
-                None => same_or_formula(was.as_ref(), &found, formula),
-            },
+            Typed::Literal { number, unit, formula } => {
+                match literal_cell(was.as_ref(), &found, number, unit, entry && sheetview::is_sketch_percent(&addr)) {
+                    Some(cell) => Some(cell),
+                    // A literal that is not for this cell is a formula like any other.
+                    None => same_or_formula(was.as_ref(), &found, formula),
+                }
+            }
         };
         let make = made.filter(|cell| was.as_ref() != Some(cell));
         let left = make.clone().or_else(|| was.clone());

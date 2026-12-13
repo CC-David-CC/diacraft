@@ -98,6 +98,10 @@ impl DiacraftApp {
 
     /// The startup splash lets a file load behind it. Other modal work must finish first.
     pub(crate) fn modal_besides_splash(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recovery_modal_open() {
+            return true;
+        }
         self.saving.asking.is_some()
             || self.saving.replacing.is_some()
             || self.saving.changed.is_some()
@@ -108,8 +112,10 @@ impl DiacraftApp {
             || self.bin_copy_question_open()
             || self.clear_question_open()
             || self.opening_now().is_some()
+            || self.is_gathering_stencils()
             || self.ui.new_page.wizard.is_some()
             || self.ui.page_setup.dialog.is_some()
+            || self.ui.print.header_footer.is_some()
             || self.ui.page_setup.reorder.is_some()
             || self.ui.text_dialog.is_some()
             || self.ui.snap_dialog.is_some()
@@ -117,22 +123,40 @@ impl DiacraftApp {
             || self.ui.layers.assign.is_some()
             || self.ui.shape_data.define.is_some()
             || self.ui.shape_data.ask.is_some()
+            || self.ui.link_data.is_open()
+            || self.ui.refresh.is_open()
+            || self.external_data_dialog_open()
+            || self.ui.shape_data.add_set.is_some()
+            || self.ui.shape_data.delete_set.is_some()
+            || self.ui.shape_data.set_protected
+            || self.ui.data_graphics.asking_delete.is_some()
+            || self.ui.data_graphics.renaming.is_some()
             || self.ui.zoom_dialog.is_some()
+            || self.web_page_card_open()
             || self.ui.reports_dialog.is_some()
+            || self.ui.compare.dialog.is_some()
+            || self.ui.data.is_open()
+            || self.ui.panes.issues.box_open()
             || self.ui.ruler_grid.is_some()
             || self.ui.offset_dialog.is_some()
             || self.ui.fit_dialog.is_some()
             || self.ui.colors_dialog.is_some()
+            || self.ui.theme_colours.is_some()
+            || self.ui.data_graphic_item.is_some()
+            || self.ui.data_graphic_edit.is_some()
             || self.ui.relayout.dialog.is_some()
             || self.ui.relayout.spacing.is_some()
             || self.ui.options_dialog.is_some()
+            || self.ui.doc_properties.is_some()
             || self.ui.select_by_type.is_some()
             || self.ui.protection.is_some()
             || self.ui.callout_fields.is_some()
             || self.ui.schedule_dialog.is_some()
             || self.ui.repeat_plants.is_some()
+            || self.ui.break_master.is_some()
             || self.ui.org_arrange.is_some()
             || self.ui.insert.links.is_some()
+            || self.ui.insert.screen_tip.is_some()
             || self.ui.insert.field.is_some()
             || self.ui.insert.symbol.is_some()
             || self.sheet_card_open()
@@ -180,6 +204,7 @@ impl DiacraftApp {
             ui.add(egui::Label::new(egui::RichText::new(card.detail).font(theme::font(size::LABEL)).color(t.text_dim)).wrap());
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
+                crate::widgets::dialog_help(ui, card.id, None);
                 for (n, (label, key, enabled)) in card.buttons.iter().enumerate() {
                     let button = ui.add_enabled(
                         *enabled,

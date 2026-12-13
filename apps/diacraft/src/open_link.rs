@@ -5,7 +5,7 @@
 //! `https://[bad/../../../../../etc/hosts` would open a local file. So a text that does not parse is refused here, in words, and no path is ever made of it. The checks on the text as it is
 //! given come before `Url`'s reading, since `Url` reads `\` as `/`, drops tabs and newlines and trims the ends.
 //!
-//! **What webbrowser starts** (1.2.7, read, not run). Every address, `mailto` and `ftp` ones too, goes to the default **web browser**, which does what it does with it. On Windows it is the
+//! **What webbrowser starts** (1.2.8, read, not run). Every address, `mailto` and `ftp` ones too, goes to the default **web browser**, which does what it does with it. On Windows it is the
 //! command of the `http` protocol, on macOS the application that opens `https`, and on Linux `$BROWSER`, else the desktop file of `xdg-settings get default-web-browser`, else the desktop's own
 //! opener (`gio`, `kde-open`, `exo-open`), else `x-www-browser`. It answers an error when it finds none or cannot start it. It cannot say what the browser did with the address.
 //!
@@ -28,7 +28,7 @@ use std::{
 #[cfg(target_os = "linux")]
 use diacraft_engine::draw::links::check_opening;
 use diacraft_engine::draw::links::{MAX_OPEN_BYTES, OPEN_SCHEMES};
-use diacraft_ui_egui::{OpenError, UrlOpener};
+use diacraft_ui_egui::{FileOpener, OpenError, UrlOpener};
 
 /// The text `webbrowser` is handed for `url`: `url` as `url::Url` reads and writes it. Refused in words: an address longer than [`MAX_OPEN_BYTES`] (as given or as written), one with a space,
 /// a control character or a backslash, one `Url` does not read, a scheme not in [`OPEN_SCHEMES`], and a web or FTP address with no host.
@@ -80,6 +80,38 @@ pub struct Handover<'a> {
 /// The window's opener: the address read by `url`, then the system's browser started by `webbrowser` (on Linux, with the click's activation token, through the helper).
 pub fn opener() -> UrlOpener {
     opener_with(start_browser)
+}
+
+/// What shows a web page DiaCraft wrote in the browser (the Save as Web Page card's Open in browser after saving): `webbrowser` is handed a `file:` address that `url`
+/// makes from **the path the window wrote**, never from text of a drawing. Refused in words: a path that is not absolute, one that does not end in `.html` or `.htm`, one that is not a
+/// regular file (a link is not followed), and one `url` cannot make an address of. This is not [`opener`]: that one follows only the addresses a click on a drawing follows.
+pub fn file_opener() -> FileOpener {
+    Arc::new(|path: &std::path::Path| {
+        let address = file_address(path).map_err(OpenError::Refused)?;
+        open_here(&address).map_err(OpenError::NotStarted)
+    })
+}
+
+/// The `file:` address of the web page at `path`, or why there is none.
+pub fn file_address(path: &std::path::Path) -> Result<String, String> {
+    let page = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+    if !page {
+        return Err("the file is not a web page".to_owned());
+    }
+    if !path.is_absolute() {
+        return Err("the file's place is not a full path".to_owned());
+    }
+    // The file DiaCraft has just written: a plain file, not a link to another.
+    let meta = std::fs::symlink_metadata(path).map_err(|_| "the file is not there".to_owned())?;
+    if !meta.is_file() {
+        return Err("the file is not a plain file".to_owned());
+    }
+    let url = url::Url::from_file_path(path).map_err(|()| "the file's place is not one a browser can be given".to_owned())?;
+    let address = url.as_str().to_owned();
+    if address.len() > MAX_OPEN_BYTES.saturating_mul(2) || !address.starts_with("file:///") {
+        return Err("the file's address is not one a browser can be given".to_owned());
+    }
+    Ok(address)
 }
 
 /// With a token, the helper; else `webbrowser` in this process.

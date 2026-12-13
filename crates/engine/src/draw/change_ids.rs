@@ -43,6 +43,7 @@ use diacraft_doc::{
     Cell, CellAddr, Connect, Connects, Document, FormulaSlot, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, Owner, Page, ShapeList, ShapeRef, Sheet,
 };
 use diacraft_formula::{Index, Qualifier, Segment};
+use diacraft_sort::SharedSort as _;
 
 use super::remap::{cells, frozen, sheet_refs, with_cells};
 use super::{Problem, page_mut, shape_mut};
@@ -256,7 +257,7 @@ fn resolved_names(doc: &Document, page: u32, moves: &[Move]) -> Result<Reached, 
                 after.entry(Arc::clone(name)).or_insert(id);
             }
         }
-        changed.sort_by_key(|c| c.0);
+        changed.shared_sort_by_key(|c| c.0);
         let mut reached = Level { after, ..Level::default() };
         for (place, old, now, was, id) in changed {
             // The name alone reaches the first shape of the level that holds it.
@@ -443,7 +444,7 @@ fn renamed_refs(source: &str, page: u32, names: &PageNames, peers: Option<&Level
     if edits.is_empty() {
         return None;
     }
-    edits.sort_by_key(|e| e.0);
+    edits.shared_sort_by_key(|e| e.0);
     let mut out = String::with_capacity(source.len());
     let mut copied = 0_usize;
     for (start, end, text) in edits {
@@ -647,9 +648,12 @@ fn glue_rows(doc: &mut Document, page: u32, map: &HashMap<u32, u32>) -> Result<(
     Ok(())
 }
 
-/// A comment on a changed shape is on the new one.
+/// A comment on a changed shape is on the new one, and so is its link to data (Change Shape keeps the link).
 fn comment_anchors(doc: &mut Document, page: u32, map: &HashMap<u32, u32>) {
     doc.comments.move_shapes(page, map);
+    if doc.data_sets.names_shapes(page, |s| map.contains_key(&s)) {
+        Arc::make_mut(&mut doc.data_sets).move_shapes(page, map);
+    }
 }
 
 #[cfg(test)]

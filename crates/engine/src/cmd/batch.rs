@@ -4,7 +4,7 @@ use diacraft_doc::check_text;
 use serde_json::{Value, json};
 
 use super::{CommandSpec, has_document, nearest, optional_text};
-use crate::error::{bad, failed, shown};
+use crate::error::{bad, failed, not_loaded, shown};
 use crate::{EngineError, Result, Session, find_command};
 
 /// Most commands in one batch. A batch is one request, so the cap bounds the work one request can ask for.
@@ -49,7 +49,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     s.grouped(label, |s| {
         let mut results = Vec::with_capacity(steps.len());
         for (index, (id, params)) in steps.iter().enumerate() {
-            let step_failed = |e: EngineError| failed(ID, format!("batch step {index} (`{}`) failed: {e}", shown(id)));
+            // A step that needs a stencil's file that has not come yet makes the whole batch wait for it: the batch is not a failure, and runs again when the file is here.
+            let step_failed = |e: EngineError| match e {
+                EngineError::NotLoaded { stencil, msg, .. } => not_loaded(ID, &stencil, msg),
+                other => failed(ID, format!("batch step {index} (`{}`) failed: {other}", shown(id))),
+            };
             let spec = find_command(id).ok_or_else(|| step_failed(EngineError::UnknownCommand(shown(id))))?;
             results.push(s.run_spec(spec, params).map_err(step_failed)?);
         }

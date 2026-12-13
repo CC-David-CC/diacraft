@@ -101,7 +101,7 @@ pub(in crate::stencil) fn figure(id: &str) -> &'static str {
         "me-fluid-power-valve-assembly.rotary-connection" => {
             "M 0 .5 L 1 .5; M 0 .61 L 1 .61; M 0 .39 L 1 .39; ~C .5 .5 .2; M .35 .85 A .65 .85 .5 .95"
         }
-        "me-fluid-power-valve-assembly.junction-dot" => "D .5 .5 .5",
+        // The Junction dot is a mark of no length with a size rule of its own: `own_frames.rs` draws it.
         "me-fluid-power-valve-assembly.junction-crossing" => {
             "M 0 .5 L 1 .5; {User.Junction=2}M .5 -2 L .5 3; {User.Junction<>2}M .5 -2 L .5 0; {User.Junction<>2}M .5 1 L .5 3; {User.Junction<>2}M .5 0 A .5 1 .75 .5; {User.Junction>1}D .5 .5 .05"
         }

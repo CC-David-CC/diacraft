@@ -24,7 +24,7 @@ diacraft-doc = { path = "../../doc" }
 
 # Independent workspaces must repeat the root patch used by diacraft-fonts.
 [patch.crates-io]
-epaint_default_fonts = { git = "https://github.com/intergrado/egui.git", rev = "d08f107c062296cf7ea6b4a7c3dbdcc9e987ef9f" }
+epaint_default_fonts = { git = "https://github.com/intergrado/egui.git", rev = "f363305334d54b39a8064fe6b80d7e4d08be7e67" }
 
 [[bin]]
 name = "odg_read"

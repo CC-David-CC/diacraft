@@ -127,19 +127,24 @@ impl RootWriter {
         Ok(RootWriter { out, name: head.name.clone(), children: false })
     }
 
-    /// Writes one child of the root, and everything in it.
+    /// Writes one child of the root, and everything in it. A refused child leaves none of its bytes in the document.
     pub fn child(&mut self, node: &Node) -> Result<(), XmlWriteError> {
         if !self.children {
             self.out.push(b'>');
             self.children = true;
         }
-        match node {
+        let start = self.out.len();
+        let result = match node {
             Node::El(e) => write_element(&mut self.out, e),
             Node::Text(t) => text(&mut self.out, t, "text"),
             Node::CData(c) => cdata(&mut self.out, c),
             Node::Comment(c) => comment(&mut self.out, c),
             Node::Pi { target, data } => pi(&mut self.out, target, data),
+        };
+        if result.is_err() {
+            self.out.truncate(start);
         }
+        result
     }
 
     /// The bytes written so far, the declaration and the start tag included (the end tag is not written yet).

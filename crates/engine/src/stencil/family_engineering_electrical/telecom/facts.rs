@@ -214,7 +214,7 @@ pub(in crate::stencil) static FACTS: [Ee; 28] = [
             us_in: None,
             vector_mm: Some((0.0, 0.0)),
             points: &[],
-            handles: &[Handle { name: None, hidden: true, x: 0.5, y: -1.623, xcon: 7, ycon: 2, glue: false }],
+            handles: &[Handle { name: None, hidden: true, x: 0.01968503937, y: -0.063897637795, xcon: 7, ycon: 2, glue: false }],
             locks: &["LockGroup"],
             actions: &[],
             user: &[("Max", "1.0000 mm")],

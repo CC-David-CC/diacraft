@@ -12,7 +12,7 @@ use crate::native_common::Dir;
 use crate::{run, snapshot};
 
 const MM: f64 = 25.4;
-/// The first and the last design of each gallery, in gallery order.
+/// The first design of each gallery and the last of the 24 drawn from the boards, in gallery order.
 const BACKGROUNDS: [&str; 2] = ["brackish-lintel", "tidal-fold"];
 const BORDERS: [&str; 2] = ["harbor-docket", "paper-anchorage"];
 /// The locks every background holds (S-R4, M9 and M6).
@@ -140,20 +140,22 @@ fn close(got: f64, want: f64, what: &str) {
     assert!((got - want).abs() < 1.0e-6, "{what}: {got}, wanted {want}");
 }
 
-/// SV1 of both galleries, as DiaCraft's form has it: the two galleries list DiaCraft's own 24 designs each, after their None tile, and the reference's designs are no tiles.
+/// SV1 of both galleries, as DiaCraft's form has it: the two galleries list DiaCraft's own designs after their None tile (25 backgrounds, the last of them the Sketch Paper, and
+/// 24 borders), and the reference's designs are no tiles.
 #[test]
-fn the_galleries_list_diacrafts_24_designs_each_and_none() {
+fn the_galleries_list_diacrafts_designs_and_none() {
     let mut s = drawing("metric");
     let listed = run(&mut s, "page.designs", json!({}));
     for family in ["backgrounds", "borders"] {
         let ids: Vec<&str> = listed[family].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
-        assert_eq!(ids.len(), 24, "{family}: {ids:?}");
+        assert_eq!(ids.len(), if family == "backgrounds" { 25 } else { 24 }, "{family}: {ids:?}");
         for reference in ["solid", "vertical-gradient", "world", "verve", "tiles", "classic", "none"] {
             assert!(!ids.contains(&reference), "{family} has no tile of the reference's design {reference}");
         }
     }
     assert_eq!(listed["backgrounds"][0]["id"], BACKGROUNDS[0]);
     assert_eq!(listed["backgrounds"][23]["id"], BACKGROUNDS[1]);
+    assert_eq!(listed["backgrounds"][24]["id"], "sketch-paper");
     assert_eq!(listed["borders"][0]["id"], BORDERS[0]);
     assert_eq!(listed["borders"][23]["id"], BORDERS[1]);
 }

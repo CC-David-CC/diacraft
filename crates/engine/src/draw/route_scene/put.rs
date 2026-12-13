@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 use diacraft_doc::{Document, Owner, Page, SectionKey, Shape, ShapeRef, SheetRef};
 use diacraft_route::{Obstacle, Point, Step, Wire, Work};
+use diacraft_sort::SharedSort as _;
 
 use super::price::Parts;
 use super::{
@@ -119,7 +120,7 @@ impl Scene {
     fn page_gone(&mut self, page: u32) -> Changed {
         let mut reports: Vec<ChangedObstacle> =
             self.cands.iter().filter_map(|(id, c)| c.base.map(|old| ChangedObstacle { id: *id, old: Some(old), new: None })).collect();
-        reports.sort_by_key(|c| c.id);
+        reports.shared_sort_by_key(|c| c.id);
         self.clear_all();
         self.page = page;
         Changed { obstacles: reports, incomplete: false }
@@ -275,7 +276,7 @@ impl Scene {
             self.obstacles = diacraft_route::Obstacles::new(std::mem::take(&mut pass.bulk.obstacles));
             self.wires = diacraft_route::Wires::new(std::mem::take(&mut pass.bulk.wires));
         }
-        pass.reports.sort_by_key(|c| c.id);
+        pass.reports.shared_sort_by_key(|c| c.id);
         pass.cut.shapes |= page.shapes.len() > limit;
         pass.cut.connects = self.connects_cut;
         self.cut = pass.cut;

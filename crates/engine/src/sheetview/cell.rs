@@ -182,6 +182,15 @@ impl<'r, 'd> Ctx<'r, 'd> {
     pub(crate) fn new(res: &'r Resolver<'d>, sheet: &'r SheetRef, eval: &'r mut EvalCtx) -> Ctx<'r, 'd> {
         Ctx { res, sheet, ev: RefCell::new(Evaluator::new(res.document(), eval)) }
     }
+
+    /// Whether the cell at `addr` of the sheet, found as `found`, is worked out on its shape in place of read as saved: it holds a formula and no value, or a cache of another
+    /// sheet's formula that calls a function that answers for the shape or reads, through other such cells, one that does (`Evaluator::needs_working_out`).
+    fn needs_working_out(&self, addr: &CellAddr, found: &Resolved<'_>) -> bool {
+        if found.needs_working_out() {
+            return true;
+        }
+        found.inherits_formula_cache() && self.ev.borrow_mut().needs_working_out(&CellAddress::new(self.sheet.clone(), addr.clone()), found)
+    }
 }
 
 /// The most steps a read of cells (a window of up to 2,000 lines, or one cell) works the cells with no saved value out in: a themed call is 25, so the lines of a window
@@ -205,7 +214,7 @@ fn worked_typed(
     unit_attr: Option<&str>,
     kind: ValueKind,
 ) -> Option<(Typed, Option<String>)> {
-    if !resolved.holds_unsaved_formula() {
+    if !ctx.needs_working_out(addr, resolved) {
         return None;
     }
     let mut ev = ctx.ev.borrow_mut();
@@ -273,7 +282,7 @@ fn default_typed(ctx: &Ctx<'_, '_>, resolved: &Resolved<'_>, addr: &CellAddr) ->
             return (text::typed_calc(&v), text::error_of(&v).map(str::to_owned));
         }
     }
-    (text::default_of(resolved.kind_if_no_value()), None)
+    (text::default_at(addr, resolved.kind_if_no_value()), None)
 }
 
 /// The view of the cell at `addr` on the sheet, or `None` where the sheet does not exist or the row or section it is in is deleted. `limit` cuts the texts of the
@@ -291,11 +300,20 @@ pub(crate) fn view(
     let doc = ctx.res.document();
     let origin = origin_of(&resolved.formula.source);
     let (formula_cell, value_cell) = (resolved.formula.cell, resolved.value.cell);
-    let unit_attr = value_cell.and_then(|c| c.unit.as_deref()).or_else(|| formula_cell.and_then(|c| c.unit.as_deref()));
+    let held_unit = value_cell.and_then(|c| c.unit.as_deref()).or_else(|| formula_cell.and_then(|c| c.unit.as_deref()));
+    let unit_attr = text::unit_at(addr, held_unit);
     let kind: ValueKind = resolved.default.kind;
 
     let mut error = value_cell.or(formula_cell).and_then(|c| c.error.as_deref()).map(str::to_owned);
     let typed = match value_cell.and_then(|c| c.value.as_ref()) {
+        // A value another sheet saved (`Resolved::inherits_instance_cache`) shows as what the formula works out to on this one, and as saved where it has no answer.
+        Some(v) if resolved.inherits_formula_cache() => match worked_typed(ctx, &resolved, addr, unit_attr, kind) {
+            Some((typed, e)) => {
+                error = e;
+                typed
+            }
+            None => text::typed(v.text(), unit_attr, kind),
+        },
         Some(v) => text::typed(v.text(), unit_attr, kind),
         None => {
             let (typed, e) = worked_typed(ctx, &resolved, addr, unit_attr, kind).unwrap_or_else(|| default_typed(ctx, &resolved, addr));
@@ -303,6 +321,7 @@ pub(crate) fn view(
             typed
         }
     };
+    let typed = text::shown_at(addr, typed);
 
     let (mut formula, parsed, worked_out, guarded) = match formula_cell.map(|c| &c.formula) {
         Some(FormulaSlot::Local(f)) => {

@@ -27,6 +27,7 @@
 //! **Spacing Options** ([`set_spacing`]) writes `AvenueSizeX` and `AvenueSizeY`. They are lengths in the page's drawing units, as the cells are.
 
 use diacraft_doc::{CellAddr, CellEdit, Document, SheetRef, Value};
+use diacraft_sort::SharedSort as _;
 
 use super::breaks::{BREAK_MARGIN_INCHES, Breaks, delta_off, has_breaks, page_breaks};
 use super::scope::{self, Closing, Piece};
@@ -85,7 +86,7 @@ pub(super) fn within_line(gap: f64, spacing: f64) -> bool {
 /// `spans[i]` where it is missing), as they are before the move. → the distance of each interval (in the order given) and the number of groups.
 pub(super) fn spread(spans: &[(f64, f64)], reach: &[(f64, f64)], gap: f64, close: Close<'_>) -> (Vec<f64>, usize) {
     let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by(|&a, &b| spans[a].0.total_cmp(&spans[b].0).then(a.cmp(&b)));
+    order.shared_sort_by(|&a, &b| spans[a].0.total_cmp(&spans[b].0).then(a.cmp(&b)));
     let mut delta = vec![0.0_f64; spans.len()];
     let mut groups = 0;
     // The group being read: the last edge of its spans as they are now, its members; and, for the group before it, the last edge of its reach as it is now and how far it went.

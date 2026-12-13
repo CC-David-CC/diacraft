@@ -6,10 +6,44 @@
 
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, Response, Role, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
+use crate::help::ScreenTips as _;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens, size};
 
 pub(crate) mod menu_scroll;
+
+/// The side of a dialog's help button, in points.
+const HELP_BUTTON: f32 = 26.0;
+
+/// The round **?** at the bottom left of a dialog, named Help: it opens the topic of the page or tab on view in the Help pane, and the dialog stays
+/// open. `dialog` is the dialog's id in the help map (`help/context.rs`, [`crate::help::DIALOGS`]) and `tab` the label of the page or tab on view. Every dialog
+/// calls it once, first in its row of buttons.
+pub(crate) fn dialog_help(ui: &mut Ui, dialog: &'static str, tab: Option<&str>) {
+    dialog_help_in(ui, dialog, tab, None);
+}
+
+/// [`dialog_help`] of a dialog that is a window the drawing can still be worked beside (`window`: where it is), which takes F1 only with the pointer or the keyboard on it.
+pub(crate) fn dialog_help_in(ui: &mut Ui, dialog: &'static str, tab: Option<&str>, window: Option<Rect>) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(HELP_BUTTON, HELP_BUTTON), egui::Sense::click());
+    name_button(&response, true, "Help");
+    let centre = rect.center();
+    let fill = if response.is_pointer_button_down_on() {
+        t.pressed
+    } else if response.hovered() {
+        t.hover
+    } else {
+        t.input_fill
+    };
+    let edge = if response.has_focus() { t.accent } else { t.input_border };
+    ui.painter().circle(centre, HELP_BUTTON / 2.0 - 3.0, fill, Stroke::new(1.0, edge));
+    ui.painter().text(centre, Align2::CENTER_CENTER, "?", theme::font_strong(size::LABEL), t.text);
+    let response = response.screen_tip("Help (F1)");
+    crate::help::record_dialog(
+        ui.ctx(),
+        crate::help::DrawnDialog { dialog, tab: tab.map(diacraft_help::md::slug), button: rect, clicked: response.clicked(), window },
+    );
+}
 
 /// The width of `text` in `font`, in points.
 pub fn text_width(ui: &Ui, text: &str, font: &FontId) -> f32 {

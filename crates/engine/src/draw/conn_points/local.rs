@@ -11,9 +11,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use diacraft_doc::cells_of;
 use diacraft_doc::{
     Cell, CellName, Document, FormulaSlot, Owner, Resolved, Row, RowKey, Rows, Section, SectionKey, ShapeRef, SheetRef, Source, section_class,
 };
+use diacraft_sort::SharedSort as _;
 
 use crate::draw::{Problem, Reader, shape_mut};
 
@@ -72,7 +74,7 @@ pub(super) fn current_rows(reader: &Reader<'_>, at: &ShapeRef, held: usize) -> V
             }
             made.row_type = row.row_type.clone();
             made.del = false;
-            made.replace_cells(row.cells.iter().filter_map(|(name, found)| Some((name.clone(), copied(found)?))).collect());
+            made.replace_cells(cells_of(row.cells.iter().filter_map(|(name, found)| Some((name.clone(), copied(found)?)))));
             made
         })
         .collect()
@@ -144,7 +146,7 @@ pub(super) fn write_own(doc: &mut Document, at: &ShapeRef, mut rows: Vec<Row>, i
         }
         list.push(Arc::new(gone));
     }
-    list.sort_by_key(|row| (row.ix.is_none(), row.ix));
+    list.shared_sort_by_key(|row| (row.ix.is_none(), row.ix));
     let list = Rows::from(list);
     let shape = shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed("the shape went away"))?;
     // The rows go into the section the shape holds, or into a new one after the others (`Counted` keeps the unknown nodes of the sheet where they stood).

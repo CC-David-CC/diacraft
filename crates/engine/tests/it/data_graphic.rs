@@ -13,8 +13,27 @@ use crate::edit::drop_shape;
 use crate::native_common::Dir;
 use crate::{blank_session, check_session, run, snapshot};
 
+mod after_link;
+mod bar_styles;
 mod clipboard;
+mod colour_rows;
+mod definitions;
+mod field_sets;
+mod fields;
+mod gallery;
+mod hosts;
+mod icon_rules;
+mod icon_sets;
+mod layers;
+mod legend;
 mod odg_paths;
+mod packages;
+mod page;
+mod placing;
+mod saved_form;
+mod style_details;
+mod text_styles;
+mod types;
 
 /// The sixteen designs in board order: name, board, row, column, the logical field, and what a design follows (`min_max`: the number of a field between a minimum and a maximum; `text`:
 /// the text of a field; nothing for a design that shows its sample).

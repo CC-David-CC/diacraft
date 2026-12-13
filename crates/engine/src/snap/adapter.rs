@@ -281,6 +281,10 @@ fn build(doc: &Document, page: &SnapPage, moving: &[u32], objects: bool, slanted
         for g in &page.guides {
             let _ = b.line(Some(id_of(g.id)), axis_of(g.axis), g.at, None, cs::Kind::Guide);
         }
+        // A guide point is a place of the guides' kind: it pulls both axes at once, by the guides' option and strength.
+        for p in &page.points {
+            let _ = b.point(Some(id_of(p.id)), Point::new(p.at.0, p.at.1), cs::Kind::Guide, 0);
+        }
         // A guide along no axis is a line for a subject whose own sides can be parallel to it; its normal is the line's direction turned a quarter, folded by the library.
         if slanted {
             for g in &page.slanted {
@@ -490,6 +494,8 @@ struct Rules {
     angle: bool,
     step: bool,
     guides: bool,
+    /// The page has guide points that this query may be pulled to.
+    guide_points: bool,
     margins: bool,
     grid: bool,
     ruler: bool,
@@ -512,7 +518,11 @@ impl Rules {
         t.set(cs::Kind::Intersection, rule(self.kinds.crossings, s.geometry, PRIORITY_INTERSECTION));
         t.set(cs::Kind::Nearest, rule(self.kinds.outline, s.geometry, PRIORITY_OUTLINE));
         t.set(cs::Kind::Midpoint, rule(false, s.geometry, PRIORITY_OUTLINE));
-        t.set(cs::Kind::Tangent, off(PRIORITY_OUTLINE));
+        // The places are looked for within the widest pull of a kind of place that is on. A guide point is a place of the guides' kind, which is not one of those, so on a
+        // page with guide points the tangent kind is on with the guides' pull, and a point pulls from as far as a line guide does. It adds no target of its own: the
+        // library gives a tangent only to a query with a base point, and the engine gives none.
+        let tangent = if self.guide_points { rule(true, s.guides, PRIORITY_OUTLINE) } else { off(PRIORITY_OUTLINE) };
+        t.set(cs::Kind::Tangent, tangent);
         t.set(cs::Kind::Perpendicular, off(PRIORITY_OUTLINE));
         t.set(cs::Kind::Guide, rule(self.guides, s.guides, PRIORITY_GUIDE));
         t.set(cs::Kind::Edge, rule(self.lines_up, s.extensions, PRIORITY_ALIGNMENT));
@@ -757,7 +767,7 @@ impl Call<'_> {
             }
         }
         out.hits.sort_by_key(|h| h.axis == Some(Axis::Y));
-        out.holds = holds_of(&out.hits, self.settings, self.page, query);
+        out.holds = holds_of(&out.hits, (out.dx, out.dy), self.settings, self.page, query);
         out
     }
 
@@ -810,7 +820,7 @@ impl Call<'_> {
             }
         }
         out.marks = marks;
-        out.holds = holds_of(&out.hits, self.settings, self.page, query);
+        out.holds = holds_of(&out.hits, (out.dx, out.dy), self.settings, self.page, query);
         out
     }
 
@@ -853,6 +863,7 @@ impl Call<'_> {
         };
         let lines_up = shape_snap && (settings.alignment_box || settings.dynamic_grid);
         let objects = lines_up || kinds.any();
+        let guides = (snapping && settings.guides && !page.inhibit) || (gluing && settings.glue_guides && !page.inhibit);
         let rules = Rules {
             strength,
             kinds,
@@ -861,7 +872,8 @@ impl Call<'_> {
             size: shape_snap && policy.size_match && lines_up && matches!(query.subject, Subject::Edges(..)),
             angle: false,
             step: false,
-            guides: (snapping && settings.guides && !page.inhibit) || (gluing && settings.glue_guides && !page.inhibit),
+            guides,
+            guide_points: guides && !page.points.is_empty(),
             margins: shape_snap && settings.dynamic_grid && page.size.0 > 0.0 && page.size.1 > 0.0,
             grid: snapping && settings.grid,
             ruler: snapping && settings.ruler,
@@ -1312,7 +1324,7 @@ impl Call<'_> {
             (Some(Axis::Y), _) => 2,
             (None, Some(_)) => 3,
         });
-        out.holds = holds_of(&out.hits, settings, page, query);
+        out.holds = holds_of(&out.hits, (out.dx, out.dy), settings, page, query);
         out.marks = marks_of(res, page);
         if self.extras.keep && matches!(query.subject, Subject::Edges(..)) {
             out.landed = res.frame.map(|f| f.bounds()).map(|b| Rect { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
@@ -1465,7 +1477,7 @@ impl Call<'_> {
             (None, Some(_)) => 3,
             (None, None) => 0,
         });
-        out.holds = holds_of(&out.hits, settings, page, query);
+        out.holds = holds_of(&out.hits, (out.dx, out.dy), settings, page, query);
         out.marks = marks_of(res, page);
     }
 }
@@ -1538,17 +1550,41 @@ fn marks_of(res: &cs::Snapped, page: &SnapPage) -> Vec<SnapMark> {
         .collect()
 }
 
-/// A box placed onto a guide is held to it when the Glue switch and glue to guides are on (a place takes both axes and holds nothing).
-fn holds_of(hits: &[Hit], settings: &SnapSettings, page: &SnapPage, query: &Query<'_>) -> Vec<Hold> {
+/// How near a part of the box must come to a guide point, in paper inches, to be on it: the snap puts it there exactly, but for the arithmetic.
+const ON_POINT: f64 = 1.0e-6;
+
+/// A box placed onto a guide is held to it when the Glue switch and glue to guides are on. A box placed so that a part of it is on a guide point is
+/// held to that point on both axes. Any other place pulls both axes and holds nothing. `moved` is how far the snap takes the box.
+fn holds_of(hits: &[Hit], moved: (f64, f64), settings: &SnapSettings, page: &SnapPage, query: &Query<'_>) -> Vec<Hold> {
     if !(query.using == Use::Place && !matches!(query.subject, Subject::Point(_)) && settings.glue && settings.glue_guides && !page.inhibit) {
         return Vec::new();
     }
     hits.iter()
-        .filter_map(|h| match (h.target, h.axis, h.shape) {
-            (Target::Guide, Some(axis), Some(guide)) => Some(Hold { guide, axis, anchor: h.anchor, line: h.line }),
-            _ => None,
+        .flat_map(|h| match (h.target, h.axis, h.shape, h.at) {
+            (Target::Guide, Some(axis), Some(guide), _) => [Some(Hold { guide, axis, anchor: h.anchor, line: h.line }), None],
+            (Target::Guide, None, Some(guide), Some(at)) if h.is_place() => point_holds(guide, at, &query.subject, moved),
+            _ => [None, None],
         })
+        .flatten()
         .collect()
+}
+
+/// The two holds of a box that came to rest with a part of it on the guide point `at`: along each axis the part that is on it, its middle before its edges.
+/// None when the point took something else of the shape (a connection point of its own).
+fn point_holds(guide: u32, at: (f64, f64), subject: &Subject, moved: (f64, f64)) -> [Option<Hold>; 2] {
+    let Subject::Box(r) = subject else { return [None, None] };
+    let part = |low: f64, high: f64, shift: f64, line: f64| {
+        [(Anchor::Middle, (low + high) / 2.0), (Anchor::Low, low), (Anchor::High, high)]
+            .into_iter()
+            .find(|(_, v)| (v + shift - line).abs() <= ON_POINT)
+            .map(|(anchor, _)| anchor)
+    };
+    match (part(r.x0, r.x1, moved.0, at.0), part(r.y0, r.y1, moved.1, at.1)) {
+        (Some(x), Some(y)) => {
+            [Some(Hold { guide, axis: Axis::X, anchor: x, line: at.0 }), Some(Hold { guide, axis: Axis::Y, anchor: y, line: at.1 })]
+        }
+        _ => [None, None],
+    }
 }
 
 /// A turn by the rotation handle (`snap_turn`): one library query on the page's angles and the step, charged like any call.
@@ -1572,6 +1608,7 @@ pub(super) fn snap_turn(doc: &Document, page: &SnapPage, settings: &SnapSettings
         angle: matching,
         step: true,
         guides: false,
+        guide_points: false,
         margins: false,
         grid: false,
         ruler: false,
@@ -1984,5 +2021,127 @@ mod policy_tests {
         let (today, adopted) = press_right(&[(2, 0.0, 5.5, 2.0, 6.5), (3, 7.5, 5.5, 9.5, 6.5)]);
         assert_eq!((today.dx, today.hits.len(), today.hits[0].target), (16.75, 1, Target::PageMargin), "{today:?}");
         assert_eq!((adopted.dx, adopted.hits.len()), (5.5, 1), "{adopted:?}");
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! Kani harnesses of a box held to a guide point: [`point_holds`].
+    //!
+    //! * `a_box_on_a_guide_point_is_held_by_the_guide_on_both_axes_or_not_at_all`: for any finite box, point and shift, two holds or none; both name the guide, the
+    //!   first is along x and the second along y, each at the point's coordinate;
+    //! * `the_x_hold_names_the_part_on_the_point_on_a_grid` and `the_y_hold_names_the_part_on_the_point_on_a_grid`: along one axis, the other put on the point, a
+    //!   hold names the part of the box that the shift puts within [`ON_POINT`] of the point, the middle before the low edge and the low edge before the high one, for
+    //!   the box edges, shifts and points of a grid;
+    //! * `only_a_box_is_held_to_a_guide_point`: a point, or a box whose edges are dragged, is held by nothing.
+    //!
+    //! **Not proved here:** the part a hold names for any finite box, point and shift. With every number free, the law ran past 600 seconds (the checker matches
+    //! the sums of the law against those of the function as circuits), on both axes and on one; the grid takes its place.
+
+    use super::{Anchor, Axis, Edges, ON_POINT, Rect, Subject, point_holds};
+
+    fn any_finite() -> f64 {
+        let v: f64 = kani::any();
+        kani::assume(v.is_finite());
+        v
+    }
+
+    /// Box edges, shifts and guide points on a grid, along one axis. With the edges 0 and 2 and no shift, the box is on the point 1 by its middle, on 0 by its low
+    /// edge and on 2 by its high edge; the high edge 2.000001 and the shift 1e-6 put it about [`ON_POINT`] off them.
+    const LOWS: [f64; 4] = [-1.0, 0.0, 1.0e-7, 2.0];
+    const HIGHS: [f64; 4] = [0.0, 2.0, 2.000_001, 4.0];
+    const SHIFTS: [f64; 4] = [0.0, 0.5, -1.0, 1.0e-6];
+    const POINTS: [f64; 4] = [0.0, 1.0, 2.0, 2.5];
+
+    /// One of four numbers, picked by the checker.
+    fn one_of(values: [f64; 4]) -> f64 {
+        let i: usize = kani::any();
+        kani::assume(i < values.len());
+        values[i]
+    }
+
+    /// Whether `v`, shifted by `shift`, is within [`ON_POINT`] of `line`.
+    fn on(v: f64, shift: f64, line: f64) -> bool {
+        (v + shift - line).abs() <= ON_POINT
+    }
+
+    /// The part of the span from `low` to `high` that lies on `line` after the shift, the middle before the low end and the low end before the high one.
+    fn part_on(low: f64, high: f64, shift: f64, line: f64) -> Option<Anchor> {
+        if on((low + high) / 2.0, shift, line) {
+            Some(Anchor::Middle)
+        } else if on(low, shift, line) {
+            Some(Anchor::Low)
+        } else if on(high, shift, line) {
+            Some(Anchor::High)
+        } else {
+            None
+        }
+    }
+
+    /// The law of the two holds of the box `r` shifted by `moved` onto the guide point `at`, checked on what [`point_holds`] gives, which is returned.
+    fn holds_as_the_law_says(guide: u32, r: Rect, at: (f64, f64), moved: (f64, f64)) -> [Option<Anchor>; 2] {
+        let holds = point_holds(guide, at, &Subject::Box(r), moved);
+        match (part_on(r.x0, r.x1, moved.0, at.0), part_on(r.y0, r.y1, moved.1, at.1)) {
+            (Some(x), Some(y)) => {
+                assert!(holds[0].is_some_and(|h| h.guide == guide && h.axis == Axis::X && h.line.to_bits() == at.0.to_bits() && h.anchor == x));
+                assert!(holds[1].is_some_and(|h| h.guide == guide && h.axis == Axis::Y && h.line.to_bits() == at.1.to_bits() && h.anchor == y));
+            }
+            _ => {
+                assert!(holds[0].is_none() && holds[1].is_none());
+            }
+        }
+        holds.map(|h| h.map(|h| h.anchor))
+    }
+
+    /// A box on a guide point is held on both axes or on neither, by that guide, along x and then y, each at the point's coordinate.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_box_on_a_guide_point_is_held_by_the_guide_on_both_axes_or_not_at_all() {
+        let r = Rect { x0: any_finite(), y0: any_finite(), x1: any_finite(), y1: any_finite() };
+        let (at, moved) = ((any_finite(), any_finite()), (any_finite(), any_finite()));
+        let guide: u32 = kani::any();
+        let holds = point_holds(guide, at, &Subject::Box(r), moved);
+        assert!(holds[0].is_some() == holds[1].is_some());
+        assert!(holds[0].is_none_or(|h| h.guide == guide && h.axis == Axis::X && h.line.to_bits() == at.0.to_bits()));
+        assert!(holds[1].is_none_or(|h| h.guide == guide && h.axis == Axis::Y && h.line.to_bits() == at.1.to_bits()));
+        kani::cover!(holds[0].is_some(), "a box held");
+        kani::cover!(holds[0].is_none(), "a box not on the point");
+    }
+
+    /// Along x, on the grid, with the box's y put on the point by its middle.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn the_x_hold_names_the_part_on_the_point_on_a_grid() {
+        let r = Rect { x0: one_of(LOWS), y0: 1.0, x1: one_of(HIGHS), y1: 3.0 };
+        let (at, moved) = ((one_of(POINTS), 2.5), (one_of(SHIFTS), 0.5));
+        let held = holds_as_the_law_says(kani::any(), r, at, moved)[0];
+        kani::cover!(held == Some(Anchor::Middle), "a box held by its middle");
+        kani::cover!(held == Some(Anchor::Low), "a box held by its left edge");
+        kani::cover!(held == Some(Anchor::High), "a box held by its right edge");
+        kani::cover!(held.is_none(), "a box not on the point");
+    }
+
+    /// Along y, on the grid, with the box's x put on the point by its low edge.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn the_y_hold_names_the_part_on_the_point_on_a_grid() {
+        let r = Rect { x0: -1.0, y0: one_of(LOWS), x1: 3.0, y1: one_of(HIGHS) };
+        let (at, moved) = ((-2.0, one_of(POINTS)), (-1.0, one_of(SHIFTS)));
+        let held = holds_as_the_law_says(kani::any(), r, at, moved)[1];
+        kani::cover!(held == Some(Anchor::Middle), "a box held by its middle");
+        kani::cover!(held == Some(Anchor::Low), "a box held by its bottom edge");
+        kani::cover!(held == Some(Anchor::High), "a box held by its top edge");
+        kani::cover!(held.is_none(), "a box not on the point");
+    }
+
+    /// A place (a drawing tool's point, a connector's end) and a box being resized are held to no guide point.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn only_a_box_is_held_to_a_guide_point() {
+        let r = Rect { x0: kani::any(), y0: kani::any(), x1: kani::any(), y1: kani::any() };
+        let edges = Edges { left: kani::any(), bottom: kani::any(), right: kani::any(), top: kani::any() };
+        let subject = if kani::any() { Subject::Point((kani::any(), kani::any())) } else { Subject::Edges(r, edges) };
+        let holds = point_holds(kani::any(), (kani::any(), kani::any()), &subject, (kani::any(), kani::any()));
+        assert!(holds[0].is_none() && holds[1].is_none());
     }
 }

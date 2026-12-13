@@ -328,7 +328,7 @@ fn a_harness_that_times_out_fails_the_run_and_is_named_as_a_timeout() {
     let report = read_report(TIMED_OUT);
     assert_eq!(report.timed_out, ["kani_proofs::slow"]);
     let err = judge("crates/geom", false, TIMED_OUT).unwrap_err();
-    assert!(err.contains("1 timed out after 300s: kani_proofs::slow"), "{err}");
+    assert!(err.contains("1 timed out after 1500s: kani_proofs::slow"), "{err}");
     assert!(!err.contains("1 failed"), "a timeout is not also listed as a failure: {err}");
     assert!(!err.contains("quick"), "{err}");
 }
@@ -500,7 +500,7 @@ fn every_crate_that_fails_is_named_in_the_one_error() {
     let err = result.unwrap_err();
     assert!(err.starts_with("kani: 2 of 3 crates not proved. "), "{err}");
     assert!(err.contains("crates/a: 1 failed: kani_proofs::alpha"), "{err}");
-    assert!(err.contains("crates/c: 1 timed out after 300s: kani_proofs::slow"), "{err}");
+    assert!(err.contains("crates/c: 1 timed out after 1500s: kani_proofs::slow"), "{err}");
     assert!(!err.contains("crates/b"), "{err}");
     assert_eq!(calls.len(), 3);
 }

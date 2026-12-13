@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::native_common::Dir;
 use crate::{bad_params_msg, blank_session, run, snapshot};
 
-const BACKGROUNDS: [&str; 24] = [
+const BACKGROUNDS: [&str; 25] = [
     "Brackish Lintel",
     "Inkwell Bank",
     "Shallow Sound",
@@ -35,6 +35,7 @@ const BACKGROUNDS: [&str; 24] = [
     "Firth Fan",
     "Pebble Slope",
     "Tidal Fold",
+    "Sketch Paper",
 ];
 
 const BORDERS: [&str; 24] = [
@@ -174,20 +175,25 @@ fn apply(s: &mut Session, command: &str, design: &str, page: u32) -> u32 {
 }
 
 #[test]
-fn the_designs_are_the_24_backgrounds_and_the_24_borders_of_the_boards_in_board_order() {
+fn the_designs_are_the_24_board_backgrounds_the_sketch_paper_and_the_24_borders_in_board_order() {
     let mut s = Session::isolated();
     let said = run(&mut s, "page.designs", json!({}));
-    for (key, names) in [("backgrounds", BACKGROUNDS), ("borders", BORDERS)] {
+    for (key, names) in [("backgrounds", BACKGROUNDS.as_slice()), ("borders", BORDERS.as_slice())] {
         let list = said[key].as_array().unwrap_or_else(|| panic!("no {key}: {said}"));
         let got: Vec<&str> = list.iter().map(|d| d["name"].as_str().unwrap()).collect();
         assert_eq!(got, names, "{key} in board order");
         for (n, design) in list.iter().enumerate() {
             assert_eq!(design["id"].as_str().unwrap(), slug(names[n]));
-            let (board, row, column) = (design["board"].as_str().unwrap(), design["row"].as_u64().unwrap(), design["column"].as_u64().unwrap());
-            let group = if key == "backgrounds" { "page-backgrounds" } else { "borders-and-titles" };
-            let sheet = n / 12 + 1;
-            assert_eq!(board, format!("{group}/folio-a-0{sheet}"));
-            assert_eq!((row, column), ((n % 12) as u64 / 4 + 1, (n % 12) as u64 % 4 + 1));
+            // The Sketch Paper design was drawn from no board.
+            if n < 24 {
+                let (board, row, column) = (design["board"].as_str().unwrap(), design["row"].as_u64().unwrap(), design["column"].as_u64().unwrap());
+                let group = if key == "backgrounds" { "page-backgrounds" } else { "borders-and-titles" };
+                let sheet = n / 12 + 1;
+                assert_eq!(board, format!("{group}/folio-a-0{sheet}"));
+                assert_eq!((row, column), ((n % 12) as u64 / 4 + 1, (n % 12) as u64 % 4 + 1));
+            } else {
+                assert!(design["board"].is_null() && design["row"].is_null() && design["column"].is_null(), "{design}");
+            }
             let inks = design["inks"].as_array().unwrap();
             assert!(inks.iter().all(|i| i.as_str().is_some_and(|t| t.len() == 7 && t.starts_with('#'))), "{inks:?}");
             assert!(inks.iter().any(|i| i == "#EFE9DC"), "paper is an ink of every design: {inks:?}");
@@ -197,7 +203,9 @@ fn the_designs_are_the_24_backgrounds_and_the_24_borders_of_the_boards_in_board_
 
 #[test]
 fn every_design_makes_editable_shapes_in_its_own_inks_and_is_one_undo_step() {
-    for (command, key, names) in [("page.design_background", "backgrounds", BACKGROUNDS), ("page.design_border", "borders", BORDERS)] {
+    for (command, key, names) in
+        [("page.design_background", "backgrounds", BACKGROUNDS.as_slice()), ("page.design_border", "borders", BORDERS.as_slice())]
+    {
         let mut s = blank_session();
         let listed = run(&mut s, "page.designs", json!({}));
         for (n, name) in names.iter().enumerate() {
@@ -240,7 +248,7 @@ fn every_design_makes_editable_shapes_in_its_own_inks_and_is_one_undo_step() {
 fn each_design_looks_different() {
     // A design that draws what another draws would be a mistake in the table: two designs of a family never make the same list of boxes and inks.
     for command in ["page.design_background", "page.design_border"] {
-        let names = if command == "page.design_background" { BACKGROUNDS } else { BORDERS };
+        let names = if command == "page.design_background" { BACKGROUNDS.as_slice() } else { BORDERS.as_slice() };
         let mut seen: Vec<(String, &str)> = Vec::new();
         for name in names {
             let mut s = blank_session();

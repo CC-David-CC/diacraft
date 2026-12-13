@@ -14,6 +14,10 @@
 //! length leaves** (or the phase after the one that was resized: a phase made wider takes the room from the next one, and the length of the lanes is not changed by it), and as high as the
 //! band and the lanes together. A list is read from the cells it has: nothing keeps a second copy of the layout.
 //!
+//! **A structure that runs from right to left** ([`right_to_left`]) is the same layout seen in a mirror: the first phase (or, for lanes that stand side by side, the
+//! first lane) is at the right, the band of phases of standing lanes is at their right side, and a part that grows is anchored at its right edge. The frame's title down a side (a pool's name strip, a
+//! Side Title style's bar) is on the other side, and its box moved by the title's thickness ([`side_title`]); a title across the top and the edge band of the frame stay on their sides.
+//!
 //! **What runs it.** The commands of `swimlane.*`, and the same steps that keep containers in order: a lane moved is put in its place by where its middle lies (a drag of its header reorders it at
 //! the place it is let go), a lane resized, a lane deleted, a lane fitted to its contents ([`after_move`], [`after_resize`], [`after_delete`]). Each is charged to the edit's one budget
 //! (`page::Work`), and a list of more than [`MAX_LIST_MEMBERS`] members is refused in words and not laid out.
@@ -21,13 +25,17 @@
 use std::collections::{HashMap, HashSet};
 
 use diacraft_doc::{CellAddr, Document, RowKey};
+use diacraft_sort::SharedSort as _;
 
 use super::page::{Page, Rect, Unique, Work};
 use super::settings::Settings;
 use crate::draw::shapes::{move_each, resize_cells};
 use crate::draw::{Problem, settle};
 use crate::stencil::container::{Bars, EDGE_SHARE, Side, StyleSpec, edge_side, find_style};
-use crate::stencil::swimlane::{BPMN_POOL_ROW, DIRECTION_ROW, FRAME, FRAME_MARGIN_ROW, LANE, LANE_MARGIN_ROW, LANES, PHASE, PHASES, POOL, ROLE_ROW};
+use crate::stencil::swimlane::{
+    BPMN_POOL_ROW, DIRECTION_ROW, FRAME, FRAME_MARGIN_ROW, LANE, LANE_MARGIN_ROW, LANES, LIST_DIRECTION_ROW, PHASE, PHASE_BAND_ROW, PHASES, POOL,
+    RIGHT_TO_LEFT_ROW, ROLE_ROW,
+};
 
 /// The most members of a list that are laid out. A list of more is refused in words (a file may hold a list of any length, and it is moved with its members as any other).
 pub const MAX_LIST_MEMBERS: usize = 512;
@@ -35,8 +43,18 @@ pub const MAX_LIST_MEMBERS: usize = 512;
 /// The least a lane is thick and a phase is wide, in paper inches.
 pub const MIN_INCHES: f64 = 0.4;
 
-/// The thickness of the band a phase list lies in, along the first side of the lanes, in paper inches.
+/// The thickness of the band a phase list lies in, along the first side of the lanes, in paper inches, when the list says none of its own.
 pub const PHASE_BAND_INCHES: f64 = 0.35;
+
+/// The least and the most paper inches a phase list's own band may be: `swimlane.create` takes no other, and a list that says otherwise has the usual one.
+pub const PHASE_BAND_LIMITS: (f64, f64) = (0.1, 4.0);
+
+/// The band of a phase list that holds the length `held` (its `User.DiaCraftPhaseBand`) in drawing units where a paper inch is `k` of them: `held` where it is
+/// a length within [`PHASE_BAND_LIMITS`], else [`PHASE_BAND_INCHES`]. A number that is none (not finite) is no length.
+pub(super) fn band_of(held: Option<f64>, k: f64) -> f64 {
+    let (least, most) = (PHASE_BAND_LIMITS.0 * k, PHASE_BAND_LIMITS.1 * k);
+    held.filter(|b| b.is_finite() && *b >= least - EPS && *b <= most + EPS).unwrap_or(PHASE_BAND_INCHES * k)
+}
 
 /// Boxes that differ by less than this (in drawing units) are the same.
 const EPS: f64 = 1.0e-9;
@@ -92,6 +110,50 @@ impl Dir {
             Dir::Down => Dir::Across,
             Dir::Across => Dir::Down,
         }
+    }
+}
+
+/// The side a heading is on when its structure is seen in a mirror from the side: left and right change places, the top and the bottom stay.
+pub(super) fn mirrored_side(side: Side) -> Side {
+    match side {
+        Side::Left => Side::Right,
+        Side::Right => Side::Left,
+        Side::Top => Side::Top,
+        Side::Bottom => Side::Bottom,
+    }
+}
+
+/// The list of the structure `s`, whose lanes lie `dir`, that runs across the page, so that a flowchart's direction is the order of its members from the left or from the right: the phases of
+/// lanes that lie one under the next (none for a structure with no phases), and the lanes that stand side by side.
+pub(super) fn across_list(s: &Structure, dir: Dir) -> Option<u32> {
+    match dir {
+        Dir::Down => s.phases,
+        Dir::Across => Some(s.lanes),
+    }
+}
+
+/// What the cell `row` of the shape `id` holds, as a number; `None` for no such cell or no number. The read is charged.
+fn number_of(page: &Page<'_>, id: u32, name: &str) -> Result<Option<f64>, Problem> {
+    page.work.charge(4)?;
+    Ok(page.sheet(id).and_then(|s| page.reader.worked().number_at(page.reader.resolver(), &s, &row(name))))
+}
+
+/// Whether the list `list` says that it runs from right to left: `User.msvSDListDirection` 1. `None` for a list that holds no number there.
+fn list_says_right_to_left(page: &Page<'_>, list: u32) -> Result<Option<bool>, Problem> {
+    Ok(number_of(page, list, LIST_DIRECTION_ROW)?.map(|n| (n - 1.0).abs() < 0.5))
+}
+
+/// Whether the structure `s`, whose lanes lie `dir`, runs from right to left: what the list that runs across the page says in `User.msvSDListDirection`, and, for
+/// a structure with no such list or one that says nothing, the frame's `User.DiaCraftSwimlaneRightToLeft`.
+pub(super) fn right_to_left(page: &Page<'_>, s: &Structure, dir: Dir) -> Result<bool, Problem> {
+    if let Some(list) = across_list(s, dir)
+        && let Some(said) = list_says_right_to_left(page, list)?
+    {
+        return Ok(said);
+    }
+    match s.frame {
+        Some(frame) => Ok(number_of(page, frame, RIGHT_TO_LEFT_ROW)?.is_some_and(|n| n != 0.0)),
+        None => Ok(false),
     }
 }
 
@@ -191,14 +253,21 @@ pub(super) fn frame_margin(page: &Page<'_>, frame: u32) -> Result<Option<f64>, P
     Ok(Some(page.reader.addr_number(&sheet, &row(FRAME_MARGIN_ROW))).filter(|m| m.is_finite() && *m >= 0.0))
 }
 
+/// How thick the band of the list of phases `list` is, in drawing units ([`band_of`]). The read is charged.
+fn phase_band(page: &Page<'_>, list: u32) -> Result<f64, Problem> {
+    page.work.charge(2)?;
+    let held = page.sheet(list).and_then(|s| page.reader.worked().number_at(page.reader.resolver(), &s, &row(PHASE_BAND_ROW)));
+    Ok(band_of(held, page.k))
+}
+
 /// Whether the shape holds the `User` row `name` (of its own or its master's).
 fn holds_row(page: &Page<'_>, id: u32, name: &str) -> bool {
     page.sheet(id).is_some_and(|s| page.reader.is_set(&s, &row(name)))
 }
 
 /// The strips a frame keeps round its lists: **a pool's name strip** on the side of its heading, and **a styled frame's title bar** on the side of its heading and, for a style with
-/// one, its edge band beside it (ours: the frame grows outside its lists for its bars, so the lanes do not move). Any other frame (one a drawing saved before
-/// holds, or one of a file) is the box of its lists, and keeps none.
+/// one, its edge band beside it (ours: the frame grows outside its lists for its bars, so the lanes do not move). Any other frame (one with no style, such as
+/// a file's) is the box of its lists, and keeps none.
 fn strips(page: &Page<'_>, frame: u32) -> Result<Vec<(Side, f64)>, Problem> {
     let settings = Settings::read(page, frame)?;
     if is_pool(page, frame)? {
@@ -213,6 +282,13 @@ fn strips(page: &Page<'_>, frame: u32) -> Result<Vec<(Side, f64)>, Problem> {
         out.push((edge_side(settings.heading), settings.band * EDGE_SHARE));
     }
     Ok(out)
+}
+
+/// The title of the frame `frame` when it is down one side of it: a pool's name strip, and a styled frame's title bar in the Side Title styles. → the side it is on and how thick it is; `None`
+/// for a frame whose title is across its top or its bottom, and for one that keeps no bar. A flowchart seen in a mirror has this title on the other side, and the frame's box moves by its
+/// thickness so that the lanes stay where they are. The reads are charged.
+pub(super) fn side_title(page: &Page<'_>, frame: u32) -> Result<Option<(Side, f64)>, Problem> {
+    Ok(strips(page, frame)?.first().copied().filter(|(side, depth)| side.is_vertical() && depth.is_finite() && *depth > 0.0))
 }
 
 /// Whether the frame keeps strips round its lists ([`strips`]): a pool's name strip, a styled structure's bars.
@@ -568,6 +644,11 @@ impl Screen {
         Rect { x0: self.l, y0: -self.b, x1: self.r, y1: -self.t }
     }
 
+    /// The box as a mirror standing on the line x = 0 shows it: mirrored twice, it is the box again.
+    pub(super) fn mirrored(self) -> Screen {
+        Screen { l: -self.r, r: -self.l, ..self }
+    }
+
     pub(super) fn width(self) -> f64 {
         self.r - self.l
     }
@@ -740,6 +821,9 @@ fn turned(page: &Page<'_>, id: u32) -> bool {
 pub(super) fn plan(page: &Page<'_>, s: &Structure, trigger: Trigger, anchor: Anchor) -> Result<Option<Plan>, Problem> {
     let k = page.k;
     let Some(dir) = direction(page, s.lanes)? else { return Ok(None) };
+    // A structure that runs from right to left is laid out in a mirror: every box read is seen through it, the layout runs left to right, and every box written is seen through it again.
+    let mirror = right_to_left(page, s, dir)?;
+    let seen = |b: Screen| if mirror { b.mirrored() } else { b };
     let ids = page.list_members_of(s.lanes)?;
     if ids.is_empty() {
         return Ok(None);
@@ -755,9 +839,9 @@ pub(super) fn plan(page: &Page<'_>, s: &Structure, trigger: Trigger, anchor: Anc
         if turned(page, *id) {
             return Ok(None);
         }
-        old.push((*id, b));
+        old.push((*id, seen(b)));
     }
-    let list_now = screen_of(page, s.lanes)?;
+    let list_now = screen_of(page, s.lanes)?.map(seen);
     let all = old.iter().skip(1).fold(old.first().map_or(Screen { l: 0.0, t: 0.0, r: 0.0, b: 0.0 }, |(_, b)| *b), |a, (_, b)| a.union(*b));
     let (l, t) = match (anchor, list_now) {
         (Anchor::List, Some(b)) => (b.l, b.t),
@@ -776,7 +860,7 @@ pub(super) fn plan(page: &Page<'_>, s: &Structure, trigger: Trigger, anchor: Anc
     for id in &phase_ids {
         page.work.charge(2)?;
         let Some(b) = screen_of(page, *id)? else { return Ok(None) };
-        phases.push((*id, b));
+        phases.push((*id, seen(b)));
     }
     // How long the lanes are.
     let longest = old.iter().map(|(_, b)| b.cross(dir)).fold(0.0_f64, f64::max).max(least);
@@ -823,27 +907,27 @@ pub(super) fn plan(page: &Page<'_>, s: &Structure, trigger: Trigger, anchor: Anc
         lanes_box = Some(lanes_box.map_or(to, |b| b.union(to)));
         let (dx, dy) = (to.l - o.l, to.t - o.t);
         if dx.abs() > EPS || dy.abs() > EPS {
-            moves.push((*id, (dx, -dy)));
+            moves.push((*id, (if mirror { -dx } else { dx }, -dy)));
         }
         let (still_w, still_h) = ((to.width() - o.width()).abs() <= EPS, (to.height() - o.height()).abs() <= EPS);
         if !(still_w && still_h) {
-            writes.push(Write { id: *id, to: to.rect(), outline: outline_of(page, *id)? });
+            writes.push(Write { id: *id, to: seen(to).rect(), outline: outline_of(page, *id)? });
         }
     }
     let Some(lanes_box) = lanes_box else { return Ok(None) };
     let list_write = match list_now {
-        Some(now) => write_for(page, s.lanes, now, lanes_box)?,
-        None => Some(Write { id: s.lanes, to: lanes_box.rect(), outline: None }),
+        Some(now) => write_for(page, s.lanes, seen(now), seen(lanes_box))?,
+        None => Some(Write { id: s.lanes, to: seen(lanes_box).rect(), outline: None }),
     };
     writes.extend(list_write);
     // The phases: a band along the first side of the lanes, each phase as high (or wide) as the band and the lanes together.
     let mut whole = lanes_box;
     let phase_list_now = match s.phases {
-        Some(list) => screen_of(page, list)?,
+        Some(list) => screen_of(page, list)?.map(seen),
         None => None,
     };
     if let Some(list) = s.phases.filter(|_| !phases.is_empty()) {
-        let band = PHASE_BAND_INCHES * k;
+        let band = phase_band(page, list)?;
         let mut at = 0.0_f64;
         let mut band_box: Option<Screen> = None;
         for ((id, o), w) in phases.iter().zip(&widths) {
@@ -862,20 +946,21 @@ pub(super) fn plan(page: &Page<'_>, s: &Structure, trigger: Trigger, anchor: Anc
             }
             at += w;
             band_box = Some(band_box.map_or(to, |b| b.union(to)));
-            if let Some(write) = write_for(page, *id, *o, to)? {
+            if let Some(write) = write_for(page, *id, seen(*o), seen(to))? {
                 writes.push(write);
             }
         }
         if let Some(band_box) = band_box {
-            if let Some(write) = write_for_list(page, list, band_box)? {
+            if let Some(write) = write_for_list(page, list, seen(band_box))? {
                 writes.push(write);
             }
             whole = whole.union(band_box);
         }
     }
     if let Some(frame) = s.frame
-        && let Some(now) = screen_of(page, frame)?
+        && let Some(real) = screen_of(page, frame)?
     {
+        let now = seen(real);
         // DiaCraft's frame is the box of its lists; a frame of a file keeps the room it had round them (a title, a margin), side by side.
         let of_file = own_role(page, frame)?.is_none();
         let held = list_now.map(|lanes| phase_list_now.map_or(lanes, |p| lanes.union(p))).filter(|_| of_file);
@@ -888,8 +973,9 @@ pub(super) fn plan(page: &Page<'_>, s: &Structure, trigger: Trigger, anchor: Anc
             },
             None => whole,
         };
-        let to = with_strip(page, frame, to)?;
-        if let Some(write) = write_for(page, frame, now, to)? {
+        // The bars are added after the mirror: they stay on the sides they are on.
+        let to = with_strip(page, frame, seen(to))?;
+        if let Some(write) = write_for(page, frame, real, to)? {
             writes.push(write);
         }
     }
@@ -963,13 +1049,15 @@ pub(super) fn order_by_place(page: &Page<'_>, list: u32) -> Result<Option<Order>
     if members.len() > MAX_LIST_MEMBERS {
         return Err(too_many(list, members.len()));
     }
+    // A list that runs across a flowchart from right to left has its first member at the right.
+    let backwards = dir == Dir::Across && list_says_right_to_left(page, list)? == Some(true);
     let mut placed: Vec<(f64, usize, u32)> = Vec::with_capacity(members.len());
     for (n, id) in members.iter().enumerate() {
         page.work.charge(2)?;
         let Some(b) = screen_of(page, *id)? else { return Ok(None) };
-        placed.push((b.middle(dir), n, *id));
+        placed.push((if backwards { -b.middle(dir) } else { b.middle(dir) }, n, *id));
     }
-    placed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    placed.shared_sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     Ok(Some(Order { now: members, wanted: placed.into_iter().map(|(_, _, id)| id).collect() }))
 }
 
@@ -1099,4 +1187,199 @@ pub(super) fn after_delete(doc: &mut Document, page: u32, lists: &[u32]) -> Resu
 /// The lists that hold the shapes `ids` and that DiaCraft lays out: what a delete lays out again after it.
 pub(super) fn holding_lists(page: &Page<'_>, ids: &[u32]) -> Result<Vec<u32>, Problem> {
     lists_of(page, ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PHASE_BAND_INCHES, band_of};
+
+    #[test]
+    fn a_held_number_that_is_not_finite_is_no_band_at_any_scale() {
+        // Kani's counterexample: at k = f64::MAX / 2 four inches of paper are an infinity of drawing units, and a held infinity was within the limits.
+        for k in [f64::MAX / 2.0, 6.497_984e307, 96.0, 1.0] {
+            for held in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                let band = band_of(Some(held), k);
+                assert_eq!(band.to_bits(), (PHASE_BAND_INCHES * k).to_bits(), "{held} {k}");
+                assert!(band.is_finite(), "{held} {k}");
+            }
+        }
+        // A held band within the limits is kept, and one past them is not, as before.
+        assert_eq!((band_of(Some(1.0), 1.0), band_of(Some(5.0), 1.0), band_of(None, 2.0)), (1.0, PHASE_BAND_INCHES, 2.0 * PHASE_BAND_INCHES));
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! Kani harnesses of the band of a list of phases ([`band_of`]) and of a structure seen in a mirror (
+    //! [`Screen::mirrored`], [`mirrored_side`]).
+    //!
+    //! * `a_held_band_from_a_tenth_to_four_inches_is_kept_and_any_other_is_the_usual_one_at_eight_scales`,
+    //!   `a_held_number_that_is_not_finite_gives_the_usual_band_at_eight_scales` and `the_band_is_a_number_from_a_tenth_to_four_inches_at_eight_scales`, for any held
+    //!   number or none, at each of the eight scales in [`KS`];
+    //! * `the_band_is_a_number_for_any_k`, for any finite `k` above 0, and `a_held_number_that_is_not_finite_gives_the_usual_band_for_any_power_of_two_k`
+    //!   (where four inches of paper are more drawing units than the largest number, `k` above 4.49e307, the most band is an infinity, and a held
+    //!   infinity was within the limits; a held number is now a band only where it is finite);
+    //! * `a_box_mirrored_twice_is_the_box`, bit for bit, for any box; `a_mirrored_box_keeps_its_top_its_bottom_and_its_order` and `a_mirrored_box_keeps_its_width`;
+    //! * `a_side_mirrored_twice_is_the_side_and_only_left_and_right_change_places`.
+    //!
+    //! **Not proved here:** that a held band within the limits is kept, that the band is within them, and that a held number that is not finite gives exactly the
+    //! usual band, for any finite `k` above 0. With `k` a free number, each ran past 600 seconds (the checker works through the products by `k` as circuits); the
+    //! scales are fixed numbers or powers of two instead.
+
+    use super::{EPS, PHASE_BAND_INCHES, Screen, band_of, mirrored_side};
+    use crate::stencil::container::Side;
+
+    /// The most drawing units to a paper inch for which four inches of paper are a number: a quarter of the largest number.
+    const MOST_K: f64 = f64::MAX / 4.0;
+
+    /// Drawing units to a paper inch at which the band is checked: a trillionth (the tolerance [`EPS`] is then more than a tenth of an inch), a foot, an inch, a
+    /// centimetre, a millimetre, a pixel, a million and [`MOST_K`].
+    const KS: [f64; 8] = [1.0e-12, 1.0 / 12.0, 1.0, 2.54, 25.4, 96.0, 1.0e6, MOST_K];
+
+    /// A held length from 0.1 to 4 inches of paper (each within [`EPS`]) is the band; any other number, or none, gives the usual 0.35 inch; at each
+    /// of [`KS`].
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn a_held_band_from_a_tenth_to_four_inches_is_kept_and_any_other_is_the_usual_one_at_eight_scales() {
+        let held: Option<f64> = kani::any();
+        let (mut kept, mut thin, mut thick) = (false, false, false);
+        let mut i = 0;
+        while i < KS.len() {
+            let k = KS[i];
+            let band = band_of(held, k);
+            match held {
+                Some(b) if b >= 0.1 * k - EPS && b <= 4.0 * k + EPS => {
+                    assert!(band.to_bits() == b.to_bits());
+                }
+                _ => {
+                    assert!(band.to_bits() == (0.35 * k).to_bits());
+                }
+            }
+            kept |= held.is_some_and(|b| band == b);
+            thin |= held.is_some_and(|b| b < 0.1 * k - EPS);
+            thick |= held.is_some_and(|b| b > 4.0 * k + EPS);
+            i += 1;
+        }
+        kani::cover!(kept, "a held band kept");
+        kani::cover!(thin, "a held band too thin");
+        kani::cover!(thick, "a held band too thick");
+        kani::cover!(held.is_some_and(f64::is_nan), "a held number that is no number");
+    }
+
+    /// A held number that is not finite gives the usual band, at each of [`KS`].
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn a_held_number_that_is_not_finite_gives_the_usual_band_at_eight_scales() {
+        let held: f64 = kani::any();
+        kani::assume(!held.is_finite());
+        let mut i = 0;
+        while i < KS.len() {
+            assert!(band_of(Some(held), KS[i]).to_bits() == (PHASE_BAND_INCHES * KS[i]).to_bits());
+            i += 1;
+        }
+        kani::cover!(held == f64::INFINITY, "a held infinity");
+        kani::cover!(held.is_nan(), "a held number that is no number");
+    }
+
+    /// The band is a finite number from a tenth of an inch to four inches of paper (each within [`EPS`]), at each of [`KS`].
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn the_band_is_a_number_from_a_tenth_to_four_inches_at_eight_scales() {
+        let held: Option<f64> = kani::any();
+        let mut nothing = false;
+        let mut i = 0;
+        while i < KS.len() {
+            let (k, band) = (KS[i], band_of(held, KS[i]));
+            assert!(band.is_finite() && band >= 0.1 * k - EPS && band <= 4.0 * k + EPS);
+            nothing |= band <= 0.0;
+            i += 1;
+        }
+        kani::cover!(nothing, "a k so small that the tolerance takes a band of no thickness");
+    }
+
+    /// Drawing units to a paper inch: any finite number above 0.
+    fn any_k() -> f64 {
+        let k: f64 = kani::any();
+        kani::assume(k.is_finite() && k > 0.0);
+        k
+    }
+
+    /// A held number that is not finite gives the usual band, for any power of two `k` from 2^-1022 to 2^1023 (from 2^1022 on, four inches of paper are an
+    /// infinity of drawing units). For any finite `k` the same law ran past 600 s: the checker compares two products by a free `k` as circuits. For any
+    /// finite `k`, `the_band_is_a_number_for_any_k` shows that a held number that is not finite is never the band.
+    #[kani::proof]
+    fn a_held_number_that_is_not_finite_gives_the_usual_band_for_any_power_of_two_k() {
+        let held: f64 = kani::any();
+        kani::assume(!held.is_finite());
+        let exponent: u64 = kani::any();
+        kani::assume((1..=2046).contains(&exponent));
+        let k = f64::from_bits(exponent << 52);
+        assert!(band_of(Some(held), k).to_bits() == (PHASE_BAND_INCHES * k).to_bits());
+        kani::cover!(4.0 * k == f64::INFINITY, "a k past which four inches of paper are no number");
+    }
+
+    /// The band is a finite number, for any finite `k` above 0.
+    #[kani::proof]
+    fn the_band_is_a_number_for_any_k() {
+        let (held, k): (Option<f64>, f64) = (kani::any(), any_k());
+        assert!(band_of(held, k).is_finite());
+    }
+
+    fn any_screen() -> Screen {
+        Screen { l: kani::any(), t: kani::any(), r: kani::any(), b: kani::any() }
+    }
+
+    /// Whether two boxes are the same bit for bit (`-0.0` is not `0.0`, and a NaN is the same as itself).
+    fn same(a: Screen, b: Screen) -> bool {
+        a.l.to_bits() == b.l.to_bits() && a.t.to_bits() == b.t.to_bits() && a.r.to_bits() == b.r.to_bits() && a.b.to_bits() == b.b.to_bits()
+    }
+
+    /// Right to Left applied twice is Left to Right, bit for bit, for every box: a mirror only swaps the sides and changes their signs.
+    #[kani::proof]
+    fn a_box_mirrored_twice_is_the_box() {
+        let s = any_screen();
+        assert!(same(s.mirrored().mirrored(), s));
+        kani::cover!(!same(s.mirrored(), s), "a mirror moves a box");
+        kani::cover!(s.l.is_nan() & s.r.is_infinite(), "a box with a side of no number and an infinite one comes back too");
+    }
+
+    /// A mirrored box keeps its top and bottom bit for bit, and its left side stays at or left of its right side.
+    #[kani::proof]
+    fn a_mirrored_box_keeps_its_top_its_bottom_and_its_order() {
+        let s = any_screen();
+        let m = s.mirrored();
+        assert!(m.t.to_bits() == s.t.to_bits() && m.b.to_bits() == s.b.to_bits());
+        assert!(!(s.l <= s.r) || m.l <= m.r);
+        kani::cover!((s.l < s.r) & (m.l < m.r), "a box of some width");
+    }
+
+    /// A mirrored box is as wide as the box (the same number, or no number for both).
+    #[kani::proof]
+    fn a_mirrored_box_keeps_its_width() {
+        let s = any_screen();
+        // Infinities of one sign on both sides would make a width of no number: they are no box.
+        kani::assume(!(s.l.is_infinite() && s.l == s.r));
+        let (was, is) = (s.width(), s.mirrored().width());
+        assert!(was.to_bits() == is.to_bits() || (was.is_nan() && is.is_nan()));
+        kani::cover!(was > 0.0, "a box of some width");
+    }
+
+    /// The sides a heading can lie along, in a list to pick from.
+    const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+
+    /// A heading's side mirrored twice is its side; left and right change places, and the top and the bottom stay.
+    #[kani::proof]
+    fn a_side_mirrored_twice_is_the_side_and_only_left_and_right_change_places() {
+        let i: usize = kani::any();
+        kani::assume(i < SIDES.len());
+        let side = SIDES[i];
+        let m = mirrored_side(side);
+        assert!(mirrored_side(m) == side);
+        let expected = match side {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+            Side::Top | Side::Bottom => side,
+        };
+        assert!(m == expected);
+    }
 }

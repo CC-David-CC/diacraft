@@ -69,7 +69,7 @@ pub use xml::XmlError;
 
 /// The ZIP layer: reading an archive and writing one.
 pub mod zip {
-    pub use crate::zipread::{Archive, Entry, IntoDone, IntoJob, Judge, Method, Plain, Verdict, directory_rows};
+    pub use crate::zipread::{Archive, Detached, Entry, IntoDone, IntoJob, Judge, Method, Plain, Verdict, directory_rows};
     pub use crate::zipwrite::{Add, ArchiveWriter, Copied, CopyAccount, Dropped, Pack, Packed, Workers, copy_account, copy_account_counted, pack};
 }
 

@@ -780,3 +780,187 @@ fn the_fit_preview_follows_the_drawing() {
     assert!(now > before + 20.0, "the preview was {before} wide and is {now}");
     assert_eq!(w.state().ui_panics(), 0);
 }
+
+// ---- the Custom size boxes read the drawing's units --------------------------------------------------------------------------
+
+/// A number to a millionth, the way the page keeps its inches.
+fn within(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1.0e-6
+}
+
+/// The size of the page on view in inches, as `page.setup` answers it.
+fn page_inches(w: &mut Window) -> (f64, f64) {
+    let now = setup(w);
+    (number(&now["width"]), number(&now["height"]))
+}
+
+/// On a metric drawing the Custom size boxes show the page in millimetres, a plain number typed in them is millimetres, and OK makes the page that many.
+#[test]
+fn a_custom_size_on_a_metric_drawing_is_typed_in_millimetres() {
+    let mut w = drawing_in("metric");
+    let (width, height) = page_inches(&mut w);
+    assert!(within(width, 210.0 / 25.4) && within(height, 297.0 / 25.4), "a new metric drawing is A4: {width} by {height}");
+    open_tab(&mut w, "Page Size");
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "210", "height": "297"}), "A4 is shown in millimetres");
+    press(&mut w, "pagesetup.size.custom");
+    w.rest();
+    type_into(&mut w, "pagesetup.size.width", "250");
+    type_into(&mut w, "pagesetup.size.height", "140");
+    ok(&mut w);
+    let (width, height) = page_inches(&mut w);
+    assert!(within(width, 250.0 / 25.4) && within(height, 140.0 / 25.4), "250 by 140 mm is 9.84252 by 5.511811 inches: {width} by {height}");
+    assert_eq!(setup(&mut w)["orientation"], "landscape");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A length typed with a unit is taken in that unit, whatever the boxes show: `5 in` on a metric drawing is 127 mm, `25 cm` is 250 mm.
+#[test]
+fn a_custom_size_typed_with_a_unit_is_taken_in_that_unit() {
+    let mut w = drawing_in("metric");
+    open_tab(&mut w, "Page Size");
+    press(&mut w, "pagesetup.size.custom");
+    w.rest();
+    type_into(&mut w, "pagesetup.size.width", "5 in");
+    type_into(&mut w, "pagesetup.size.height", "25 cm");
+    ok(&mut w);
+    let (width, height) = page_inches(&mut w);
+    assert!(within(width, 5.0) && within(height, 250.0 / 25.4), "5 in is 127 mm and 25 cm is 250 mm: {width} by {height}");
+    // And a unit typed on an inch drawing: millimetres.
+    let mut w = drawing_in("us");
+    open_tab(&mut w, "Page Size");
+    press(&mut w, "pagesetup.size.custom");
+    w.rest();
+    type_into(&mut w, "pagesetup.size.width", "254 mm");
+    type_into(&mut w, "pagesetup.size.height", "12");
+    ok(&mut w);
+    let (width, height) = page_inches(&mut w);
+    assert!(within(width, 10.0) && within(height, 12.0), "254 mm is 10 inches and a plain 12 is inches: {width} by {height}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// On an inch drawing a plain number is inches, as it was: 11 is 11 inches, and the boxes show Letter as 8.5 by 11.
+#[test]
+fn a_custom_size_on_an_inch_drawing_is_typed_in_inches() {
+    let mut w = drawing_in("us");
+    open_tab(&mut w, "Page Size");
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "8.5", "height": "11"}));
+    press(&mut w, "pagesetup.size.custom");
+    w.rest();
+    type_into(&mut w, "pagesetup.size.width", "11");
+    type_into(&mut w, "pagesetup.size.height", "8.5");
+    ok(&mut w);
+    let (width, height) = page_inches(&mut w);
+    assert!(within(width, 11.0) && within(height, 8.5), "{width} by {height}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The number the boxes show reads back as the same size: Custom size chosen and OK pressed with nothing typed leaves the page exactly as it was, an A4 page
+/// (8.2677 in) and a page of an odd size alike.
+#[test]
+fn ok_with_the_custom_boxes_as_they_were_shown_changes_nothing() {
+    for (units, width, height) in
+        [("metric", 210.0 / 25.4, 297.0 / 25.4), ("metric", 7.123_456_789, 9.876_543_21), ("us", 7.123_456_789, 9.876_543_21)]
+    {
+        let mut w = drawing_in(units);
+        run_command(&mut w, "page.size", json!({"width": width, "height": height}));
+        run_command(&mut w, "page.auto_size", json!({"on": false}));
+        let before = setup(&mut w);
+        open_tab(&mut w, "Page Size");
+        press(&mut w, "pagesetup.size.custom");
+        w.rest();
+        let revision = w.state().session().revision();
+        ok(&mut w);
+        assert_eq!(setup(&mut w), before, "{units} {width}: the page keeps its size to the last digit");
+        assert_eq!(w.state().session().revision(), revision, "{units} {width}: nothing was sent");
+    }
+}
+
+/// Measurement units chosen on the Page Properties tab with the dialog open move the boxes to the new unit and keep the size: A4 is 210 by 297 mm, 21 by 29.7 cm,
+/// and in inches (the unit of a page counting in feet or yards, which are no paper units) 8.267717 by 11.692913; meters count as millimetres.
+#[test]
+fn a_unit_chosen_on_the_page_properties_tab_shows_the_same_size_in_that_unit() {
+    let mut w = drawing_in("metric");
+    open_tab(&mut w, "Page Size");
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "210", "height": "297"}));
+    press(&mut w, "pagesetup.tab.Page Properties");
+    w.rest();
+    choose(&mut w, "pagesetup.units", "pagesetup.units.Centimeters");
+    press(&mut w, "pagesetup.tab.Page Size");
+    w.rest();
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "21", "height": "29.7"}), "A4 in centimetres");
+    press(&mut w, "pagesetup.tab.Page Properties");
+    w.rest();
+    choose(&mut w, "pagesetup.units", "pagesetup.units.Feet (decimal)");
+    press(&mut w, "pagesetup.tab.Page Size");
+    w.rest();
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "8.267717", "height": "11.692913"}), "feet are no paper unit: inches on a page of inches");
+    press(&mut w, "pagesetup.tab.Page Properties");
+    w.rest();
+    choose(&mut w, "pagesetup.units", "pagesetup.units.Millimeters");
+    press(&mut w, "pagesetup.tab.Page Size");
+    w.rest();
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "210", "height": "297"}), "and back in millimetres it is A4 again");
+    // The size a person typed in one unit is the same size in the next.
+    press(&mut w, "pagesetup.size.custom");
+    w.rest();
+    type_into(&mut w, "pagesetup.size.width", "250");
+    press(&mut w, "pagesetup.tab.Page Properties");
+    w.rest();
+    choose(&mut w, "pagesetup.units", "pagesetup.units.Centimeters");
+    press(&mut w, "pagesetup.tab.Page Size");
+    w.rest();
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "25", "height": "29.7"}), "250 mm typed is 25 cm after");
+    press(&mut w, "pagesetup.cancel");
+    w.rest();
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The orientation turns the two typed sizes round on a metric drawing as it does on an inch one.
+#[test]
+fn the_orientation_swaps_the_typed_size_in_millimetres() {
+    let mut w = drawing_in("metric");
+    run_command(&mut w, "page.auto_size", json!({"on": false}));
+    open_tab(&mut w, "Page Size");
+    press(&mut w, "pagesetup.orientation.landscape");
+    w.rest();
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "297", "height": "210"}));
+    press(&mut w, "pagesetup.size.custom");
+    w.rest();
+    ok(&mut w);
+    let (width, height) = page_inches(&mut w);
+    assert!(within(width, 297.0 / 25.4) && within(height, 210.0 / 25.4), "{width} by {height}");
+    assert_eq!(setup(&mut w)["orientation"], "landscape");
+}
+
+/// A length typed in the Page size (in measurement units) boxes of the Drawing Scale tab is a custom size on the Page Size tab in the unit the boxes there use:
+/// 7425 mm at 1 : 25 is 297 mm on paper.
+#[test]
+fn a_length_typed_on_the_drawing_scale_tab_shows_on_the_page_size_tab_in_millimetres() {
+    let mut w = drawing_in("metric");
+    run_command(&mut w, "page.scale", json!({"preset": "metric_1_25"}));
+    open_tab(&mut w, "Drawing Scale");
+    type_into(&mut w, "pagesetup.scale.page_width", "7425 mm");
+    assert_eq!(size_tab(&w)["choice"], "custom");
+    assert_eq!(size_tab(&w)["custom"], json!({"width": "297", "height": "297"}), "7425 mm at 1 : 25 is 297 mm on paper");
+    press(&mut w, "pagesetup.cancel");
+    w.rest();
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A text that is no length is refused in words that name the unit the boxes read in, and the dialog stays open.
+#[test]
+fn a_custom_size_that_is_no_length_is_refused_in_the_unit_of_the_boxes() {
+    for (units, words) in [("metric", "numbers above 0 in millimeters"), ("us", "numbers above 0 in inches")] {
+        let mut w = drawing_in(units);
+        open_tab(&mut w, "Page Size");
+        press(&mut w, "pagesetup.size.custom");
+        w.rest();
+        type_into(&mut w, "pagesetup.size.width", "abc");
+        let revision = w.state().session().revision();
+        press(&mut w, "pagesetup.ok");
+        w.rest();
+        assert_eq!(w.state().window_state()["pageSetup"], "Page Size", "{units}: the dialog stays");
+        assert_eq!(w.state().session().revision(), revision, "{units}: and nothing was sent");
+        w.get_by_label_contains(words);
+    }
+}

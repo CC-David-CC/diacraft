@@ -1,18 +1,14 @@
 //! Our own drawing of Sticky Notes (M18): a square note of one colour of DiaCraft's own palette, a soft shadow under its lower
 //! edge and a lower-right corner lifted a little.
 //!
-//! * STK M12, ours: the note keeps its own colour in `User.Color`; its sheet of paper fills with that colour. Restore Default Color ([`RESTORE_COLOUR`]) gives the paper back
+//! * STK M12, ours: the note keeps its own colour in `User.Color`; its sheet of paper fills with that colour. Restore Default Color (`hooks::sticky`) gives the paper back
 //!   the note's own colour after a recolour, in one undo step; a note whose paper already has it changes nothing.
 
-use diacraft_doc::{Cell, CellAddr, Document, Owner};
+use diacraft_doc::Cell;
 
 use super::build::Figure;
 use super::kit::{filled, part, poly};
 use super::spec::Extra;
-use crate::draw::Problem;
-use crate::draw::actions::Handler;
-use crate::draw::sheet::{Write, apply};
-use crate::sheetview::Target;
 use crate::stencil::family_general::figure::{E, Facts, UserValue};
 
 /// The colours of the twelve notes, DiaCraft's own palette (M18 names each hue), and the text colour that reads on each.
@@ -49,23 +45,4 @@ pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figu
             .cell("LinePattern", Cell::with_formula("0", None));
     fig.text_member(paper);
     fig.text_colour = Some(if light_text { "RGB(255,255,255)" } else { "RGB(51,51,51)" });
-}
-
-/// Restore Default Color.
-pub(super) const RESTORE_COLOUR: Handler = Handler { word: "restore_default_color", run: restore };
-
-fn restore(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
-    let at = doc.find_shape(Owner::Page(page), id).ok_or_else(|| Problem::bad(format!("shape {id} is not on page {page}")))?;
-    // The paper is the note's last member, the one its words stand on (an instance's members hold no name of their own: it is the master's).
-    let paper = doc
-        .shape(&at)
-        .and_then(|shape| shape.children.iter().next_back().map(|m| m.id))
-        .ok_or_else(|| Problem::bad(format!("shape {id} is not a sticky note")))?;
-    let write = |member: u32, cell: &str, text: String| Write {
-        target: Target::Shape { id: member, page: Some(page), master: None },
-        addr: CellAddr::direct(cell),
-        text,
-        force: false,
-    };
-    apply(doc, &[write(paper, "FillForegnd", format!("Sheet.{id}!User.Color")), write(id, "FillForegnd", "User.Color".to_owned())], true).map(|_| ())
 }

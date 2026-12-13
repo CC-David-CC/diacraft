@@ -198,7 +198,7 @@ fn margins_of_a_frame_pass_over_a_lane_on_a_locked_layer() {
     run(&mut s, "layer.add", json!({"name": "Frozen"}));
     run(&mut s, "layer.assign", json!({"ids": [lanes[0]], "layers": ["Frozen"]}));
     run(&mut s, "layer.set", json!({"layer": "Frozen", "lock": true}));
-    let rows = |d: &Document, id: u32| (cell_of(d, id, &user_addr("msvSDContainerMargin")), cell_of(d, id, &user_addr("DiaCraftContainerMargin")));
+    let rows = |d: &Document, id: u32| cell_of(d, id, &user_addr("msvSDContainerMargin"));
     let (kept, other) = (rows(doc(&s), lanes[0]), rows(doc(&s), lanes[1]));
     let out = run(&mut s, "container.margin", json!({"ids": [frame], "margin": 0.5}));
     assert_eq!(rows(doc(&s), lanes[0]), kept, "the locked lane keeps its cells: {out}");
@@ -309,12 +309,12 @@ fn a_designed_container_whose_title_reads_its_own_cells_is_refused_an_older_styl
 // ---- #16: a text margin cell is no margin ----------------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn a_lanes_text_margin_cell_gives_way_to_its_own_numeric_margin() {
-    // s1-00 #16: the reference's cell is read only where it holds a number.
+fn a_lanes_text_margin_cell_is_no_margin_and_the_default_stands() {
+    // s1-00 #16: the reference's cell is read only where it holds a number, and a lane has no other margin.
     let (mut s, r) = made("horizontal");
     let lane = ids(&r["lanes"])[0];
     put(&mut s, lane, &user_addr("msvSDContainerMargin"), text_row("none"));
-    put(&mut s, lane, &user_addr("DiaCraftContainerMargin"), constant("0.25").with_unit("IN"));
+    put(&mut s, lane, &user_addr("DiaCraftContainerMargin"), constant("0.375").with_unit("IN"));
     let info = run(&mut s, "container.info", json!({"ids": [lane]}));
     assert!(near(info["containers"][0]["margin"].as_f64().unwrap(), 0.25), "{info}");
 }

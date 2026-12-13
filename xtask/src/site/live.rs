@@ -21,6 +21,14 @@
 //! deploy left out (Cloudflare Pages might leave out a name that starts with a dot) would be an answer of `200` and HTML, which the registry refuses. It **fails** unless the answer is a `200` with no redirect,
 //! a type of `text/plain`, and a body that is a record (`app::registry_record`).
 //!
+//! **One stencil file.** On the app's site the check also asks for one stencil file of the stencil index of this tree (the smallest: `stencils/<name>`), which
+//! nothing links: the page fetches it when a person first opens the stencil. It **fails** unless the answer is a `200` that is kept for a year (its name carries the first 16 digits of its SHA-256, so
+//! the rule of a hashed name holds it) and its bytes are the file the index names, by size and SHA-256. A deploy that left the folder out is answered with the app's page (a `200` of HTML), which
+//! the digest finds.
+//!
+//! **A path with no file.** On the app's site the check also asks for a stencil file that no release has. It **fails** unless the answer is a `404`: a site with no
+//! `404.html` is taken by Cloudflare Pages for a single-page app and sends the start page with a `200`, and the app would then read a missing stencil file as one of another version.
+//!
 //! **What it says.** For each: the status, `Cache-Control`, `Content-Encoding`, `ETag`, whether the second request got `304`, and the bytes that came. It **fails** on a status that is not 200
 //! and on a wrong `Cache-Control` (a file named by its hash must be `immutable` for a year; any other must not be kept at all) and **warns** when a text or WebAssembly file of 1 KiB
 //! or more comes back uncompressed, when there is no `ETag` or the second request does not get `304`, and when a file that must be asked about says nothing about it.
@@ -31,7 +39,9 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::{app, cache, links};
+use xtask::stencils::IndexFile;
+
+use super::{app, cache, links, stencil_dir};
 
 pub(super) const USAGE: &str = "usage: cargo xtask deploy-check <BASE_URL> [<BASE_URL>]   (the pages, then the app; each https://host, or http://host:port for a server of your own; no path)";
 
@@ -546,8 +556,20 @@ fn text_of(response: &Response) -> String {
     String::from_utf8_lossy(&response.body).into_owned()
 }
 
-/// Looks at a site: finds its files from its start page, `/`, and asks for each.
+/// The stencil file the check asks the app's site for: the smallest of `files` (by name, of two of one size), so that its bytes are within what the check reads of a file; none when every
+/// file is larger.
+pub(super) fn chosen_stencil(files: &[IndexFile]) -> Option<&IndexFile> {
+    files.iter().filter(|file| file.bytes <= MAX_BODY).min_by(|a, b| (a.bytes, &a.name).cmp(&(b.bytes, &b.name)))
+}
+
+/// Looks at a site: [`check_with`], and no stencil file.
+#[cfg(test)]
 pub(super) fn check(fetch: &dyn Fetch) -> Result<Report, String> {
+    check_with(fetch, None)
+}
+
+/// Looks at a site: finds its files from its start page, `/`, and asks for each; on the app's site also for the registry's proof of the domain and for `stencil`, a file of the stencil index.
+pub(super) fn check_with(fetch: &dyn Fetch, stencil: Option<&IndexFile>) -> Result<Report, String> {
     let home = fetch.get("/", None, true).map_err(|e| format!("the start page `/`: {e}"))?;
     if home.status != 200 {
         return Err(format!("the start page `/` answered {}: nothing can be found without it", home.status));
@@ -593,11 +615,77 @@ pub(super) fn check(fetch: &dyn Fetch) -> Result<Report, String> {
             entries.push(probe(fetch, &target, false).0);
         }
     }
-    // The app's site holds the registry's proof of the domain at a path nothing links.
+    // The app's site holds the registry's proof of the domain and the stencil files at paths nothing links.
     if text_of(&home).contains("id=\"diacraft_canvas\"") {
         entries.push(registry_proof(fetch));
+        if let Some(stencil) = stencil {
+            entries.push(stencil_file(fetch, stencil));
+        }
+        entries.push(missing_file(fetch));
     }
     Ok(Report { entries })
+}
+
+/// A stencil file that no release has: its name has the shape of one, and its digits are none's.
+pub(super) const MISSING_FILE: &str = "/stencils/no-such-stencil.0000000000000000.diacraft-stencil";
+
+/// A path of the app's site that has no file, which must answer 404.
+fn missing_file(fetch: &dyn Fetch) -> Entry {
+    let mut entry = Entry {
+        path: MISSING_FILE.to_owned(),
+        status: 0,
+        cache_control: None,
+        encoding: None,
+        etag: None,
+        size: 0,
+        conditional: None,
+        redirect: None,
+        findings: Vec::new(),
+    };
+    let failure = match fetch.get(MISSING_FILE, None, false) {
+        Ok(response) => {
+            entry.status = response.status;
+            entry.size = response.size;
+            (response.status != 404).then(|| {
+                format!(
+                    "a path with no file answered {} and not 404: is the app's `404.html` missing from the deploy? (Cloudflare Pages then sends the app's page for it)",
+                    response.status
+                )
+            })
+        }
+        Err(e) => Some(format!("the request failed: {e}")),
+    };
+    entry.findings.extend(failure.map(|text| Finding { level: Level::Fail, text }));
+    entry
+}
+
+/// One stencil file of the app's site: probed as any file is (a status that is not 200, or a cache header that does not keep it for a year, is a failure), and its bytes held to the index's size
+/// and SHA-256.
+fn stencil_file(fetch: &dyn Fetch, stencil: &IndexFile) -> Entry {
+    let path = format!("/{}/{}", stencil_dir::DIR, stencil.name);
+    let (mut entry, _) = probe(fetch, &path, false);
+    if entry.status != 200 {
+        return entry;
+    }
+    let mut fail = |text: String| entry.findings.push(Finding { level: Level::Fail, text });
+    match fetch.get(&path, None, true) {
+        Ok(response) if response.status == 200 => {
+            let digest = xtask::sha256(&response.body);
+            if response.body.len() as u64 != stencil.bytes || digest != stencil.sha256 {
+                fail(format!(
+                    "its bytes ({} bytes, SHA-256 {}) are not the file of {} the stencil index names ({} bytes, SHA-256 {}): is it the app's page, which answers every path that has no file, or a file of another release?",
+                    response.body.len(),
+                    digest.get(..16).unwrap_or(&digest),
+                    stencil.title,
+                    stencil.bytes,
+                    stencil.sha256.get(..16).unwrap_or(&stencil.sha256)
+                ));
+            }
+        }
+        Ok(response) => fail(format!("the request for its bytes answered {}", response.status)),
+        Err(e) => fail(format!("the request for its bytes failed: {e}")),
+    }
+    entry
 }
 
 /// The registry's proof of the domain, asked for as the registry asks: a plain request, no redirect followed. It is probed as any file is (a status that is not 200 is a failure), and its type and body are
@@ -708,11 +796,14 @@ pub(super) fn run(args: &[&str]) -> Result<(), String> {
     {
         return Err(format!("both addresses are {}: the pages and the app are two sites, each at an address of its own\n{USAGE}", first.base));
     }
+    // One stencil file of this tree's index, which the app's site must serve as the index names it.
+    let files = xtask::stencils::index_files(&xtask::root().join(xtask::stencils::INDEX))?;
+    let stencil = chosen_stencil(&files);
     let mut failures = 0;
     for (n, curl) in sites.iter().enumerate() {
         let which = if sites.len() > 1 { format!("site {} of {}: ", n + 1, sites.len()) } else { String::new() };
         println!("deploy-check: {which}{} (every request asks for br and gzip, and the second of each carries the ETag)", curl.base);
-        let report = check(curl)?;
+        let report = check_with(curl, stencil)?;
         for line in report.lines() {
             println!("{line}");
         }

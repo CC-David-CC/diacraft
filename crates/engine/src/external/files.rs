@@ -198,9 +198,11 @@ fn read_all(paths: Vec<PathBuf>, refused: usize) -> Result<Read, String> {
         match pictures::read_picture(bytes) {
             Ok(taken) => {
                 let name = name_of(&path);
-                // An SVG that is held and shown as a placeholder says why, as an insertion of it does.
+                // An SVG that is held and shown as a placeholder says why, as an insertion of it does, and so does a BMP whose every pixel is see-through.
                 if let (pictures::Format::Svg, Some(why)) = (taken.info.format, &taken.note) {
                     held.push(format!("{name}: {why}"));
+                } else if taken.info.format == pictures::Format::Bmp && pictures::has_no_visible_pixels(&taken.bytes) {
+                    held.push(format!("{name}: {}", pictures::NO_VISIBLE_PIXELS_NOTE));
                 }
                 set.pictures.push(PastedFile { name, picture: Picture { bytes: taken.bytes, info: taken.info } });
             }

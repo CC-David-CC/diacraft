@@ -1,0 +1,26 @@
+[package]
+name = "diacraft-scenejson"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bounded scene JSON import into editable diagram cells"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+diacraft-doc = { workspace = true }
+diacraft-color = { workspace = true }
+png = { workspace = true }
+zune-jpeg = { workspace = true }
+zune-core = { workspace = true }
+# CSS colour strings, as `crates/svg` reads them.
+svgtypes = { workspace = true }
+
+[dev-dependencies]
+diacraft-sheetxml = { workspace = true }
+diacraft-calc = { workspace = true }

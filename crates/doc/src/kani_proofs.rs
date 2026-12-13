@@ -1,8 +1,14 @@
 //! Kani proof harnesses for the model's window settings (`window_flags.rs`): the flags over others and an empty set of flags, the `ID` a window made is given
 //! (`next_free`, the number `next_id` writes), the place a flag put in a window goes among its children (`place_among`, `set_flag`'s), and a flag's value from its text
 //! (`value_of`); and, the comments: a character a comment may not hold (`comments::bad_char`), the count of their text against its cap
-//! (`text_total`, taken out of `add` and `edit`) and the walk that makes a reply's thread one level deep (`thread_root`, taken out of `straighten`). Run with `cargo xtask kani`
-//! (`docs/development.md`, Proofs).
+//! (`text_total`, taken out of `add` and `edit`) and the walk that makes a reply's thread one level deep (`thread_root`, taken out of `straighten`); and,
+//! the theme marker of a cell's value (`Value::reading`, `is_themed`, `number`, `with_number`). Run with `cargo xtask kani` (`docs/development.md`, Proofs).
+//! Beside their code: the size a print header's font height says (`print_header_footer/kani_proofs.rs`, `points_of_height`); the reading of the height's text,
+//! the standard library's, is not proved.
+//!
+//! **Not proved:** the engine's reading of a themed cell (`draw::worked::Worked::number_of`: it reads a document, a resolver and the evaluator's hash maps,
+//! the futex trap and the drop trap); the harness here proves what that reading starts from, that the marker is no number. The standard library's reading of a number
+//! (`value::finite_number`) is taken as any answer: on six letters of unknown case it ran past 300 s.
 //!
 //! **Not proved:** `comments::clean` (`trim`, a search for a character and `replace`, which copies a text of a length the solver does not know); `drop_where`
 //! (a list of shared chunks of comments, each a struct of texts); `straighten` itself (it keeps a hash map: the futex trap). The unit tests of `comments.rs` hold them.
@@ -216,4 +222,92 @@ fn a_replys_thread_is_the_comment_at_the_end_of_its_chain_of_parents_and_none_wh
     kani::cover!(got.is_some_and(|r| r != first), "a reply to a reply moved to its thread");
     kani::cover!(got.is_none() & place_of(first).is_some(), "a chain that runs round");
     kani::cover!(got.is_none() & place_of(first).is_none(), "a parent the list does not have");
+}
+
+// ----: the theme marker of a cell's value ----
+
+/// The text `themed` with the letters that `upper` marks in capitals and, where `changed` is below 6, the letter at that place replaced by the letter after it: the 64
+/// spellings of the theme marker, and beside each, texts of the same length that differ from it in one letter and are no marker.
+fn spelling(upper: [bool; 6], changed: usize) -> String {
+    let mut raw = *b"themed";
+    for (at, (b, up)) in raw.iter_mut().zip(upper).enumerate() {
+        if at == changed {
+            *b += 1;
+        }
+        if up {
+            b.make_ascii_uppercase();
+        }
+    }
+    match String::from_utf8(raw.to_vec()) {
+        Ok(text) => text,
+        Err(_) => panic!("the letters are ASCII"),
+    }
+}
+
+/// In place of `value::finite_number`, the standard library's reading of a text as a number: **any** finite number or none, which is every answer it can give. Its reading of
+/// six letters of unknown case ran past 300 s; `parse_number`'s own test of the characters, which decides here, is proved as it is.
+fn any_finite_number(_: &str) -> Option<f64> {
+    let n: f64 = kani::any();
+    (kani::any::<bool>() & n.is_finite()).then_some(n)
+}
+
+/// `Value::reading`, `is_themed` and `number` for **every** spelling of the theme marker `Themed`, each letter in either case, and every text that
+/// differs from one of them in one letter: the marker reads as `Reading::Themed` and as no number, and the others as text and no number, whatever the standard library's
+/// reading of a number would answer. So no reader can take a number out of the marker: the readers that drew a themed `FillPattern` as 0 took 0 as their own
+/// default for "no number", and ask the theme now (`Worked::number_of`, which reads a document and the evaluator, is out of reach here). (72 to 83 s, 4 harnesses at once.)
+#[kani::proof]
+#[kani::stub(crate::value::finite_number, any_finite_number)]
+#[kani::unwind(8)]
+fn the_theme_marker_in_any_case_reads_as_the_theme_and_never_as_a_number() {
+    use crate::{Reading, Value};
+    let upper: [bool; 6] = kani::any();
+    let changed: usize = kani::any();
+    kani::assume(changed <= 6);
+    let value = Value::from_text(&spelling(upper, changed));
+    let marker = changed == 6;
+    assert!(value.is_themed() == marker);
+    assert!(value.reading() == if marker { Reading::Themed } else { Reading::Text });
+    assert!(value.number().is_none());
+    kani::cover!(marker & (upper == [false; 6]), "themed");
+    kani::cover!(marker & (upper == [true, false, false, false, false, false]), "Themed, as a file writes it");
+    kani::cover!(marker & (upper == [true; 6]), "THEMED");
+    kani::cover!(!marker & (changed == 0), "the first letter changed");
+    kani::cover!(!marker & (changed == 5), "the last letter changed");
+}
+
+/// In place of `std::fmt::format`, which `Value::from_number` writes a number with: an empty text. A value made by it differs from every spelling of the marker as the real
+/// text of a number does, so a `with_number` that wrongly wrote a number would still fail the harnesses below.
+fn no_text(_: std::fmt::Arguments<'_>) -> String {
+    String::new()
+}
+
+/// `Value::with_number` of the theme marker in the spelling `$text`, for **every** number an evaluation gives, NaN, both infinities and both zeros
+/// included: the value is the marker as it was, in its own spelling, so the file goes on saying where the value comes from and an evaluation that gives 0 writes no 0.
+/// One harness for each spelling, the file's own and the two that are all of one case: `with_number` keeps a value exactly when it reads as the
+/// marker or the number is NaN, and that every spelling reads as the marker is the harness above's. Over the 64 spellings at once this ran CBMC out of 20 GB twice, the
+/// numbers and the infinities apart or together; one spelling at a time takes 1 to 2 s.
+macro_rules! an_evaluation_leaves_the_marker {
+    ($($name:ident: $text:literal),* $(,)?) => {
+        $(
+            #[kani::proof]
+            #[kani::stub(crate::value::finite_number, any_finite_number)]
+            #[kani::stub(std::fmt::format, no_text)]
+            #[kani::unwind(8)]
+            fn $name() {
+                let value = crate::Value::from_text($text);
+                let n: f64 = kani::any();
+                assert!(value.with_number(n) == value);
+                kani::cover!(n.to_bits() == 0, "an evaluation that gives 0");
+                kani::cover!(n.is_nan(), "no number");
+                kani::cover!(n.is_infinite(), "an infinity");
+                kani::cover!(n.abs() >= 1e16, "a number written with an exponent");
+            }
+        )*
+    };
+}
+
+an_evaluation_leaves_the_marker! {
+    an_evaluation_leaves_the_theme_marker_as_a_file_writes_it: "Themed",
+    an_evaluation_leaves_the_theme_marker_in_small_letters: "themed",
+    an_evaluation_leaves_the_theme_marker_in_capitals: "THEMED",
 }

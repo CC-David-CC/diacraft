@@ -1276,8 +1276,8 @@ fn what_diacraft_does_not_have_yet_is_drawn_quiet_with_its_name() {
     let mut w = window_on(blank(), [1280.0, 800.0], Some(Arc::new(office())), None);
     open_print(&mut w);
     w.rest();
-    // The Edit Header & Footer link, beside Page Setup: no header or footer is built.
-    assert!(!enabled(&w, "print.headerFooter"), "Edit Header & Footer is quiet");
+    // The Edit Header & Footer link, beside Page Setup, now opens the editor.
+    assert!(enabled(&w, "print.headerFooter"));
     assert!(w.query_by_label("Edit Header & Footer").is_some());
     // The printer list's own two rows: Add Printer... and the Print to File toggle, off.
     press(&mut w, "print.printer");
@@ -1335,5 +1335,176 @@ fn print_set_answers_with_the_sheets_of_the_new_scope() {
     assert_eq!(answer["print"]["planned"], json!([2]), "{}", answer["print"]);
     let answer = w.state_mut().execute("print.set", &json!({"pages": "all"})).unwrap();
     assert_eq!(answer["print"]["sheets"], 2, "{}", answer["print"]);
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn print_edit_header_footer_runs_one_command_on_ok_and_none_on_cancel() {
+    use crate::editing::type_text;
+
+    let mut w = window_on(blank(), [1280.0, 800.0], Some(Arc::new(office())), None);
+    open_print(&mut w);
+    press(&mut w, "print.headerFooter");
+    w.rest();
+    assert!(w.state().is_modal_open());
+    press(&mut w, "print.headerFooter.header_left");
+    type_text(&mut w, "Inspection");
+    press(&mut w, "print.headerFooter.field.header_left");
+    w.rest();
+    w.get_by_label("Page number").click();
+    w.rest();
+    press(&mut w, "print.headerFooter.ok");
+    w.rest();
+    assert!(!w.state().is_modal_open());
+    let before = w.state_mut().execute("file.print_header_footer", &json!({})).unwrap();
+    assert_eq!(before["header"][0], "Inspection&p");
+    press(&mut w, "print.headerFooter");
+    w.rest();
+    press(&mut w, "print.headerFooter.footer_left");
+    type_text(&mut w, "Do not keep");
+    press(&mut w, "print.headerFooter.cancel");
+    w.rest();
+    assert_eq!(w.state_mut().execute("file.print_header_footer", &json!({})).unwrap(), before);
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(w.state_mut().execute("file.print_header_footer", &json!({})).unwrap()["header"][0], "");
+}
+
+/// `window.headerFooter` opens Edit Header & Footer with its help button and `close: true` closes it; Escape closes it and sends nothing, and Enter answers OK.
+#[test]
+fn the_window_command_opens_and_closes_edit_header_and_footer() {
+    let mut w = window_on(blank(), [1280.0, 800.0], Some(Arc::new(office())), None);
+    open_print(&mut w);
+    let before = w.state_mut().execute("file.print_header_footer", &json!({})).unwrap();
+    run_command(&mut w, "window.headerFooter", json!({}));
+    w.rest();
+    assert!(w.state().is_modal_open());
+    assert!(w.state().element("dialog.help.print_header_footer").is_some(), "{:?}", elements_named(&w, "dialog."));
+    for name in [
+        "header_left",
+        "header_center",
+        "header_right",
+        "footer_left",
+        "footer_center",
+        "footer_right",
+        "header_margin",
+        "footer_margin",
+        "bold",
+        "ok",
+    ] {
+        assert!(w.state().element(&format!("print.headerFooter.{name}")).is_some(), "{name} is drawn");
+    }
+    run_command(&mut w, "window.headerFooter", json!({"close": true}));
+    w.rest();
+    assert!(!w.state().is_modal_open());
+    run_command(&mut w, "window.headerFooter", json!({}));
+    w.rest();
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    w.rest();
+    assert!(!w.state().is_modal_open(), "Escape closes it");
+    assert_eq!(w.state().window_state()["backstage"], "Print", "and not the Print view under it");
+    press(&mut w, "print.headerFooter");
+    w.rest();
+    assert!(w.state().is_modal_open(), "the link opens it");
+    key(&mut w, Key::Enter, Modifiers::NONE);
+    w.rest();
+    assert!(!w.state().is_modal_open(), "Enter answers OK");
+    assert_eq!(w.state().window_state()["backstage"], "Print");
+    assert_eq!(w.state_mut().execute("file.print_header_footer", &json!({})).unwrap(), before, "an OK with nothing changed changes nothing");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Escape with the Insert Field menu open closes the menu alone: Edit Header & Footer stays with what was typed, and its OK sends it.
+#[test]
+fn escape_with_insert_field_open_closes_the_menu_and_keeps_the_draft() {
+    use crate::editing::type_text;
+
+    let mut w = window_on(blank(), [1280.0, 800.0], Some(Arc::new(office())), None);
+    open_print(&mut w);
+    press(&mut w, "print.headerFooter");
+    w.rest();
+    press(&mut w, "print.headerFooter.header_left");
+    type_text(&mut w, "Inspection");
+    press(&mut w, "print.headerFooter.field.header_left");
+    w.rest();
+    assert!(w.query_by_label("Page number").is_some(), "the menu is open");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    w.rest();
+    assert!(w.query_by_label("Page number").is_none(), "Escape closes the menu");
+    assert!(w.state().is_modal_open(), "and not the dialog");
+    press(&mut w, "print.headerFooter.ok");
+    w.rest();
+    assert!(!w.state().is_modal_open());
+    assert_eq!(w.state_mut().execute("file.print_header_footer", &json!({})).unwrap()["header"][0], "Inspection", "what was typed is kept");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Page Setup opened from the Print view is a dialog over the view: Escape closes the dialog and leaves the view as it was; a second Escape leaves it.
+#[test]
+fn escape_in_page_setup_over_the_print_view_closes_the_dialog_and_not_the_view() {
+    let mut w = window_on(blank(), [1280.0, 800.0], Some(Arc::new(office())), None);
+    open_print(&mut w);
+    w.rest();
+    press(&mut w, "print.page_setup");
+    w.rest();
+    assert!(w.state().is_modal_open(), "the link opens Page Setup");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    w.rest();
+    assert!(!w.state().is_modal_open(), "Escape closes Page Setup");
+    assert_eq!(w.state().window_state()["backstage"], "Print", "and not the Print view under it");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    w.rest();
+    assert_eq!(w.state().window_state()["backstage"], Value::Null, "the second Escape leaves the view");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// F: `&f` and `&e` of a drawing never saved print the window's name for it and the extension its Save offers first, so the window gives a
+/// print the name its Save would offer. A drawing with a file is named by the file.
+#[test]
+fn a_print_of_an_unsaved_drawing_is_told_the_name_its_save_offers() {
+    let mut w = window_on(blank(), [1280.0, 800.0], Some(Arc::new(office())), None);
+    w.rest();
+    let name = w.state().display_name();
+    assert!(name.starts_with("Drawing"), "{name}");
+    assert_eq!(w.state().print_origin().unsaved_name, Some(format!("{name}.diacraft")));
+    let dir = TempDir::new("print-unsaved-name");
+    let path = dir.path().join("field.vsdx");
+    run_command(&mut w, "file.save_as", json!({"path": path}));
+    w.rest();
+    let origin = w.state().print_origin();
+    let file = origin.source.as_deref().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    assert_eq!((file.as_deref(), origin.unsaved_name), (Some("field.vsdx"), None));
+}
+
+/// Pictures of the Print view of a drawing whose header tells the time: at rest, and in the frame after a second has passed, when this second's sheet is asked for and not yet there; and
+/// of Edit Header & Footer before and after Escape closes its Insert Field menu. Written to the folder `PRINTCLOCK_SHOTS` names. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the Print view to PRINTCLOCK_SHOTS, for a person to look at"]
+fn a_look_at_a_sheet_that_tells_the_time() {
+    use crate::editing::type_text;
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = PathBuf::from(std::env::var_os("PRINTCLOCK_SHOTS").expect("PRINTCLOCK_SHOTS names the folder to write to"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let textures = Textures::default();
+    let app = DiacraftApp::new(blank(), None).with_inline_pictures(bundled_drawer()).with_print_service(Arc::new(office()));
+    let mut w = fast_window_with(app, [1280.0, 800.0], textures.clone());
+    w.rest();
+    colour_the_drawing(&mut w);
+    run_command(&mut w, "file.set_print_header_footer", json!({"header_left": "Printed &t", "font_points": 24}));
+    open_print(&mut w);
+    w.rest();
+    save_png(&dir.join("1-at-rest.png"), paint(&w, &textures));
+    std::thread::sleep(Duration::from_millis(1_100));
+    w.step();
+    save_png(&dir.join("2-a-second-on.png"), paint(&w, &textures));
+    press(&mut w, "print.headerFooter");
+    w.rest();
+    press(&mut w, "print.headerFooter.header_center");
+    type_text(&mut w, "Inspection");
+    press(&mut w, "print.headerFooter.field.header_center");
+    w.rest();
+    save_png(&dir.join("3-insert-field.png"), paint(&w, &textures));
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    w.rest();
+    save_png(&dir.join("4-after-escape.png"), paint(&w, &textures));
     assert_eq!(w.state().ui_panics(), 0);
 }

@@ -87,6 +87,39 @@ fn the_words_on_start_end_and_decision_of_the_basic_flowchart_are_not_drawn_in_t
     }
 }
 
+/// A scheme that is no theme gives the page its own six font entries, and the page keeps its style variant, which picks the third entry for a plain colour: so a scheme
+/// must hold the themes' fonts, or picking one would draw the words in their fill's own colour again.
+#[test]
+fn an_effects_pick_keeps_the_words_on_start_end_and_decision_apart_from_their_fill() {
+    let mut s = Session::isolated();
+    run(&mut s, "file.new", json!({"template": "basic_flowchart", "units": "us"}));
+    let ids: Vec<u32> = [("terminator", 7.6), ("decision", 4.6)]
+        .into_iter()
+        .map(|(master, y)| {
+            let id = id_of(&run(&mut s, "shape.drop", json!({"master": master, "stencil": "flowchart", "page": 1, "x": 3.0, "y": y})));
+            run(&mut s, "shape.set_text", json!({"id": id, "text": "Word"}));
+            id
+        })
+        .collect();
+    let listed = run(&mut s, "theme.list", json!({}));
+    let schemes: Vec<String> = listed["schemes"]
+        .as_array()
+        .expect("the schemes")
+        .iter()
+        .filter(|scheme| scheme["kind"] == "scheme")
+        .filter_map(|scheme| scheme["id"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(schemes.len(), 12, "the schemes that are no themes: {schemes:?}");
+    for scheme in &schemes {
+        run(&mut s, "theme.effects", json!({"scheme": scheme}));
+        for look in look_of(s.document().expect("a drawing"), 1, &ids).expect("the looks") {
+            let worst = worst_contrast(&look).expect("a filled shape");
+            assert!(!in_its_own_fill(&look) && worst >= READABLE, "{scheme}: {:?} on {:?}, {worst:.2}:1", look.color, look.fill);
+            assert_eq!(look.color, rgb(0x1E2A20), "{scheme}: the words stay the theme's dark colour");
+        }
+    }
+}
+
 /// A master of the Flowchart stencil for each Quick Style number its masters hold in every colour and matrix (M13): 100, 101, 102 and 103.
 const ONE_OF_EACH_STYLE: [(&str, u32); 4] = [("process", 100), ("document", 101), ("decision", 102), ("data", 103)];
 

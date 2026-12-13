@@ -2,10 +2,12 @@
 //! figures, geometry in code, labels below a figure, a dress), and the invariants every shipped master keeps. The second batch's masters are covered by the invariants as each family ships.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
+
 use diacraft_calc::{Budget, EvalOptions, commit};
 use diacraft_doc::{CellAddr, Document, FormulaSlot, Owner, Resolver, SectionKey, SheetRef, Text, TextPart};
 use diacraft_render::{Rendered, Renderer, View};
-use diacraft_sheetxml::model::{MemBlobs, encode_master, stamp_of_bytes};
+use diacraft_sheetxml::model::{MemBlobs, encode_master_by_name, stamp_of_bytes};
 use serde_json::json;
 
 use super::container::Side;
@@ -14,14 +16,14 @@ use super::*;
 use crate::Session;
 use crate::draw::{self, End, Which};
 
-pub(in crate::stencil) mod old_masters;
+mod orgrenew;
 mod renewed;
 
 // ---- what the first fifty-eight masters built before ---------------------------------------------------------------------------------
 
-/// The stamp of the master part `spec` builds, as the sheet codec writes it: the one fingerprint of what a master holds (every cell, formula, value, unit and section).
+/// The stamp of the master part `spec` builds, as the sheet codec writes it with the cells by name: the one fingerprint of what a master holds (every cell, formula, value, unit and section).
 fn stamp_of(master: &Master) -> String {
-    let tree = encode_master(master, &mut MemBlobs::new()).unwrap();
+    let tree = encode_master_by_name(master, &mut MemBlobs::new()).unwrap();
     let mut bytes = Vec::new();
     diacraft_container::xml::write_element(&mut bytes, &tree).unwrap();
     stamp_of_bytes(&bytes).text()
@@ -124,7 +126,7 @@ const PINNED: [(&str, &str); 58] = [
 ];
 
 /// The masters of [`PINNED`] that draws anew from the observed facts of `/`, with the stamp of the part each builds now (a US page) and what changed.
-/// Each keeps its id and GUID; a drawing that holds the old build keeps its master and shapes (`old_masters`).
+/// Each keeps its id and GUID.
 const CHANGED: [(&str, &str, &str); 24] = [
     ("rectangle", "a9ee0f44d0d28c71", "a centre point (five); a metric size of 40 by 30 mm"),
     ("square", "800227cfdb139af6", "four points in the spec's order and LockAspect; 1.5 in on a US page, 40 mm"),
@@ -144,42 +146,43 @@ const CHANGED: [(&str, &str, &str); 24] = [
     ("decorative.lightning-bolt", "83d1440b1c359cc8", "eleven points; 1 by 1.25 in and 30 mm"),
     ("decorative.cross", "e534fcbb4e25aa84", "five points, two bar handles, LockVtxEdit and a menu row; 40 mm; under its own identity"),
     ("decorative.ribbon", "d9bc7f0f858bdf44", "the Up Ribbon: two handles and its points, 75 by 30 mm, under its own identity (ordinal 23)"),
-    // The six positions are the Outline family's groups of the position group contract, 1.625 by 0.875 in. Their words stand where
-    // places them and the master holds the picture flag at 1; the same release, so their identities are those already renewed.
+    // The six positions are the Outline family's groups of the position group contract, 1.625 by 0.875 in.
+    // The name member holds no LockTextEdit (owner ruling Q48 (a), 2026-12-07), so the stamps moved.
+    // Their words stand where places them and the master holds the picture flag at 1.
     (
         "orgchart.executive",
-        "83e4bcadc6faf71a",
-        "a group of a band holding the name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
+        "b99425752135435d",
+        "a group of a band holding the unlocked name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
     ),
     (
         "orgchart.manager",
-        "0802b94b7f0cde64",
-        "a group of a band holding the name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
+        "799a553029f6e071",
+        "a group of a band holding the unlocked name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
     ),
     (
         "orgchart.position",
-        "a9fbedba43382d33",
-        "a group of a band holding the name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
+        "2d9aa83051e3ffa6",
+        "a group of a band holding the unlocked name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
     ),
     (
         "orgchart.assistant",
-        "ddcbb74142172348",
-        "a group of a band holding the name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
+        "1a6860c91cc81d39",
+        "a group of a band holding the unlocked name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
     ),
     (
         "orgchart.consultant",
-        "60dbc6b1c82c8e5d",
-        "a group of a band holding the name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
+        "5161ed5b4c6dfd50",
+        "a group of a band holding the unlocked name and a picture member, the title on the group; five points, five data rows, eighteen menu rows",
     ),
     (
         "orgchart.vacancy",
-        "e53f7bfed702a8a1",
-        "a group of a band holding the name and a frame of no size, the title on the group; five points, five data rows, eighteen menu rows",
+        "dfc9378dcf9d8966",
+        "a group of a band holding the unlocked name and a frame of no size, the title on the group; five points, five data rows, eighteen menu rows",
     ),
 ];
 
 /// The masters that moved to another stencil and keep the series of the one they left: `(id, series, ordinal, the stencil that holds it now)`. The 5-Point Star keeps its identity
-/// too; the 6-Point Star and the Cross have new ordinals of series 4 (S-R8), with the old identities among theirs.
+/// too; the 6-Point Star and the Cross have new ordinals of series 4 (S-R8).
 const MOVED: [(&str, u16, u16, &str); 3] =
     [("decorative.star-5", 4, 1, "basic"), ("decorative.star-6", 4, 24, "basic"), ("decorative.cross", 4, 26, "basic")];
 
@@ -229,6 +232,9 @@ const REBUILT_BY_B01: [(&str, &str); 12] = [
     ("xfunc.separator", "674f428090cc4005"),
 ];
 
+/// The one of the 58 that 0.2.7 gave the catalogue's drop size: its frame is the run of its ends (`link_frame.rs`), with the stamp it builds now.
+const RESIZED_SINCE: [(&str, &str); 1] = [("gane-sarson.data-flow", "b5e486340becafbc")];
+
 #[test]
 fn the_58_masters_of_629feee1_build_to_the_cells_they_built_before_and_hold_objtype_1_where_people_join_them_and_4_for_the_cross_functional_parts() {
     // Each of the 58 ids is a master still, whatever stencil lists it now and wherever it stands.
@@ -240,10 +246,11 @@ fn the_58_masters_of_629feee1_build_to_the_cells_they_built_before_and_hold_objt
     let mut differ = Vec::new();
     for (m, was) in first {
         // A master changed is held to its new stamp, and one rebuilt to its specification to the stamp of that build.
-        let want = CHANGED
+        let want = RESIZED_SINCE
             .iter()
-            .find(|(id, ..)| *id == m.id)
-            .map(|(_, now, _)| *now)
+            .find(|(id, _)| *id == m.id)
+            .map(|(_, now)| *now)
+            .or_else(|| CHANGED.iter().find(|(id, ..)| *id == m.id).map(|(_, now, _)| *now))
             .or_else(|| REBUILT_BY_B01.iter().find(|(id, _)| *id == m.id).map(|(_, stamp)| *stamp))
             .unwrap_or(was);
         let mut master = build_master(m, 1);
@@ -577,6 +584,37 @@ fn dropped(spec: &MasterSpec, x: f64, y: f64) -> (Document, u32, u32) {
     let page = doc.pages.get(0).unwrap().id;
     let info = draw::drop_shape(&mut doc, page, spec, x, y).unwrap();
     (doc, page, info.id)
+}
+
+/// What the shape `id` draws and where it stands: its box, its connection points, and every vertex of it and its members, in the shape's own units.
+pub(in crate::stencil) fn drawn(doc: &Document, id: u32) -> BTreeMap<String, i64> {
+    let page = doc.pages.get(0).unwrap().id;
+    let top = doc.find_shape(Owner::Page(page), id).unwrap();
+    let members = doc.shape(&top).map_or(0, |s| s.children.len());
+    let res = Resolver::new(doc);
+    let mut out = BTreeMap::new();
+    let sheets = std::iter::once(top.clone()).chain((0..members).map(|k| top.child(u32::try_from(k).unwrap())));
+    for (k, shape) in sheets.enumerate() {
+        let sheet = SheetRef::Shape(shape);
+        let mut read = |name: String, addr: CellAddr| {
+            if let Some(v) = res.resolve(&sheet, &addr).and_then(|r| r.value.cell?.value.as_ref()?.number()) {
+                out.insert(format!("{k}.{name}"), (v * 1.0e6).round() as i64);
+            }
+        };
+        for cell in ["PinX", "PinY", "Width", "Height"] {
+            read(cell.to_owned(), CellAddr::direct(cell));
+        }
+        for section in ["Geometry", "Connection"] {
+            for key in res.effective_sections(&sheet, section).unwrap_or_default() {
+                for (n, row) in res.effective_rows(&sheet, &key).unwrap_or_default().iter().enumerate() {
+                    for cell in ["X", "Y"] {
+                        read(format!("{section}{:?}.{n}.{cell}", key.ix), CellAddr::in_row(section, key.ix, row.key.clone(), cell));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 fn sheet_of(doc: &Document, page: u32, id: u32) -> SheetRef {

@@ -46,6 +46,7 @@ use crate::unheld::part_label;
 pub(super) const CT_THEME: &str = "application/vnd.openxmlformats-officedocument.theme+xml";
 pub(super) const CT_WINDOWS: &str = "application/vnd.ms-visio.windows+xml"; // brand-ok: a content type the format defines
 pub(super) const CT_COMMENTS: &str = "application/vnd.ms-visio.comments+xml"; // brand-ok: a content type the format defines
+pub(super) const CT_VALIDATION: &str = "application/vnd.ms-visio.validation+xml"; // brand-ok: a content type the format defines
 pub(super) const CT_SOLUTIONS: &str = "application/vnd.ms-visio.solutions+xml"; // brand-ok: a content type the format defines
 pub(super) const CT_SOLUTION: &str = "application/vnd.ms-visio.solution+xml"; // brand-ok: a content type the format defines
 pub(super) const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
@@ -184,11 +185,14 @@ pub(super) enum Body<'a> {
     Masters,
     Windows,
     Comments,
+    Validation,
     Core,
     App,
     Custom,
     SolutionsIndex,
     Solution,
+    /// The solution part of the shape data sets (`shape_data_sets.rs`).
+    ShapeDataSets,
     Theme(&'a Arc<Theme>),
     Page(usize),
     Master(usize),
@@ -198,6 +202,8 @@ pub(super) enum Body<'a> {
     Blob(usize),
     /// An object an `.odg` frame carried back, written as an embedding (`objects.rs`): its number in [`Book::embedded`].
     Object(usize),
+    /// A data part (`data_sets.rs`), made as it was planned: its number in [`Book::data_bodies`].
+    Data(usize),
 }
 
 /// A part to write: its name, the content type it is given, and what it is made from. Its place in the list is its place in the package.
@@ -269,6 +275,8 @@ pub(super) struct Book<'a> {
     /// The rows of the sources the writer made or edits, by the folded name of the source.
     pub rows: HashMap<String, RowSet>,
     pub entries: Vec<Entry<'a>>,
+    /// The bytes of the data parts (`data_sets.rs`).
+    pub data_bodies: Vec<Vec<u8>>,
     pub held_parts: Vec<&'a Arc<Part>>,
     /// The held parts left out: the names, as the model has them.
     pub removed: Vec<String>,
@@ -294,6 +302,8 @@ pub(super) struct Book<'a> {
     pub types: TypeBook,
     /// The `Id` of the row of the solutions index to the DiaCraft solution.
     pub solution_rel: Option<String>,
+    /// The `Id` of the row of the solutions index to the solution of the shape data sets.
+    pub shape_data_sets_rel: Option<String>,
     /// What the model carries of the other formats' data, when it carries anything (`carry.rs`): the items the solution part holds and the byte strings that ride in parts of their own.
     pub carried: Option<crate::carry::Built>,
     /// The names of the parts of DiaCraft's own, by the number of the blob in `carried`: for the read-back, which shares their bytes with the model's.
@@ -340,11 +350,16 @@ pub(super) fn write(doc: &Document, options: &WriteOptions) -> R<Written> {
     book.emit()
 }
 
+/// Whether the model is written as a new drawing: it came from no VSDX package. A model that holds a windows part and nothing else of a package came from no file, and is
+/// written as a new one with that part. Its first save gives the file the build number and the unit system a new drawing has (`props::new_custom`).
+pub(super) fn written_new(doc: &Document) -> bool {
+    doc.vsdx.as_deref().is_none_or(VsdxHeld::holds_windows_alone)
+}
+
 impl<'a> Book<'a> {
     fn new(doc: &'a Document, opts: &'a WriteOptions) -> Book<'a> {
         let vsdx = doc.vsdx.as_deref();
-        // A model that holds a windows part and nothing else of a package came from no file: it is written as a new one, with that part.
-        let fresh = vsdx.is_none_or(VsdxHeld::holds_windows_alone);
+        let fresh = written_new(doc);
         Book {
             doc,
             opts,
@@ -381,6 +396,7 @@ impl<'a> Book<'a> {
             media_of: HashMap::new(),
             types: TypeBook::default(),
             solution_rel: None,
+            shape_data_sets_rel: None,
             carried: None,
             carried_names: Vec::new(),
             written_pages: HashSet::new(),
@@ -391,6 +407,7 @@ impl<'a> Book<'a> {
             held_rows: HashMap::new(),
             carried_shapes: HashMap::new(),
             embedded: None,
+            data_bodies: Vec::new(),
         }
     }
 
@@ -410,6 +427,8 @@ impl<'a> Book<'a> {
         // The object frames carried back, after the pictures they lead to and before the data the carrier holds: the carrier leaves out what went natively.
         self.objects()?;
         self.comments()?;
+        self.validation()?;
+        self.data_sets()?;
         self.solutions()?;
         self.held_entries();
         self.carry_new_pages()?;
@@ -438,6 +457,8 @@ impl<'a> Book<'a> {
     fn check_peak(&self) -> R<()> {
         let objects: &[super::objects::Object] = self.embedded.as_ref().map_or(&[], |p| &p.emb.objects);
         let held = self.entries.iter().fold(0u64, |sum, entry| sum.saturating_add(body_len(entry.body, &self.media, objects)));
+        // The data parts are made before the file is, and are in it and in the package of its check as the others are.
+        let held = self.data_bodies.iter().fold(held, |sum, bytes| sum.saturating_add(bytes.len() as u64));
         // The bytes that ride in parts of DiaCraft's own are the model's, written from it, and are in the file and in the package of its check like any other part's.
         let held =
             held.saturating_add(self.carried.as_ref().map_or(0, |c| c.blobs.iter().fold(0u64, |sum, b| sum.saturating_add(b.bytes.len() as u64))));
@@ -458,6 +479,22 @@ impl<'a> Book<'a> {
     /// Keeps a name from the parts the writer names: the part that goes by it claims it.
     pub(super) fn reserve(&mut self, name: &str) {
         self.reserved.insert(fold(name));
+    }
+
+    pub(super) fn is_reserved(&self, name: &str) -> bool {
+        self.reserved.contains(&fold(name))
+    }
+
+    /// The bytes of a data part to write: the number its entry names it by.
+    pub(super) fn add_data_body(&mut self, bytes: Vec<u8>) -> usize {
+        self.data_bodies.push(bytes);
+        self.data_bodies.len().saturating_sub(1)
+    }
+
+    /// Takes out the rows of the document of this type.
+    pub(super) fn drop_document_rows(&mut self, ty: &str) {
+        let source = self.document_part.clone();
+        self.rows_of(&source).drop_where(|r| r.ty == ty);
     }
 
     /// Every name the writer must not give a new part, folded: the parts in use and the names the model's rows and content types give.
@@ -592,6 +629,9 @@ impl<'a> Book<'a> {
             let key = fold(&theme.part);
             self.spelt(&key, &theme.part);
             self.reserved.insert(key);
+        }
+        for name in doc.data_sets.iter().filter_map(|s| s.file_record()?.part.as_deref()) {
+            self.reserved.insert(fold(name));
         }
         for part in doc.parts.iter().filter(|p| p.format == Format::Vsdx) {
             self.spelt(&fold(&part.name), &part.name);
@@ -731,6 +771,28 @@ impl<'a> Book<'a> {
             None => self.fresh_structural(&ty, ("", "comments", ".xml"))?,
         };
         self.entries.push(Entry { name, ct: CT_COMMENTS.to_owned(), body: Body::Comments });
+        Ok(())
+    }
+
+    /// The validation part (`validation.rs`): written when the model holds a validation, or a relationship of the document names the part it was read as (a part that was read is
+    /// the model's, and its row is held: a save that left it out would leave the row with no part). **Only the part the model says it was read as** ([`diacraft_doc::Validation::part`]) is taken
+    /// from the document's relationship of the type, as the comments part is.
+    fn validation(&mut self) -> R<()> {
+        let ty = crate::validation::validation_type();
+        let document = self.document_part.clone();
+        let read_as = self.doc.validation.part.as_deref().map(fold);
+        let existing = self.usable(&document, &ty).filter(|name| read_as.as_deref() == Some(fold(name).as_str()));
+        if self.doc.validation.is_empty() && existing.is_none() {
+            return Ok(());
+        }
+        let name = match existing {
+            Some(name) => {
+                self.claim(&name);
+                name
+            }
+            None => self.fresh_structural(&ty, ("", "validation", ".xml"))?,
+        };
+        self.entries.push(Entry { name, ct: CT_VALIDATION.to_owned(), body: Body::Validation });
         Ok(())
     }
 

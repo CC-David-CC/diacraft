@@ -34,7 +34,8 @@ use std::sync::Arc;
 
 use crate::package::Kept;
 use crate::raw::{Passthrough, RawAttrs, RawElement};
-use crate::stamp::Stamp;
+use crate::sheet::Sheet;
+use crate::stamp::{Stamp, stamp_all, stamp_cells, stamp_sections};
 
 /// The most held definitions of one family a document holds: 65,536. A project rule (the native format's global constraints); checked at the door by
 /// [`crate::Document::check_limits`].
@@ -145,6 +146,28 @@ pub struct Held {
     pub attrs: RawAttrs,
     /// The child nodes, each at its place.
     pub kept: Passthrough,
+}
+
+/// The prefix of the names of DiaCraft's own `draw:gradient` definitions: a gradient of this name is no other program's.
+pub const OWN_GRADIENT_PREFIX: &str = "DiaCraft_20_gradient_20_";
+
+/// The cells directly under a sheet that a held `draw:fill` of a gradient or a picture rests on.
+pub const FILL_STYLE_CELLS: [&str; 4] = ["FillPattern", "FillGradientEnabled", "FillGradientDir", "FillGradientAngle"];
+
+/// The sections whose rows such a held value rests on, beside [`FILL_STYLE_CELLS`].
+pub const FILL_STYLE_SECTIONS: [&str; 1] = ["FillGradient"];
+
+/// The stamp the `.odg` reader sets beside a held fill's style, as the cells and rows of `sheet` are now: equal to the held value's while they are as read.
+pub fn fill_style_stamp(sheet: &Sheet) -> Stamp {
+    stamp_all(&[stamp_cells(sheet, &FILL_STYLE_CELLS), stamp_sections(sheet, &FILL_STYLE_SECTIONS)])
+}
+
+/// The first value of the fill's group in `held` (a shape's or a style's) that has an attribute of the local name `local`, and its value. The names are
+/// as the file wrote them, and the reader holds only attributes of the `draw` namespace here, so the local name is enough.
+pub fn held_fill_attr<'h>(held: &'h [Held], local: &str) -> Option<(&'h Held, &'h str)> {
+    held.iter()
+        .filter(|h| h.group == HeldGroup::Fill)
+        .find_map(|h| h.attrs.iter().find(|(name, _)| name.rsplit(':').next() == Some(local)).map(|(_, value)| (h, value)))
 }
 
 /// A family of named definitions in `office:styles`.

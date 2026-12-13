@@ -19,6 +19,10 @@
 //! had. A row that inherits (the shape has a master, or stands for a shape of one) takes its `Type` and its `Format` from the master's row, which the master's own shape is given in its turn, and is
 //! given only the unit of a text its cell caches. It is the copy of the drawing a writer is given that is changed: the drawing the person has is not (a save that adopts the model the file reads as,
 //! [`super::adopts_by_working_file`], gives the drawing the rows).
+//!
+//! **Another program's rows are left whole** (owner, 2026-12-08): in a drawing whose units are not DiaCraft's to state (`diacraft_doc::units_are_ours_to_state`: the package of another
+//! program) no row is given a `Type`, a `Format`, a unit or any other text, whether it inherits from its master or not: another program's field rows keep the cells that program wrote, the
+//! `Value` as it was read among them (owner, 2026-12-07). The pass completes the rows of a drawing whose units are DiaCraft's to state alone.
 
 use std::sync::Arc;
 
@@ -153,9 +157,12 @@ fn fitted(shape: &Shape, times: &Times) -> Option<Shape> {
     Some(own)
 }
 
-/// The drawing with every field row of a page or a master given what a VSDX file needs of it, and how many rows were; `None` when none is (and then the count is 0). The copy shares everything it does
-/// not change.
+/// The drawing with every field row of a page or a master given what a VSDX file needs of it, and how many shapes were; `None` when none is (and then the count is 0). **Only in a drawing whose
+/// units are DiaCraft's to state**: another program's rows are its own and are left whole, with no `Type`, `Format` or unit given them. The copy shares everything it does not change.
 pub(crate) fn fit(doc: &Document, steps: &mut u64) -> Result<(u64, Option<Document>), &'static str> {
+    if !diacraft_doc::units_are_ours_to_state(doc) {
+        return Ok((0, None));
+    }
     let times = Times::of(doc);
     let mut count = 0u64;
     let mut change = |shape: &Shape| {

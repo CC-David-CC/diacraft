@@ -259,7 +259,7 @@ fn the_built_in_masters_are_matched_by_the_same_rule() {
     let base = spec.guid_for(crate::stencil::Units::Us);
     assert_eq!(doc.master(first).unwrap().raw.get("BaseID"), Some(base.as_str()));
     assert_ne!(&*unique, base.as_str(), "the UniqueID a master is made with is not the BaseID's text");
-    // A master of the document that holds the built-in UniqueID, in the form of this build or in the form of 0.2.3 (the BaseID's text), and another BaseID is another master: the copy takes a UniqueID
+    // A master of the document that holds the built-in UniqueID, or the BaseID's text as its UniqueID, and another BaseID is another master: the copy takes a UniqueID
     // of its own, and keeps its BaseID.
     for held in [&*unique, base.as_str()] {
         let mut other = Document::new_blank();
@@ -272,10 +272,10 @@ fn the_built_in_masters_are_matched_by_the_same_rule() {
 }
 
 #[test]
-fn a_drawing_of_0_2_3_holds_the_built_in_masters_by_their_base_ids_and_a_new_master_is_told_apart_from_them() {
-    // A master as 0.2.3 wrote it: the UniqueID is the BaseID's text. It is found by its BaseID, kept as it is, and the masters added beside it differ from it and from each other in the first three groups.
+fn a_drawing_holds_the_built_in_masters_by_their_base_ids_and_a_new_master_is_told_apart_from_them() {
+    // A master under another `UniqueID` (here its `BaseID`'s text): it is found by its `BaseID`, kept as it is, and the masters added beside it differ from it and from each other in the first three groups.
     let (rectangle, square, process) = (find_master("rectangle").unwrap(), find_master("square").unwrap(), find_master("process").unwrap());
-    // The rectangle's `BaseID` in a US drawing: its US variant's. 0.2.3 wrote that text as the `UniqueID` too.
+    // The rectangle's `BaseID` in a US drawing: its US variant's.
     let rect_base = rectangle.guid_for(crate::stencil::Units::Us);
     let mut doc = Document::new_blank();
     let rect_id = ensure_master(&mut doc, rectangle).unwrap();
@@ -284,17 +284,17 @@ fn a_drawing_of_0_2_3_holds_the_built_in_masters_by_their_base_ids_and_a_new_mas
         m.unique_id = Some(Arc::from(rect_base.as_str()));
         m.unique_id.clone().unwrap()
     };
-    assert_eq!(ensure_master(&mut doc, rectangle).unwrap(), rect_id, "found by its BaseID, with the UniqueID of the old form");
+    assert_eq!(ensure_master(&mut doc, rectangle).unwrap(), rect_id, "found by its BaseID, with another UniqueID");
     assert_eq!(doc.masters.len(), 1);
     let (square_id, process_id) = (ensure_master(&mut doc, square).unwrap(), ensure_master(&mut doc, process).unwrap());
     assert_eq!(doc.masters.len(), 3);
-    assert_eq!(doc.master(rect_id).unwrap().unique_id.as_deref(), Some(&*old), "the old master keeps the UniqueID it had");
+    assert_eq!(doc.master(rect_id).unwrap().unique_id.as_deref(), Some(&*old), "the master keeps the UniqueID it had");
     let keys: std::collections::HashSet<String> = [rect_id, square_id, process_id]
         .iter()
         .map(|id| crate::stencil::unique::prefix_key(doc.master(*id).unwrap().unique_id.as_deref().unwrap()))
         .collect();
     assert_eq!(keys.len(), 3, "told apart in the first three groups: {keys:?}");
-    // A stencil whose master has the old form brings nothing into a drawing that holds the master in the new form, and the other way round.
+    // A stencil whose master has the other `UniqueID` brings nothing into a drawing that holds the master as this build makes it, and the other way round.
     let from_old = doc_with(vec![{
         let mut m = master(1, "Rectangle", Some(&rect_base), Some(&rect_base));
         m.id = 1;
@@ -303,7 +303,7 @@ fn a_drawing_of_0_2_3_holds_the_built_in_masters_by_their_base_ids_and_a_new_mas
     let mut new_doc = Document::new_blank();
     let new_id = ensure_master(&mut new_doc, rectangle).unwrap();
     let brought = bring_master(&mut new_doc, &from_old, 0, Identity::within(&from_old, 0)).unwrap();
-    assert_eq!((brought.id, brought.added), (new_id, false), "an old-form stencil master is the drawing's new-form one");
+    assert_eq!((brought.id, brought.added), (new_id, false), "a stencil master of the other UniqueID is the drawing's one");
     let from_new = {
         let mut one = Document::new_blank();
         ensure_master(&mut one, rectangle).unwrap();
@@ -311,7 +311,7 @@ fn a_drawing_of_0_2_3_holds_the_built_in_masters_by_their_base_ids_and_a_new_mas
     };
     let mut old_doc = doc_with(vec![master(7, "Rectangle", Some(&rect_base), Some(&rect_base))]);
     let brought = bring_master(&mut old_doc, &from_new, 0, Identity::within(&from_new, 0)).unwrap();
-    assert_eq!((brought.id, brought.added), (7, false), "a new-form stencil master is the drawing's old-form one");
+    assert_eq!((brought.id, brought.added), (7, false), "a new stencil master is the drawing's one of the other UniqueID");
 }
 
 #[test]

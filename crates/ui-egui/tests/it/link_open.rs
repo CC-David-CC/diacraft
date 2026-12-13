@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use diacraft_engine::Session;
 use diacraft_engine::prefs::{Location, OpenOptions};
 use diacraft_ui_egui::prefs_host::{LocaleSource, Profile, WindowPrefs};
-use diacraft_ui_egui::splash::{APACHE_URL, MIT_URL};
+use diacraft_ui_egui::splash::{APACHE_URL, MIT_URL, SplashKind};
 use diacraft_ui_egui::{ActivationTokens, DiacraftApp, OpenError, UrlOpener};
 use egui::{Modifiers, OutputCommand, Pos2};
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value as Json, json};
 
 use crate::editing::{at, click_with, edit_window_with, hold};
+use crate::splash::PROJECT_URL;
 use crate::support::{Rest, TempDir, Window, button, call, controlled_with, move_to, run_command, window};
 
 /// The addresses an opener was handed, in order.
@@ -196,6 +197,32 @@ fn a_person_opens_a_licence_name_of_the_splash_and_a_programs_click_does_not() {
         assert!(!asked_egui_to_open(&w));
         assert!(notice(&w).contains("Only a person's click") && notice(&w).contains(url), "{name}: {}", notice(&w));
     }
+}
+
+/// About's GitHub link goes the licence names' way: a person's click hands the project's repository to the system's browser, past the last check, and leaves the panel up;
+/// a click a program sends opens nothing and says so, with the address.
+#[test]
+fn a_person_opens_abouts_github_link_and_a_programs_click_does_not() {
+    let (opener, log) = recorder();
+    let mut w = window(DiacraftApp::new(Session::new(), None).with_url_opener(opener), [1280.0, 800.0]);
+    run_command(&mut w, "app.about", json!({}));
+    let at = w.state().element("splash.link.project").unwrap().rect.center();
+    crate::support::click(&mut w, at);
+    w.rest();
+    assert_eq!(handed(&log), [PROJECT_URL]);
+    assert_eq!(w.state().splash_kind(), Some(SplashKind::About), "the link does not dismiss the panel");
+
+    let (opener, log) = recorder();
+    let (mut w, tx) = controlled_with(|app| app.with_url_opener(opener));
+    w.rest();
+    call(&mut w, &tx, "engine.execute", json!({"command": "app.about", "params": {}})).unwrap();
+    pump(&mut w);
+    call(&mut w, &tx, "ui.click", json!({"element": "splash.link.project"})).unwrap();
+    pump(&mut w);
+    assert!(handed(&log).is_empty(), "{:?}", handed(&log));
+    assert!(!asked_egui_to_open(&w));
+    assert!(notice(&w).contains("Only a person's click") && notice(&w).contains(PROJECT_URL), "{}", notice(&w));
+    assert_eq!(w.state().splash_kind(), Some(SplashKind::About), "the refused click does not dismiss the panel either");
 }
 
 // ---- what a program does ----------------------------------------------------------------------------------------------------------------------------------------------

@@ -8,10 +8,17 @@
 //!   solid, and false makes it dashed (a convention of data modelling tools, ours here). Its menu's Set Begin Symbol and Set End Symbol write the same words.
 //! * **The entity with keys** (hidden) is a group of compartments (`kit::compartments`), a header band, tinted with the theme's accent, over its keys and its attributes, each as tall as its text.
 
+use std::sync::Arc;
+
+use diacraft_doc::{Cell, CellAddr, RowKey, Shape, Sheet, Value};
+
 use super::family_software_notation::masters;
-use super::group_master::{MemberFrame, MemberSpec};
+use super::group_master::{Factor, MemberFrame, MemberSpec};
 use super::kit::{self, GRID3, SIDES};
-use super::{CharRow, ConnectorLook, Dress, FieldDef, FieldKind, Flag, LineEnd, MasterSpec, More, Outline, Route, TextBox, TextSpec, pt};
+use super::{
+    CharRow, ConnectorLook, Dress, FieldDef, FieldKind, Flag, LineEnd, MasterSpec, More, Outline, Route, TextBox, TextSpec, drop_factor, number_text,
+    pt,
+};
 
 #[cfg(test)]
 mod tests;
@@ -266,6 +273,80 @@ pub(super) static MASTERS: [MasterSpec; 12] = [
         more: &KEYS_MORE,
     },
 ];
+
+// ---- the entities as lists (the owner's ruling Q-CROWSFOOT-HOW (a), 2026-12-08) -------------------------------------------------
+//
+// Entity and Entity With Attributes are classifier lists as UML Class's are (`draw::container::items`): a drop makes a Primary Key Attribute, a Primary Key Separator and two
+// Attributes, which stand on the page as shapes of their own (`hooks::uml_lists`), and an Attribute dropped on an entity joins it. The entity holds the name in a header band whose height is
+// `User.HdrHgt`, and the list lays its items out under it: the entity grows as attributes are added, and as lines are typed into an attribute or into the name.
+
+/// The least height of an entity's header on paper: what the entity's 40.64 mm (M5) leave over the three items of one line a drop makes (M12), 11 mm.
+const HEADER_IN: f64 = 11.0 / 25.4;
+/// The least height of an attribute in a list on paper: the Primary Key Attribute's (M5, 9.88 mm), one line of 10 points under margins of 8 points. DiaCraft's own measure of such a
+/// line is 0.38894 inch, under it, so that one line does not make an item taller than its master.
+const ITEM_IN: f64 = 9.88 / 25.4;
+/// The Attribute's own height out of a list (M5, 14.11 mm): its text block (M6, 0.7 of it, 9.88 mm) and the room under and over the block.
+const ATTRIBUTE_IN: f64 = 14.11 / 25.4;
+
+/// What an entity and its items add to what the family writes (ours): the header's height and the name's block in it, the Resize List handle on the right edge, and an
+/// item's height that follows its words and its place (`User.ItemIndex`, -1 out of any list).
+pub(super) fn finish(id: &str, shape: &mut Shape) {
+    match id {
+        "crows-foot.entity" | "crows-foot.entity-with-attributes" => finish_entity(shape),
+        "crows-foot.attribute" => finish_item(shape, ATTRIBUTE_IN),
+        "crows-foot.primary-key-attribute" => finish_item(shape, ITEM_IN),
+        _ => {}
+    }
+}
+
+/// Writes a cell of a master being built: the names are this module's own, so the model refuses none.
+fn write(sheet: &mut Sheet, addr: &CellAddr, formula: &str, unit: &str) {
+    let cell = Cell::with_formula(formula, None);
+    let written = sheet.set_cell(addr, if unit.is_empty() { cell } else { cell.with_unit(unit) });
+    debug_assert!(written.is_ok(), "{written:?}");
+}
+
+fn user(name: &str) -> CellAddr {
+    CellAddr::in_row("User", None, RowKey::name(name), "Value")
+}
+
+/// The header is as tall as its least height on paper, or as the name's lines need at the entity's width; the name's block is the header, kept to the top however tall the list grows.
+fn finish_entity(shape: &mut Shape) {
+    let factor = drop_factor(Factor::Shape);
+    let sheet = Arc::make_mut(&mut shape.sheet);
+    write(sheet, &user("HdrHgt"), &format!("MAX({}*{factor},TEXTHEIGHT(TheText,Width))", number_text(HEADER_IN)), "MM");
+    for (name, formula) in [
+        ("TxtPinX", "Width*0.5"),
+        ("TxtPinY", "Height-User.HdrHgt*0.5"),
+        ("TxtWidth", "Width*1"),
+        ("TxtHeight", "User.HdrHgt"),
+        ("TxtLocPinX", "TxtWidth*0.5"),
+        ("TxtLocPinY", "TxtHeight*0.5"),
+    ] {
+        write(sheet, &CellAddr::direct(name), formula, "IN");
+    }
+    // The Resize List handle stands on the right edge whatever the width is, and says what it does (M8), as a UML classifier's does.
+    write(sheet, &CellAddr::in_row("Control", None, RowKey::name("Row_1"), "X"), "Width", "IN");
+    let tip = Cell::constant(Value::from_text("Resize List")).with_unit("STR");
+    let told = sheet.set_cell(&CellAddr::in_row("Control", None, RowKey::name("Row_1"), "Prompt"), tip);
+    debug_assert!(told.is_ok(), "{told:?}");
+}
+
+/// An attribute is its least height on paper (`alone` out of a list, [`ITEM_IN`] in one), or as tall as its words need at its width and the room `alone` has round its block out of a list. Its
+/// block is the shape less that room, and spans its width from its left edge, where its pin is (M6): its local pin is at that edge too. `User.ItemIndex` is its place in its list, counted
+/// from 1, and -1 out of any list (M12).
+fn finish_item(shape: &mut Shape, alone: f64) {
+    let factor = drop_factor(Factor::Shape);
+    let (item, room) = (number_text(ITEM_IN), number_text((alone - ITEM_IN).max(0.0)));
+    let alone = number_text(alone);
+    let sheet = Arc::make_mut(&mut shape.sheet);
+    write(sheet, &user("ItemIndex"), "LISTORDER()", "");
+    let room = format!("IF(User.ItemIndex>0,0,{room})*{factor}");
+    let height = format!("MAX(IF(User.ItemIndex>0,{item},{alone})*{factor},TEXTHEIGHT(TheText,Width)+{room})");
+    write(sheet, &CellAddr::direct("Height"), &height, "IN");
+    write(sheet, &CellAddr::direct("TxtHeight"), &format!("Height-{room}"), "IN");
+    write(sheet, &CellAddr::direct("TxtLocPinX"), "0", "IN");
+}
 
 /// The search words of the master with this id, space separated, or `""`. Plain English: what the figure is called elsewhere and what it is used for, and the names of the
 /// inventory's sample list for the notation (C77: Entity, Attribute, Relationship, Primary Key Attribute, Primary Key Separator) that its purpose serves.

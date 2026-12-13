@@ -4,10 +4,11 @@
 //! PDF, drawn as pixels (`Renderer::render_sheet`), in the colours chosen: black and white draws it in greys, and choosing it asks for the sheet
 //! again at once (the colours are part of what a picture is of). The window asks for the sheet it shows at a resolution that serves its size on the screen, and a
 //! worker thread draws it: **a frame never waits for a sheet**. The sheet that was last drawn stays on the screen, scaled to where the sheet is now,
-//! until the next arrives; one of another sheet is not shown in its place.
+//! until the next arrives; one of another sheet is not shown in its place. A header or footer that tells the time makes a new picture each second the clock moves: the one
+//! of the moment before stays on the screen meanwhile, and one being drawn is let finish, so that a sheet slower than its clock is shown all the same.
 //!
 //! The worker is the page pictures' own kind (`render_worker.rs`): it keeps the newest request and stops one in progress that a newer makes
-//! pointless (a sheet turned over, a zoom). Where a thread cannot be had, and in a test, the same drawer runs inline.
+//! pointless (a sheet turned over, a zoom, an edit). Where a thread cannot be had, and in a test, the same drawer runs inline.
 
 use std::sync::Arc;
 
@@ -33,6 +34,8 @@ pub(crate) struct Key {
     generation: u64,
     revision: u64,
     scope: u64,
+    /// The moment a header or footer with a date or time field tells (a count that moves when what the fields show does, `PrintState::clock_serial`).
+    clock: u64,
     pub sheet: usize,
     /// Pixels to the inch, a whole number from [`RESOLUTIONS`].
     ppi: u32,
@@ -97,7 +100,8 @@ impl Preview {
         self.lost.as_deref()
     }
 
-    /// The picture last drawn, if it is of `sheet` of this document and of what is printed now (`scope`): whatever its revision and resolution.
+    /// The picture last drawn, if it is of `sheet` of this document and of what is printed now (`scope`): whatever its revision, its resolution and the moment
+    /// its fields tell.
     pub(crate) fn shown_for(&self, generation: u64, scope: u64, sheet: usize) -> Option<&Shown> {
         self.shown.as_ref().filter(|s| s.key.generation == generation && s.key.scope == scope && s.key.sheet == sheet)
     }
@@ -113,18 +117,23 @@ impl Preview {
         }
     }
 
-    /// Asks for `sheet` (the `number`th of the print of `scope`) at `px_per_inch` in `color` if it is not the picture shown or already on its way.
+    /// Asks for `sheet` (the `number`th of the print of `scope`, its fields told at `clock`) at `px_per_inch` in `color` if it is not the picture shown or
+    /// already on its way.
     pub(crate) fn want(
         &mut self,
         ctx: &Context,
         doc: &Document,
-        (generation, revision, scope): (u64, u64, u64),
+        (generation, revision, scope, clock): (u64, u64, u64, u64),
         number: usize,
         sheet: &Sheet,
         (px_per_inch, color): (f64, PrintColor),
     ) {
-        let key = Key { generation, revision, scope, sheet: number, ppi: px_per_inch.round().max(1.0) as u32, color };
-        if self.shown.as_ref().is_some_and(|s| s.key == key) || self.pending.is_some_and(|(_, k)| k == key) {
+        let key = Key { generation, revision, scope, clock, sheet: number, ppi: px_per_inch.round().max(1.0) as u32, color };
+        if self.shown.as_ref().is_some_and(|s| s.key == key) {
+            return;
+        }
+        // One on its way that tells an earlier moment and differs in nothing else is let finish: the frame that takes it in asks for this moment's.
+        if self.pending.is_some_and(|(_, k)| Key { clock, ..k } == key) {
             return;
         }
         if self.worker.is_none() {
@@ -232,7 +241,39 @@ pub(crate) fn resolution(points: f64, pixels_per_point: f64, sheet: (f64, f64), 
 
 #[cfg(test)]
 mod tests {
+    use diacraft_testkit::build::{DocBuilder, PageBuilder};
+
     use super::*;
+
+    /// A newer request stops the sheet being drawn. One for the same sheet at a later moment does not: a sheet that takes longer to draw than its clock takes to move would
+    /// never be shown. It is drawn to its end and shown, and stays on view while the one that tells the new moment is drawn.
+    #[test]
+    fn a_sheet_being_drawn_is_finished_and_shown_when_only_its_clock_has_moved() {
+        let ctx = Context::default();
+        let doc = DocBuilder::new().page(1, PageBuilder::new().cell("PageWidth", "11").cell("PageHeight", "8.5")).build();
+        let plan = diacraft_engine::print::plan(&doc, diacraft_engine::print::Pages::One(1)).unwrap();
+        let (_, sheet) = plan.sheet(0).unwrap();
+        let mut preview = Preview::inline_bundled();
+        let want = |preview: &mut Preview, revision: u64, clock: u64| {
+            preview.want(&ctx, &doc, (1, revision, 1, clock), 0, sheet, (24.0, PrintColor::Color));
+        };
+        let on_view = |preview: &Preview| preview.shown_for(1, 1, 0).map(|shown| (shown.key.revision, shown.key.clock));
+        want(&mut preview, 1, 1);
+        want(&mut preview, 1, 2);
+        assert_eq!((preview.requested, on_view(&preview)), (1, None), "the one on its way is let finish");
+        preview.poll(&ctx);
+        assert_eq!((preview.received, on_view(&preview)), (1, Some((1, 1))), "and is shown");
+        want(&mut preview, 1, 2);
+        assert_eq!((preview.requested, on_view(&preview)), (2, Some((1, 1))), "then the new moment is asked for, the old one still on view");
+        preview.poll(&ctx);
+        assert_eq!((preview.received, on_view(&preview)), (2, Some((1, 2))));
+        // An edit stops the sheet being drawn, as before.
+        want(&mut preview, 1, 3);
+        want(&mut preview, 2, 3);
+        assert_eq!(preview.requested, 4, "an edit is asked for at once");
+        preview.poll(&ctx);
+        assert_eq!((preview.received, on_view(&preview)), (3, Some((2, 3))));
+    }
 
     #[test]
     fn a_sheet_is_drawn_at_the_least_resolution_that_serves_its_size_on_the_screen() {

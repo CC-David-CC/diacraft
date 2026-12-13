@@ -31,6 +31,9 @@ pub enum FormulaSlot {
 pub const INHERIT_MARKER: &str = "Inh";
 /// The marker `F` holds for no formula.
 pub const NO_FORMULA_MARKER: &str = "No Formula";
+/// The name of the cell whose element text is its value when the element has no `V`: the `Value` of a Shape Data, User-defined or
+/// field row.
+pub const TEXT_VALUE_CELL: &str = "Value";
 
 impl FormulaSlot {
     /// What an `F` attribute holds. The two markers are the exact words; anything else is a formula, parsed with what is left of
@@ -176,5 +179,24 @@ impl Cell {
     /// The text inside the element, if any.
     pub fn text(&self) -> Option<&str> {
         self.extra.as_ref().and_then(|e| e.text.as_deref())
+    }
+
+    /// Whether the cell called `name` **holds its value as the text of its element**: it is a [`TEXT_VALUE_CELL`] and its value is the
+    /// (non-empty) text inside it. A file writes such a cell with no `V` (`<Cell N="Value" F="Inh">Seats left</Cell>`), and a writer gives it none either (a writer does not add a `V` a cell
+    /// had none of); the same cell with a `V` equal to its text reads and writes as this one, which is the same value.
+    pub fn value_is_text(&self, name: &str) -> bool {
+        name == TEXT_VALUE_CELL && matches!((&self.value, self.text()), (Some(value), Some(text)) if !text.is_empty() && value.text() == text)
+    }
+
+    /// The cell without the text inside its element: the element's other content stays, and an extra left holding nothing is none (a reader never makes an empty one).
+    pub fn drop_text(&mut self) {
+        let Some(extra) = self.extra.as_mut().filter(|extra| extra.text.is_some()) else {
+            return;
+        };
+        let inside = Arc::make_mut(extra);
+        inside.text = None;
+        if *inside == CellExtra::default() {
+            self.extra = None;
+        }
     }
 }

@@ -7,6 +7,7 @@ use std::f64::consts::PI;
 use diacraft_doc::Cell;
 
 use super::super::figure::{E, Member, Path, Pen, UserValue, Z, f, from_middle, h, mm, w};
+use crate::stencil::maths::SameMaths;
 
 /// Draws the Blocks master `id` (the ids of `facts.rs`).
 pub(in crate::stencil) fn draw(id: &str, p: &mut Pen) {
@@ -446,7 +447,7 @@ fn concentric_layer(p: &mut Pen, text_w: f64, text_h: f64) {
 
 /// A quarter of a ring (or of a disc) drawn from its begin point, the rings' centre; one handle sets the ring's inner edge and the other the slice's angle.
 fn partial_layer(p: &mut Pen, ring: bool) {
-    let length = p.facts.vector_mm.map_or(0.0, |(x, y)| x.hypot(y));
+    let length = p.facts.vector_mm.map_or(0.0, |(x, y)| x.same_hypot(y));
     let angle_handle = if ring { 1 } else { 0 };
     // The outer edge's radius is the length; the ring's handle keeps its distance from the end.
     if ring {

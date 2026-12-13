@@ -12,86 +12,9 @@ use std::sync::Arc;
 use crate::document::Document;
 use crate::raw::{RawAttrs, RawElement, RawNode};
 
-/// The namespace of the payload of the DiaCraft part, and of DiaCraft's own markup in every format: the one every writer writes.
+/// The namespace of the payload of the DiaCraft part, and of DiaCraft's own markup in every format: the one that is read and written.
 /// It must not vary once a release has written it. (APPID: it is based on the domain `diacraft.app`, as the application's id `app.diacraft` is.)
 pub const DIACRAFT_URN: &str = "urn:app.diacraft:extension";
-
-/// The namespace that builds made before the id moved to the domain `diacraft.app` wrote (APPID, owner 2026-11-23). **It is read as DiaCraft's own and never written**:
-/// a reader asks [`is_diacraft_urn`] and not `==` [`DIACRAFT_URN`], so that a file made before opens as it did.
-pub const DIACRAFT_URN_LEGACY: &str = "urn:io.github.one_bit.diacraft:extension";
-
-/// Whether `uri` is one of DiaCraft's own namespaces: [`DIACRAFT_URN`], or [`DIACRAFT_URN_LEGACY`] that earlier builds wrote.
-pub fn is_diacraft_urn(uri: &str) -> bool {
-    uri == DIACRAFT_URN || uri == DIACRAFT_URN_LEGACY
-}
-
-/// The namespace a writer writes for `uri`: [`DIACRAFT_URN`] for [`DIACRAFT_URN_LEGACY`], and any other URI as it is.
-pub fn current_namespace(uri: &str) -> &str {
-    if uri == DIACRAFT_URN_LEGACY { DIACRAFT_URN } else { uri }
-}
-
-/// Whether an attribute called `name` is a namespace declaration (`xmlns` or `xmlns:prefix`).
-fn is_declaration(name: &str) -> bool {
-    name == "xmlns" || name.starts_with("xmlns:")
-}
-
-/// Makes every declaration of [`DIACRAFT_URN_LEGACY`] in `element` and everything inside it one of [`DIACRAFT_URN`]: the markup a model keeps whole, read from a file
-/// that an earlier build wrote, is then what a build of this one writes (APPID). Nothing else changes: another namespace, another attribute and every name are as they were,
-/// and an element that declares no such namespace is not copied. A walk with no recursion, one step for each element.
-pub fn use_current_namespace(element: &mut RawElement) {
-    let mut open: Vec<&mut RawElement> = vec![element];
-    while let Some(e) = open.pop() {
-        let RawElement { attrs, children, .. } = e;
-        if attrs.iter().any(|(name, value)| is_declaration(name) && value == DIACRAFT_URN_LEGACY) {
-            let moved = attrs.iter().map(|(name, value)| (name, if is_declaration(name) { current_namespace(value) } else { value }));
-            *attrs = RawAttrs::from_pairs(moved.collect::<Vec<_>>());
-        }
-        for child in children.iter_mut() {
-            if let RawNode::Element(inner) = child {
-                open.push(inner);
-            }
-        }
-    }
-}
-
-/// Makes `element` declare, as [`DIACRAFT_URN`], each prefix (or the default namespace) that it or what it holds uses and that `outer` (the declarations of the elements it stands in: a
-/// flat drawing's root) binds to [`DIACRAFT_URN_LEGACY`], where the element does not declare that prefix itself. The markup a model keeps whole, read from a file that an earlier build wrote, is
-/// then in the current namespace wherever the model is written (an element that relied on the root's binding would be written in the old namespace under the root's declaration, which a save
-/// that writes only the current one must not do). A declaration put there goes first among the element's attributes. A walk with no recursion, one step for each element.
-pub fn declare_inherited_namespace<'a>(element: &mut RawElement, outer: impl IntoIterator<Item = (&'a str, &'a str)>) {
-    let bound: Vec<&str> =
-        outer.into_iter().filter(|(name, value)| is_declaration(name) && *value == DIACRAFT_URN_LEGACY).map(|(name, _)| name).collect();
-    if bound.is_empty() {
-        return;
-    }
-    let wanted: Vec<String> = {
-        // The prefixes the element or what it holds uses (`""` for the default namespace, which an element with no prefix is in; an attribute with none is in no namespace), found in one walk,
-        // and the names the element declares itself: each is looked up once for each declaration of the outer elements, which may be many.
-        let mut used: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        let mut open: Vec<&RawElement> = vec![&*element];
-        while let Some(e) = open.pop() {
-            used.insert(prefix(&e.name).unwrap_or(""));
-            for (name, _) in e.attrs.iter() {
-                if let Some(p) = prefix(name).filter(|p| *p != "xmlns" && *p != "xml") {
-                    used.insert(p);
-                }
-            }
-            for child in &e.children {
-                if let RawNode::Element(inner) = child {
-                    open.push(inner);
-                }
-            }
-        }
-        let own: std::collections::HashSet<&str> = element.attrs.iter().map(|(name, _)| name).collect();
-        bound.into_iter().filter(|name| used.contains(name.strip_prefix("xmlns:").unwrap_or("")) && !own.contains(name)).map(str::to_owned).collect()
-    };
-    if wanted.is_empty() {
-        return;
-    }
-    let own = element.attrs.iter().map(|(k, v)| (k.to_owned(), v.to_owned()));
-    let all: Vec<(String, String)> = wanted.into_iter().map(|name| (name, DIACRAFT_URN.to_owned())).chain(own).collect();
-    element.attrs = RawAttrs::from_pairs(all);
-}
 
 /// A child of the DiaCraft data as [`Document::set_diacraft_child_with`] takes it: its attributes, and the nodes it holds.
 pub type DataChild<'a> = (&'a [(&'a str, &'a str)], Vec<RawNode>);

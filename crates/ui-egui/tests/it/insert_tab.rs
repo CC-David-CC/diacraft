@@ -1,16 +1,20 @@
 //! The Insert tab's Pictures, Link, Field and Symbol. The pointer and the keyboard are given to egui as a person's would be;
 //! what is checked is the drawing the commands changed, the state of the dialogs and what the window did.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use diacraft_ui_egui::FilePicker;
+use diacraft_doc::{Owner, SectionKey};
+use diacraft_engine::Session;
+use diacraft_ui_egui::render_worker::bundled_drawer;
+use diacraft_ui_egui::{DiacraftApp, FileHost, FilePicker};
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value as Json, json};
 
 use crate::editing::{click_with, edit_window, edit_window_with, key, shape_ids, type_text};
-use crate::support::{Rest, TempDir, Window, press, run_command};
+use crate::support::{Rest, TempDir, Window, press, run_command, window};
 
 /// A PNG of `w` by `h` pixels in `dir`.
 fn png_file(dir: &TempDir, name: &str, w: u32, h: u32) -> PathBuf {
@@ -205,6 +209,353 @@ fn a_ctrl_click_follows_the_link_of_a_shape_when_nothing_is_selected_and_only_se
     assert_eq!(w.state().ui_panics(), 0);
 }
 
+// ---- Link: the Hyperlink picker, Zoom, and the Address's Browse --------------------------------------------------------------------------------------------------------
+
+/// A window on a drawing of Page-1 and Page-2 with a rectangle at (3, 6) of Page-2, selected (the drawing). → the window, the rectangle, and the ids of the two pages.
+fn on_page_two() -> (Window, u32, u32, u32) {
+    let mut w = edit_window([1400.0, 900.0]);
+    run_command(&mut w, "page.add", json!({}));
+    let pages: Vec<(u32, String)> = w.state().session().document().unwrap().pages.iter().map(|p| (p.id, p.name.to_string())).collect();
+    assert_eq!(pages.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), ["Page-1", "Page-2"]);
+    let (one, two) = (pages[0].0, pages[1].0);
+    run_command(&mut w, "page.select", json!({"id": two}));
+    let id =
+        w.state_mut().execute("shape.drop", &json!({"master": "rectangle", "page": two, "x": 3.0, "y": 6.0})).unwrap()["id"].as_u64().unwrap() as u32;
+    w.state_mut().execute("edit.select", &json!({"ids": [id]})).unwrap();
+    w.rest();
+    (w, id, one, two)
+}
+
+fn links_on(w: &mut Window, page: u32, id: u32) -> Vec<Json> {
+    w.state_mut().execute("hyperlink.list", &json!({"id": id, "page": page})).unwrap()["links"].as_array().unwrap().clone()
+}
+
+/// Whether a link's row of the shape holds a cell of this name.
+fn holds_cell(w: &Window, page: u32, id: u32, name: &str) -> bool {
+    let doc = w.state().session().document().unwrap();
+    let at = doc.find_shape(Owner::Page(page), id).unwrap();
+    let shape = doc.shape(&at).unwrap();
+    shape.sheet.section(&SectionKey::new("Hyperlink", None)).unwrap().rows.iter().any(|r| r.cells.get(name).is_some())
+}
+
+fn undo_steps(w: &Window) -> usize {
+    w.state().session().history().unwrap().undo_len()
+}
+
+/// The Hyperlink picker as the window state says it, `null` when it is not open.
+fn picker(w: &Window) -> Json {
+    state(w)["hyperlinks"]["target"].clone()
+}
+
+fn first_row(w: &Window, key: &str) -> Json {
+    state(w)["hyperlinks"]["rows"][0][key].clone()
+}
+
+/// Opens one of the picker's two lists and presses the item whose label is `label`.
+fn choose(w: &mut Window, list: &str, label: &str) {
+    let at = if list == "page" {
+        picker(w)["pages"].as_array().unwrap().iter().position(|p| p == label)
+    } else {
+        picker(w)["zooms"].as_array().unwrap().iter().position(|z| z["label"] == label)
+    }
+    .unwrap_or_else(|| panic!("the {list} list has no {label}: {}", picker(w)));
+    press(w, &format!("link_target.{list}"));
+    w.rest();
+    press(w, &format!("link_target.{list}.item.{at}"));
+    w.rest();
+}
+
+fn browse_sub_address(w: &mut Window) {
+    press(w, "links.sub_address.browse");
+    w.rest();
+}
+
+#[test]
+fn sub_address_browse_opens_the_hyperlink_picker_and_ok_writes_the_page() {
+    let (mut w, id, one, two) = on_page_two();
+    let steps = undo_steps(&w);
+    key(&mut w, Key::K, Modifiers::COMMAND);
+    assert!(picker(&w).is_null(), "the picker is not open yet");
+    assert!(w.state().element("links.page").is_none(), "the Page list beside Sub-address is gone");
+    browse_sub_address(&mut w);
+    let shown = picker(&w);
+    assert_eq!(
+        (shown["page"].as_str(), shown["shape"].as_str(), shown["zoom"].as_str()),
+        (Some("Page-1"), Some(""), Some("Default Zoom")),
+        "{shown}"
+    );
+    assert_eq!(shown["pages"], json!(["Page-1", "Page-2"]), "the drawing's pages in order");
+    assert!(w.state().element("dialog.help.hyperlink_target").is_some(), "with its help button");
+    assert!(w.state().element("links.ok").is_some(), "the Hyperlinks dialog is open beneath");
+    assert_eq!(first_row(&w, "sub_address"), "", "its draft is as it was");
+    press(&mut w, "link_target.ok");
+    w.rest();
+    assert!(picker(&w).is_null(), "OK closes the picker");
+    assert_eq!(first_row(&w, "sub_address"), "Page-1");
+    assert_eq!(undo_steps(&w), steps, "the picker writes into the draft and sends nothing");
+    press(&mut w, "links.ok");
+    w.rest();
+    let links = links_on(&mut w, two, id);
+    assert_eq!(links.len(), 1);
+    assert_eq!(
+        (links[0]["address"].as_str(), links[0]["sub_address"].as_str(), links[0]["extra_info"].as_str()),
+        (Some(""), Some("Page-1"), Some(""))
+    );
+    assert!(!holds_cell(&w, two, id, "ExtraInfo"), "Default Zoom writes no ExtraInfo");
+    assert_eq!(undo_steps(&w), steps + 1, "one step");
+    assert_eq!(w.state().session().history().unwrap().next_undo_label(), Some("Insert Hyperlinks"));
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    w.rest();
+    click_with(&mut w, (3.0, 6.0), Modifiers::COMMAND);
+    w.rest();
+    assert_eq!(state(&w)["page"].as_u64(), Some(u64::from(one)), "a Ctrl+click on the rectangle shows Page-1");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn a_shape_name_gives_page_slash_shape_and_the_picker_reopens_on_it() {
+    let (mut w, _, _, _) = on_page_two();
+    key(&mut w, Key::K, Modifiers::COMMAND);
+    browse_sub_address(&mut w);
+    choose(&mut w, "page", "Page-2");
+    press(&mut w, "link_target.shape");
+    type_text(&mut w, "Rectangle");
+    press(&mut w, "link_target.ok");
+    w.rest();
+    assert_eq!(first_row(&w, "sub_address"), "Page-2/Rectangle");
+    browse_sub_address(&mut w);
+    let shown = picker(&w);
+    assert_eq!((shown["page"].as_str(), shown["shape"].as_str()), (Some("Page-2"), Some("Rectangle")), "{shown}");
+    press(&mut w, "link_target.shape");
+    type_text(&mut w, " and more");
+    press(&mut w, "link_target.cancel");
+    w.rest();
+    assert!(picker(&w).is_null() && state(&w)["hyperlinks"].is_object(), "Cancel closes the picker only");
+    assert_eq!(first_row(&w, "sub_address"), "Page-2/Rectangle", "and changes nothing");
+    // Escape ends the picker first, then the dialog.
+    browse_sub_address(&mut w);
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(picker(&w).is_null() && state(&w)["hyperlinks"].is_object(), "Escape ends the picker");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(state(&w)["hyperlinks"].is_null());
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn a_zoom_writes_extra_info_and_a_ctrl_click_shows_that_zoom() {
+    let (mut w, id, _, two) = on_page_two();
+    key(&mut w, Key::K, Modifiers::COMMAND);
+    browse_sub_address(&mut w);
+    let zooms: Vec<(String, bool)> =
+        picker(&w)["zooms"].as_array().unwrap().iter().map(|z| (z["label"].as_str().unwrap().to_owned(), z["enabled"].as_bool().unwrap())).collect();
+    let listed: Vec<&str> = zooms.iter().map(|z| z.0.as_str()).collect();
+    assert_eq!(listed, ["Default Zoom", "Page", "Width", "50%", "75%", "100%", "150%", "200%", "400%"]);
+    assert_eq!(zooms.iter().filter(|z| !z.1).map(|z| z.0.as_str()).collect::<Vec<_>>(), ["Page", "Width"], "greyed until the census reads them");
+    press(&mut w, "link_target.zoom");
+    w.rest();
+    assert!(!enabled(&w, "link_target.zoom.item.1") && !enabled(&w, "link_target.zoom.item.2") && enabled(&w, "link_target.zoom.item.0"));
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    choose(&mut w, "page", "Page-2");
+    choose(&mut w, "zoom", "150%");
+    press(&mut w, "link_target.ok");
+    w.rest();
+    assert_eq!(first_row(&w, "extra_info"), "zoom=150");
+    press(&mut w, "links.ok");
+    w.rest();
+    let links = links_on(&mut w, two, id);
+    assert_eq!((links[0]["sub_address"].as_str(), links[0]["extra_info"].as_str()), (Some("Page-2"), Some("zoom=150")));
+    run_command(&mut w, "view.zoom", json!({"percent": 50}));
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    w.rest();
+    click_with(&mut w, (3.0, 6.0), Modifiers::COMMAND);
+    w.rest();
+    assert_eq!((state(&w)["page"].as_u64(), state(&w)["zoomPercent"].as_f64()), (Some(u64::from(two)), Some(150.0)));
+    // Default Zoom takes the zoom away, and the follow keeps the view's zoom.
+    run_command(&mut w, "edit.select", json!({"ids": [id]}));
+    run_command(&mut w, "window.hyperlinks", json!({}));
+    browse_sub_address(&mut w);
+    assert_eq!(picker(&w)["zoom"], "150%", "the picker shows the link's zoom");
+    choose(&mut w, "zoom", "Default Zoom");
+    press(&mut w, "link_target.ok");
+    w.rest();
+    press(&mut w, "links.ok");
+    w.rest();
+    assert_eq!(links_on(&mut w, two, id)[0]["extra_info"], "");
+    run_command(&mut w, "view.zoom", json!({"percent": 75}));
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    w.rest();
+    click_with(&mut w, (3.0, 6.0), Modifiers::COMMAND);
+    w.rest();
+    assert_eq!(state(&w)["zoomPercent"].as_f64(), Some(75.0), "no ExtraInfo: the view's zoom stays");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn a_zoom_with_a_shape_puts_the_shape_in_the_middle_of_the_view() {
+    let (mut w, id, one, two) = on_page_two();
+    run_command(&mut w, "page.select", json!({"id": one}));
+    let from =
+        w.state_mut().execute("shape.drop", &json!({"master": "diamond", "page": one, "x": 2.0, "y": 2.0})).unwrap()["id"].as_u64().unwrap() as u32;
+    let link = json!({"sub_address": format!("Page-2/Sheet.{id}"), "extra_info": "zoom=200"});
+    w.state_mut().execute("hyperlink.set", &json!({"id": from, "page": one, "links": [link]})).unwrap();
+    w.state_mut().execute("edit.select", &json!({"ids": []})).unwrap();
+    w.rest();
+    click_with(&mut w, (2.0, 2.0), Modifiers::COMMAND);
+    w.rest();
+    assert_eq!((state(&w)["page"].as_u64(), state(&w)["zoomPercent"].as_f64()), (Some(u64::from(two)), Some(200.0)));
+    assert_eq!(w.state().selection(), [id].as_slice(), "the shape the link names is selected, as before");
+    let middle = w.state().element("canvas").unwrap().rect.center();
+    let shape = w.state().screen_point_at((3.0, 6.0)).unwrap();
+    assert!((shape - middle).length() < 2.0, "the shape is in the middle of the view: {shape:?} and {middle:?}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn a_link_to_a_shape_the_page_does_not_hold_shows_the_page_and_says_so() {
+    let (mut w, id, one, two) = on_page_two();
+    w.state_mut().execute("hyperlink.set", &json!({"id": id, "page": two, "links": [{"sub_address": "Page-1/Nobody"}]})).unwrap();
+    w.state_mut().execute("edit.select", &json!({"ids": []})).unwrap();
+    w.rest();
+    click_with(&mut w, (3.0, 6.0), Modifiers::COMMAND);
+    w.rest();
+    assert_eq!(state(&w)["page"].as_u64(), Some(u64::from(one)), "the page is shown");
+    assert!(w.state().notice().is_some_and(|n| n.contains("no shape") && n.contains("Nobody")), "{:?}", w.state().notice());
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn a_links_extra_info_is_kept_unless_the_picker_changes_its_zoom() {
+    let (mut w, id, _, two) = on_page_two();
+    let set = |w: &mut Window, extra: &str| {
+        let links = json!([{"name": "Row_1", "sub_address": "Page-1", "extra_info": extra}]);
+        w.state_mut().execute("hyperlink.set", &json!({"id": id, "page": two, "links": links})).unwrap();
+    };
+    w.state_mut().execute("hyperlink.set", &json!({"id": id, "page": two, "links": [{"sub_address": "Page-1"}]})).unwrap();
+    set(&mut w, "x=41&y=7");
+    let stored = |w: &mut Window| links_on(w, two, id)[0]["extra_info"].as_str().unwrap().to_owned();
+    // The dialog carries the cell and OK keeps it.
+    run_command(&mut w, "window.hyperlinks", json!({}));
+    assert_eq!(first_row(&w, "extra_info"), "x=41&y=7");
+    press(&mut w, "links.description");
+    type_text(&mut w, "Notes");
+    press(&mut w, "links.ok");
+    w.rest();
+    assert_eq!(stored(&mut w), "x=41&y=7");
+    // The picker opened and closed with OK, Zoom not touched, keeps what is no zoom.
+    run_command(&mut w, "window.hyperlinks", json!({}));
+    browse_sub_address(&mut w);
+    assert_eq!(picker(&w)["zoom"], "Default Zoom");
+    press(&mut w, "link_target.ok");
+    w.rest();
+    press(&mut w, "links.ok");
+    w.rest();
+    assert_eq!(stored(&mut w), "x=41&y=7");
+    // A zoom that is not one of the list's is shown and kept.
+    set(&mut w, "zoom=80");
+    run_command(&mut w, "window.hyperlinks", json!({}));
+    browse_sub_address(&mut w);
+    assert_eq!(picker(&w)["zoom"], "80%");
+    press(&mut w, "link_target.ok");
+    w.rest();
+    press(&mut w, "links.ok");
+    w.rest();
+    assert_eq!(stored(&mut w), "zoom=80");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn link_is_greyed_with_no_drawing() {
+    let app = DiacraftApp::new(Session::new(), None).with_inline_pictures(bundled_drawer());
+    let mut w = window(app, [1400.0, 900.0]);
+    w.rest();
+    run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+    assert!(!enabled(&w, "ribbon.Insert.HyperlinkInsert"), "Link is greyed with no drawing open");
+    assert!(w.state_mut().execute("window.hyperlinks", &json!({})).is_err(), "and the command is refused");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A chooser that answers each of `answers` in turn.
+fn chooser_of(answers: Vec<Option<PathBuf>>) -> FilePicker {
+    let answers = Mutex::new(VecDeque::from(answers));
+    Arc::new(move || answers.lock().unwrap().pop_front().flatten())
+}
+
+fn choose_local_file(w: &mut Window) {
+    press(w, "links.address.browse");
+    w.rest();
+    press(w, "links.address.browse.local");
+    w.rest();
+}
+
+#[test]
+fn local_file_puts_the_chosen_path_into_address_and_opens_nothing() {
+    let dir = TempDir::new("link-file");
+    let target = dir.file("target.txt");
+    std::fs::write(&target, "words").unwrap();
+    let picked = chooser_of(vec![Some(target.clone()), None]);
+    let mut w = edit_window_with([1400.0, 900.0], |app| app.with_link_file_picker(picked));
+    let id =
+        w.state_mut().execute("shape.drop", &json!({"master": "rectangle", "page": 1, "x": 3.0, "y": 6.0})).unwrap()["id"].as_u64().unwrap() as u32;
+    w.state_mut().execute("edit.select", &json!({"ids": [id]})).unwrap();
+    w.rest();
+    key(&mut w, Key::K, Modifiers::COMMAND);
+    press(&mut w, "links.address.browse");
+    w.rest();
+    assert!(!enabled(&w, "links.address.browse.internet"), "Internet Address... is greyed until the census reads it");
+    assert!(enabled(&w, "links.address.browse.local"));
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(state(&w)["hyperlinks"].is_object(), "Escape closed the menu and not the dialog");
+    choose_local_file(&mut w);
+    let path = target.to_str().unwrap();
+    assert_eq!(first_row(&w, "address"), path, "the full path");
+    assert!(state(&w)["hyperlinks"].is_object(), "the Hyperlinks dialog is still open");
+    assert!(!enabled(&w, "links.relative_path"), "the box stays greyed");
+    assert!(state(&w)["openedUrl"].is_null(), "nothing was opened");
+    assert!(state(&w)["fileDialog"].is_null(), "the chooser is closed");
+    // Cancel in the chooser changes nothing.
+    choose_local_file(&mut w);
+    assert_eq!(first_row(&w, "address"), path);
+    press(&mut w, "links.ok");
+    w.rest();
+    let links = links_of(&mut w, id);
+    assert_eq!((links.len(), links[0]["address"].as_str()), (1, Some(path)));
+    assert!(state(&w)["openedUrl"].is_null());
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn local_file_is_greyed_in_the_browser_version() {
+    let host: Arc<dyn FileHost> = crate::file_host::Page::new();
+    let picked = chooser_of(Vec::new());
+    let mut w = edit_window_with([1400.0, 900.0], |app| app.with_file_host(host).with_link_file_picker(picked));
+    let id =
+        w.state_mut().execute("shape.drop", &json!({"master": "rectangle", "page": 1, "x": 3.0, "y": 6.0})).unwrap()["id"].as_u64().unwrap() as u32;
+    w.state_mut().execute("edit.select", &json!({"ids": [id]})).unwrap();
+    w.rest();
+    run_command(&mut w, "window.hyperlinks", json!({}));
+    press(&mut w, "links.address.browse");
+    w.rest();
+    assert!(!enabled(&w, "links.address.browse.local"), "a browser gives no path");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn the_relative_path_box_is_greyed_on_a_drawing_never_saved() {
+    let (mut w, _) = with_shape("");
+    run_command(&mut w, "window.hyperlinks", json!({}));
+    w.get_by_label("Use relative path for hyperlink");
+    assert!(!enabled(&w, "links.relative_path"));
+    run_command(&mut w, "window.hyperlinks", json!({"close": true}));
+    // Provisional, until the census reads the box on a saved drawing: greyed there too.
+    let dir = TempDir::new("link-relative");
+    let path = dir.file("a.diacraft");
+    w.state_mut().execute("file.save_as", &json!({"path": path.to_str().unwrap()})).unwrap();
+    w.rest();
+    run_command(&mut w, "window.hyperlinks", json!({}));
+    assert!(!enabled(&w, "links.relative_path"));
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
 // ---- Field ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -380,4 +731,42 @@ fn a_picture_by_path_needs_no_dialog_and_what_cannot_be_inserted_is_said_in_word
     let refused = w.state_mut().execute("window.insertPicture", &json!({})).unwrap_err().to_string();
     assert!(refused.contains("no file dialog"), "{refused}");
     assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Pictures of the Hyperlinks dialog, the Address's Browse menu, the Hyperlink picker and its Zoom list, written to the folder `LINK_SHOTS` names, in a wide and a narrow window. Not a test
+/// of anything.
+#[test]
+#[ignore = "writes pictures of the link dialogs to LINK_SHOTS, for a person to look at"]
+fn a_look_at_the_link_dialogs() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = PathBuf::from(std::env::var_os("LINK_SHOTS").expect("LINK_SHOTS names the folder to write to"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (size, wide) in [([1280.0, 900.0], "wide"), ([640.0, 480.0], "narrow")] {
+        let textures = Textures::default();
+        let picked = chooser_of(vec![Some(PathBuf::from("/home/someone/Documents/drawings and reports/a very long folder name/target.txt"))]);
+        let app = DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None)
+            .with_inline_pictures(bundled_drawer())
+            .with_link_file_picker(picked);
+        let mut w = crate::support::fast_window_with(app, size, textures.clone());
+        w.rest();
+        run_command(&mut w, "page.add", json!({}));
+        let id = w.state_mut().execute("shape.drop", &json!({"master": "rectangle", "page": 1, "x": 3.0, "y": 4.0})).unwrap()["id"].as_u64().unwrap();
+        run_command(&mut w, "edit.select", json!({"ids": [id]}));
+        let shot = |w: &Window, name: &str| save_png(&dir.join(format!("{wide}-{name}.png")), paint(w, &textures));
+        run_command(&mut w, "window.hyperlinks", json!({}));
+        w.rest();
+        shot(&w, "1-hyperlinks-dialog");
+        press(&mut w, "links.address.browse");
+        w.rest();
+        shot(&w, "2-address-browse-menu");
+        press(&mut w, "links.address.browse.local");
+        w.rest();
+        shot(&w, "3-address-from-a-local-file");
+        browse_sub_address(&mut w);
+        shot(&w, "4-hyperlink-picker");
+        press(&mut w, "link_target.zoom");
+        w.rest();
+        shot(&w, "5-zoom-list");
+        assert_eq!(w.state().ui_panics(), 0);
+    }
 }

@@ -21,11 +21,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use diacraft_container::xml::{El, Node};
-use diacraft_doc::{Master, Sheet};
+use diacraft_doc::{Master, Shape, Sheet};
 use diacraft_sheetxml::Scope;
 use diacraft_sheetxml::model::cost::TREE_ITEM_BYTES;
 use diacraft_sheetxml::model::{
-    BlobId, BlobSink, BlobSource, Budget, CodecError, DecodeNote, MemBlobs, decode_master, decode_sheet, encode_master, encode_sheet,
+    BlobId, BlobSink, BlobSource, Budget, CodecError, DecodeNote, MemBlobs, decode_master, decode_shape, decode_sheet, encode_master, encode_shape,
+    encode_sheet,
 };
 use diacraft_sheetxml::passthrough::canonical_u32;
 
@@ -120,6 +121,11 @@ pub(crate) fn master_el(master: &Master, blobs: &mut MemBlobs) -> Result<El, Wri
     encode_master(master, blobs).map_err(write_refusal)
 }
 
+/// A shape whole, as the codec's `shape` element, for the marker of an entry: the pictures it shows are put in `blobs`.
+pub(crate) fn shape_node(shape: &Shape, blobs: &mut MemBlobs) -> Result<El, WriteError> {
+    encode_shape(shape, blobs).map_err(write_refusal)
+}
+
 /// A sheet as the codec's sheet element, for an entry of the file.
 pub(crate) fn sheet_node(sheet: &Sheet) -> Result<El, WriteError> {
     encode_sheet(sheet, &mut NoBlobs).map_err(write_refusal)
@@ -182,7 +188,7 @@ pub(crate) struct Ours;
 
 impl diacraft_sheetxml::Vocabulary for Ours {
     fn reads(self, uri: Option<&str>) -> bool {
-        uri.is_some_and(diacraft_doc::is_diacraft_urn)
+        uri == Some(diacraft_doc::DIACRAFT_URN)
     }
 }
 
@@ -299,6 +305,15 @@ pub(crate) fn decode_in_at<T>(
     what: &str,
     run: impl FnOnce(&mut Budget, &mut Vec<DecodeNote>) -> Result<T, CodecError>,
 ) -> Result<Option<T>, OdgError> {
+    decode_with(r, ("diacraft_file_unreadable", what), run)
+}
+
+/// [`decode_in_at`], with the class of the warning a damaged element gives.
+fn decode_with<T>(
+    r: &mut Reader<'_>,
+    (class, what): (&'static str, &str),
+    run: impl FnOnce(&mut Budget, &mut Vec<DecodeNote>) -> Result<T, CodecError>,
+) -> Result<Option<T>, OdgError> {
     let mut budget = room(r);
     let before = budget.clone();
     let mut notes: Vec<DecodeNote> = Vec::new();
@@ -310,7 +325,7 @@ pub(crate) fn decode_in_at<T>(
         Err(e) => {
             spent?;
             let why = refusal(r, e)?;
-            r.warn("diacraft_file_unreadable", || format!("{what} is damaged ({why}), and is left out"));
+            r.warn(class, || format!("{what} is damaged ({why}), and is left out"));
             return Ok(None);
         }
     };
@@ -362,6 +377,41 @@ fn declare_namespace(r: &mut Reader<'_>, master: &mut El) -> Result<(), OdgError
     r.take_bytes(declaration.len().saturating_add(super::names::URN.len()))?;
     master.attrs.push((declaration, super::names::URN.to_owned()));
     Ok(())
+}
+
+/// A `marker` element of an entry (item 4): how many member shapes come before the marker, and the marker, pictures from `pictures`. **The document file
+/// never adds a shape that the markup has no element for**: one whose `at` is not such a number, whose child is not a `shape` the codec reads, or whose shape is not deleted is left out with
+/// `diacraft_marker_unread`. The decode is charged to the reader, and the shapes and cells of the marker are counted against the document's.
+pub(crate) fn read_marker(r: &mut Reader<'_>, el: &El, sc: &Sc, pictures: &Pictures) -> Result<Option<(u32, Arc<Shape>)>, OdgError> {
+    r.saw_element();
+    r.take_items(1 + el.attrs.len())?;
+    let at = el.attr("at").and_then(canonical_u32);
+    let child = el.elements().next().filter(|child| sc.enter(child).is(child, "shape"));
+    let unread = |r: &mut Reader<'_>| {
+        r.warn("diacraft_marker_unread", || "a deleted-member marker in DiaCraft's document file does not read, and is left out".to_owned());
+    };
+    let (Some(at), Some(child)) = (at, child) else {
+        unread(r);
+        return Ok(None);
+    };
+    let what = "a deleted-member marker in DiaCraft's document file";
+    let Some(shape) = decode_with(r, ("diacraft_marker_unread", what), |budget, notes| decode_shape(child, pictures, budget, notes))? else {
+        return Ok(None);
+    };
+    if !shape.del {
+        unread(r);
+        return Ok(None);
+    }
+    let shape = Arc::new(shape);
+    count_shape(r, &shape)?;
+    Ok(Some((at, shape)))
+}
+
+/// Counts a shape read from DiaCraft's data, and what is under it, against the document's shapes and cells.
+pub(crate) fn count_shape(r: &mut Reader<'_>, shape: &Arc<Shape>) -> Result<(), OdgError> {
+    let figures = crate::figures::of_shapes([shape]);
+    r.count_shapes(usize::try_from(figures.shapes).unwrap_or(usize::MAX))?;
+    r.count_cells(usize::try_from(figures.cells).unwrap_or(usize::MAX))
 }
 
 /// A `sheet` element read as a sheet, as an entry of the file holds one. Its cells are counted against the document's. `None` for a sheet the codec found damaged.

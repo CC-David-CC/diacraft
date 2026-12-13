@@ -221,6 +221,23 @@ pub(crate) fn row_of(carried: &CRow, ix: u32, frame: &Frame) -> Arc<Row> {
     }
 }
 
+/// The row `ix` for a carried row that was a **relative row** in the shape (`RelMoveTo`, `RelLineTo`, `RelEllipticalArcTo`): the same kind again, its coordinates the plain shares of
+/// `frame` and not formulas of it ("a `Rel` row stays a `Rel` row with its new shares"). `None` for a row that has no relative form.
+pub(crate) fn rel_row_of(carried: &CRow, ix: u32, frame: &Frame) -> Option<Arc<Row>> {
+    let sx = |p: Point| share_value(p.x - frame.min.x, frame.width);
+    let sy = |p: Point| share_value(p.y - frame.min.y, frame.height);
+    Some(match carried {
+        CRow::Move(p) => row(ix, "RelMoveTo", vec![("X", sx(*p)), ("Y", sy(*p))]),
+        CRow::Line(p) => row(ix, "RelLineTo", vec![("X", sx(*p)), ("Y", sy(*p))]),
+        CRow::EllipticalArc { to, mid, angle, ratio } => row(
+            ix,
+            "RelEllipticalArcTo",
+            vec![("X", sx(*to)), ("Y", sy(*to)), ("A", sx(*mid)), ("B", sy(*mid)), ("C", number(*angle)), ("D", number(*ratio))],
+        ),
+        _ => return None,
+    })
+}
+
 /// The section a carried section becomes: its own rows in the new frame, and the values of its own `NoFill`, `NoLine`, `NoSnap` and `NoQuickDrag`.
 pub(super) fn section_of(rows: &[CRow], from: &Sect, frame: &Frame, ix: u32) -> Section {
     let mut section = flagged(ix, from.flags.no_fill);

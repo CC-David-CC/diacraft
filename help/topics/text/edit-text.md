@@ -1,8 +1,8 @@
 ---
 id: edit-text
 title: Type and edit text on a shape
-summary: Edit a shape's text where it stands, select and replace it, add a text box, and finish or undo the change.
-keywords: text, edit text, type, label, F2, double click, caret, cursor, select all, text box, text block, escape, undo
+summary: Edit a shape's text where it stands, select and replace it, add a text box, across or vertical, and finish or undo the change.
+keywords: text, edit text, type, label, F2, double click, caret, cursor, select all, text box, vertical text box, text block, escape, undo
 unlisted: no
 site: no
 ---
@@ -40,6 +40,18 @@ What you typed is kept and shows at once. Editing that changes nothing leaves th
 3. Type the words, then finish as above.
 
 A box you leave empty is not made.
+
+On the Insert tab, [Text Box](ctl:TextBoxInsertMenu) and its row [Draw Horizontal Text Box](ctl:TextBoxInsertHorizontal) pick the same Text tool.
+
+The Text Box button takes the last row chosen from its arrow. After you choose [Vertical Text Box](ctl:TextBoxInsertVertical), it reads Vertical Text Box and turns on the vertical tool. Choose Draw Horizontal Text Box to make it read Text Box again.
+
+## Add a vertical text box
+
+1. On the Insert tab, open the arrow of [Text Box](ctl:TextBoxInsertMenu) and choose [Vertical Text Box](ctl:TextBoxInsertVertical).
+2. Click a blank part of the page, or drag a box. A click makes a tall, narrow box, 0.32 inches wide and 2.11 inches tall, with the place you clicked near its right side. A drag makes a box of the size you drag.
+3. Type the words, then finish as above.
+
+When you finish, the words run down the box: East Asian letters stand upright, and other letters lie on their sides. While you type, they are shown across. [Vertical Text](ctl:TextDirectionVertical) on the Home tab turns the text of any shape between the two.
 
 ## Move or turn a connector label
 

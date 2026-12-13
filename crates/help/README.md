@@ -5,7 +5,7 @@ hold that help to the rules: a small Markdown format with one parser, translatio
 the tables that connect an app's controls to its topics, and the web addresses a help link may open. It names no app: what belongs to the app that uses it is one file,
 [`src/host.rs`](src/host.rs). It is built inside DiaCraft and shaped to move to the shared craft libraries as `craft-help` with no change to its logic.
 
-It depends on `unicode-normalization` and nothing else, has no TOML, serde, logging or network code, `forbid`s `unsafe`, and builds for the browser (`wasm32`).
+It depends on the `icu_normalizer` and `icu_properties` crates and nothing else, has no TOML, serde, logging or network code, `forbid`s `unsafe`, and builds for the browser (`wasm32`).
 
 ## What is in it
 

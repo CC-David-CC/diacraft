@@ -21,7 +21,10 @@
 //! **The ghost is the shape the drop makes** (U49). A master is not dropped at the size it is listed at: beyond the range of eight of the page's drawing scale it keeps its size
 //! on paper, and a group whose height follows its text has the height of its text. So the engine drops the master on a copy of the document
 //! (`snap::drop_preview`) and the window keeps what that made ([`TileShape`]): the box's size on paper, which the ghost is drawn at and the snap's box has, and the places the
-//! master brings, moved with the pointer. It is worked out **once for a drag**, and again only when the drawing changes (its revision, which a change of the page's scale is), never for a frame.
+//! master brings, moved with the pointer. It is worked out **once for a drag**, and again only when the drawing changes (its revision, which a change of the page's scale is) or, in the
+//! browser, a stencil's file comes (the master dropped before it could not be), never for a frame.
+//!
+//! **A drop of a stencil whose file has not come waits** (`stencil_host.rs`), and is followed when it is made as one that did not wait ([`DiacraftApp::finish_drop`]).
 
 use std::sync::Arc;
 
@@ -33,10 +36,11 @@ use egui::{CursorIcon, Id, LayerId, Order, Pos2, Rect, Response, Shape, Stroke, 
 use serde_json::{Value, json};
 
 use super::geom::{self, P};
-use super::inch;
 use super::list_place::paint_places;
 use super::snapping::{Mark, sent, view_of};
+use super::{HIT_REACH, inch};
 use crate::app::DiacraftApp;
+use crate::stencil_host::PersonDrop;
 use crate::stencils::{Figure, MasterInfo};
 use crate::theme::Tokens;
 
@@ -61,9 +65,9 @@ fn report_words(answer: &Value) -> Option<String> {
 }
 
 /// Whether an AutoConnect arrow takes `master` let go on it: not a part of a structure, which is no shape to join, nor a page-sized master, whose drop stands on the page
-/// wherever it is let go. Either is dropped as a drop of it is.
+/// wherever it is let go, nor the Raised Bed, which no connector joins. Each is dropped as a drop of it is.
 fn joins_on_arrow(master: &MasterInfo, page_sized: bool) -> bool {
-    !master.part && !page_sized
+    !master.part && !page_sized && master.id != diacraft_engine::draw::garden::BED_MASTER
 }
 
 /// Where a point of `figure` (its longer side 1, y up) stands in `rect`, the figure's box stretched over it.
@@ -84,8 +88,8 @@ pub struct TileDrag {
 /// Where a master dropped now would land: the page, its centre there, and what the snap pulled it to.
 type DropLanding = (u32, P, Vec<Mark>);
 
-/// The master, page, drawing generation and revision used for a preview.
-type TileSource = (String, u32, u64, u64);
+/// The master, page, drawing generation and revision used for a preview, and how many stencil files had come.
+type TileSource = (String, u32, u64, u64, u64);
 
 /// The view parameters supplied to both the preview snap and the engine drop that commits it.
 #[derive(Clone, Copy, PartialEq)]
@@ -109,7 +113,8 @@ pub struct TileShape {
     height: f64,
 }
 
-/// A [`TileShape`] and what it was made for: the master, the page, and the drawing's generation and revision. A frame with all of them as they were makes no drop.
+/// A [`TileShape`] and what it was made for: the master, the page, the drawing's generation and revision, and the stencil files that had come. A frame with all of them as they
+/// were makes no drop.
 pub struct TileShapeKept {
     key: TileSource,
     shape: TileShape,
@@ -210,15 +215,27 @@ impl DiacraftApp {
     }
 
     /// The page on view and the point of it under the pointer, if the pointer is over the drawing area.
-    fn canvas_page_point(&mut self, ctx: &egui::Context) -> Option<(super::Cx, P)> {
+    pub(crate) fn canvas_page_point(&mut self, ctx: &egui::Context) -> Option<(super::Cx, P)> {
         let page = self.current_page()?;
         let cx = self.cx_of(page)?;
         let pointer = ctx.input(|i| i.pointer.latest_pos())?;
         cx.area.contains(pointer).then(|| (cx, cx.page_at(pointer)))
     }
 
+    /// The front-most shape of the page of `cx` at the page point `p`, as a click on the drawing meets it and with the reach of a click: what a row dragged out of the
+    /// External Data window is let go on (`external_data/drag.rs`).
+    pub(crate) fn shape_under(&mut self, cx: &super::Cx, p: P) -> Option<u32> {
+        self.ensure_scene(cx.page);
+        self.ui.edit.scene.as_ref().and_then(|scene| scene.hit(p, cx.reach(HIT_REACH))).map(|item| item.id)
+    }
+
+    /// The smallest box that holds shape `id` of the page on view, in inches of the page: lower left, then upper right. `None` for a shape the page's scene does not hold.
+    pub(crate) fn scene_box(&self, id: u32) -> Option<(P, P)> {
+        self.ui.edit.scene.as_ref()?.get(id).map(|item| item.bounds)
+    }
+
     fn tile_source(&self, page: u32, master: &MasterInfo) -> TileSource {
-        (master.key(), page, self.ui.generation, self.session.revision())
+        (master.key(), page, self.ui.generation, self.session.revision(), self.ui.stencil_files.arrivals)
     }
 
     fn drop_view(&self, cx: &super::Cx) -> DropView {
@@ -313,17 +330,31 @@ impl DiacraftApp {
     }
 
     /// Drops the master centred at `centre` on `page` and selects it; with `snap`, the engine snaps it by the document's settings in that view. → whether
-    /// the drop made a shape.
+    /// the drop made a shape. A drop that waits for its stencil's file is not made yet, and is followed when it is.
     fn drop_master(&mut self, page: u32, master: &MasterInfo, centre: P, snap: Option<DropView>) -> bool {
         let params = Self::drop_params(page, master, centre, snap);
-        let Some(answer) = self.run_edit("shape.drop", &params) else { return false };
+        let Some(answer) = self.run_drop("shape.drop", &params, PersonDrop::One { page }) else { return false };
+        self.finish_drop(page, &answer)
+    }
+
+    /// Runs `id`, a drop a person made: if it waits for a stencil's file, it is followed as a person's drop when it is made.
+    pub(super) fn run_drop(&mut self, id: &str, params: &Value, drop: PersonDrop) -> Option<Value> {
+        self.ui.stencil_files.person_drop = Some(drop);
+        let answer = self.run_edit(id, params);
+        self.ui.stencil_files.person_drop = None;
+        answer
+    }
+
+    /// What the window does after a drop a person made on `page`, whose `shape.drop` answered `answer`: the snap it took, the words of a report with nothing to report, the
+    /// preview kept until the picture shows the shape, the shape selected, and the dialog the drop asks for. → whether a shape was made.
+    pub(crate) fn finish_drop(&mut self, page: u32, answer: &Value) -> bool {
         self.ui.edit.last_snap = answer.get("snap").cloned();
         // A report master that found nothing to report places nothing and says so: its words are the notice, set after the command that
         // took the last one away.
-        if let Some(words) = report_words(&answer) {
+        if let Some(words) = report_words(answer) {
             self.set_notice(&words);
         }
-        let Some(id) = new_shape(&answer) else { return false };
+        let Some(id) = new_shape(answer) else { return false };
         self.keep_preview(page, &[id]);
         self.select(&[id]);
         // The dialog the master declares, or the values it asks for on drop (`drop_dialogs.rs`).
@@ -363,7 +394,14 @@ impl DiacraftApp {
             .zip(&places)
             .map(|(master, at)| json!({"command": "shape.drop", "params": Self::drop_params(page, master, *at, snap)}))
             .collect();
-        let Some(answer) = self.run_edit("command.batch", &json!({"commands": steps, "label": "Insert Shapes"})) else { return };
+        let params = json!({"commands": steps, "label": "Insert Shapes"});
+        let Some(answer) = self.run_drop("command.batch", &params, PersonDrop::Many { page }) else { return };
+        self.finish_insert(page, &answer);
+    }
+
+    /// What the window does after several masters were inserted at once on `page` (`command.batch` answered `answer`): the new shapes' preview kept and the shapes selected, and
+    /// the dialog the drop asks for.
+    pub(crate) fn finish_insert(&mut self, page: u32, answer: &Value) {
         let ids: Vec<u32> =
             answer.get("results").and_then(Value::as_array).map(|results| results.iter().filter_map(new_shape).collect()).unwrap_or_default();
         if let Some(words) = answer.get("results").and_then(Value::as_array).and_then(|results| results.iter().find_map(report_words)) {

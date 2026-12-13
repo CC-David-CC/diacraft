@@ -66,7 +66,10 @@ impl ShapeIndex {
                 uncharged = 0;
             }
             index.entries.push(Entry { parent, at: u32::try_from(next).unwrap_or(u32::MAX) });
-            index.by_id.entry(shape.id).or_insert(me);
+            // A deleted-member marker is no shape to find.
+            if !shape.del {
+                index.by_id.entry(shape.id).or_insert(me);
+            }
             if stack.len() < MAX_SHAPE_DEPTH {
                 stack.push((me, &shape.children, 0));
             }
@@ -134,7 +137,7 @@ pub(crate) fn peer_names(level: &ShapeList, charge: Charge<'_>) -> PeerNames {
             }
             uncharged = 0;
         }
-        let Some(name) = shape.name_u.clone().or_else(|| shape.name.clone()) else { continue };
+        let Some(name) = shape.name_u.clone().or_else(|| shape.name.clone()).filter(|_| !shape.del) else { continue };
         match names.get_mut(&name) {
             None => {
                 names.insert(name, Places::One(place));

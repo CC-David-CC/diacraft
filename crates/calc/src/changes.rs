@@ -25,6 +25,7 @@ use diacraft_doc::{
     Cell, CellAddr, CellName, Cells, Connect, Document, Formula, FormulaSlot, MAX_SHAPE_DEPTH, Owner, Page, RowKey, Section, SectionKey, Shape,
     ShapeList, ShapeRef, SharedVec, Sheet, SheetRef,
 };
+use diacraft_sort::SharedSort as _;
 
 use crate::index::ReaderIndex;
 use crate::pages::PageNames;
@@ -654,7 +655,7 @@ fn compare_page(old: &Arc<Page>, new: &Arc<Page>, page: u32, changes: &mut Chang
         changes.removed.extend(before.keys().filter(|key| !after.contains_key(*key)).filter_map(|(chain, _)| chain.last().copied()));
         // In the order of the places, so that what is worked out and written does not depend on the hash map.
         let mut now_shapes: Vec<(&ShapeKey, &Placed<'_>)> = after.iter().collect();
-        now_shapes.sort_by(|a, b| a.1.path.cmp(&b.1.path));
+        now_shapes.shared_sort_by(|a, b| a.1.path.cmp(&b.1.path));
         for (key, now) in now_shapes {
             let sheet_ref = SheetRef::Shape(ShapeRef { owner, path: now.path.clone() });
             let Some(was) = before.get(key) else {

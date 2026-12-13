@@ -148,3 +148,6 @@ pub(crate) fn assemble(kind: Kind, frame: Frame, items: Vec<Item>, clips: Vec<mo
     }
     pic
 }
+
+#[cfg(kani)]
+mod kani_proofs;

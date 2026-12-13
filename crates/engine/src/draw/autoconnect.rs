@@ -27,15 +27,22 @@
 //! **If the nearest such shape is joined to `from` already** by a connector (either way round) there is no neighbour: the click makes a copy, as an arrow does that has nothing to join,
 //! and never a second connector between the same two shapes; the shapes beyond are not looked at. [`autoconnect_join`] joins `from` to a shape that is there (a click's
 //! neighbour, or the shape a drag from an arrow was let go on) with the connector, from `from`'s point that faces the arrow to the nearest point of
-//! the other shape, or to the one a drag named.
+//! the other shape, or to the one a drag named. **A drawn line is joined too**, at the place of it nearest `from` (a connection point made there);
+//! a drawn line has no arrows of its own and is no neighbour of a click.
+//!
+//! The owner's ruling of 2026-12-08: a Raised Bed takes no AutoConnect, since no connector joins one. It has no arrows, [`autoconnect`] and
+//! [`autoconnect_join`] refuse it in words, and [`neighbour`] never answers one.
 //!
 //! One undo step: the shape, its move and the connector.
 
 use std::collections::HashMap;
 
 use diacraft_doc::Document;
+use diacraft_sort::SharedSort as _;
 
 use super::connectors::{ConnectorInfo, End, attach_connector_above};
+use super::garden::is_bed_at;
+use super::pen::oned::is_drawn_line_at;
 use super::read::Reader;
 use super::route::{Dir, P};
 use super::settle::settle;
@@ -58,6 +65,14 @@ const MAX_JOINED_KEPT: usize = 4_096;
 
 /// How many rows of the `Connection` section a shape may hold to be a neighbour: the snap's own limit for the points it reads of the shapes round a pointer.
 const MAX_POINT_ROWS: usize = 256;
+
+/// Refuses a Raised Bed in words.
+fn refuse_bed(reader: &Reader<'_>, id: u32, at: &diacraft_doc::ShapeRef) -> Result<(), Problem> {
+    if is_bed_at(reader, at) {
+        return Err(Problem::bad(format!("shape {id} is a Raised Bed, which no connector joins: AutoConnect takes no bed")));
+    }
+    Ok(())
+}
 
 /// What AutoConnect made.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,6 +195,7 @@ pub fn autoconnect(
         if reader.is_one_d(&diacraft_doc::SheetRef::Shape(at.clone())) {
             return Err(Problem::bad(format!("shape {from} is a connector and has no AutoConnect arrows")));
         }
+        refuse_bed(&reader, from, &at)?;
         let source = bounds(&reader.corners(&at));
         if !(source.0.is_finite() && source.1.is_finite() && source.2.is_finite() && source.3.is_finite()) {
             return Err(Problem::failed(format!("shape {from} has no box to place a shape beside")));
@@ -187,6 +203,14 @@ pub fn autoconnect(
         (source, centre_of(source), gap(&reader, page, dir))
     };
     let (shape, stands) = make(doc, source_centre)?;
+    {
+        // A bed dropped from a master on an arrow, or by a program that names one, is joined to nothing either. The edit is not kept.
+        let reader = Reader::new(doc);
+        let at = reader.find(page, shape).ok_or_else(|| Problem::failed("the shape that was made is not on the page"))?;
+        if is_bed_at(&reader, &at) {
+            return Err(Problem::bad("a Raised Bed is joined by no connector: AutoConnect makes none, drop it with shape.drop"));
+        }
+    }
     let (now, size, blocked) = {
         let reader = Reader::new(doc);
         let at = reader.find(page, shape).ok_or_else(|| Problem::failed("the shape that was made is not on the page"))?;
@@ -286,7 +310,7 @@ fn joined(doc: &Document, page: u32, a: u32, b: u32) -> bool {
 pub fn neighbour(doc: &Document, page: u32, from: u32, dir: Dir) -> Option<u32> {
     let reader = Reader::new(doc);
     let at = reader.find(page, from)?;
-    if reader.is_one_d(&diacraft_doc::SheetRef::Shape(at.clone())) {
+    if reader.is_one_d(&diacraft_doc::SheetRef::Shape(at.clone())) || is_bed_at(&reader, &at) {
         return None;
     }
     let source = bounds(&reader.corners(&at));
@@ -314,11 +338,11 @@ pub fn neighbour(doc: &Document, page: u32, from: u32, dir: Dir) -> Option<u32> 
             found.push((distance, offset, s.id, i));
         }
     }
-    found.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)).then(x.2.cmp(&y.2)));
-    // The nearest that a connector can be glued to: a shape with no connection point is glued to as a whole; one whose section is past what a call reads is passed over.
+    found.shared_sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)).then(x.2.cmp(&y.2)));
+    // The nearest that a connector can be glued to: a shape with no connection point is glued to as a whole; one whose section is past what a call reads is passed over, and so is a bed.
     let nearest = found.into_iter().find(|(.., i)| {
         let candidate = diacraft_doc::ShapeRef { owner: diacraft_doc::Owner::Page(page), path: vec![u32::try_from(*i).unwrap_or(u32::MAX)] };
-        reader.connection_points_within(&candidate, MAX_POINT_ROWS).is_some()
+        !is_bed_at(&reader, &candidate) && reader.connection_points_within(&candidate, MAX_POINT_ROWS).is_some()
     })?;
     (!joined(doc, page, from, nearest.2)).then_some(nearest.2)
 }
@@ -338,9 +362,12 @@ pub fn autoconnect_join(doc: &mut Document, page: u32, from: u32, dir: Dir, to: 
         let from_at = reader.find(page, from).ok_or_else(|| Problem::bad(format!("page {page} has no shape {from}")))?;
         let to_at = reader.find(page, to).ok_or_else(|| Problem::bad(format!("page {page} has no shape {to}")))?;
         for (id, at) in [(from, &from_at), (to, &to_at)] {
-            if reader.is_one_d(&diacraft_doc::SheetRef::Shape(at.clone())) {
+            // A drawn line is joined too, at the place of it nearest the other end: every other one-dimensional shape is a connector, which AutoConnect
+            // does not join, and nothing is joined from one.
+            if reader.is_one_d(&diacraft_doc::SheetRef::Shape(at.clone())) && !(id == to && is_drawn_line_at(&reader, at)) {
                 return Err(Problem::bad(format!("shape {id} is a connector: AutoConnect joins shapes")));
             }
+            refuse_bed(&reader, id, at)?;
         }
         let source = bounds(&reader.corners(&from_at));
         if !is_finite(source) {

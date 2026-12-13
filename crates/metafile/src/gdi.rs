@@ -885,3 +885,6 @@ pub(crate) struct TextOut<'a> {
     pub rect: Option<[f64; 4]>,
     pub options: u32,
 }
+
+#[cfg(kani)]
+mod kani_k5;

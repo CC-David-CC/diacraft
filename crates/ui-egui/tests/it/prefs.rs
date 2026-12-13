@@ -10,7 +10,7 @@ use diacraft_ui_egui::prefs_host::{LocaleSource, MemoryHost, Profile, WindowPref
 use eframe::App;
 use serde_json::json;
 
-use crate::support::{run_command, window};
+use crate::support::{Rest, TempDir, run_command, window};
 
 fn profile(host: &Arc<MemoryHost>) -> Profile<WindowPrefs> {
     Profile::<WindowPrefs>::open_host(host.clone(), LocaleSource::Fixed(Some("fr_FR.UTF-8".to_owned()))).0
@@ -48,7 +48,7 @@ fn the_window_keeps_the_engines_sections_and_its_own_in_one_file() {
     let mut p = profile(&host);
     p.flush().unwrap();
     let text = host.config_text().unwrap();
-    for section in ["[proofing]", "[autocorrect]", "[autocorrect.exceptions]", "[language]", "[interface]"] {
+    for section in ["[proofing]", "[autocorrect]", "[autocorrect.exceptions]", "[language]", "[themes]", "[interface]"] {
         assert!(text.contains(section), "{section} in\n{text}");
     }
     assert!(text.starts_with(&format!("schema_version = {SCHEMA_VERSION}")), "{text}");
@@ -154,4 +154,53 @@ fn a_read_only_profile_does_not_stop_the_window_closing() {
     w.step();
     w.state_mut().on_exit();
     assert_eq!(host.config_text().as_deref(), Some("schema_version = 99\n"), "a newer file is never written over");
+}
+
+/// Apply Theme to New Shapes is the person's, kept in `[themes]`: the window takes it from the settings, a command changes it and the next frame saves
+/// it, and no drawing holds it.
+#[test]
+fn the_window_keeps_apply_theme_to_new_shapes() {
+    let (host, app, notes) = open_text(Some("schema_version = 1\n\n[themes]\napply_to_new_shapes = false\n"));
+    assert!(notes.is_empty(), "{notes:?}");
+    let mut w = window(app, [900.0, 600.0]);
+    w.step();
+    assert!(!w.state().session().apply_theme_to_new_shapes(), "the settings' value");
+    assert_eq!(w.state_mut().execute("theme.apply_to_new_shapes", &json!({})).unwrap(), json!({"on": false}));
+    run_command(&mut w, "theme.apply_to_new_shapes", json!({"on": true}));
+    w.step();
+    let text = host.config_text().unwrap();
+    assert!(text.contains("apply_to_new_shapes = true"), "{text}");
+    run_command(&mut w, "theme.apply_to_new_shapes", json!({"on": false}));
+    // No frame in between: the window is closing.
+    w.state_mut().on_exit();
+    let text = host.config_text().unwrap();
+    assert!(text.contains("apply_to_new_shapes = false"), "{text}");
+}
+
+#[test]
+fn a_settings_file_with_no_themes_section_has_the_setting_on() {
+    let (_, app, notes) = open_text(Some("schema_version = 1\n"));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(app.session().apply_theme_to_new_shapes());
+}
+
+/// Opening a file gives the window another session: the person's setting goes with the person, not with the drawing, so the new session has it too.
+#[test]
+fn a_file_opened_in_the_window_keeps_apply_theme_to_new_shapes() {
+    let dir = TempDir::new("prefs-themes-open");
+    let path = dir.file("drawing.diacraft");
+    let mut saved = Session::new();
+    saved.execute("file.new", &json!({})).unwrap();
+    saved.execute("file.save_as", &json!({"path": path.to_str().unwrap()})).unwrap();
+    let (host, app, _) = open_text(Some("schema_version = 1\n\n[themes]\napply_to_new_shapes = false\n"));
+    let mut w = window(app, [900.0, 600.0]);
+    w.step();
+    let ctx = w.ctx.clone();
+    w.state_mut().open_path(&ctx, path);
+    w.rest();
+    assert!(w.state().open_error().is_none(), "{:?}", w.state().open_error());
+    assert!(w.state().session().document().is_some(), "the file was opened");
+    assert!(!w.state().session().apply_theme_to_new_shapes());
+    w.state_mut().on_exit();
+    assert!(host.config_text().unwrap().contains("apply_to_new_shapes = false"), "and the settings were not written over");
 }

@@ -297,8 +297,50 @@ fn a_custom_scale_takes_a_length_on_paper_and_the_length_it_stands_for() {
     close(&json!(num(&s, 1, "PageWidth")), 11.0 * 50.0);
     assert_eq!(r["scale"]["family"], "custom");
     // 1:1 is no scale at all.
-    run(&mut s, "page.scale", json!({"paper": 3, "drawing": 3}));
+    run(&mut s, "page.scale", json!({"paper": 3, "paper_unit": "in", "drawing": 3, "drawing_unit": "in"}));
     assert_eq!((cell(&s, 1, "DrawingScaleType").as_deref(), cell(&s, 1, "PageWidth").as_deref()), (Some("0"), Some("11")));
+}
+
+#[test]
+fn a_scale_with_no_units_keeps_the_units_of_a_page_in_millimetres() {
+    let mut s = blank_session();
+    run(&mut s, "page.scale", json!({"paper": 1, "paper_unit": "mm", "drawing": 1, "drawing_unit": "mm"}));
+    let r = run(&mut s, "page.scale", json!({"paper": 1, "drawing": 50}));
+    assert_eq!((r["scale"]["paper_unit"].as_str(), r["scale"]["drawing_unit"].as_str()), (Some("MM"), Some("MM")));
+    close(&r["scale"]["paper"], 1.0);
+    close(&r["scale"]["drawing"], 50.0);
+    close(&r["drawing"]["units_per_inch"], 50.0);
+    assert_eq!((unit(&s, 1, "PageScale").as_deref(), unit(&s, 1, "DrawingScale").as_deref()), (Some("MM"), Some("MM")));
+}
+
+#[test]
+fn a_scale_with_no_units_keeps_a_page_in_inches() {
+    let mut s = blank_session();
+    let r = run(&mut s, "page.scale", json!({"paper": 1, "drawing": 50}));
+    assert_eq!((r["scale"]["paper_unit"].as_str(), r["scale"]["drawing_unit"].as_str()), (Some("IN_F"), Some("IN_F")));
+    assert_eq!((cell(&s, 1, "PageScale").as_deref(), unit(&s, 1, "PageScale").as_deref()), (Some("1"), Some("IN_F")));
+    assert_eq!((cell(&s, 1, "DrawingScale").as_deref(), unit(&s, 1, "DrawingScale").as_deref()), (Some("50"), Some("IN_F")));
+}
+
+#[test]
+fn a_scale_with_no_units_keeps_each_unit_of_a_page_with_millimetres_on_paper_and_metres_in_the_drawing() {
+    let mut s = blank_session();
+    run(&mut s, "page.scale", json!({"paper": 1, "paper_unit": "mm", "drawing": 1, "drawing_unit": "m"}));
+    let r = run(&mut s, "page.scale", json!({"paper": 1, "drawing": 50}));
+    assert_eq!((r["scale"]["paper_unit"].as_str(), r["scale"]["drawing_unit"].as_str()), (Some("MM"), Some("M")));
+    assert_eq!((unit(&s, 1, "PageScale").as_deref(), unit(&s, 1, "DrawingScale").as_deref()), (Some("MM"), Some("M")));
+}
+
+#[test]
+fn a_class_dropped_after_a_scale_with_no_units_is_the_class_of_the_page_units() {
+    let mut s = blank_session();
+    run(&mut s, "page.scale", json!({"paper": 1, "paper_unit": "mm", "drawing": 1, "drawing_unit": "mm"}));
+    run(&mut s, "page.scale", json!({"paper": 1, "drawing": 50}));
+    let answer = run(&mut s, "shape.drop", json!({"master": "uml-class.class", "page": 1, "x": 3.0, "y": 3.0}));
+    let id = u32::try_from(answer["id"].as_u64().unwrap()).unwrap();
+    let frame = shape_frame(s.document().unwrap(), 1, id).unwrap();
+    let width_mm = frame.width / 50.0 * 25.4;
+    assert!((width_mm - 65.0).abs() < 1e-3, "the metric Class is 65 mm wide on paper, not the US one: {width_mm}");
 }
 
 #[test]
@@ -1114,4 +1156,74 @@ fn the_architectural_sixteenth_scale_is_gone_and_a_page_at_it_names_no_preset() 
     let r = run(&mut s, "page.scale", json!({"paper": 1.0 / 16.0, "drawing": 1, "drawing_unit": "ft"}));
     assert_eq!((cell(&s, 1, "PageScale").as_deref(), cell(&s, 1, "DrawingScale").as_deref()), (Some("0.0625"), Some("12")));
     assert!(r["scale"]["preset"].is_null(), "the page is no listed scale: {r}");
+}
+
+#[test]
+fn resizing_paper_left_and_bottom_carries_the_page_on_a_scale_in_one_undo_step() {
+    let mut s = blank_session();
+    run(&mut s, "page.size", json!({"page": 1, "width": 8, "height": 6}));
+    run(&mut s, "page.scale", json!({"page": 1, "paper": 1, "drawing": 2}));
+    let a = drop_at(&mut s, 2.0, 3.0);
+    let b = drop_at(&mut s, 6.0, 3.0);
+    let connector = run(&mut s, "connector.add", json!({"page": 1, "from": {"id": a}, "to": {"id": b}}));
+    let connector = u32::try_from(connector["id"].as_u64().unwrap()).unwrap();
+    auto_size_on(&mut s);
+    let before = s.document().unwrap().clone();
+    let steps = undo_steps(&s);
+    let start = pin(&s, 1, a);
+    let path = crate::edit::route(&before, connector);
+
+    run(
+        &mut s,
+        "command.batch",
+        json!({
+            "commands": [
+                {"command": "page.auto_size", "params": {"page": 1, "on": false}},
+                {"command": "page.size", "params": {"page": 1, "width": 9, "height": 5, "origin_x": -1, "origin_y": 1}}
+            ], "label": "Resize page"
+        }),
+    );
+    let setup = run(&mut s, "page.setup", json!({"page": 1}));
+    close(&setup["width"], 9.0);
+    close(&setup["height"], 5.0);
+    assert_eq!(setup["auto_size"], false);
+    let pin = pin(&s, 1, a);
+    assert!(near(pin.0 - start.0, 2.0) && near(pin.1 - start.1, -2.0), "{pin:?}, from {start:?}");
+    let after_path = crate::edit::route(s.document().unwrap(), connector);
+    assert_eq!(path.len(), after_path.len(), "a change of origin is not a new route");
+    for (old, new) in path.iter().zip(after_path) {
+        assert!(near(new.0 - old.0, 2.0) && near(new.1 - old.1, -2.0), "{old:?} -> {new:?}");
+    }
+    assert_eq!(undo_steps(&s), steps + 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.document().unwrap(), &before);
+}
+
+#[test]
+fn resize_uses_the_rendered_paper_size_when_one_scale_cell_is_zero() {
+    let mut s = blank_session();
+    set_cells(&mut s, 1, &[("PageWidth", "16"), ("PageHeight", "12"), ("PageScale", "0"), ("DrawingScale", "2")]);
+    let paper = |s: &Session| diacraft_render::page_paper_size(s.document().unwrap(), 1).unwrap();
+    assert_eq!(paper(&s), (8.0, 6.0));
+    let result = run(&mut s, "page.size", json!({"page": 1, "width": 9, "height": 6, "origin_x": 0}));
+    close(&result["width"], 9.0);
+    close(&result["height"], 6.0);
+    assert_eq!(paper(&s), (9.0, 6.0));
+    assert_eq!(cell(&s, 1, "PageScale").as_deref(), Some("0"));
+}
+
+#[test]
+fn a_scale_cell_that_cannot_be_read_counts_as_one_whatever_command_reads_the_scale() {
+    // `DrawingScale` over `PageScale`, each cell that is 0 or negative counting as 1 on its own, as the renderer's paper size reads them.
+    for (paper, drawing, want) in [("0", "2", 2.0), ("2", "0", 0.5), ("-1", "3", 3.0), ("4", "-2", 0.25), ("0", "0", 1.0), ("2", "6", 3.0)] {
+        let mut s = blank_session();
+        set_cells(&mut s, 1, &[("PageWidth", "16"), ("PageHeight", "12"), ("PageScale", paper), ("DrawingScale", drawing)]);
+        let worked = diacraft_engine::draw::units_per_inch(s.document().unwrap(), 1);
+        assert!(near(worked, want), "PageScale {paper}, DrawingScale {drawing}: {worked}, not {want}");
+        let setup = run(&mut s, "page.setup", json!({"page": 1}));
+        close(&setup["drawing"]["units_per_inch"], want);
+        let (width, height) = diacraft_render::page_paper_size(s.document().unwrap(), 1).unwrap();
+        close(&setup["width"], width);
+        close(&setup["height"], height);
+    }
 }

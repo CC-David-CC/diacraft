@@ -16,8 +16,7 @@
 //! [`write_planned`] after each recalculation. The marker `User.DiaCraftRoute` says a connector is ours; a connector read from a file has none, and is routed again only when
 //! a command moves one of its glued ends and its route is not fixed ([`super::reroute`]).
 //!
-//! **A connector the VSDX application routes too** ([`super::routable`]): a connector is made with `ObjType` 2 and `GlueType` 2 of its own, and a connector of ours that
-//! lacks them (an earlier build's; not one an `.odg` file holds) is given them by [`write_planned`] when it is routed again, in the same undo step.
+//! **A connector the VSDX application routes too** ([`super::routable`]): a connector is made with `ObjType` 2 and `GlueType` 2 of its own; routing one again writes neither.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -29,7 +28,7 @@ use diacraft_doc::{
 
 use super::read::{GluedPoints, Pose, Reader};
 use super::reroute::MAX_CROSSING_POINT_ROWS;
-use super::route::{Dir, P};
+use super::route::{Axis, Dir, P, Turn, zleg_end};
 use super::route_clear;
 use super::rows;
 use super::settle::{has_error, settle};
@@ -342,8 +341,9 @@ fn put(cells: &mut std::collections::BTreeMap<CellName, Cell>, name: &str, cell:
 
 /// The cells that put a connector's frame between its ends (the formulas the specification prints as the ones written on creation),
 /// each with the result it has for ends at `begin` and `end` on the page. A connector that was made here has them; Change Shape gives them to a
-/// connector that inherited them, so that its frame does not depend on the master it is swapped for (`change.rs`).
-pub(super) fn frame_cells(begin: P, end: P) -> [(&'static str, Cell); 7] {
+/// connector that inherited them, so that its frame does not depend on the master it is swapped for (`change.rs`). The open of a draw.io arrow whose master is a line gives them to the
+/// instance (`drawiofile/library.rs`).
+pub(crate) fn frame_cells(begin: P, end: P) -> [(&'static str, Cell); 7] {
     let mid = ((begin.0 + end.0) / 2.0, (begin.1 + end.1) / 2.0);
     let width = distance_squared(begin, end).sqrt();
     let angle = (end.1 - begin.1).atan2(end.0 - begin.0);
@@ -503,6 +503,15 @@ pub fn attach_connector_above(doc: &mut Document, page: u32, from: &End, to: &En
         super::glue::place_new_ends(doc, page, id, &whole)?;
     }
     Ok(ConnectorInfo { id, begin: begin.glue, end: end.glue })
+}
+
+/// Where an end glued to connection point `point` of shape `id` stands, in drawing units on the page. Refused in words for a shape or a point that is not there, and for a shape whose layers
+/// allow no glue: a caller that glues as it makes a shape asks first, and leaves an end that cannot be glued where it is.
+pub(crate) fn glue_place(doc: &Document, page: u32, id: u32, point: u32) -> Result<P, Problem> {
+    let reader = Reader::new(doc);
+    let named = End::Shape { id, point: Some(point) };
+    let found = candidates(&reader, page, &named, None, &named)?;
+    found.first().map(|anchor| anchor.at).ok_or_else(|| Problem::bad(format!("shape {id} has no connection point {point}")))
 }
 
 /// Moves one end of a connector to `target`: glued to a shape, at the point named or the one nearest the other end, or free at a place.
@@ -684,6 +693,47 @@ fn reglue_anchors(
     anchors
 }
 
+/// A connector [`reglue_all`] chose points for: the new anchor of its begin and of its end (`None` leaves an end as it is: a layout glues both), and whether its route was edited by hand.
+type Chosen<'a> = (&'a Reglue, [Option<Anchor>; 2], bool);
+
+/// Writes what [`reglue_all`] chose: the cells of the ends glued again, in one batch, with a hand edit of a route undone, and their `Connect` rows, in one rebuild.
+fn put_glue(doc: &mut Document, page: u32, chosen: &[Chosen<'_>]) -> Result<(), Problem> {
+    let mut writes: Vec<(SheetRef, CellAddr, CellEdit)> = Vec::new();
+    for (plan, ends, hand_edited) in chosen {
+        let sheet = SheetRef::Shape(plan.at.clone());
+        for (which, anchor) in [Which::Begin, Which::End].into_iter().zip(ends) {
+            let Some(anchor) = anchor else { continue };
+            let (x, y) = end_cells(which, anchor);
+            writes.push((sheet.clone(), CellAddr::direct(which.x_cell()), CellEdit::Cell(x)));
+            writes.push((sheet.clone(), CellAddr::direct(which.y_cell()), CellEdit::Cell(y)));
+        }
+        if *hand_edited {
+            writes.push((sheet, CellAddr::direct("ConFixedCode"), CellEdit::Value(Value::from_text("0"))));
+        }
+    }
+    write_cells(doc, writes)?;
+    // The rows of the ends glued again: the old ones go, the new ones follow the rest.
+    let again: HashMap<u32, [bool; 2]> = chosen.iter().map(|(plan, ends, _)| (plan.id, ends.map(|end| end.is_some()))).collect();
+    let is_old = |c: &Connect| {
+        again.get(&c.from_sheet).is_some_and(|[begin, end]| match c.from_cell.as_deref() {
+            Some("BeginX" | "BeginY") => *begin,
+            Some("EndX" | "EndY") => *end,
+            _ => false,
+        })
+    };
+    let p = page_mut(doc, page).ok_or_else(|| Problem::failed("the page went away"))?;
+    let mut list: Vec<Connect> = p.connects.iter().filter(|c| !is_old(c)).cloned().collect();
+    for (plan, ends, _) in chosen {
+        for (which, anchor) in [Which::Begin, Which::End].into_iter().zip(ends) {
+            if let Some(glue) = anchor.and_then(|anchor| anchor.glue) {
+                list.push(connect_row(plan.id, which, glue));
+            }
+        }
+    }
+    p.connects = Connects::from_vec(list);
+    Ok(())
+}
+
 /// Our rule: the first of `anchors`, in their order, that stands at the middle of the side of the shape at `at` that faces `side` on the page: a point is chosen by
 /// its place on the box, never by its row's number or the way it points (an org chart family's points have no direction, and two of them, `Top` and `Float`, stand at one
 /// place: the first is taken). `None` when no point stands there, or the shape has no size.
@@ -724,7 +774,7 @@ pub(super) fn reglue_all(doc: &mut Document, page: u32, plans: &[Reglue]) -> Res
     let found = super::scan::scan(doc, page, &ids)?.found;
     let mut held = Held::of_rows(doc, page);
     let mut out = Reglued::default();
-    let mut chosen: Vec<(&Reglue, Anchor, Anchor, bool)> = Vec::new();
+    let mut chosen: Vec<Chosen<'_>> = Vec::new();
     {
         let reader = Reader::new(doc);
         let mut points = GluedPoints::new(MAX_CROSSING_POINT_ROWS);
@@ -757,47 +807,24 @@ pub(super) fn reglue_all(doc: &mut Document, page: u32, plans: &[Reglue]) -> Res
             let Some((begin, end)) = nearest_pair(&a, &b) else { continue };
             let (begin, end) = (spread(begin, &a, true, end.at), spread(end, &b, true, begin.at));
             let hand_edited = (reader.number(&SheetRef::Shape(plan.at.clone()), "ConFixedCode") - super::hand::HAND_EDITED).abs() < 0.5;
+            let ends = [Some(begin), Some(end)];
             held.release(plan.id);
-            for anchor in [begin, end] {
+            for anchor in ends.iter().flatten() {
                 if let Some(EndGlue::Point { shape, index }) = anchor.glue {
                     held.add(plan.id, shape, index);
                 }
             }
-            chosen.push((plan, begin, end, hand_edited));
+            chosen.push((plan, ends, hand_edited));
         }
     }
-    let mut writes: Vec<(SheetRef, CellAddr, CellEdit)> = Vec::new();
-    for (plan, begin, end, hand_edited) in &chosen {
-        let sheet = SheetRef::Shape(plan.at.clone());
-        let ((bx, by), (ex, ey)) = (end_cells(Which::Begin, begin), end_cells(Which::End, end));
-        writes.push((sheet.clone(), CellAddr::direct(Which::Begin.x_cell()), CellEdit::Cell(bx)));
-        writes.push((sheet.clone(), CellAddr::direct(Which::Begin.y_cell()), CellEdit::Cell(by)));
-        writes.push((sheet.clone(), CellAddr::direct(Which::End.x_cell()), CellEdit::Cell(ex)));
-        writes.push((sheet.clone(), CellAddr::direct(Which::End.y_cell()), CellEdit::Cell(ey)));
-        if *hand_edited {
-            writes.push((sheet, CellAddr::direct("ConFixedCode"), CellEdit::Value(Value::from_text("0"))));
-        }
-    }
-    if writes.is_empty() {
+    if chosen.is_empty() {
         return Ok(out);
     }
-    write_cells(doc, writes)?;
-    // The rows of the ends glued again: the old ones go, the new ones follow the rest.
-    let again: HashSet<u32> = chosen.iter().map(|(plan, ..)| plan.id).collect();
-    let is_end = |c: &Connect| again.contains(&c.from_sheet) && matches!(c.from_cell.as_deref(), Some("BeginX" | "BeginY" | "EndX" | "EndY"));
-    let p = page_mut(doc, page).ok_or_else(|| Problem::failed("the page went away"))?;
-    let mut list: Vec<Connect> = p.connects.iter().filter(|c| !is_end(c)).cloned().collect();
-    for (plan, begin, end, _) in &chosen {
-        for (which, anchor) in [(Which::Begin, begin), (Which::End, end)] {
-            if let Some(glue) = anchor.glue {
-                list.push(connect_row(plan.id, which, glue));
-            }
-        }
-    }
-    p.connects = Connects::from_vec(list);
+    put_glue(doc, page, &chosen)?;
     out.glued = chosen.len();
     // The shapes the ends are glued to are placeable (each once, found by the walk above).
-    let targets: BTreeSet<u32> = chosen.iter().flat_map(|(_, begin, end, _)| [begin.glue, end.glue]).flatten().map(EndGlue::shape).collect();
+    let targets: BTreeSet<u32> =
+        chosen.iter().flat_map(|(_, ends, _)| ends.iter().flatten()).filter_map(|anchor| anchor.glue).map(EndGlue::shape).collect();
     let at: Vec<ShapeRef> = targets.iter().filter_map(|id| found.get(id).cloned()).collect();
     super::obstacle::make_all_placeable(doc, &at)?;
     Ok(out)
@@ -871,11 +898,26 @@ fn info(doc: &Document, page: u32, id: u32) -> ConnectorInfo {
     ConnectorInfo { id, begin: glue_of(Which::Begin), end: glue_of(Which::End) }
 }
 
-/// What a route needs to know of one end of a connector: the way it leaves, and the box of the shape it is glued to (in the frame of the
-/// connector's parent, where the end cells are).
+/// What a route needs to know of one end of a connector: the way it leaves, whether it is glued to a point that faces no way and stands on
+/// its shape's box, and the box of the shape it is glued to (in the frame of the connector's parent, where the end cells are).
 pub(super) struct EndFacts {
     pub(super) dir: Option<Dir>,
+    pub(super) outline_point: bool,
     pub(super) quad: Option<route_clear::Quad>,
+}
+
+/// Where the middle leg of a Z of a connector on page `page`, whose ends are `from` and `to`, crosses: only where both
+/// ends are glued to points that face no way and stand on their boxes. The leg is half the page's space between shapes out of one end,
+/// along y for a level leg and along x for an upright one, and [`zleg_end`] picks the end from the two boxes. `None` keeps the middle
+/// ([`super::route::route`] also keeps it where the ends are too near for the turn, and gives a turn to no other shape of route).
+fn z_turn(reader: &Reader<'_>, page: u32, from: &EndFacts, to: &EndFacts) -> Option<Turn> {
+    if !(from.outline_point && to.outline_point) {
+        return None;
+    }
+    let (way, begin_box, end_box) = (from.dir?, from.quad.as_ref()?, to.quad.as_ref()?);
+    let (avenue_x, avenue_y) = super::routing::avenue_for_routes(reader, page);
+    let (avenue, across) = if way.horizontal() { (avenue_x, Axis::Y) } else { (avenue_y, Axis::X) };
+    Some(Turn { distance: avenue / 2.0, near: zleg_end(begin_box, end_box, across) })
 }
 
 /// A route worked out for connector `id` and not written yet ([`plan_route`]): where the connector is, its new rows and the rows its master gives it, the route
@@ -887,8 +929,6 @@ pub(crate) struct Planned {
     inherited: Option<Vec<u32>>,
     pub(crate) routed: Routed,
     reset_code: Option<SheetRef>,
-    /// What a connector of ours lacks of the cells that make it one the VSDX application routes, written with the route.
-    routable: Option<(SheetRef, super::routable::Lack)>,
 }
 
 /// Works out the route of connector `id`, at `at`, from where its ends are now: the `Geometry` section 0 rows it is to have (the caller has decided that it is to be
@@ -916,12 +956,14 @@ pub(crate) fn plan_route(
         ((reader.number(&sheet, "BeginX"), reader.number(&sheet, "BeginY")), (reader.number(&sheet, "EndX"), reader.number(&sheet, "EndY")));
     let style = style::path_style(reader, page, &sheet);
     // A right-angle route, and the polygon a curve is drawn through, leave each end the way its point faces and go round the shapes the ends are
-    // glued to (rule 7); a straight one is the two ends joined.
+    // glued to (rule 7); a Z between two points that face no way turns near one of them; a straight one is the two
+    // ends joined.
     let points = match style {
         PathStyle::Straight | PathStyle::CentreToCentre => vec![begin, end],
         PathStyle::RightAngle | PathStyle::Curved => {
             let (from, to) = index.end_facts(reader, located, at, id, begin, end);
-            route_clear::route_clear(begin, from.dir, end, to.dir, from.quad.as_ref(), to.quad.as_ref())
+            let turn = z_turn(reader, page, &from, &to);
+            route_clear::route_clear(begin, from.dir, end, to.dir, from.quad.as_ref(), to.quad.as_ref(), turn)
         }
     };
     let local: Vec<P> = points.iter().map(|p| pose.down(*p)).collect();
@@ -932,7 +974,6 @@ pub(crate) fn plan_route(
     let ours = reader.is_routed(&sheet);
     // A connector of ours that a command routes again is no longer as a hand edit left it.
     let hand_edited = ours && !keep_setting && (reader.number(&sheet, "ConFixedCode") - super::hand::HAND_EDITED).abs() < 0.5;
-    let routable = super::routable::lack_when_routed(reader, &sheet).map(|lack| (sheet.clone(), lack));
     Ok(Some(Planned {
         id,
         at: at.clone(),
@@ -940,7 +981,6 @@ pub(crate) fn plan_route(
         inherited: inherited_rows(reader, at),
         routed: Routed { points, pose, ours },
         reset_code: hand_edited.then_some(sheet),
-        routable,
     }))
 }
 
@@ -959,7 +999,6 @@ pub(crate) fn plan_squared(reader: &Reader<'_>, id: u32, at: &ShapeRef, corners:
         return None;
     }
     let ours = reader.is_routed(&sheet);
-    let routable = super::routable::lack_when_routed(reader, &sheet).map(|lack| (sheet, lack));
     Some(Planned {
         id,
         at: at.clone(),
@@ -967,32 +1006,21 @@ pub(crate) fn plan_squared(reader: &Reader<'_>, id: u32, at: &ShapeRef, corners:
         inherited: inherited_rows(reader, at),
         routed: Routed { points: corners, pose, ours },
         reset_code: None,
-        routable,
     })
 }
 
-/// Writes the routes [`plan_route`] worked out: each connector's `Geometry` section 0 rows, one batch of the `ConFixedCode` cells taken back to 0 (a cell a `GUARD`
-/// protects is an error, as for any drag), and one batch of the cells that make a connector of ours that lacks them one the VSDX application routes (`ObjType` and
-/// `GlueType`; a cell a `GUARD` protects is kept, and the route is made all the same). → the cells of that last batch, for the recalculation of what reads them.
-pub(crate) fn write_planned(doc: &mut Document, page: u32, plans: &mut [Planned]) -> Result<Vec<(SheetRef, CellAddr)>, Problem> {
+/// Writes the routes [`plan_route`] worked out: each connector's `Geometry` section 0 rows, and one batch of the `ConFixedCode` cells taken back to 0 (a cell a `GUARD`
+/// protects is an error, as for any drag).
+pub(crate) fn write_planned(doc: &mut Document, page: u32, plans: &mut [Planned]) -> Result<(), Problem> {
     let mut resets = Vec::new();
-    let mut routable = Vec::new();
     for plan in plans.iter_mut() {
         write_route(doc, page, &plan.at.path, std::mem::take(&mut plan.rows), &plan.inherited)?;
         if let Some(sheet) = plan.reset_code.take() {
             resets.push((sheet, CellAddr::direct("ConFixedCode"), CellEdit::Value(Value::from_text("0"))));
         }
-        if let Some((sheet, lack)) = plan.routable.take() {
-            routable.extend(super::routable::writes(&sheet, lack));
-        }
     }
     write_cells(doc, resets)?;
-    if routable.is_empty() {
-        return Ok(Vec::new());
-    }
-    let cells = routable.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
-    doc.write_batch(routable)?;
-    Ok(cells)
+    Ok(())
 }
 
 /// A route written: its points on the page, and the pose of the connector that carries it.

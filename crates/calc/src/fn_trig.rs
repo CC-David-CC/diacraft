@@ -8,6 +8,7 @@ use std::f64::consts::{PI, TAU};
 use diacraft_units::{Measure, Quantity, Unit};
 
 use crate::eval::{Evaluator, Site};
+use crate::maths;
 use crate::registry::{FnDef, eager};
 use crate::value::{CellError, Value};
 
@@ -26,27 +27,27 @@ fn plain(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>, f: fn(f6
 }
 
 fn sin(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    plain(ev, site, slots, f64::sin)
+    plain(ev, site, slots, maths::sin)
 }
 
 fn cos(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    plain(ev, site, slots, f64::cos)
+    plain(ev, site, slots, maths::cos)
 }
 
 fn tan(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    plain(ev, site, slots, f64::tan)
+    plain(ev, site, slots, maths::tan)
 }
 
 fn sinh(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    plain(ev, site, slots, f64::sinh)
+    plain(ev, site, slots, maths::sinh)
 }
 
 fn cosh(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    plain(ev, site, slots, f64::cosh)
+    plain(ev, site, slots, maths::cosh)
 }
 
 fn tanh(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    plain(ev, site, slots, f64::tanh)
+    plain(ev, site, slots, maths::tanh)
 }
 
 /// An angle in the default angle unit, `PtgAngDft`: the radians stored, shown as `DA`.
@@ -58,7 +59,7 @@ fn acos(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value 
     match ev.arg_double(site, slots, 0) {
         // Beyond -1 to 1 is `#VALUE!` by MS-VSDX, where the page says `#NUM!`; no clamp for a rounding error.
         Ok(q) if q.stored.abs() > 1.0 || q.stored.is_nan() => Value::Error(CellError::Value),
-        Ok(q) => angle(q.stored.acos()),
+        Ok(q) => angle(maths::acos(q.stored)),
         Err(e) => e,
     }
 }
@@ -66,14 +67,14 @@ fn acos(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value 
 fn asin(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
     match ev.arg_double(site, slots, 0) {
         Ok(q) if q.stored.abs() > 1.0 || q.stored.is_nan() => Value::Error(CellError::Value),
-        Ok(q) => angle(q.stored.asin()),
+        Ok(q) => angle(maths::asin(q.stored)),
         Err(e) => e,
     }
 }
 
 fn atan(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
     match ev.arg_double(site, slots, 0) {
-        Ok(q) => angle(q.stored.atan()),
+        Ok(q) => angle(maths::atan(q.stored)),
         Err(e) => e,
     }
 }
@@ -90,7 +91,7 @@ fn atan2(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value
         Err(e) => return e,
     };
     let y = if y == 0.0 { 0.0 } else { y };
-    angle(y.atan2(x))
+    angle(maths::atan2(y, x))
 }
 
 /// A whole turn added or taken until the angle is at least 0 and below 2 pi, in the argument's unit if it is an angle unit.

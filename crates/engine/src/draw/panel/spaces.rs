@@ -291,9 +291,9 @@ fn apply(doc: &mut Document, before: &Document, page: u32, old: &PageParts, now:
         writes.push((SheetRef::Shape(at), CellWrite { addr, edit, origin: WriteOrigin::AutomationForce }));
     }
     if !writes.is_empty() {
-        let cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
+        let changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
         doc.write_batch(writes)?;
-        settle_cells(doc, page, cells)?;
+        settle_cells(doc, page, changed)?;
     }
     Ok(())
 }

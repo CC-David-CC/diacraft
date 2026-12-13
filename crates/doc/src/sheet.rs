@@ -10,7 +10,7 @@
 //! itself behind an `Arc` in its shape, page, master or style (`shape.rs`), so the older document keeps the old sheet.
 
 use std::collections::{BTreeMap, HashMap};
-use std::ops::{Bound, Deref, DerefMut};
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::DocError;
@@ -18,8 +18,10 @@ use crate::catalogue::{Family, Keying, keying};
 use crate::cell::Cell;
 use crate::name::{CellName, SectionName};
 use crate::odf::OdfRow;
+use crate::order::{CellPlace, Cells};
 use crate::package::{Ext, Kept};
 use crate::raw::{Passthrough, RawAttrs};
+use diacraft_sort::SharedSort as _;
 
 /// Most cells directly under one sheet, section or row that a write may make. **The most the sample-file run found in one place is 258**
 /// (lists 462 cell names in all), so this is sixteen times that (it was 1,024). The limit is for writes and
@@ -41,8 +43,18 @@ const ORDER_SCAN: usize = 64;
 /// Longest name of a cell, section or row, in bytes.
 pub const MAX_NAME_BYTES: usize = 1_024;
 
-/// Cells by name. Names are exact in case.
-pub type Cells = BTreeMap<CellName, Cell>;
+/// The cells of `pairs`, with no read order and the map `BTreeMap`'s own `collect` makes of them: of two equal names the last wins.
+///
+/// `BTreeMap`'s `FromIterator` sorts the pairs, and the standard library writes out that sort again for every kind of iterator it is given: dozens of copies of it in the
+/// web module for `Cells` alone. Collect cells through here, so that they share one.
+pub fn cells_of(pairs: impl IntoIterator<Item = (CellName, Cell)>) -> Cells {
+    cells_of_list(pairs.into_iter().collect())
+}
+
+#[inline(never)]
+fn cells_of_list(pairs: Vec<(CellName, Cell)>) -> Cells {
+    Cells::from(pairs.into_iter().collect::<BTreeMap<_, _>>())
+}
 
 /// The three style links of a sheet (`LineStyle`, `FillStyle`, `TextStyle`): each names a style by `ID`, and reaches only the
 /// cells of its family. An empty link is no link, so `None`. A link the model could not read as a number
@@ -108,7 +120,7 @@ impl Row {
     /// Puts `cell` under `name` among the row's cells, and moves the nodes that stood among them: a new cell goes ahead of the nodes that stood after the cell before it. → the cell it
     /// replaced. Refused past [`MAX_CELLS_PER_CONTAINER`].
     pub fn put_cell(&mut self, name: &CellName, cell: Cell) -> Result<Option<Cell>, DocError> {
-        put(&mut self.cells, &mut self.passthrough, name, cell)
+        put(&mut self.cells, &mut self.passthrough, name, cell, CellPlace::Row(""))
     }
 
     /// The row's key in a section called `section`: by `N` where the section is keyed by name, by `IX` where it is keyed by
@@ -393,7 +405,7 @@ impl Section {
             return;
         }
         let mut order: Vec<usize> = (0..self.rows.len()).collect();
-        order.sort_by_key(|at| self.rows.get(*at).map(|row| key(row)));
+        order.shared_sort_by_key(|at| self.rows.get(*at).map(|row| key(row)));
         let sorted: Vec<Arc<Row>> = order.iter().filter_map(|at| self.rows.get(*at).cloned()).collect();
         if !self.passthrough.is_empty() {
             let before: Vec<usize> = (0..order.len()).collect();
@@ -405,7 +417,15 @@ impl Section {
     /// Puts `cell` under `name` among the section's own cells (the flags of a `Geometry` section), and moves the nodes that stood among them: a new cell goes ahead of the nodes that
     /// stood after the cell before it. → the cell it replaced. Refused past [`MAX_CELLS_PER_CONTAINER`].
     pub fn put_cell(&mut self, name: &CellName, cell: Cell) -> Result<Option<Cell>, DocError> {
-        put(&mut self.cells, &mut self.passthrough, name, cell)
+        put(&mut self.cells, &mut self.passthrough, name, cell, CellPlace::Section)
+    }
+
+    /// Whether the section's cells and the cells of each of its rows were read in the same order ([`Cells::same_read_order`]) as those of `other`, which holds as many rows:
+    /// **what a sharing of equal sections asks besides `==`**, which does not look at the order.
+    pub fn same_cell_order(&self, other: &Section) -> bool {
+        self.cells.same_read_order(&other.cells)
+            && self.rows.len() == other.rows.len()
+            && self.rows.iter().zip(other.rows.iter()).all(|(a, b)| Arc::ptr_eq(a, b) || a.cells.same_read_order(&b.cells))
     }
 
     /// Takes out the rows at the places `gone` (in rising order) of the section's rows, and moves the nodes that stood among the section's children: those that stood after a row that
@@ -592,7 +612,7 @@ impl Sheet {
     pub fn set_cell(&mut self, addr: &CellAddr, cell: Cell) -> Result<Option<Cell>, DocError> {
         check_name(addr.cell.as_str(), "a cell name")?;
         let Some(key) = &addr.section else {
-            return put(&mut self.cells, &mut self.passthrough, &addr.cell, cell);
+            return put(&mut self.cells, &mut self.passthrough, &addr.cell, cell, CellPlace::Sheet);
         };
         check_name(key.name.as_str(), "a section name")?;
         if let Some(RowKey::Name(n)) = &addr.row {
@@ -609,11 +629,11 @@ impl Sheet {
             // Checked before the copy: a write that is refused copies nothing.
             check_room(&section.cells, &addr.cell)?;
             let section = Arc::make_mut(section);
-            return put(&mut section.cells, &mut section.passthrough, &addr.cell, cell);
+            return put(&mut section.cells, &mut section.passthrough, &addr.cell, cell, CellPlace::Section);
         };
         check_room_for_row(section, section.row_position(row_key), &addr.cell)?;
         let row = self.row_mut(key, row_key)?;
-        put(&mut row.cells, &mut row.passthrough, &addr.cell, cell)
+        put(&mut row.cells, &mut row.passthrough, &addr.cell, cell, CellPlace::Row(key.name.as_str()))
     }
 
     /// The row with this key of this section, to change, making the section and the row if the sheet has neither. Only what is
@@ -721,27 +741,22 @@ impl Sheet {
         gone
     }
 
-    /// How many of the sheet's cells have a name before `name`: the place the cell has, or would have, among them.
-    pub(crate) fn rank_of(&self, name: &CellName) -> usize {
-        rank_in(&self.cells, name.as_str())
-    }
-
     /// Takes out the cell at `addr`, returning it. An emptied row or section is left, as the file would hold it.
     pub fn remove_cell(&mut self, addr: &CellAddr) -> Option<Cell> {
         if !matches!(self.lookup(addr), Lookup::Found(_)) {
             return None;
         }
         let Some(key) = &addr.section else {
-            return take(&mut self.cells, &mut self.passthrough, &addr.cell);
+            return take(&mut self.cells, &mut self.passthrough, &addr.cell, CellPlace::Sheet);
         };
         let at = self.sections.iter().position(|s| key.matches(s))?;
         let section = Arc::make_mut(self.sections.get_mut(at)?);
         let Some(row_key) = &addr.row else {
-            return take(&mut section.cells, &mut section.passthrough, &addr.cell);
+            return take(&mut section.cells, &mut section.passthrough, &addr.cell, CellPlace::Section);
         };
         let row_at = section.row_position(row_key)?;
         let row = Arc::make_mut(section.rows.slot_mut(row_at)?);
-        take(&mut row.cells, &mut row.passthrough, &addr.cell)
+        take(&mut row.cells, &mut row.passthrough, &addr.cell, CellPlace::Row(key.name.as_str()))
     }
 }
 
@@ -784,31 +799,29 @@ fn check_room_for_row(section: &Arc<Section>, existing: Option<usize>, name: &Ce
     }
 }
 
-/// How many of `cells` have a name before `name`: the place the cell has, or would have, among them.
-fn rank_in(cells: &Cells, name: &str) -> usize {
-    cells.range::<str, _>((Bound::Unbounded, Bound::Excluded(name))).count()
-}
-
-/// Puts `cell` under `name` in the cells of an element, and moves `nodes`, the element's unknown nodes, which count its cells first: **a new cell goes ahead of the nodes that stood after the
-/// cell before it**, a cell that was there already is replaced and nothing moves.
-fn put(cells: &mut Cells, nodes: &mut Passthrough, name: &CellName, cell: Cell) -> Result<Option<Cell>, DocError> {
+/// Puts `cell` under `name` in the cells of an element, and moves `nodes`, the element's unknown nodes, which count its cells first, in the order they are written: **a new cell goes ahead
+/// of the nodes that stood after the cell before it**, a cell that was there already is replaced and nothing moves.
+fn put(cells: &mut Cells, nodes: &mut Passthrough, name: &CellName, cell: Cell, place: CellPlace<'_>) -> Result<Option<Cell>, DocError> {
     check_room(cells, name)?;
     if nodes.is_empty() || cells.contains_key(name.as_str()) {
         return Ok(cells.insert(name.clone(), cell));
     }
-    let (old_len, rank) = (cells.len(), rank_in(cells, name.as_str()));
+    let old_len = cells.len();
     cells.insert(name.clone(), cell);
-    nodes.children_inserted(0, old_len, &[rank], true);
+    let at = cells.written_position(name.as_str(), place).unwrap_or(old_len);
+    nodes.children_inserted(0, old_len, &[at], true);
     Ok(None)
 }
 
 /// Takes the cell `name` out of the cells of an element, and moves `nodes`: those that stood after it stand after the cell before it.
-fn take(cells: &mut Cells, nodes: &mut Passthrough, name: &CellName) -> Option<Cell> {
+fn take(cells: &mut Cells, nodes: &mut Passthrough, name: &CellName, place: CellPlace<'_>) -> Option<Cell> {
     if nodes.is_empty() {
         return cells.remove(name.as_str());
     }
-    let (old_len, rank) = (cells.len(), rank_in(cells, name.as_str()));
+    let (old_len, at) = (cells.len(), cells.written_position(name.as_str(), place));
     let gone = cells.remove(name.as_str())?;
-    nodes.children_removed(0, old_len, &[rank]);
+    if let Some(at) = at {
+        nodes.children_removed(0, old_len, &[at]);
+    }
     Some(gone)
 }

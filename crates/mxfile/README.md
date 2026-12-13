@@ -155,6 +155,11 @@ the `User` row `DiaCraftRoute` of `connector.add` (a test compares them with its
   and a distance to the left of the way); **each other label cell is a text shape of its own, right after the connector, tied to the route by formula**
   (`PNTX(PAR(POINTALONGPATH(Sheet.<c>!Geometry1.Path,<t>,<d>)))`; a positive `d` is the left of the way, as `POINTALONGPATH`'s own is, which the evaluator confirms), at most 2,000 a page, the rest placed
   at their anchor as values and counted (`drawio_label_not_tied`). The route is measured once for all the labels of a connector, and a label finds its place by a binary search.
+  A label cell's `rotation` is a heading on the page, held as `TxtAngle` or `Angle` against the connector's turn; one of 0 or of whole turns is no turn, and a connector's own label has none.
+  The reader lists each turned cell in `Report::label_turns`, and the engine's finish lays along its line, by an `ANGLEALONGPATH` formula, one that is within 3 degrees of it.
+  Every text of a connector keeps its place in the `User.DiaCraftLabel*` rows, the default place too, so that the engine puts it back there after it routes the connector.
+  The writers write a connector's turned text as a label cell of its own (`write::Shape::Label`), and a label tied to a connector's route as a label cell of that connector.
+  A label cell with a `labelBorderColor` is a box (never the connector's text): lined with it, filled with its `labelBackgroundColor`, and with no size of its own as big as its text.
 * **In a group**: a connector is a member of its parent's group, measured in the group's frame; a port is a member of its shape and a connector glues to it.
 
 A relative connector child with an explicit shape such as `message` and positive width and height uses its offset to place the top-left corner of its box.

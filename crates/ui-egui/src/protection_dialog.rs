@@ -14,6 +14,7 @@
 //! nothing changed. Cancel and Escape write nothing; Enter is OK. A lock the engine keeps because its formula is guarded is said on the status bar.
 
 use diacraft_engine::draw::protection::Lock;
+use diacraft_engine::json_object;
 use diacraft_engine::{EngineError, Result};
 use egui::{Context, CornerRadius, Id, Key, Modifiers, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::{Map, Value, json};
@@ -143,7 +144,7 @@ impl DiacraftApp {
     /// The dialog for the window state and tests: `null` when it is closed, else the shapes and what each box shows (`true`, `false` or `"mixed"`).
     pub(crate) fn protection_state(&self) -> Value {
         let Some(d) = &self.ui.protection else { return Value::Null };
-        let locks: Map<String, Value> = Lock::boxed().iter().enumerate().map(|(i, lock)| (lock.word().to_owned(), word_of(d.shown(i)))).collect();
+        let locks = json_object(Lock::boxed().iter().enumerate().map(|(i, lock)| (lock.word().to_owned(), word_of(d.shown(i)))));
         json!({"ids": d.ids, "page": d.page, "locks": locks, "error": d.error})
     }
 
@@ -233,6 +234,7 @@ impl DiacraftApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "protection", None);
                 for (label, key, ok) in [("OK", "protection.ok", true), ("Cancel", "protection.cancel", false)] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));
@@ -337,7 +339,7 @@ mod tests {
     use super::*;
 
     fn shape(on: &[&str]) -> Value {
-        let locks: Map<String, Value> = Lock::ALL.iter().map(|l| (l.word().to_owned(), json!(on.contains(&l.word())))).collect();
+        let locks = json_object(Lock::ALL.iter().map(|l| (l.word().to_owned(), json!(on.contains(&l.word())))));
         json!({"id": 1, "locks": locks})
     }
 

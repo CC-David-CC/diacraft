@@ -16,10 +16,10 @@
 //! **The data is held to the caps of a master** ([`MAX_ICONS`] icons in a set, and the sections and rows of [`crate::stencil`]'s masters), though it is
 //! generated: a definition out of bounds is refused and makes nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use diacraft_doc::{Cell, CellName, DocError, Document, Links, Master, RawAttrs, Row, Section, Shape, ShapeList, ShapeType, Sheet, Value};
+use diacraft_doc::{Cell, CellName, Cells, DocError, Document, Links, Master, RawAttrs, Row, Section, Shape, ShapeList, ShapeType, Sheet, Value};
 
 use crate::stencil::{MASTER_SHAPE_ID, MAX_ROWS, MAX_SECTIONS, number_text};
 
@@ -212,7 +212,7 @@ fn outline_problem(paths: &[IconPath]) -> Option<&'static str> {
 }
 
 /// The cells of a new sheet, section or row.
-fn cells(list: impl IntoIterator<Item = (&'static str, Cell)>) -> BTreeMap<CellName, Cell> {
+fn cells(list: impl IntoIterator<Item = (&'static str, Cell)>) -> Cells {
     list.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect()
 }
 

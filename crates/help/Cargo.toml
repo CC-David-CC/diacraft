@@ -16,8 +16,10 @@ workspace = true
 # Standalone (layer 0): no workspace crate at all, and no app type in the API, so that the crate can move to craft-libs as `craft-help`.
 # No TOML, no serde and no network on the runtime path.
 [dependencies]
-# Folding for search (`fold.rs`): decomposition, and the combining marks dropped. Pure Rust, in the lock already, builds for wasm32.
-unicode-normalization = { workspace = true }
+# Folding for search (`fold.rs`): the compatibility decomposition, and the combining marks (general category Mark) dropped. Pure Rust, public crates, and in the web
+# module already through the settings' language library, so the help adds no second set of Unicode tables.
+icu_normalizer = { workspace = true }
+icu_properties = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

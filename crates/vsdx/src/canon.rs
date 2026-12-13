@@ -166,16 +166,9 @@ pub const CANON_RULES: Rules = Rules {
     free_names: &[],
     // Class F7: a `Row` with no `IX` has the count of the rows before it.
     placed: &[placed(NS_2012), placed(NS_2011), placed("")],
-    // APPID: the namespace that builds made before the id moved to `diacraft.app` wrote, in DiaCraft's own part and in the type of its relationships to the parts it carries, is
-    // the one that is written now: a file one build wrote and the other wrote again are the same content.
-    aliases: ALIASES,
     identified_by: IDENTIFIED_BY,
     doctype_parts: &[],
 };
-
-/// The spellings DiaCraft's own namespace has had (`Rules::aliases`): the earlier one reads as the current one. The type of the relationship to a carried part is the namespace and
-/// `:blob`, which the same pair covers.
-const ALIASES: &[(&str, &str)] = &[(diacraft_doc::DIACRAFT_URN_LEGACY, diacraft_doc::DIACRAFT_URN)];
 
 /// The sections whose rows are keyed by `IX`, and the ones keyed by `N` (`diacraft_doc::keying`, which the reader finds a row by: a test holds the two together).
 const INDEXED_SECTIONS: &[&str] =

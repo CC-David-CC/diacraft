@@ -38,11 +38,13 @@ const APP_CSP: &[(&str, &[&str])] = &[
 /// The route of the rules that every file of a site has.
 const ALL: &str = "/*";
 
-/// The routes of the app's hashed files: the parts of its module and the data it fetches, and the three files Trunk makes at the app's root, which `cargo xtask site --web`
+/// The routes of the app's hashed files: the parts of its module and the data it fetches, the stencil files it fetches when a stencil is first opened (each named `<id>.<the first 16 digits of its SHA-256>.diacraft-stencil`),
+/// and the three files Trunk makes at the app's root, which `cargo xtask site --web`
 /// renames by the hash of their bytes: the glue script, the page's style and its icon. Their names carry their hash, so a file never changes under its name and is
 /// cached for good; each rule sets a cache header and nothing else. `cache.rs` holds the other half: that no file whose name is not a hash of its own bytes is matched by a rule that caches it.
 /// They are paths of the app's own site (the app is at its root), where they were under `/app/` while the app was a folder of the pages.
-pub(super) const APP_CACHE_ROUTES: [&str; 5] = ["/parts/*", "/assets/*", "/diacraft-web-*.js", "/page-*.css", "/diacraft-icon-256-*.png"];
+pub(super) const APP_CACHE_ROUTES: [&str; 6] =
+    ["/parts/*", "/assets/*", "/stencils/*", "/diacraft-web-*.js", "/page-*.css", "/diacraft-icon-256-*.png"];
 
 /// The route of the registry's proof of the domain (`app.rs`), a file with no extension that Pages would send as a type of its own picking, and what it is sent as: text, since the registry asks
 /// for `text/plain` and reads the record as the body.

@@ -1,5 +1,5 @@
 //! The classic Network stencils of (`/`): the five per-stencil checks of `stencils2_support.rs` on each of the sixteen new stencils (Network and Peripherals
-//! and Computers and Monitors keep `stencils2_network.rs` and `stencils2_computers.rs`), and the drawings that hold the first batch's masters, which reopen and take new drops.
+//! and Computers and Monitors keep `stencils2_network.rs` and `stencils2_computers.rs`), and the old ids and names of the masters the batch moved, which name nothing.
 
 use diacraft_doc::{CellAddr, Document, Owner, Resolver, SheetRef};
 use diacraft_engine::Session;
@@ -7,7 +7,6 @@ use diacraft_engine::stencil::builtin_stencil;
 use diacraft_render::{Renderer, View};
 use serde_json::json;
 
-use crate::odg_build::Dir;
 use crate::run;
 use crate::stencils2_support as support;
 
@@ -134,7 +133,7 @@ fn the_accent_masters_of_the_classic_network_stencils_follow_three_themes() {
     }
 }
 
-/// The masters of Computers and Devices that moved to other stencils, kept hidden under their identities.
+/// The masters of Computers and Devices that moved to other stencils. Neither their old ids nor the old names that no master shows name anything.
 const MOVED: [&str; 14] = [
     "computers.server",
     "computers.desktop",
@@ -153,42 +152,11 @@ const MOVED: [&str; 14] = [
 ];
 
 #[test]
-fn a_drawing_that_holds_the_moved_masters_reopens_as_it_was_and_takes_new_drops_by_their_old_ids_and_names() {
-    let dir = Dir::new();
-    let computers = builtin_stencil("computers").unwrap();
-    for ext in ["diacraft", "vsdx", "odg"] {
-        let mut doc = diacraft_engine::doc::Document::new_blank();
-        let page = doc.pages.iter().next().unwrap().id;
-        let mut ids = Vec::new();
-        for (n, id) in MOVED.iter().enumerate() {
-            let spec = computers.masters().iter().find(|m| m.id == *id).unwrap();
-            assert!(spec.is_hidden(), "{id} is hidden");
-            let x = 1.0 + (n % 5) as f64 * 1.5;
-            let y = 1.0 + (n / 5) as f64 * 1.5;
-            ids.push((diacraft_engine::draw::drop_shape(&mut doc, page, spec, x, y).unwrap().id, spec.width, spec.height));
-        }
-        let mut s = Session::with_test_document(doc).unwrap();
-        let path = dir.path(&format!("moved.{ext}"));
-        run(&mut s, "file.save_as", json!({"path": path}));
-        let mut back = Session::isolated();
-        run(&mut back, "file.open", json!({"path": path}));
-        let doc = back.document().unwrap();
-        let page = doc.pages.iter().next().unwrap().id;
-        for (id, w, h) in &ids {
-            let frame = diacraft_engine::draw::shape_frame(doc, page, *id).unwrap_or_else(|| panic!("{ext}: shape {id} is there"));
-            assert!((frame.width - w).abs() < 1e-6 && (frame.height - h).abs() < 1e-6, "{ext}: shape {id} keeps its size");
-            assert_eq!(diacraft_engine::draw::connection_points(doc, page, *id).len(), 4, "{ext}: shape {id} keeps its four points");
-        }
-        // A drop by an old id is the old master, which the drawing holds; by its name, the master that replaces it, beside the old ones.
-        let by_id = run(&mut back, "shape.drop", json!({"master": "computers.server", "page": page, "x": 8.0, "y": 8.0}));
-        let by_name = run(&mut back, "shape.drop", json!({"master": "Mobile Phone", "page": page, "x": 9.0, "y": 8.0}));
-        let doc = back.document().unwrap();
-        // A master's identity is its `BaseID` (its `UniqueID` is a GUID of its own).
-        let unique = |answer: &serde_json::Value| {
-            let master = doc.master(u32::try_from(answer["master"].as_u64().unwrap()).unwrap()).unwrap();
-            master.raw.get("BaseID").unwrap_or("").to_owned()
-        };
-        assert_eq!(unique(&by_id), "{D1AC0012-0000-4000-8000-00000000001C}", "{ext}: the old Server");
-        assert!(unique(&by_name).starts_with("{D1AC0011-"), "{ext}: Network and Peripherals' Smart phone: {}", unique(&by_name));
+fn a_drop_by_an_old_id_or_an_old_name_of_a_moved_master_is_refused_as_no_master() {
+    let mut s = Session::isolated();
+    run(&mut s, "file.new", json!({}));
+    for key in MOVED.into_iter().chain(["Desktop", "Mobile Phone", "Rack Server"]) {
+        let refused = s.execute("shape.drop", &json!({"master": key, "page": 1, "x": 2.0, "y": 2.0})).expect_err(key);
+        assert!(refused.to_string().contains("no master"), "{key}: {refused}");
     }
 }

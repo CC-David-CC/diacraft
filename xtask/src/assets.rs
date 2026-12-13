@@ -1,8 +1,8 @@
 //! `cargo xtask assets`: every asset must be attributed in `ATTRIBUTION.md`.
 //!
 //! An asset (AGENTS.md) is any non-code material the project includes: every git-tracked (and
-//! untracked, not ignored) file under `assets/` and `docs/images/`, and every such file anywhere with
-//! an asset extension (images, icons, fonts, colour profiles, audio, video, PDFs, VSDX-family
+//! untracked, not ignored) file under `assets/`, `docs/images/` and `samples/` (the sample diagrams'
+//! scripts), and every such file anywhere with an asset extension (images, icons, fonts, colour profiles, audio, video, PDFs, VSDX-family
 //! documents, CAD and metafile documents). The gate fails if a path is not the first cell of a row of the
 //! ATTRIBUTION.md table. A folder that does not exist yet has no files and passes. Files a test generates at
 //! run time sit in ignored folders (`target/`) and are not listed.
@@ -18,7 +18,7 @@ const ASSET_EXT: &[&str] = &[
     // CAD and metafile documents (the formats DiaCraft imports): someone else's drawings, so assets too.
     "dwg", "dxf", "emf", "wmf",
 ];
-const ASSET_DIRS: &[&str] = &["assets/", "docs/images/"];
+const ASSET_DIRS: &[&str] = &["assets/", "docs/images/", "samples/"];
 
 pub fn is_asset(path: &str) -> bool {
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();

@@ -9,6 +9,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 
 use super::spec::{Kind, Look};
 use crate::formatting::Rgb;
+use crate::stencil::hooks::org::band;
 
 /// A coordinate: `Width` times the first plus `Height` times the second.
 pub(crate) type X = (f64, f64);
@@ -592,17 +593,6 @@ fn drawn_position(look: Look, kind: Kind, size: (f64, f64)) -> Design {
                 ],
             }
         }
-    }
-}
-
-/// The member that holds the `name` member, the band (revised 2026-11-30): M4's member of one text line's height, the first member (Stack's third), in
-/// each family with data. None on a Compact card (its words are its own members') and on the Staff (its one line, the name, stays on the group); the nine families other than
-/// Outline take Belt's pattern, provisional.
-pub(crate) fn band(look: Look, kind: Kind) -> Option<usize> {
-    match (look, kind) {
-        (Look::Compact, _) | (_, Kind::Staff) => None,
-        (Look::Stack, _) => Some(2),
-        _ => Some(0),
     }
 }
 

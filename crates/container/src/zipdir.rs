@@ -618,3 +618,8 @@ pub(crate) fn descriptor_len(bytes: &[u8], at: usize, limit: usize, crc: u32, co
     }
     None
 }
+
+#[cfg(kani)]
+mod kani_k1;
+#[cfg(kani)]
+mod kani_k2;

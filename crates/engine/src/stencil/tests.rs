@@ -298,7 +298,7 @@ fn each_built_in_stencil_has_a_series_of_its_own_in_its_masters_guids() {
         assert_eq!(before, None, "{} has the series {one} of another stencil", stencil.id);
     }
     assert!(seen.keys().copied().collect::<Vec<_>>().starts_with(&[1, 2, 4, 5, 6, 7, 8]), "the first seven stencils keep their series: {seen:?}");
-    assert_eq!(find_master("orgchart.executive").map(MasterSpec::guid).as_deref(), Some("{D1AC0008-0000-4000-8000-000000000001}"));
+    assert_eq!(find_master("orgchart.executive").map(MasterSpec::guid).as_deref(), Some("{D1AC0008-0000-4000-8000-000000000015}"));
     // The Swimlane's own ordinal.
     assert_eq!(find_master("xfunc.swimlane").map(MasterSpec::guid).as_deref(), Some("{D1AC0007-0000-4000-8000-000000000008}"));
 }

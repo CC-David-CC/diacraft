@@ -51,9 +51,7 @@ fn more_shapes_files_it_under_general_closed_and_a_choice_shows_all_forty_one_ti
     work::reset();
     hit(&mut w, "shapes.more.Embellishments");
     assert_eq!(w.state().window_state()["stencil"], "embellishments");
-    // Reopened, the menu checks it and still lists it once.
-    hit(&mut w, "shapes.more");
-    hit(&mut w, "shapes.category.General");
+    // The menu stays open after the choice: it checks the stencil at once and still lists it once.
     assert!(w.state().element("shapes.open.Embellishments").is_some(), "open now: checked");
     assert_eq!(elements_named(&w, "shapes.more.Embellishments").len(), 1);
     for _ in 0..3 {
@@ -96,13 +94,13 @@ fn a_search_finds_one_in_the_closed_stencil_and_a_drag_drops_it_and_a_group_one(
     drag_tile_to(&mut w, "Drift Knot", 4.0, 5.0);
     assert_eq!(dropped(&w), [("Drift Knot".to_owned(), 0)]);
     // A group ornament drags the same way, with its members.
-    hit(&mut w, "shapes.filter.clear");
+    hit(&mut w, "shapes.search.button");
     hit(&mut w, "shapes.filter");
     type_text(&mut w, "folio seal");
     key(&mut w, Key::Enter, Modifiers::NONE);
     drag_tile_to(&mut w, "Folio Seal", 6.0, 5.0);
     assert_eq!(dropped(&w), [("Drift Knot".to_owned(), 0), ("Folio Seal".to_owned(), 2)]);
-    hit(&mut w, "shapes.filter.clear");
+    hit(&mut w, "shapes.search.button");
     hit(&mut w, "shapes.filter");
     type_text(&mut w, "quill comma");
     key(&mut w, Key::Enter, Modifiers::NONE);

@@ -19,6 +19,7 @@ use diacraft_units::{Quantity, Unit};
 
 use crate::convert::{float_range, signed_int, unsigned_int};
 use crate::eval::{Evaluator, Site};
+use crate::maths;
 use crate::ops;
 use crate::registry::{FnDef, MANY, eager};
 use crate::rules::{BAD_ARGUMENT_ERROR, NONLINEAR_ON_STORED, SIGN_FUZZ};
@@ -73,11 +74,11 @@ fn intup(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value
 }
 
 fn ln(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    unary(ev, site, slots, |q| if basis(q) <= 0.0 { Value::Error(CellError::Num) } else { unbasis(q, basis(q).ln()) })
+    unary(ev, site, slots, |q| if basis(q) <= 0.0 { Value::Error(CellError::Num) } else { unbasis(q, maths::ln(basis(q))) })
 }
 
 fn log10(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
-    unary(ev, site, slots, |q| if basis(q) <= 0.0 { Value::Error(CellError::Num) } else { unbasis(q, basis(q).log10()) })
+    unary(ev, site, slots, |q| if basis(q) <= 0.0 { Value::Error(CellError::Num) } else { unbasis(q, maths::log10(basis(q))) })
 }
 
 /// `SQRT`. **It works on the stored value whatever [`NONLINEAR_ON_STORED`] says**, as `POW` does: a root is a power of the unit, so the
@@ -531,25 +532,27 @@ fn bound_inclusive(v: f64, ranges: &[(f64, f64)]) -> f64 {
 
 /// Whether each range lies inside another that is not identical to it, in `n log n`: the ranges sorted by `begin`, then by `end` from the
 /// largest, are swept with the largest `end` of the ranges before them, an identical group taken together. (A test of each against all
-/// the others is quadratic: 40,000 ranges took a second a cell.)
+/// the others is quadratic: 40,000 ranges took a second a cell.) The sort reads a zero of either sign as one number, as `==` and `<=` do, so a
+/// range from -0 comes after one from 0 that holds it; and the first range has no `end` before it, so it is inside nothing.
 fn nested_flags(ranges: &[(f64, f64)]) -> Vec<bool> {
+    let key = |x: f64| if x == 0.0 { 0.0 } else { x };
     let mut order: Vec<usize> = (0..ranges.len()).collect();
-    order.sort_by(|&a, &b| ranges[a].0.total_cmp(&ranges[b].0).then(ranges[b].1.total_cmp(&ranges[a].1)));
+    order.sort_by(|&a, &b| key(ranges[a].0).total_cmp(&key(ranges[b].0)).then(key(ranges[b].1).total_cmp(&key(ranges[a].1))));
     let mut flags = vec![false; ranges.len()];
-    let mut max_end = f64::NEG_INFINITY;
+    let mut max_end: Option<f64> = None;
     let mut i = 0;
     while i < order.len() {
         let Some(&first) = order.get(i) else { break };
         let range = ranges[first];
-        let mut j = i;
+        let mut j = i + 1;
         while order.get(j).is_some_and(|&k| ranges[k] == range) {
             j += 1;
         }
-        let inside = max_end >= range.1;
+        let inside = max_end.is_some_and(|end| end >= range.1);
         for &k in order.get(i..j).unwrap_or(&[]) {
             flags[k] = inside;
         }
-        max_end = max_end.max(range.1);
+        max_end = Some(max_end.map_or(range.1, |end| end.max(range.1)));
         i = j;
     }
     flags
@@ -683,4 +686,31 @@ mod tests {
             assert!(wrap_turn(x).is_nan());
         }
     }
+
+    /// `BOUND`'s sweep ends on a range that holds NaN, which is equal to no range, itself included, and so a group of its own. The sweep compared
+    /// a group's first range with itself and never moved on: before the fix this test does not end, and nextest stops it. No file brings NaN to
+    /// `BOUND` today (the Kani harnesses of `fn_math/kani_k12.rs` prove that the sweep ends for any numbers).
+    #[test]
+    fn bound_ends_on_a_range_that_holds_nan() {
+        assert_eq!(nested_flags(&[(f64::NAN, 1.0)]), vec![false]);
+        assert_eq!(nested_flags(&[(0.0, 2.0), (f64::NAN, 2.0), (0.0, f64::NAN)]).len(), 3);
+        // A value inside `0..2` goes to its closer end, the range that holds NaN left out.
+        assert_eq!(bound_exclusive(1.0, &[(f64::NAN, 2.0), (0.0, 2.0)]), 2.0);
+        assert_eq!(bound_exclusive(0.5, &[(f64::NAN, 2.0), (0.0, 2.0)]), 0.0);
+    }
+
+    /// A range from a negative zero is inside one from zero that holds it, as the same range from zero is; and a range that ends at minus
+    /// infinity is inside nothing when no range holds it. The sweep sorted -0 ahead of 0, so it had not seen the holder yet, and its largest
+    /// end started at minus infinity (the formula's side is `tests/it/math.rs`).
+    #[test]
+    fn bound_sweep_reads_a_negative_zero_as_zero_and_holds_nothing_inside_no_range() {
+        assert_eq!(nested_flags(&[(-0.0, 1.0), (0.0, 2.0)]), vec![true, false]);
+        assert_eq!(nested_flags(&[(0.0, 1.0), (0.0, 2.0)]), vec![true, false]);
+        assert_eq!(nested_flags(&[(-0.0, 1.0), (0.0, 1.0)]), vec![false, false]);
+        assert_eq!(nested_flags(&[(f64::NEG_INFINITY, f64::NEG_INFINITY)]), vec![false]);
+        assert_eq!(nested_flags(&[(f64::NEG_INFINITY, f64::NEG_INFINITY), (f64::NEG_INFINITY, 5.0)]), vec![true, false]);
+    }
 }
+
+#[cfg(kani)]
+mod kani_k12;

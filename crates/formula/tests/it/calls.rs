@@ -149,6 +149,17 @@ fn a_formula_calls_a_function_when_the_call_is_anywhere_in_it_in_any_case() {
 }
 
 #[test]
+fn a_call_that_a_reference_is_qualified_by_is_a_call_and_a_search_for_several_names_finds_any() {
+    // `CONTAINERSHEETREF(...)!cell` calls the function that gives the sheet, as does a sheet qualifier before a call.
+    for text in ["CONTAINERSHEETREF(1,\"Phase\")!User.Title", "containersheetref(1)!Width+1", "CONTAINERSHEETREF(1)!SHAPETEXT(TheText)"] {
+        assert!(parse(text).calls("CONTAINERSHEETREF"), "{text}");
+        assert!(parse(text).calls_any(&["DOCLASTSAVE", "CONTAINERSHEETREF"]), "{text}");
+    }
+    assert!(!parse("LISTSHEETREF(2)!Width").calls_any(&["CONTAINERSHEETREF", "SHAPETEXT"]));
+    assert!(!parse("Width*0.5").calls_any(&[]));
+}
+
+#[test]
 fn a_text_that_does_not_parse_calls_nothing_and_a_deep_formula_is_walked_without_recursion() {
     assert!(!parse("THEMEVAL(").calls("THEMEVAL"), "no tree, no call");
     // A chain of calls as deep as the parser allows is walked with no native recursion (the walk keeps its own stack), and the call at the bottom is found.

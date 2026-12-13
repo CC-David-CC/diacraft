@@ -32,7 +32,13 @@ fn png() -> Vec<u8> {
 /// Two pages, the second named with what XML has to escape.
 fn file(compressed: bool) -> File {
     let page = |id: &str, name: &str| Page { id: id.into(), name: name.into(), width: 850.0, height: 1100.0, scale: 1.0, ..Page::default() };
-    File { agent: "DiaCraft 0.0".into(), compressed, vars: Vec::new(), pages: vec![page("p0", "Plan"), page("p1", "a \"<&>\" b\u{e9}")] }
+    File {
+        agent: "DiaCraft 0.0".into(),
+        modified: None,
+        compressed,
+        vars: Vec::new(),
+        pages: vec![page("p0", "Plan"), page("p1", "a \"<&>\" b\u{e9}")],
+    }
 }
 
 fn names(bytes: &[u8]) -> (Vec<String>, Form) {

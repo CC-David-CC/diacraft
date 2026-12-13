@@ -14,11 +14,13 @@ use serde_json::{Value, json};
 use crate::stencil::{MasterSpec, builtin_stencil};
 use crate::{Session, draw};
 
+mod activity;
+
 // ---- what the design and the spec list ------------------------------------------------------------------------------------------------
 
 /// The nineteen masters of BPMN Shapes in the order the Shapes window lists them (the Quick Shapes are the first four that are no lines: Task, Gateway, Start Event, End Event): id, name,
 /// width, height (inches) and how many connection points. The sizes and points are the M5 and M7; Call Activity, Lane and Data Association, DiaCraft's own,
-/// take those of the Sub-Process, the Pool / Lane and the Association, and a Pool is its lane and the name strip beside it, with the thirty points its frame holds (M7).
+/// take those of the Sub-Process, the Pool / Lane and the Association, and a Pool holds its name strip within its width, with the thirty points its frame holds (M7).
 const BPMN: [(&str, &str, f64, f64, usize); 19] = [
     ("bpmn.task", "Task", 1.0, 0.75, 12),
     ("bpmn.gateway", "Gateway", 1.0, 0.75, 4),
@@ -41,9 +43,9 @@ const BPMN: [(&str, &str, f64, f64, usize); 19] = [
     ("bpmn.data-association", "Data Association", 1.0, 0.0, 1),
 ];
 
-/// A pool's lane (M5: 7.2677 by 1.25 inches) and the pool, its lane and the 0.3 inch name strip beside it.
+/// A pool's lane (M5: 7.2677 by 1.25 inches) and the pool (M5: the same size, its 0.3 inch name strip within it).
 const LANE: (f64, f64) = (7.2677, 1.25);
-const POOL: (f64, f64) = (LANE.0 + 0.3, LANE.1);
+const POOL: (f64, f64) = LANE;
 
 /// The Shape Data rows of each master, as name them: the master's id, then each row's name, what it holds (`list:` with its items joined by `;`, or `bool`) and its default.
 type Row = (&'static str, &'static str, &'static str);
@@ -447,6 +449,11 @@ fn tries() -> Vec<Try> {
         all.push(("bpmn.task", "BpmnLoopType", json!(value), Some(at::bottom_one())));
     }
     all.push(("bpmn.task", "BpmnIsForCompensation", json!(true), Some(at::bottom_one())));
+    // The plus box follows `BpmnActivityType`: a Task set to Sub-Process shows it, and a Sub-Process or a Call Activity set to Task loses it.
+    all.push(("bpmn.task", "BpmnActivityType", json!("Sub-Process"), Some(at::bottom_one())));
+    for master in ["bpmn.sub-process", "bpmn.call-activity"] {
+        all.push((master, "BpmnActivityType", json!("Task"), Some(at::bottom_one())));
+    }
     // A sub-process shows its collapsed marker at the bottom: another marker makes a row of two, centred together.
     for master in ["bpmn.sub-process", "bpmn.call-activity"] {
         for value in ["Standard", "Parallel MultiInstance", "Sequential MultiInstance"] {
@@ -512,6 +519,7 @@ fn a_variant_text_that_matches_no_item_shows_the_none_marker() {
     for (id, row, bad) in [
         ("bpmn.task", "BpmnTaskType", "Courier"),
         ("bpmn.task", "BpmnLoopType", "Forever"),
+        ("bpmn.task", "BpmnActivityType", "Orbit"),
         ("bpmn.start-event", "BpmnTriggerOrResult", "Carrier pigeon"),
         ("bpmn.intermediate-event", "BpmnTriggerOrResult", "message"),
         ("bpmn.end-event", "BpmnTriggerOrResult", ""),
@@ -760,6 +768,78 @@ fn a_sub_process_shows_its_plus_marker_and_the_ad_hoc_tilde_beside_it() {
     let moved = difference(&plain, &with_tilde).unwrap();
     assert!(within(moved, at::bottom_row(), 0.02) && moved.2 - moved.0 > 0.2, "the tilde stands beside the plus, and the pair is centred: {moved:?}");
     assert!((moved.0 + moved.2).abs() < 0.03, "centred: {moved:?}");
+}
+
+/// Whether two pictures agree, pixel by pixel, inside `window` (offsets from the centre, in inches).
+fn same_in(a: &Rendered, b: &Rendered, (left, bottom, right, top): Box4) -> bool {
+    let mut y = bottom;
+    while y < top {
+        let mut x = left;
+        while x < right {
+            if pixel(a, (x, y)).iter().zip(pixel(b, (x, y))).any(|(p, q)| (i32::from(*p) - i32::from(q)).abs() > 8) {
+                return false;
+            }
+            x += 1.0 / PPI;
+        }
+        y += 1.0 / PPI;
+    }
+    true
+}
+
+/// A Task whose Activity Type item says Collapsed Sub-Process drew no plus box, though the item was checked. Each item writes its row, and the figure follows the row.
+#[test]
+fn a_task_set_to_collapsed_sub_process_by_its_menu_draws_the_plus_box_and_the_task_item_takes_it_away() {
+    let (mut s, shape) = one("bpmn.task");
+    let plain = picture(&s);
+    run(&mut s, "shape.run_action", json!({ "id": shape, "row": "CollapsedSubProcess" }));
+    let collapsed = picture(&s);
+    let shown = difference(&plain, &collapsed).expect("the Collapsed Sub-Process item draws the plus box");
+    assert!(within(shown, at::bottom_one(), 0.02), "the plus box stands in the middle of the bottom edge: {shown:?}");
+    assert!((0..16).any(|k| is_dark(pixel(&collapsed, (-0.08 + f64::from(k) * 0.01, -0.235)))), "its strokes are ink");
+    // The strip along the bottom is the strip of a Sub-Process as it is dropped.
+    let (sub, _) = one("bpmn.sub-process");
+    assert!(same_in(&collapsed, &picture(&sub), at::bottom_row()), "the Task's bottom strip is the Sub-Process's");
+    run(&mut s, "shape.run_action", json!({ "id": shape, "row": "Task" }));
+    assert_eq!(difference(&plain, &picture(&s)), None, "the Task item gives the plain task back");
+}
+
+/// A Task that is a collapsed sub-process stands its loop, compensation and plus markers 0.2 inch apart, centred together, as a Sub-Process does.
+#[test]
+fn the_markers_of_a_task_that_is_a_collapsed_sub_process_are_centred_together_as_a_sub_process_has_them() {
+    for (loop_type, compensation) in [("Standard", false), ("None", true), ("Sequential MultiInstance", true), ("Parallel MultiInstance", false)] {
+        let (mut task, task_id) = one("bpmn.task");
+        run(&mut task, "shape.run_action", json!({ "id": task_id, "row": "CollapsedSubProcess" }));
+        let (mut sub, sub_id) = one("bpmn.sub-process");
+        for (s, id) in [(&mut task, task_id), (&mut sub, sub_id)] {
+            set_data(s, id, "BpmnLoopType", json!(loop_type));
+            set_data(s, id, "BpmnIsForCompensation", json!(compensation));
+        }
+        assert!(
+            same_in(&picture(&task), &picture(&sub), at::bottom_row()),
+            "loop `{loop_type}`, compensation {compensation}: the strip is the Sub-Process's, whose row is centred"
+        );
+    }
+}
+
+/// The Sub-Process and the Call Activity too: an Activity Type item that says Task takes the plus box away and leaves their other markers, and Collapsed Sub-Process gives it back.
+#[test]
+fn a_sub_process_set_to_task_by_its_menu_loses_the_plus_box_and_keeps_its_other_markers() {
+    for id in ["bpmn.sub-process", "bpmn.call-activity"] {
+        let (mut s, shape) = one(id);
+        let dropped = picture(&s);
+        run(&mut s, "shape.run_action", json!({ "id": shape, "row": "Task" }));
+        let task = picture(&s);
+        let gone = difference(&dropped, &task).unwrap_or_else(|| panic!("{id}: the Task item takes the plus box away"));
+        assert!(within(gone, at::bottom_one(), 0.02), "{id}: the plus box was in the middle of the bottom edge: {gone:?}");
+        assert!(!(0..80).any(|k| is_dark(pixel(&task, (-0.4 + f64::from(k) * 0.01, -0.235)))), "{id}: nothing is left along the bottom");
+        // The tilde stands alone, centred, with no plus beside it.
+        set_data(&mut s, shape, "BpmnAdHoc", json!(true));
+        let tilde = difference(&task, &picture(&s)).unwrap_or_else(|| panic!("{id}: the ad hoc tilde shows"));
+        assert!(within(tilde, at::bottom_one(), 0.02), "{id}: the tilde alone is centred: {tilde:?}");
+        set_data(&mut s, shape, "BpmnAdHoc", json!(false));
+        run(&mut s, "shape.run_action", json!({ "id": shape, "row": "CollapsedSubProcess" }));
+        assert_eq!(difference(&dropped, &picture(&s)), None, "{id}: the Collapsed Sub-Process item gives the plus box back");
+    }
 }
 
 // ---- the label is the last member and the group's own text is empty ---------------------------------------------------------------------
@@ -1305,23 +1385,41 @@ fn identity_pairs() -> impl Iterator<Item = (&'static str, u16, u16)> {
     BPMN.iter().zip(1_u16..).map(|((id, ..), was)| (*id, was + 19, was))
 }
 
+/// The masters 0.2.7 changed (the four flows and the pool another drop size; the Task, the Sub-Process and the Call Activity a plus box that follows `BpmnActivityType`), with the
+/// ordinal each writes now. A drawing's master under an earlier one stays as that drawing holds it, so none of them keeps an old identity.
+const RESIZED: [(&str, u16); 7] = [
+    ("bpmn.sequence-flow", 39),
+    ("bpmn.message-flow", 40),
+    ("bpmn.association", 41),
+    ("bpmn.pool", 42),
+    ("bpmn.task", 43),
+    ("bpmn.sub-process", 44),
+    ("bpmn.call-activity", 45),
+];
+
 /// The `BaseID` of ordinal `at` of the stencil's series.
 fn base_id(at: u16) -> String {
     format!("{{D1AC000F-0000-4000-8000-{at:012X}}}")
 }
 
 #[test]
-fn every_bpmn_master_has_a_new_identity_keeps_the_one_of_0_2_5_and_a_drop_adds_the_new_master_beside_it() {
-    assert_eq!(master("bpmn.task").guid(), "{D1AC000F-0000-4000-8000-000000000014}", "Task's new BaseID");
+fn every_bpmn_master_has_a_new_identity_and_the_one_of_0_2_5_names_no_master() {
+    assert_eq!(master("bpmn.task").identity, (15, 20), "The ordinal Task's descriptor declares");
+    assert_eq!(master("bpmn.task").guid(), "{D1AC000F-0000-4000-8000-00000000002B}", "Task's BaseID, (15, 43)");
     for (id, now, was) in identity_pairs() {
         let spec = crate::stencil::find_master(id).unwrap();
+        if let Some((_, at)) = RESIZED.iter().find(|(resized, _)| *resized == id) {
+            assert_eq!(spec.guid(), base_id(*at), "{id}: the BaseID a drop writes");
+            assert_eq!(spec.identities(), [base_id(*at)], "{id}");
+            continue;
+        }
         let (new, old) = (base_id(now), base_id(was));
         assert_eq!(spec.guid(), new, "{id}: the BaseID a drop writes");
-        assert_eq!(spec.identities(), [new.clone(), old.clone()], "{id}");
-        assert_eq!(crate::stencil::stencil_of_guid(&old), Some("bpmn"), "{id}");
+        assert_eq!(spec.identities(), std::slice::from_ref(&new), "{id}");
+        assert_eq!(crate::stencil::stencil_of_guid(&old), None, "{id}");
         let mut held = diacraft_doc::Master { id: 1, ..diacraft_doc::Master::default() };
         held.raw.push("BaseID", &old);
-        assert_eq!(crate::stencil::builtin_of_master(&held).map(|m| m.id), Some(id), "{id}: an old drawing's master is known");
+        assert_eq!(crate::stencil::builtin_of_master(&held).map(|m| m.id), None, "{id}: an old drawing's master is foreign");
         let mut doc = Document::new_blank();
         doc.add_master(held).unwrap();
         let added = crate::stencil::ensure_master(&mut doc, spec).unwrap();
@@ -1345,7 +1443,7 @@ const fn old_build(at: u16, id: &'static str, width: f64, height: f64, outline: 
 
 #[test]
 fn a_drawing_that_holds_bpmn_masters_of_0_2_5_reads_back_as_it_was_and_a_new_drop_adds_the_new_master_beside_each() {
-    use crate::stencil::catalogue_tests::old_masters::drawn;
+    use crate::stencil::catalogue_tests::drawn;
     use diacraft_doc::RawAttrs;
 
     let mut s = Session::new();

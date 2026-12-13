@@ -26,6 +26,7 @@ use super::pickers::{colour_of, paint_bar};
 use super::spec::{Caption, Ctl, Palette};
 use crate::app::DiacraftApp;
 use crate::format::Mix;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, size};
 use crate::widgets::{self, label_colour, paint_button_bg};
 
@@ -170,7 +171,7 @@ fn swatch(
     }
     app.note(name, rect, usable);
     let pressed = resp.clicked() && usable;
-    resp.on_hover_text(tooltip.to_owned());
+    resp.menu_tip(tooltip.to_owned());
     pressed
 }
 
@@ -191,6 +192,7 @@ fn row(
     paint_button_bg(ui, rect, &resp, enabled, marked, &cx.t, 3);
     mark(ui.painter(), Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0)));
     ui.painter().text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(size::LABEL), label_colour(&cx.t, enabled));
+    app.keytips_row(&element, resp.id, enabled);
     app.note(element, rect, enabled);
     resp.clicked() && enabled
 }
@@ -273,6 +275,93 @@ pub fn colour_menu(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, ctl: &Ctl, palett
             chosen(app, ui);
         }
     }
+}
+
+/// What a press on [`chooser`] chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Chosen {
+    /// A fixed colour: a theme or variant swatch gives the colour it comes to on the page now.
+    Colour(Rgb),
+    /// More Colors..., which opens the Colors dialog.
+    More,
+}
+
+/// A palette that picks a colour and sends no command, for a dialog that keeps the colour itself: Theme Colors with their shades, Variant Colors, Standard and Recent Colors and
+/// More Colors.... It has no Use Default and no No Fill, because the colour is wanted. `key` names its elements (`palette.<key>.theme:accent4`) and `current` is the colour now, marked.
+pub(crate) fn chooser(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, key: &str, current: Rgb) -> Option<Chosen> {
+    let view = app.palette_view();
+    let current = Some(Some(current));
+    let mut picked: Option<Pick> = None;
+    ui.set_min_width(WIDTH);
+    if let Some(view) = &view {
+        theme_colours(app, ui, cx, key, view, true, current, &mut picked);
+        variant_colours(app, ui, cx, key, view, true, current, &mut picked);
+    }
+    standard_colours(app, ui, cx, key, view.as_deref(), true, current, &mut picked);
+    recent_colours(app, ui, cx, key, true, current, &mut picked);
+    ui.add_space(3.0);
+    if row(app, ui, cx, format!("palette.{key}.more"), "More Colors...", true, false, |_, _| {}) {
+        picked = Some(Pick::More);
+    }
+    match picked? {
+        Pick::More => Some(Chosen::More),
+        // A word is a theme or variant pick (`theme:accent2:40`) or a Standard Color's `#rrggbb`.
+        Pick::Word(word) => colour_of_word(view.as_deref(), &word).map(Chosen::Colour),
+        Pick::Recent(rgb) => {
+            app.remember_colour(rgb);
+            Some(Chosen::Colour(rgb))
+        }
+    }
+}
+
+/// What a press on [`word_chooser`] chose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WordChoice {
+    /// A colour as the commands spell it: `#rrggbb`, or the pick of a theme or variant swatch (`theme:accent2:40`).
+    Colour(String),
+    /// Use Default.
+    Default,
+    /// More Colors..., which opens the Colors dialog.
+    More,
+}
+
+/// [`chooser`] for a dialog that keeps a colour as the commands spell it (Edit Item's Fill Color and Text Color): a theme or variant swatch gives its pick, which follows the theme, and a
+/// Standard or Recent colour its `#rrggbb`. With `use_default`, **Use Default** stands first. `key` names its elements and `current` is the colour now, marked.
+pub(crate) fn word_chooser(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, key: &str, current: Option<Rgb>, use_default: bool) -> Option<WordChoice> {
+    let view = app.palette_view();
+    let marked = Some(current);
+    let mut picked: Option<Pick> = None;
+    ui.set_min_width(WIDTH);
+    if use_default && row(app, ui, cx, format!("palette.{key}.default"), "Use Default", true, current.is_none(), |_, _| {}) {
+        return Some(WordChoice::Default);
+    }
+    if let Some(view) = &view {
+        theme_colours(app, ui, cx, key, view, true, marked, &mut picked);
+        variant_colours(app, ui, cx, key, view, true, marked, &mut picked);
+    }
+    standard_colours(app, ui, cx, key, view.as_deref(), true, marked, &mut picked);
+    recent_colours(app, ui, cx, key, true, marked, &mut picked);
+    ui.add_space(3.0);
+    if row(app, ui, cx, format!("palette.{key}.more"), "More Colors...", true, false, |_, _| {}) {
+        picked = Some(Pick::More);
+    }
+    Some(match picked? {
+        Pick::More => WordChoice::More,
+        Pick::Word(word) => WordChoice::Colour(word),
+        Pick::Recent(rgb) => {
+            app.remember_colour(rgb);
+            WordChoice::Colour(rgb.hex())
+        }
+    })
+}
+
+/// The colour a swatch's word stands for: itself as `#rrggbb`, or what the page's palette shows for the theme or variant pick.
+pub(crate) fn colour_of_word(view: Option<&PaletteView>, word: &str) -> Option<Rgb> {
+    if let Some(rgb) = Rgb::parse(word) {
+        return Some(rgb);
+    }
+    let view = view?;
+    view.columns.iter().flatten().chain(&view.variants).find(|sw| sw.pick == word)?.colour
 }
 
 /// The colour a control's Use Default row shows: the theme's first accent for a fill, its dark colour for a line and for text. It is the top swatch of the column that picks that colour,

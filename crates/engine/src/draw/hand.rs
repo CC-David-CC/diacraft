@@ -454,7 +454,6 @@ pub fn edit_leg(doc: &mut Document, page: u32, id: u32, leg: usize, to: f64) -> 
     let (path, inherited, ours) = (at.path.clone(), inherited_rows(&reader, &at), reader.is_routed(&sheet));
     let segs = rows::polyline(&local);
     let held = (reader.number(&sheet, "ConFixedCode") - HAND_EDITED).abs() < 0.5;
-    let routable = super::routable::lack_when_routed(&reader, &sheet);
     let clear_bend = bend_write(&reader, &at, None);
     drop(reader);
     write_route(doc, page, &path, rows::rows(&segs, true), &inherited)?;
@@ -467,12 +466,6 @@ pub fn edit_leg(doc: &mut Document, page: u32, id: u32, leg: usize, to: f64) -> 
     if !held {
         write_cells(doc, vec![(sheet.clone(), CellAddr::direct("ConFixedCode"), CellEdit::Value(Value::from_text(&number_text(HAND_EDITED))))])?;
         written.push((sheet.clone(), CellAddr::direct("ConFixedCode")));
-    }
-    // A connector of ours that lacks the cells that make it one the VSDX application routes is given them with its route; a cell a `GUARD` protects is kept.
-    if let Some(lack) = routable {
-        let writes = super::routable::writes(&sheet, lack);
-        written.extend(writes.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())));
-        doc.write_batch(writes)?;
     }
     written.extend(label::place(doc, page, id, &Routed { points: moved, pose, ours }, ours, &before)?);
     jumps::refresh(doc, &before, page, &[id], false)?;

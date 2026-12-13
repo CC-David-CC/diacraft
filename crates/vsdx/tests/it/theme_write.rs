@@ -7,13 +7,15 @@ use std::sync::Arc;
 
 use diacraft_color::{ColorTransform, Rgba, SchemeSlot};
 use diacraft_doc::{
-    ColourVariant, Document, EffectEntry, FillEntry, FillProps, FillToRect, FontProps, GradientEntry, GradientKind, LineEntry, LineEx,
-    MAX_THEME_ENTRIES, SchemeId, ShadowEntry, StyleLists, StyleVariant, Theme, ThemeBase, ThemeColour, ThemeEntries, ThemeStop, VarStyle,
+    BevelEntry, CameraEntry, ColourVariant, Document, EffectEntry, FillEntry, FillProps, FillToRect, FontProps, GlowEntry, GradientEntry,
+    GradientKind, LightRigEntry, LineEntry, LineEx, MAX_THEME_ENTRIES, ReflectionEntry, Rotation3d, Scene3dEntry, SchemeId, ShadowEntry,
+    Shape3dEntry, SketchEntry, StyleLists, StyleVariant, Theme, ThemeBase, ThemeColour, ThemeEntries, ThemeStop, VarStyle,
 };
 use diacraft_opc::{Limits as OpcLimits, Package};
 use diacraft_testkit::package::{PageSpec, VsdxBuilder};
 use diacraft_vsdx::{
-    OriginalBytes, ThemeDef, ThemeWriteError, WriteError, WriteOptions, Written, read, read_theme_part, theme_part_bytes, write, write_with,
+    OriginalBytes, ThemeDef, ThemeWriteError, WriteError, WriteOptions, Written, read, read_theme_part, read_theme_part_reported, theme_part_bytes,
+    write, write_with,
 };
 
 use crate::read_ok;
@@ -54,12 +56,20 @@ fn shadow(blur: i64, dist: i64, alpha: i32) -> EffectEntry {
             skew_y: 0,
             colour: ThemeColour { base: ThemeBase::Rgb(Rgba::BLACK), modifiers: vec![ColorTransform::Alpha(alpha)] },
         }),
-        has_inner_shadow: false,
+        ..EffectEntry::default()
     }
 }
 
 fn ex(pattern: u32, end: u32) -> Option<LineEx> {
-    Some(LineEx { rounding_emu: Some(0), start: Some(0), start_size: Some(2), end: Some(end), end_size: Some(2), pattern: Some(pattern) })
+    Some(LineEx {
+        rounding_emu: Some(0),
+        start: Some(0),
+        start_size: Some(2),
+        end: Some(end),
+        end_size: Some(2),
+        pattern: Some(pattern),
+        sketch: None,
+    })
 }
 
 fn font(style: u32, slot: SchemeSlot) -> Option<FontProps> {
@@ -179,6 +189,149 @@ pub fn composed(name: &str, scheme: u32) -> ThemeDef {
 
 fn theme(def: &ThemeDef, part: &str) -> Arc<Theme> {
     Arc::new(read_theme_part(part, &theme_part_bytes(def).unwrap()))
+}
+
+#[test]
+fn a_sketch_is_written_after_its_line_extension_and_read_back() {
+    // A `vt:lineStyle` holds `vt:lineEx` and then an optional `vt:sketch`. A sketch with no attribute is a sketch still.
+    let mut def = composed("Sketched", 77);
+    let whole = SketchEntry { points: Some(9), line_amp: Some(10_000), fill_amp: Some(20_000), line_weight_emu: Some(3_175) };
+    def.entries.line_ex[1].as_mut().unwrap().sketch = Some(whole);
+    def.entries.connector_line_ex[2].as_mut().unwrap().sketch = Some(SketchEntry::default());
+    let bytes = theme_part_bytes(&def).unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(text.contains("<vt:sketch numPts=\"9\" lnAmp=\"10000\" fillAmp=\"20000\" lnWeight=\"3175\"/>"), "{text}");
+    assert!(text.contains("<vt:sketch/>"), "{text}");
+    let read = read_theme_part("/theme1.xml", &bytes);
+    assert_eq!(read.entries.line_ex, def.entries.line_ex);
+    assert_eq!(read.entries.connector_line_ex, def.entries.connector_line_ex);
+}
+
+#[test]
+fn a_sketch_attribute_that_cannot_be_read_leaves_the_sketch_and_the_line_style() {
+    let mut def = composed("Sketched", 77);
+    def.entries.line_ex[1].as_mut().unwrap().sketch = Some(SketchEntry { points: Some(9), line_amp: Some(10_000), ..SketchEntry::default() });
+    let text = String::from_utf8(theme_part_bytes(&def).unwrap()).unwrap().replace("numPts=\"9\"", "numPts=\"-9\"");
+    let read = read_theme_part("/theme1.xml", text.as_bytes());
+    let ex = read.entries.line_ex[1].expect("the line style is read");
+    assert_eq!(ex.sketch, Some(SketchEntry { points: None, line_amp: Some(10_000), ..SketchEntry::default() }));
+    assert_eq!(ex.pattern, def.entries.line_ex[1].unwrap().pattern);
+}
+
+// ---- every effect of DrawingML ----------------------------------------------------------------------------------------------------------
+
+fn black(alpha: i32) -> ThemeColour {
+    ThemeColour { base: ThemeBase::Rgb(Rgba::BLACK), modifiers: vec![ColorTransform::Alpha(alpha)] }
+}
+
+/// A shadow, a bevel with its material, contour and light, a reflection, a glow and a soft edge: every element an effect entry holds, with a
+/// value of its own at each place (the pressed-metal bevel and the water reflection of the scheme design, and the rest composed here).
+fn every_effect() -> EffectEntry {
+    EffectEntry {
+        outer_shadow: Some(ShadowEntry {
+            blur_emu: 25_400,
+            dist_emu: 19_050,
+            dir: 2_700_000,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            skew_x: 0,
+            skew_y: 0,
+            colour: black(40_000),
+        }),
+        has_inner_shadow: false,
+        glow: Some(Box::new(GlowEntry { radius_emu: 50_800, colour: ph(vec![ColorTransform::Alpha(40_000)]) })),
+        soft_edge_emu: Some(31_750),
+        reflection: Some(Box::new(ReflectionEntry {
+            blur_emu: 12_700,
+            start_alpha: 50_000,
+            start_pos: 1_000,
+            end_alpha: 2_000,
+            end_pos: 50_000,
+            dist_emu: 25_400,
+            dir: 5_400_000,
+            fade_dir: 5_000_000,
+            scale_x: 90_000,
+            scale_y: -100_000,
+            skew_x: 60_000,
+            skew_y: -120_000,
+            align: "bl".to_owned(),
+            rotate_with_shape: false,
+        })),
+        scene3d: Some(Box::new(Scene3dEntry {
+            camera: CameraEntry { preset: "orthographicFront".to_owned(), rotation: Some(Rotation3d { lat: 1_000, lon: 2_000, rev: 3_000 }) },
+            light_rig: LightRigEntry {
+                rig: "threePt".to_owned(),
+                direction: "t".to_owned(),
+                rotation: Some(Rotation3d { lat: 4_000, lon: 5_000, rev: 2_700_000 }),
+            },
+        })),
+        sp3d: Some(Box::new(Shape3dEntry {
+            material: Some("metal".to_owned()),
+            contour_width_emu: Some(9_525),
+            extrusion_height_emu: Some(38_100),
+            z_emu: Some(-12_700),
+            bevel_top: Some(BevelEntry { width_emu: 38_100, height_emu: 19_050, preset: "angle".to_owned() }),
+            bevel_bottom: Some(BevelEntry { width_emu: 12_700, height_emu: 6_350, preset: "softRound".to_owned() }),
+            extrusion_colour: Some(ThemeColour { base: ThemeBase::Rgb(rgb("336699")), modifiers: Vec::new() }),
+            contour_colour: Some(ph(vec![ColorTransform::Shade(45_000)])),
+        })),
+    }
+}
+
+#[test]
+fn an_effect_entry_with_every_element_is_written_in_drawingmls_order_and_read_back() {
+    let mut def = composed("Deep", 91);
+    def.entries.effect.effects[2] = Some(every_effect());
+    def.entries.connector.effects[0] = Some(every_effect());
+    let bytes = theme_part_bytes(&def).unwrap();
+    let read = read_theme_part_reported("theme1.xml", &bytes);
+    assert_eq!(read.theme.entries.effect.effects[2], Some(every_effect()), "field for field");
+    assert_eq!(read.theme.entries, def.entries);
+    assert_eq!((read.unread, read.capped, read.unknown_names), (0, 0, 0));
+    // The order DrawingML's schema asks for, in one entry.
+    let text = String::from_utf8(bytes).unwrap();
+    let start = text.find("<a:glow").unwrap();
+    let end = start + text[start..].find("</a:effectStyle>").unwrap();
+    let one = &text[start..end];
+    let at = |needle: &str| one.find(needle).unwrap_or_else(|| panic!("no {needle} in {one}"));
+    let order = [
+        "<a:glow",
+        "<a:outerShdw",
+        "<a:reflection",
+        "<a:softEdge",
+        "</a:effectLst>",
+        "<a:scene3d",
+        "<a:camera",
+        "<a:lightRig",
+        "<a:sp3d",
+        "<a:bevelT",
+        "<a:bevelB",
+        "<a:extrusionClr",
+        "<a:contourClr",
+    ];
+    let places: Vec<usize> = order.iter().map(|n| at(n)).collect();
+    assert!(places.windows(2).all(|w| w[0] < w[1]), "{order:?} at {places:?}: {one}");
+}
+
+#[test]
+fn a_name_outside_the_schema_is_kept_as_text_written_back_and_warned_of_once() {
+    let mut def = composed("Odd", 92);
+    let mut odd = every_effect();
+    if let Some(sp3d) = odd.sp3d.as_mut()
+        && let Some(bevel) = sp3d.bevel_top.as_mut()
+    {
+        bevel.preset = "zigzag".to_owned();
+    }
+    def.entries.effect.effects[1] = Some(odd.clone());
+    let bytes = theme_part_bytes(&def).unwrap();
+    assert!(String::from_utf8(bytes.clone()).unwrap().contains("prst=\"zigzag\""), "written as it was given");
+    let read = read_theme_part_reported("theme1.xml", &bytes);
+    assert_eq!(read.theme.entries.effect.effects[1], Some(odd), "kept as text, not turned into a number");
+    assert_eq!((read.unread, read.unknown_names), (0, 1));
+    // One warning for the part when a package is read.
+    let package = VsdxBuilder::new().page(PageSpec::new(1, "P")).theme(&bytes).build();
+    let (_, report) = read_ok(&package);
+    assert_eq!(report.warning_count("theme_name_unknown"), 1, "{:?}", report.warnings);
 }
 
 // ---- the part ---------------------------------------------------------------------------------------------------------------------------
@@ -658,7 +811,103 @@ mod generated {
                 colour,
             },
         );
-        prop::option::of(shadow).prop_map(|outer_shadow| EffectEntry { outer_shadow, has_inner_shadow: false })
+        let rest = (
+            prop::option::of((0_i64..2_000_000, arb_colour()).prop_map(|(radius_emu, colour)| Box::new(GlowEntry { radius_emu, colour }))),
+            prop::option::of(0_i64..2_000_000),
+            prop::option::of(arb_reflection().prop_map(Box::new)),
+            prop::option::of(arb_scene3d().prop_map(Box::new)),
+            prop::option::of(arb_shape3d().prop_map(Box::new)),
+        );
+        (prop::option::of(shadow), rest).prop_map(|(outer_shadow, (glow, soft_edge_emu, reflection, scene3d, sp3d))| EffectEntry {
+            outer_shadow,
+            has_inner_shadow: false,
+            glow,
+            soft_edge_emu,
+            reflection,
+            scene3d,
+            sp3d,
+        })
+    }
+
+    fn arb_name(known: &'static [&'static str]) -> impl Strategy<Value = String> {
+        prop::sample::select(known.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>())
+    }
+
+    fn arb_reflection() -> impl Strategy<Value = ReflectionEntry> {
+        let alphas = (0_i64..=100_000, 0_i64..=100_000, 0_i64..=100_000, 0_i64..=100_000);
+        let places = (0_i64..500_000, 0_i64..500_000, 0_i64..21_600_000, 0_i64..21_600_000);
+        let scales = (-200_000_i64..200_000, -200_000_i64..200_000, -5_400_000_i64..5_400_000, -5_400_000_i64..5_400_000);
+        (alphas, places, scales, arb_name(&["b", "bl", "br", "t", "ctr"]), any::<bool>()).prop_map(
+            |(
+                (start_alpha, start_pos, end_alpha, end_pos),
+                (blur_emu, dist_emu, dir, fade_dir),
+                (scale_x, scale_y, skew_x, skew_y),
+                align,
+                turns,
+            )| {
+                ReflectionEntry {
+                    blur_emu,
+                    start_alpha,
+                    start_pos,
+                    end_alpha,
+                    end_pos,
+                    dist_emu,
+                    dir,
+                    fade_dir,
+                    scale_x,
+                    scale_y,
+                    skew_x,
+                    skew_y,
+                    align,
+                    rotate_with_shape: turns,
+                }
+            },
+        )
+    }
+
+    fn arb_rotation() -> impl Strategy<Value = Option<Rotation3d>> {
+        prop::option::of((0_i64..21_600_000, 0_i64..21_600_000, 0_i64..21_600_000).prop_map(|(lat, lon, rev)| Rotation3d { lat, lon, rev }))
+    }
+
+    fn arb_scene3d() -> impl Strategy<Value = Scene3dEntry> {
+        let camera = (arb_name(&["orthographicFront", "isometricTopUp", "perspectiveFront"]), arb_rotation())
+            .prop_map(|(preset, rotation)| CameraEntry { preset, rotation });
+        let light_rig = (arb_name(&["threePt", "soft", "balanced", "brightRoom"]), arb_name(&["t", "tl", "br"]), arb_rotation())
+            .prop_map(|(rig, direction, rotation)| LightRigEntry { rig, direction, rotation });
+        (camera, light_rig).prop_map(|(camera, light_rig)| Scene3dEntry { camera, light_rig })
+    }
+
+    fn arb_bevel() -> impl Strategy<Value = Option<BevelEntry>> {
+        prop::option::of(
+            (0_i64..2_000_000, 0_i64..2_000_000, arb_name(&["circle", "angle", "convex", "softRound", "artDeco"]))
+                .prop_map(|(width_emu, height_emu, preset)| BevelEntry { width_emu, height_emu, preset }),
+        )
+    }
+
+    fn arb_shape3d() -> impl Strategy<Value = Shape3dEntry> {
+        let lengths = (prop::option::of(0_i64..500_000), prop::option::of(0_i64..500_000), prop::option::of(-500_000_i64..500_000));
+        (
+            prop::option::of(arb_name(&["metal", "warmMatte", "plastic", "softmetal"])),
+            lengths,
+            arb_bevel(),
+            arb_bevel(),
+            prop::option::of(arb_colour()),
+            prop::option::of(arb_colour()),
+        )
+            .prop_map(
+                |(material, (contour_width_emu, extrusion_height_emu, z_emu), bevel_top, bevel_bottom, extrusion_colour, contour_colour)| {
+                    Shape3dEntry {
+                        material,
+                        contour_width_emu,
+                        extrusion_height_emu,
+                        z_emu,
+                        bevel_top,
+                        bevel_bottom,
+                        extrusion_colour,
+                        contour_colour,
+                    }
+                },
+            )
     }
 
     fn arb_lists(len: std::ops::Range<usize>) -> impl Strategy<Value = StyleLists> {
@@ -670,10 +919,18 @@ mod generated {
             })
     }
 
+    fn arb_sketch() -> impl Strategy<Value = Option<SketchEntry>> {
+        let share = || prop::option::of(0_i64..=100_000);
+        prop::option::of((prop::option::of(0_u32..=25), share(), share(), prop::option::of(0_i64..100_000))).prop_map(|sketch| {
+            sketch.map(|(points, line_amp, fill_amp, line_weight_emu)| SketchEntry { points, line_amp, fill_amp, line_weight_emu })
+        })
+    }
+
     fn arb_line_ex() -> impl Strategy<Value = Option<LineEx>> {
-        (prop::option::of(0_i64..100_000), 0_u32..46, 0_u32..4, 0_u32..46, 0_u32..4, prop::option::of(0_u32..24)).prop_map(
-            |(rounding_emu, start, start_size, end, end_size, pattern)| {
-                Some(LineEx { rounding_emu, start: Some(start), start_size: Some(start_size), end: Some(end), end_size: Some(end_size), pattern })
+        (prop::option::of(0_i64..100_000), 0_u32..46, 0_u32..4, 0_u32..46, 0_u32..4, prop::option::of(0_u32..24), arb_sketch()).prop_map(
+            |(rounding_emu, start, start_size, end, end_size, pattern, sketch)| {
+                let (start, start_size, end, end_size) = (Some(start), Some(start_size), Some(end), Some(end_size));
+                Some(LineEx { rounding_emu, start, start_size, end, end_size, pattern, sketch })
             },
         )
     }

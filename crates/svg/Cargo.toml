@@ -11,6 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-color = { workspace = true }
 # The reader of pasted SVG: its XML is read by the container's bounded reader (no declarations, no entities of the file's own, nothing fetched).
 diacraft-container = { workspace = true }

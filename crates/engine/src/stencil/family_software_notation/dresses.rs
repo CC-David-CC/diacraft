@@ -221,11 +221,14 @@ static UML_SEQUENCE_ACTIVATION_DRESS: Dress = Dress { chars: &UML_SEQUENCE_ACTIV
 pub(in crate::stencil) static UML_SEQUENCE_ACTIVATION_MORE: More = More { dress: Some(&UML_SEQUENCE_ACTIVATION_DRESS), hidden: false, brings: &[] };
 
 static UML_SEQUENCE_LOOP_FRAGMENT_CHARS: [CharRow; 1] = [CharRow { size_pt: 12.0, style: 0, color: None }];
+/// The guard stands left of its strip, beside the tag (M18).
+static UML_SEQUENCE_LOOP_FRAGMENT_ROWS: [RowCell; 1] = [RowCell { section: "Paragraph", ix: 0, cell: "HorzAlign", set: CellSet::Number(0.0) }];
 static UML_SEQUENCE_LOOP_FRAGMENT_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_SEQUENCE_LOOP_FRAGMENT_DRESS: Dress = Dress {
     text: TextSpec::Plain("[parameters]"),
     chars: &UML_SEQUENCE_LOOP_FRAGMENT_CHARS,
+    rows: &UML_SEQUENCE_LOOP_FRAGMENT_ROWS,
     locks: &UML_SEQUENCE_LOOP_FRAGMENT_CELLS,
     obj_type: Some(4),
     fill_pattern: Some(1),
@@ -237,11 +240,14 @@ pub(in crate::stencil) static UML_SEQUENCE_LOOP_FRAGMENT_MORE: More =
     More { dress: Some(&UML_SEQUENCE_LOOP_FRAGMENT_DRESS), hidden: false, brings: &[] };
 
 static UML_SEQUENCE_OPTIONAL_FRAGMENT_CHARS: [CharRow; 1] = [CharRow { size_pt: 12.0, style: 0, color: None }];
+/// The guard stands left of its strip, beside the tag (M18).
+static UML_SEQUENCE_OPTIONAL_FRAGMENT_ROWS: [RowCell; 1] = [RowCell { section: "Paragraph", ix: 0, cell: "HorzAlign", set: CellSet::Number(0.0) }];
 static UML_SEQUENCE_OPTIONAL_FRAGMENT_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_SEQUENCE_OPTIONAL_FRAGMENT_DRESS: Dress = Dress {
     text: TextSpec::Plain("[parameters]"),
     chars: &UML_SEQUENCE_OPTIONAL_FRAGMENT_CHARS,
+    rows: &UML_SEQUENCE_OPTIONAL_FRAGMENT_ROWS,
     locks: &UML_SEQUENCE_OPTIONAL_FRAGMENT_CELLS,
     obj_type: Some(4),
     fill_pattern: Some(1),
@@ -287,11 +293,14 @@ pub(in crate::stencil) static UML_SEQUENCE_INTERACTION_OPERAND_MORE: More =
     More { dress: Some(&UML_SEQUENCE_INTERACTION_OPERAND_DRESS), hidden: false, brings: &[] };
 
 static UML_SEQUENCE_OTHER_FRAGMENT_CHARS: [CharRow; 1] = [CharRow { size_pt: 12.0, style: 0, color: None }];
+/// The guard stands left of its strip, beside the tag (M18).
+static UML_SEQUENCE_OTHER_FRAGMENT_ROWS: [RowCell; 1] = [RowCell { section: "Paragraph", ix: 0, cell: "HorzAlign", set: CellSet::Number(0.0) }];
 static UML_SEQUENCE_OTHER_FRAGMENT_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_SEQUENCE_OTHER_FRAGMENT_DRESS: Dress = Dress {
     text: TextSpec::Plain("[parameters]"),
     chars: &UML_SEQUENCE_OTHER_FRAGMENT_CHARS,
+    rows: &UML_SEQUENCE_OTHER_FRAGMENT_ROWS,
     locks: &UML_SEQUENCE_OTHER_FRAGMENT_CELLS,
     obj_type: Some(4),
     fill_pattern: Some(1),
@@ -736,7 +745,6 @@ static UML_COMPONENT_COMPONENT_CHARS: [CharRow; 1] = [CharRow { size_pt: 12.0, s
 static UML_COMPONENT_COMPONENT_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_COMPONENT_COMPONENT_DRESS: Dress = Dress {
-    text: TextSpec::Plain("Component"),
     chars: &UML_COMPONENT_COMPONENT_CHARS,
     locks: &UML_COMPONENT_COMPONENT_CELLS,
     obj_type: Some(1),
@@ -856,7 +864,6 @@ static UML_DEPLOYMENT_NODE_CHARS: [CharRow; 1] = [CharRow { size_pt: 12.0, style
 static UML_DEPLOYMENT_NODE_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_DEPLOYMENT_NODE_DRESS: Dress = Dress {
-    text: TextSpec::Plain("Node"),
     chars: &UML_DEPLOYMENT_NODE_CHARS,
     locks: &UML_DEPLOYMENT_NODE_CELLS,
     obj_type: Some(9),
@@ -873,7 +880,6 @@ static UML_DEPLOYMENT_NODE_INSTANCE_CHARS: [CharRow; 1] = [CharRow { size_pt: 12
 static UML_DEPLOYMENT_NODE_INSTANCE_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_DEPLOYMENT_NODE_INSTANCE_DRESS: Dress = Dress {
-    text: TextSpec::Plain("Node"),
     chars: &UML_DEPLOYMENT_NODE_INSTANCE_CHARS,
     locks: &UML_DEPLOYMENT_NODE_INSTANCE_CELLS,
     obj_type: Some(9),
@@ -922,7 +928,6 @@ static UML_DEPLOYMENT_DEPLOYMENT_SPEC_CHARS: [CharRow; 1] = [CharRow { size_pt: 
 static UML_DEPLOYMENT_DEPLOYMENT_SPEC_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_DEPLOYMENT_DEPLOYMENT_SPEC_DRESS: Dress = Dress {
-    text: TextSpec::Plain("DeploymentSpec"),
     chars: &UML_DEPLOYMENT_DEPLOYMENT_SPEC_CHARS,
     locks: &UML_DEPLOYMENT_DEPLOYMENT_SPEC_CELLS,
     obj_type: Some(1),
@@ -939,7 +944,6 @@ static UML_DEPLOYMENT_DEPLOYMENT_SPEC_INSTANCE_CHARS: [CharRow; 1] = [CharRow { 
 static UML_DEPLOYMENT_DEPLOYMENT_SPEC_INSTANCE_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_DEPLOYMENT_DEPLOYMENT_SPEC_INSTANCE_DRESS: Dress = Dress {
-    text: TextSpec::Plain("DeploymentSpec"),
     chars: &UML_DEPLOYMENT_DEPLOYMENT_SPEC_INSTANCE_CHARS,
     locks: &UML_DEPLOYMENT_DEPLOYMENT_SPEC_INSTANCE_CELLS,
     obj_type: Some(1),
@@ -956,7 +960,6 @@ static UML_DEPLOYMENT_COMPONENT_CHARS: [CharRow; 1] = [CharRow { size_pt: 12.0, 
 static UML_DEPLOYMENT_COMPONENT_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_DEPLOYMENT_COMPONENT_DRESS: Dress = Dress {
-    text: TextSpec::Plain("Component"),
     chars: &UML_DEPLOYMENT_COMPONENT_CHARS,
     locks: &UML_DEPLOYMENT_COMPONENT_CELLS,
     obj_type: Some(1),
@@ -973,7 +976,6 @@ static UML_DEPLOYMENT_COMPONENT_INSTANCE_CHARS: [CharRow; 1] = [CharRow { size_p
 static UML_DEPLOYMENT_COMPONENT_INSTANCE_CELLS: [(&str, f64); 4] =
     [("LeftMargin", 0.055555556), ("RightMargin", 0.055555556), ("TopMargin", 0.055555556), ("BottomMargin", 0.055555556)];
 static UML_DEPLOYMENT_COMPONENT_INSTANCE_DRESS: Dress = Dress {
-    text: TextSpec::Plain("Component"),
     chars: &UML_DEPLOYMENT_COMPONENT_INSTANCE_CHARS,
     locks: &UML_DEPLOYMENT_COMPONENT_INSTANCE_CELLS,
     obj_type: Some(1),

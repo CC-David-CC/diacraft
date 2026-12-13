@@ -8,7 +8,7 @@ use diacraft_browser::prefs::{BROKEN_KEY, CONFIG_KEY, FILE_PREFIX, KEY_PREFIX, S
 use diacraft_ui_egui::Asset;
 use diacraft_ui_egui::prefs_host::{FileKind, FileName, LocaleSource, PrefsError, Profile, WindowPrefs};
 
-use crate::loading::{Asked, InATab, NoFiles};
+use crate::loading::{Asked, InATab, NoFiles, NoStencils};
 
 /// The storage of a test: strings by name, which can be made to refuse a write.
 #[derive(Clone, Default)]
@@ -237,7 +237,7 @@ fn the_page_asks_for_the_home_cover_only_when_it_starts_on_home() {
         let asked = Arc::new(Asked::default());
         let (host, storage) = (asked.clone(), map.clone());
         let mut window = egui_kittest::Harness::builder().with_size([900.0, 600.0]).build_eframe(move |_| {
-            let app = new_app_in_browser(Arc::new(NoFiles), host, Arc::new(InATab));
+            let app = new_app_in_browser(Arc::new(NoFiles), host, Arc::new(InATab), Arc::new(NoStencils));
             with_prefs_in_browser(app, Arc::new(StorageHost::new(storage)))
         });
         for _ in 0..4 {
@@ -246,4 +246,41 @@ fn the_page_asks_for_the_home_cover_only_when_it_starts_on_home() {
         let asked = asked.0.lock().unwrap().clone();
         assert_eq!(asked.contains(&Asset::Cover), on, "{on}: {asked:?}");
     }
+}
+
+/// The notice after an update (the owner's rulings): in the browser it is for settings that exist. A visitor who stored nothing sees
+/// none and keeps nothing (opening writes nothing), the version is the run's own and goes into the storage with the first setting the visitor changes, so that the visit after
+/// it is no update; settings that exist with no version, or with an older one, are an update, said once.
+#[test]
+fn the_page_says_an_update_only_where_settings_are_stored_already() {
+    let version = env!("CARGO_PKG_VERSION");
+    let words = format!("DiaCraft was updated to {version}. What's new");
+    let map = Map::default();
+    let mut app = with_prefs_in_browser(new_app(), Arc::new(StorageHost::new(map.clone())));
+    assert_eq!(app.notice(), None);
+    assert_eq!(app.prefs().unwrap().get().interface.last_seen_version, version, "the run knows its version");
+    app.prefs_mut().unwrap().tick();
+    assert_eq!(map.value(CONFIG_KEY), None, "a visitor who stored nothing keeps nothing");
+    app.execute("window.recentNumber", &serde_json::json!({"count": 7})).unwrap();
+    app.prefs_mut().unwrap().flush().unwrap();
+    let text = map.value(CONFIG_KEY).unwrap();
+    assert!(text.contains("recent_count = 7") && text.contains(&format!("last_seen_version = \"{version}\"")), "{text}");
+    let again = with_prefs_in_browser(new_app(), Arc::new(StorageHost::new(map.clone())));
+    assert_eq!(again.notice(), None, "the version went in with the setting: this visit is no update");
+
+    // Settings that exist and record no version: an update from an older DiaCraft, said once and then recorded.
+    let map = Map::default();
+    map.put(CONFIG_KEY, "[interface]\nrecent_count = 7\n");
+    let mut app = with_prefs_in_browser(new_app(), Arc::new(StorageHost::new(map.clone())));
+    assert_eq!(app.notice(), Some(words.as_str()));
+    app.prefs_mut().unwrap().flush().unwrap();
+    let text = map.value(CONFIG_KEY).unwrap();
+    assert!(text.contains(&format!("last_seen_version = \"{version}\"")) && text.contains("recent_count = 7"), "{text}");
+    assert_eq!(with_prefs_in_browser(new_app(), Arc::new(StorageHost::new(map.clone()))).notice(), None, "said once");
+
+    // Settings that record an older version.
+    let map = Map::default();
+    map.put(CONFIG_KEY, "[interface]\nlast_seen_version = \"0.0.1\"\n");
+    let app = with_prefs_in_browser(new_app(), Arc::new(StorageHost::new(map.clone())));
+    assert_eq!(app.notice(), Some(words.as_str()));
 }

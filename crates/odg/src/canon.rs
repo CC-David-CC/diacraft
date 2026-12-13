@@ -499,11 +499,6 @@ const EXTRA_MARKUP: &[&str] = &[crate::ext::names::URN];
 /// say an id by `draw:id` alone, so that a writer that raises the version to 1.4 adds it. It counts as nothing only in the written file (the check is oriented by it).
 const TWINNED: &[Twin] = &[Twin { attr: name(XML, "id"), with: name(DRAW, "id") }];
 
-/// The spellings DiaCraft's own namespace has had (`Rules::aliases`, APPID): the namespace that builds made before the id moved to `diacraft.app` wrote reads as the one written now,
-/// wherever it stands in a part (a declaration, the carrier's fragments inside an attribute's value), so that **a drawing one build wrote and the other wrote again from the model
-/// are the same content**, and the carrier of the first (`EXTRA_MARKUP`, oriented) is found in the second.
-const ALIASES: &[(&str, &str)] = &[(diacraft_doc::DIACRAFT_URN_LEGACY, diacraft_doc::DIACRAFT_URN)];
-
 /// Whether a package entry is `settings.xml`.
 fn is_settings_part(entry: &str) -> bool {
     entry == "settings.xml"
@@ -574,7 +569,6 @@ pub const CANON_RULES: Rules = Rules {
     ignored_when_extra: EXTRA_MARKUP,
     twinned: TWINNED,
     free_names: FREE_NAMES,
-    aliases: ALIASES,
     identified_by: IDENTIFIED_BY,
     doctype_parts: &[crate::package::MANIFEST_PATH],
     ..Rules::NONE

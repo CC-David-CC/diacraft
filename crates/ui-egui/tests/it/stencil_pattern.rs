@@ -45,7 +45,10 @@ fn right_click(w: &mut Window, x: f64, y: f64) {
 /// The search box emptied, the keyword typed and Enter, so that the Decision's tile is on view. The keyword may also find a legitimate master in
 /// another family (an ornament's search words hold it), so what is checked is the Decision's own family heading and master key, never a global count.
 fn find_the_decision(w: &mut Window) {
-    if w.state().element("shapes.filter.clear").is_some() {
+    // Stop search while the results are on view, else the box's cross.
+    if w.state().window_state()["stencil"] == "search" {
+        hit(w, "shapes.search.button");
+    } else if w.state().element("shapes.filter.clear").is_some() {
         hit(w, "shapes.filter.clear");
     }
     hit(w, "shapes.filter");
@@ -128,6 +131,8 @@ pub(crate) fn walk_and_save() -> (TempDir, PathBuf, [u32; 2]) {
     assert!(w.state().element(&format!("shapes.open.{FAMILY}")).is_none(), "not open yet");
     hit(&mut w, &format!("shapes.more.{FAMILY}"));
     assert_eq!(w.state().window_state()["stencil"], "flowchart");
+    // More Shapes stays open after the choice: Escape closes it before the search and the drags.
+    key(&mut w, Key::Escape, Modifiers::NONE);
     assert_eq!(rows(&mut w).iter().filter(|n| *n == FAMILY).count(), 1);
 
     // On the US page: found by the keyword and dragged on.

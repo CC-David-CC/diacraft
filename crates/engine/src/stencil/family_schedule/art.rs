@@ -9,6 +9,7 @@ use super::build::{Figure, words_member};
 use super::spec::Extra;
 use crate::stencil::MASTER_SHAPE_ID;
 use crate::stencil::family_general::figure::{E, Facts, Member, Path, h, w};
+use crate::stencil::maths::SameMaths;
 
 /// A point of the picture as shares of the box.
 type P = (f64, f64);
@@ -59,7 +60,7 @@ fn star(n: u32, centre: P, outer: f64, inner: f64) -> Path {
         .map(|k| {
             let r = if k % 2 == 0 { outer } else { inner };
             let a = std::f64::consts::FRAC_PI_2 + f64::from(k) * std::f64::consts::PI / f64::from(n);
-            (centre.0 + r * a.cos(), centre.1 + r * a.sin())
+            (centre.0 + r * a.same_cos(), centre.1 + r * a.same_sin())
         })
         .collect();
     Path::shares(&points)
@@ -70,7 +71,7 @@ fn rays(n: u32, centre: P, r0: f64, r1: f64) -> Vec<Path> {
     (0..n)
         .map(|k| {
             let a = f64::from(k) * std::f64::consts::TAU / f64::from(n);
-            polyline(&[(centre.0 + r0 * a.cos(), centre.1 + r0 * a.sin()), (centre.0 + r1 * a.cos(), centre.1 + r1 * a.sin())])
+            polyline(&[(centre.0 + r0 * a.same_cos(), centre.1 + r0 * a.same_sin()), (centre.0 + r1 * a.same_cos(), centre.1 + r1 * a.same_sin())])
         })
         .collect()
 }

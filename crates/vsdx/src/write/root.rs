@@ -6,10 +6,8 @@
 //! default of the cell's kind, 0, where the root holds nothing. A root that holds a cell is never changed, and a section it deletes is not brought back.
 //!
 //! **What is left alone.** A model that came from a VSDX package ([`came_from_a_package`]) holds the file's own root, which the writer does not touch, as a save into the file does not: whatever
-//! that root lacks, the file lacked, and a drawing that reads centred here and left-aligned there is a matter of how the file is read, not of what is written. **But for one root: DiaCraft's own
-//! earlier one** (`diacraft_doc::root_text::is_an_earlier_root`). A drawing made from a template holds the package data of DiaCraft's own skeleton, and a VSDX file a build before this one wrote holds
-//! a package as well: both hold the root that build made, which no file of another program holds (every root of the census has its `Paragraph` section), so what it lacks is DiaCraft's to state.
-//! A save into a file (`original` given) never reaches this module.
+//! that root lacks, the file lacked, and a drawing that reads centred here and left-aligned there is a matter of how the file is read, not of what is written. A drawing made from a built-in
+//! template holds a package too, and its root states every cell already. A save into a file (`original` given) never reaches this module.
 //!
 //! **The model given back is the caller's.** The cells are added to the file and not to the model the caller keeps (the model handed back by the save is what the file reads as, and the baseline of
 //! the next save into it): the caller's own drawing is not changed by a save, and if the baseline held cells the caller's drawing lacks, the next save into the file would take them out as an edit.
@@ -17,7 +15,7 @@
 
 use std::sync::Arc;
 
-use diacraft_doc::root_text::{Scope, complete, is_an_earlier_root};
+use diacraft_doc::root_text::{Scope, complete};
 use diacraft_doc::{Document, Style};
 
 /// Whether `doc` was read from a VSDX package, or holds a part of one: the model writer's own definition of a drawing that has a VSDX file behind it (`held::wanted`), apart from the one that
@@ -35,14 +33,11 @@ pub(super) struct Stated {
     given: Arc<Style>,
 }
 
-/// The model to write for `doc`, with its root completed to [`Scope::Reading`], or `None` when `doc` came from a package and its root is not DiaCraft's own earlier one, has no style 0, or holds
-/// every cell already.
+/// The model to write for `doc`, with its root completed to [`Scope::Reading`], or `None` when `doc` came from a package, has no style 0, or holds every cell already.
 pub(super) fn stated(doc: &Document) -> Option<Stated> {
     let at = doc.styles.iter().position(|style| style.id == 0)?;
     let given = Arc::clone(doc.styles.get(at)?);
-    // A drawing made from a template holds the package data of DiaCraft's own skeleton, and a VSDX file an earlier build wrote holds a package: both came from a package, and both hold the root
-    // that build made, which is DiaCraft's own to state (`diacraft_doc::root_text::is_an_earlier_root`).
-    if came_from_a_package(doc) && !is_an_earlier_root(&given) {
+    if came_from_a_package(doc) {
         return None;
     }
     let completed = complete(&given, Scope::Reading)?;

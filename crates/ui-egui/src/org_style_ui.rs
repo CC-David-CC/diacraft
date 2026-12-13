@@ -19,6 +19,7 @@ use egui::{
 use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::ribbon::controls::{Cx, chosen};
 use crate::theme::{self, size};
 use crate::widgets;
@@ -143,7 +144,7 @@ fn tile(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, enabled: bool, spec: &Tile<'
     if enabled && resp.has_focus() {
         painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(2.0, t.text), StrokeKind::Outside);
     }
-    resp.clone().on_hover_text(if enabled { spec.name.to_owned() } else { format!("{} (the drawing has no org chart)", spec.name) });
+    resp.clone().menu_tip(if enabled { spec.name.to_owned() } else { format!("{} (the drawing has no org chart)", spec.name) });
     app.note(format!("menu.orgchart.style.{}", spec.id), rect, enabled);
     if resp.clicked() && enabled {
         app.run_ribbon_params(ui.ctx(), "window.orgChartDo", &json!({"op": "style", "value": spec.id}));

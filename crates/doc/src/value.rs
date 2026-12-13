@@ -36,6 +36,12 @@ impl Value {
         Value(Arc::from(text))
     }
 
+    /// A value holding the text `text` itself, shared and not copied: a cell whose value is the text of its element holds one string
+    /// for both, which a count of the memory a model holds counts once.
+    pub fn from_shared(text: Arc<str>) -> Value {
+        Value(text)
+    }
+
     /// A value made by calculation: a number written so that it reads back as that number. `1.#INF` and `-1.#INF` for the
     /// infinities, `None` for NaN, which no value can be.
     pub fn from_number(n: f64) -> Option<Value> {
@@ -110,6 +116,12 @@ fn parse_number(text: &str) -> Option<f64> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-' | b'e' | b'E')) {
         return None;
     }
+    finite_number(text)
+}
+
+/// Rust's reading of `text`, whose characters [`parse_number`] has checked, as a number, kept when it is finite. A function of its own so that a proof can take any answer in
+/// its place: the standard library's reading of a text of unknown letters is more than the model checker can hold (`kani_proofs.rs`).
+pub(crate) fn finite_number(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|n| n.is_finite())
 }
 

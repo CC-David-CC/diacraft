@@ -35,7 +35,7 @@ use diacraft_vsdx::{Kind, Variant};
 use serde_json::{Value, json};
 
 use crate::args::{ConvertArgs, ConvertTo};
-use crate::{Failure, export, say, warning_class, write_line};
+use crate::{Failure, export, say, warning_class, write_answer};
 
 /// The most characters of the engine's words an error repeats: a refusal of a save is a sentence and a way out, and is not cut short of it.
 const MOST_WORDS: usize = 1_000;
@@ -88,7 +88,7 @@ pub fn run(args: ConvertArgs) -> Result<(), Failure> {
         }
         ConvertTo::Drawing(extension) => drawing(&args.file, &args.out, extension, (args.drop_macros, args.drop_objects, args.compressed))?,
     };
-    write_line(&serde_json::to_string(&line).map_err(|e| Failure::Message(format!("cannot encode the result: {e}")))?)?;
+    write_answer(&line)?;
     for sentence in said {
         say(std::io::stderr(), &format!("{sentence}\n"));
     }
@@ -96,13 +96,15 @@ pub fn run(args: ConvertArgs) -> Result<(), Failure> {
 }
 
 /// The words of an engine error as a person is given them: its own, and not the command's name round them. A bug (`Internal`) is told whole, with the request to report it.
-fn engine_words(error: &EngineError) -> String {
+pub(crate) fn engine_words(error: &EngineError) -> String {
     match error {
         EngineError::BadParams { msg, .. }
         | EngineError::Failed { msg, .. }
         | EngineError::CannotOpen { msg, .. }
         | EngineError::ChangedOnDisk { msg, .. }
-        | EngineError::MacrosNotAllowed { msg, .. } => shown(msg, MOST_WORDS),
+        | EngineError::MacrosNotAllowed { msg, .. }
+        | EngineError::StencilUnavailable { msg, .. }
+        | EngineError::NotLoaded { msg, .. } => shown(msg, MOST_WORDS),
         EngineError::Disabled { reason, .. } => shown(reason, MOST_WORDS),
         EngineError::UnknownCommand(_) | EngineError::Internal { .. } => shown(&error.to_string(), MOST_WORDS),
     }
@@ -140,7 +142,7 @@ pub(crate) fn drawing(
         })
         .unwrap_or_default();
     let said = saved.get("written").and_then(Written::from_json).map(|what| written::words(&what)).unwrap_or_default();
-    let line = json!({
+    let mut line = json!({
         "in": opened["file"]["variant"],
         "out": out,
         "format": extension,
@@ -156,5 +158,10 @@ pub(crate) fn drawing(
         "warning_count": saved["warning_count"],
         "warnings": warnings,
     });
+    if opened["file"]["variant"] == "excalidraw"
+        && let Some(imported) = opened.get("imported")
+    {
+        line["imported"] = imported.clone();
+    }
     Ok((line, said))
 }

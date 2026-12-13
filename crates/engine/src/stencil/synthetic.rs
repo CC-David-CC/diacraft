@@ -14,8 +14,8 @@
 //! identities.
 //!
 //! **Folders**. The families stand in the five categories in turn, and three closed ones in folders inside them, so that the tree is driven with folders no shipped stencil stands
-//! in yet: [`NESTED`] has `syn-07` in Business > Charts and Graphs and `syn-12` in a folder inside that, and `syn-17` in Maps and Floor Plans > Building Plan (the documented paths of
-//!The families are the tests' own).
+//! in yet: [`NESTED`] has `syn-07` in Business > Charts and Graphs and `syn-12` in a folder inside that, and `syn-17` in Maps and Floor Plans > Building Plan
+//! (the documented paths; the families are the tests' own).
 //!
 //! **Registration**. [`registry::install`] is a catalogue of the shipped stencils and three of a family of the tests' own, which says everything a family can.
 //!

@@ -1,6 +1,7 @@
 //! What a write of a draw.io file tells the person (M-OUT-WARN): the summary the write gives beside the bytes, the result's `written` field, and its
 //! sentences. The window, the command line and MCP say them by [`words`] only.
 
+use diacraft_sort::SharedSort as _;
 use serde_json::{Value, json};
 
 use super::words::{CASES_KEPT, MAX_NOTES, Note};
@@ -87,8 +88,8 @@ pub const CLASSES: &[(&str, &str, &str)] = &[
     ),
     (
         "drawio_write_glue_dropped",
-        "1 connector end was saved unglued, because it was glued to a guide.",
-        "{n} connector ends were saved unglued, because they were glued to guides.",
+        "1 connector end was saved unglued, because it was glued to a guide or to something the file does not hold.",
+        "{n} connector ends were saved unglued, because they were glued to guides or to things the file does not hold.",
     ),
     ("drawio_write_line_end_approximated", "1 line end was saved as a plain arrowhead.", "{n} line ends were saved as a plain arrowhead."),
     (
@@ -107,6 +108,11 @@ pub const CLASSES: &[(&str, &str, &str)] = &[
         "drawio_write_container_flattened",
         "1 container or list was saved as plain shapes: its members no longer move with it.",
         "{n} containers or lists were saved as plain shapes: their members no longer move with them.",
+    ),
+    (
+        "drawio_write_group_as_line",
+        "1 one-dimensional group with a glued end was saved as a line, without its members, because a line has no place for them.",
+        "{n} one-dimensional groups with a glued end were saved as lines, without their members, because a line has no place for them.",
     ),
     (
         "drawio_write_behaviour_dropped",
@@ -129,7 +135,7 @@ impl Written {
         let note = match self.notes.iter().position(|n| n.class == class) {
             Some(at) => self.notes.get_mut(at),
             None => {
-                self.notes.push(Note { class: class.to_owned(), count: 0, cases: Vec::new() });
+                self.notes.push(Note { class: class.to_owned(), count: 0, cases: Vec::new(), libraries: Vec::new() });
                 self.notes.last_mut()
             }
         };
@@ -143,7 +149,7 @@ impl Written {
     /// The notes in the table's order.
     fn ordered(&self) -> Vec<&Note> {
         let mut notes: Vec<&Note> = self.notes.iter().collect();
-        notes.sort_by(|a, b| rank(&a.class).cmp(&rank(&b.class)).then_with(|| a.class.cmp(&b.class)));
+        notes.shared_sort_by(|a, b| rank(&a.class).cmp(&rank(&b.class)).then_with(|| a.class.cmp(&b.class)));
         notes
     }
 
@@ -160,7 +166,7 @@ impl Written {
         for entry in value.get("notes")?.as_array()?.iter().take(MAX_NOTES) {
             let class = shown(entry.get("class")?.as_str()?, CLASS_CHARS);
             let cases = entry.get("cases")?.as_array()?.iter().take(CASES_KEPT).filter_map(Value::as_str).map(|c| shown(c, CASE_CHARS)).collect();
-            notes.push(Note { class, count: entry.get("count")?.as_u64()?, cases });
+            notes.push(Note { class, count: entry.get("count")?.as_u64()?, cases, libraries: Vec::new() });
         }
         Some(Written { name, pages: value.get("pages")?.as_u64()?, notes })
     }

@@ -43,6 +43,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_doc::TextPart;
+use diacraft_sort::SharedSort as _;
 
 use crate::draw::Problem;
 
@@ -316,7 +317,7 @@ pub(crate) fn plan(parts: &[TextPart], kind: Kind, from: usize, to: usize, alloc
         changed = true;
     }
     // Copies are listed in the order of the text.
-    copies.sort_by_key(|(new, _)| *new);
+    copies.shared_sort_by_key(|(new, _)| *new);
 
     // The runs now, with where they begin and end in characters.
     struct Run {

@@ -26,6 +26,7 @@
 
 use std::sync::Arc;
 
+use crate::json_object;
 use diacraft_doc::{CellAddr, CellEdit, Document, FormulaSlot, Resolver, RowKey, SectionKey, ShapeRef, SheetRef, WriteOrigin, WriteOutcome};
 use diacraft_formula::Expr;
 use diacraft_units::{Quantity, Unit};
@@ -374,11 +375,9 @@ fn writes_of(answer: &Value) -> Result<Vec<super::sheet::Write>, Problem> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Value::Object(map) = item else { return Err(Problem::failed("a write of the master's construction is not an object")) };
-        let keys: serde_json::Map<String, Value> = map
-            .iter()
-            .filter(|(k, _)| matches!(k.as_str(), "page" | "id" | "master" | "style" | "document"))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let keys = json_object(
+            map.iter().filter(|(k, _)| matches!(k.as_str(), "page" | "id" | "master" | "style" | "document")).map(|(k, v)| (k.clone(), v.clone())),
+        );
         let target = crate::sheetview::Target::from_params(&Value::Object(keys)).map_err(Problem::failed)?;
         let cell = map.get("cell").and_then(Value::as_str).ok_or_else(|| Problem::failed("a write of the master's construction names no cell"))?;
         let addr =

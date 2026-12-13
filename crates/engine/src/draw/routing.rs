@@ -36,8 +36,9 @@ use diacraft_doc::{CellAddr, CellEdit, Document, SheetRef, Source, Value};
 
 use super::jump_settings::{LineJumpSettings, line_jump_settings};
 use super::layers::Locks;
-use super::read::Reader;
+use super::read::{Reader, units_per_inch};
 use super::reroute::Reroute;
+use super::route_scene::clamp_spacing;
 use super::scan;
 use super::settle::settle_forced;
 use super::style::{RouteStyle, route_style_of};
@@ -222,18 +223,29 @@ fn holds(reader: &Reader<'_>, sheet: &SheetRef, name: &str) -> bool {
         .is_some_and(|found| matches!(found.formula.source, Source::Local) || matches!(found.value.source, Source::Local))
 }
 
+/// A length of the page's routing cells, in drawing units: the cell's where there is one (a number above 0, or 0 where `zero` allows it), else the root's `default`.
+fn length_of_cell(reader: &Reader<'_>, sheet: &SheetRef, name: &str, default: f64, zero: bool) -> f64 {
+    let v = reader.number(sheet, name);
+    let usable = v.is_finite() && (v > 0.0 || (zero && v == 0.0 && reader.is_set(sheet, &CellAddr::direct(name))));
+    if usable { v } else { default }
+}
+
+/// `AvenueSizeX` and `AvenueSizeY` of page `page`, the space between shapes, as a route reads them: as [`page_routing`] reads them, and one over one inch of
+/// paper is one inch of paper. Two cells and the page's scale, for the one connector that asks: not the whole of the page's routing.
+pub(crate) fn avenue_for_routes(reader: &Reader<'_>, page: u32) -> (f64, f64) {
+    let sheet = SheetRef::Page(page);
+    let per_inch = units_per_inch(reader.doc(), page);
+    let one = |name: &str| clamp_spacing(length_of_cell(reader, &sheet, name, DEFAULT_BETWEEN_SHAPES, false), per_inch);
+    (one("AvenueSizeX"), one("AvenueSizeY"))
+}
+
 /// What page `page` says of its routing. A page that is not there says the defaults.
 pub fn page_routing(doc: &Document, page: u32) -> PageRouting {
     let reader = Reader::new(doc);
     let sheet = SheetRef::Page(page);
     let value = |name: &str| reader.number(&sheet, name);
     let any = |names: &[&str]| names.iter().any(|name| holds(&reader, &sheet, name));
-    // A length is the cell's where there is one: a number above 0 (or 0 where `zero` allows it), else the root's.
-    let length = |name: &str, default: f64, zero: bool| {
-        let v = value(name);
-        let usable = v.is_finite() && (v > 0.0 || (zero && v == 0.0 && reader.is_set(&sheet, &CellAddr::direct(name))));
-        if usable { v } else { default }
-    };
+    let length = |name: &str, default: f64, zero: bool| length_of_cell(&reader, &sheet, name, default, zero);
     let pair = |(x, y): (&str, &str), default: f64, zero: bool| (length(x, default, zero), length(y, default, zero));
     PageRouting {
         style: route_style_of(value("RouteStyle")),

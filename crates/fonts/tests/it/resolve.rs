@@ -90,6 +90,27 @@ fn a_missing_name_gets_the_stand_in_for_that_name() {
 }
 
 #[test]
+fn the_liberation_faces_stand_in_for_the_faces_their_makers_say_they_match() {
+    // The pairs the other way: a drawing that names a Liberation face, as the catalogue's themes do, draws in the face its
+    // makers say it matches on a machine without it. Arimo, Tinos and Cousine are the same designs under other names.
+    use diacraft_fonts::standin::stand_ins;
+    assert_eq!(stand_ins("liberation sans"), &["arial", "arimo"]);
+    assert_eq!(stand_ins("liberation serif"), &["times new roman", "tinos"]);
+    assert_eq!(stand_ins("liberation mono"), &["courier new", "cousine"]);
+}
+
+#[test]
+fn a_drawing_naming_a_liberation_face_draws_in_the_matching_face_a_machine_without_it_has() {
+    // Windows has Arial, Times New Roman and Courier New and no Liberation face, so a theme row that names Liberation Sans gets
+    // Arial, not the default face.
+    let db = only(&[face("Arial"), face("Times New Roman"), face("Courier New")]);
+    for (asked, got) in [("Liberation Sans", "Arial"), ("Liberation Serif", "Times New Roman"), ("Liberation Mono", "Courier New")] {
+        let r = db.resolve(asked, REGULAR);
+        assert_eq!((r.face.family(), r.kind), (got, MatchKind::StandIn), "{asked}");
+    }
+}
+
+#[test]
 fn a_name_present_beats_its_stand_in() {
     let db = only(&[face("Calibri"), face("Carlito")]);
     let r = db.resolve("Calibri", REGULAR);
@@ -130,8 +151,7 @@ fn nothing_matches_so_a_bundled_face_draws_and_monospace_names_get_the_monospace
 
 #[test]
 fn no_font_specified_takes_the_default_and_never_names_a_face() {
-    // An empty name or the number 0 says no font. The caller should have resolved it; if it arrives anyway
-    // the default draws.
+    // An empty name or the number 0 says no font, and the default draws.
     let db = bundled();
     for name in ["", "0", "   ", " 0"] {
         let r = db.resolve(name, REGULAR);

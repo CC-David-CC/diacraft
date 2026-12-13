@@ -191,8 +191,8 @@ fn a_fill_or_a_line_put_on_a_member_named_directly_replaces_what_it_held() {
     run(&mut s, "shape.format", json!({ "ids": [name], "line": "#c00000" }));
     let at = doc(&s).find_shape(Owner::Page(1), name).unwrap();
     assert_eq!(read(doc(&s), &at, "LinePattern"), Some(1.0), "a line colour on a shape named shows its line");
-    // The task's members are its body, its thick body, the type marker, the dark type marker (the send envelope), the loop and compensation markers and the name.
-    let envelope = id_of(doc(&s), &leaves(doc(&s), task)[3]);
+    // The task's members are its four borders, the type marker, the dark type marker (the send envelope), the markers along the bottom and the name.
+    let envelope = id_of(doc(&s), &leaves(doc(&s), task)[5]);
     run(&mut s, "shape.format", json!({ "ids": [envelope], "fill": "#00ff00" }));
     assert!(pixel(&picture(&s), ENVELOPE)[1] > 200, "a fill put on the envelope itself is its fill: {:?}", pixel(&picture(&s), ENVELOPE));
 }

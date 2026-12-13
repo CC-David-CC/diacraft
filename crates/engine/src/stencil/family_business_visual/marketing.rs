@@ -3,16 +3,29 @@
 //!
 //! * M10: the circle-spoke diagram draws as many outer circles as its `Number of Circles` row says, evenly round the centre, each joined to it by a spoke.
 //! * M10: the triangle and the 3-D pyramid draw as many bands as their `Number of Levels` row says.
+//! * Each arrow of Circular arrows holds its words on itself: its text block is pinned at the middle of the arrow's band at the count the group holds,
+//!   upright, as wide as the arrow from its start to the tip of its head. No block is wider than its arrow, and no two overlap.
 
-use diacraft_doc::Cell;
+use diacraft_doc::{Cell, Value};
 
-use super::build::Figure;
+use super::build::{Figure, points};
 use super::charting::listed_colour;
 use super::kit::{
     self, GROUP, arrow_band, band, block, cell_of, filled, framed, oval, part, poly, polyline, rect, rounded, tidy, tint, unpainted, words,
 };
 use super::spec::Extra;
 use crate::stencil::family_general::figure::{Facts, Member, Path, UserValue, f, h, w};
+use crate::stencil::maths::SameMaths;
+
+/// Circular arrows' ring: the inner and outer shares of the half box of each arrow's band, where it starts and ends in 60ths of its step on from its place, and the degrees its head
+/// reaches ahead of the band.
+const ARROW_INNER: f64 = 0.55;
+const ARROW_OUTER: f64 = 0.9;
+const ARROW_START: f64 = 4.0;
+const ARROW_END: f64 = 52.0;
+const ARROW_HEAD: f64 = 10.0;
+/// The height of an arrow's text block, a share of the group's height.
+const ARROW_WORDS_HEIGHT: f64 = 0.2;
 
 const CELLS: [&str; 4] = ["Cell 1", "Cell 2", "Cell 3", "Cell 4"];
 const LEVELS: [&str; 15] = [
@@ -50,6 +63,32 @@ fn label(name: &'static str, frame: (f64, f64, f64, f64), text: &'static str) ->
 /// A formula hiding part `n` of a group whose count is `User.Count`.
 fn past(n: usize) -> String {
     format!("{GROUP}!User.Count<{n}")
+}
+
+/// The text block of arrow `k` of Circular arrows. The member's frame is the group's box, so its `Width` and `Height` are the group's.
+fn words_on_arrow(member: Member, k: usize) -> Member {
+    let count = format!("MAX(3,MIN(6,{GROUP}!User.Count))");
+    // The middle of the band, clockwise from the top: the place of arrow `k` and half the way from its band's start to its end, in steps.
+    let place = format!("({}+{})", k.saturating_sub(1), tidy((ARROW_START + ARROW_END) / 120.0));
+    let angle = format!("PI()/2-2*PI()/{count}*{place}");
+    // The distance of the band's middle from the middle of the ring, a share of the width or the height.
+    let out = tidy((ARROW_INNER + ARROW_OUTER) / 4.0);
+    // Half the angle the arrow spans from its start to its tip: half its band of the step and half its head.
+    let half = format!("PI()*{}/{count}+PI()*{}", tidy((ARROW_END - ARROW_START) / 60.0), tidy(ARROW_HEAD / 360.0));
+    let block = [
+        ("TxtPinX", format!("Width*(0.5+{out}*COS({angle}))")),
+        ("TxtPinY", format!("Height*(0.5+{out}*SIN({angle}))")),
+        ("TxtWidth", format!("Width*{}*SIN({half})", tidy(2.0 * out))),
+        ("TxtHeight", format!("Height*{ARROW_WORDS_HEIGHT}")),
+        ("TxtLocPinX", "TxtWidth*0.5".to_owned()),
+        ("TxtLocPinY", "TxtHeight*0.5".to_owned()),
+    ];
+    block
+        .into_iter()
+        .fold(member, |member, (name, formula)| member.cell(name, Cell::with_formula(&formula, None).with_unit("IN")))
+        .cell("LeftMargin", points(0.0))
+        .cell("RightMargin", points(0.0))
+        .cell("TxtAngle", Cell::constant(Value::from_text("0")))
 }
 
 fn count_row(fig: &mut Figure, row: &str, from: usize, to: usize) {
@@ -157,13 +196,13 @@ pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figu
                         #[allow(clippy::cast_precision_loss, reason = "six arrows")]
                         let (step, place) = (360.0 / count as f64, k as f64 - 1.0);
                         let from = 90.0 - place * step;
-                        arrow_band(0.55, 0.9, 0.1, from - step * 4.0 / 60.0, from - step * 52.0 / 60.0, 10.0)
+                        arrow_band(ARROW_INNER, ARROW_OUTER, 0.1, from - step * ARROW_START / 60.0, from - step * ARROW_END / 60.0, ARROW_HEAD)
                             .hidden_when(format!("OR({},MAX(3,MIN(6,{GROUP}!User.Count))<>{count})", past(k)))
                     })
                     .collect();
-                fig.pen.member(
-                    filled(part(CIRCLES[k - 1], (0.0, 0.0, 1.0, 1.0), paths), &tint(k, 40)).cell("HideText", Cell::with_formula(&past(k), None)),
-                );
+                let arrow =
+                    filled(part(CIRCLES[k - 1], (0.0, 0.0, 1.0, 1.0), paths), &tint(k, 40)).cell("HideText", Cell::with_formula(&past(k), None));
+                fig.pen.member(words_on_arrow(arrow, k));
             }
         }
         "marketing.circle-spoke-diagram" => spokes(fig),
@@ -309,10 +348,10 @@ fn curve_chart(fig: &mut Figure, id: &str) {
         .map(|k| {
             let x = f64::from(k) / 20.0;
             let y = match id {
-                "marketing.plc" => (x * 3.2).sin().max(0.0) * (1.0 - 0.3 * x),
+                "marketing.plc" => (x * 3.2).same_sin().max(0.0) * (1.0 - 0.3 * x),
                 _ => {
                     let t = (x - 0.5) * 5.0;
-                    (-t * t / 2.0).exp()
+                    (-t * t / 2.0).same_exp()
                 }
             };
             (x, tidy(0.12 + 0.72 * y))

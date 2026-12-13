@@ -132,8 +132,8 @@ proptest! {
     #[test]
     fn a_sheet_that_was_read_is_written_and_read_again_as_the_same_sheet(tree in tree(true)) {
         let Ok(first) = read_el::<Main>(&tree, BIG) else { return Ok(()) };
-        // Two cells of one name are kept (the first is the one found) and the writer puts the cells in the order of their names, so which of the two
-        // is first can change in a tree that is written: that is the writer's rule for what it makes new, not what is tried here.
+        // Two cells of one name are kept (the first is the one found) and the second is kept as an unknown element, so which of the two is first can
+        // change in a tree that is written: that is the writer's rule for what it makes new, not what is tried here.
         prop_assume!(first.warnings.count("duplicate_cell") + first.warnings.count("duplicate_section") + first.warnings.count("duplicate_row_key") == 0);
         let written = sheet_only_el("PageSheet", &first.sheet);
         let again = read_el::<Main>(&written, BIG).unwrap();

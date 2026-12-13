@@ -99,6 +99,7 @@ fn content(ui: &mut Ui, t: &Tokens, state: &mut Spacing, shown: Shown, max_heigh
     let mut pressed = Pressed::default();
     let mut defaults = false;
     ui.horizontal_wrapped(|ui| {
+        crate::widgets::dialog_help(ui, "routing_spacing", None);
         for (words, key) in [("Defaults", "routingspacing.defaults"), ("OK", "routingspacing.ok"), ("Cancel", "routingspacing.cancel")] {
             let button = ui.add(egui::Button::new(RichText::new(words).font(theme::font(size::LABEL))).min_size(egui::vec2(84.0, 26.0)));
             seen.push((key.to_owned(), button.rect, true));

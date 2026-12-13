@@ -5,7 +5,7 @@
 //!   and never narrower than the words it holds (`TEXTWIDTH`).
 //! * M8: each handle the spec counts, in its row, at its place, with its two behaviour codes. Its place is a share of the box for codes 0, 1, 5 and 6 and a
 //!   length from the edge the code names otherwise, in the master's drawing units times the drop factor. What a drag does was not seen: a handle moves nothing
-//!   of the drawing, except a road's width handle (`super::roads`).
+//!   of the drawing, except a road's width handle (`hooks::road_width`).
 //! * M10: a row the spec marks hidden holds `Invisible` 1.
 //! * The cells the stencils' own rules write ([`Write`]): a road's width from the page's base width and its menu, a smart road's class,
 //!   a parking strip's size from its stall data, the colours the spec records where they are not the defaults, and the menu's ticks that follow the cell an item chooses.

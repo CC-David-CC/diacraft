@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 
 use crate::frame::Item;
+use diacraft_sort::SharedSort as _;
 
 /// Nothing: a shape with no parent.
 pub(crate) const NONE: u32 = u32::MAX;
@@ -66,7 +67,7 @@ pub(crate) fn clean_edges(edges: &[(u32, u32)]) -> Vec<(u32, u32)> {
 /// The shapes in the order they read on the page: by their place along the flow, then across it, then their number.
 pub(crate) fn reading_order(items: &[Item]) -> Vec<u32> {
     let mut order: Vec<u32> = (0..items.len() as u32).collect();
-    order.sort_by(|&a, &b| {
+    order.shared_sort_by(|&a, &b| {
         let (x, y) = (&items[a as usize], &items[b as usize]);
         x.m0.total_cmp(&y.m0).then(x.c0.total_cmp(&y.c0)).then(a.cmp(&b))
     });
@@ -190,7 +191,7 @@ fn sort_rows(out: &mut Csr, items: &[Item]) {
     for w in start.windows(2) {
         let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else { continue };
         if let Some(row) = list.get_mut(a..b) {
-            row.sort_by(|&x, &y| compare_places(items, x, y));
+            row.shared_sort_by(|&x, &y| compare_places(items, x, y));
         }
     }
 }

@@ -163,8 +163,8 @@ fn reopened_the_connector_follows_a_shape_that_moves_and_the_formulas_stay_in_th
     assert!(on_outline(after, box_of(d, 1)), "the begin {after:?} is on the moved box {:?}", box_of(d, 1));
     assert!(after.0 > before.0 + 0.9, "the end went right with the shape: {before:?} to {after:?}");
     assert!(after.1 > before.1 + 0.4 || on_outline(after, box_of(d, 1)), "and up: {after:?}");
-    // The other end is not moved by a move of this shape's.
-    assert_eq!(end_at(d, c, false), (7.0, 2.0));
+    // The two boxes now share y 2 to 2.5, so the other end stays on the left side of its shape and goes to the middle of that stretch.
+    assert_eq!(end_at(d, c, false), (7.0, 2.25));
     // The save writes the formulas again, with the values of the moved ends.
     run(&mut back, "file.save", json!({}));
     let xml = page_xml(&path);
@@ -342,8 +342,8 @@ fn a_connector_of_a_drawing_that_holds_the_formulas_already_is_written_as_it_was
 }
 
 #[test]
-fn a_file_written_before_this_change_with_plain_end_values_is_not_changed_by_a_save_with_no_edit() {
-    // What an earlier build wrote: a `Connect` row to the whole of a shape and plain values in the end cells. An unedited save writes what it read.
+fn a_file_with_plain_end_values_is_not_changed_by_a_save_with_no_edit() {
+    // A `Connect` row to the whole of a shape and plain values in the end cells. An unedited save writes what it read.
     let corners = |x: f64| {
         format!(
             r#"<Cell N="PinX" V="{x}"/><Cell N="PinY" V="2"/><Cell N="Width" V="2"/><Cell N="Height" V="1"/><Cell N="LocPinX" V="1" F="Width*0.5"/><Cell N="LocPinY" V="0.5" F="Height*0.5"/>"#
@@ -477,15 +477,15 @@ fn a_connector_and_its_shapes_copied_and_pasted_keep_the_glue_formulas_and_name_
 }
 
 #[test]
-fn a_drawing_an_earlier_build_saved_as_diacraft_is_given_the_formulas_when_it_is_saved_as_vsdx_and_keeps_them_in_the_next_save() {
-    // The plain places of a file an earlier build wrote (and so of its `.diacraft` copy) are given the formulas by a save as VSDX; the drawing then is the file's, and a Save into that file keeps them.
+fn a_diacraft_copy_of_plain_ends_is_given_the_formulas_when_it_is_saved_as_vsdx_and_keeps_them_in_the_next_save() {
+    // The plain places of a drawing (and so of its `.diacraft` copy) are given the formulas by a save as VSDX; the drawing then is the file's, and a Save into that file keeps them.
     let corners = |x: f64| {
         format!(
             r#"<Cell N="PinX" V="{x}"/><Cell N="PinY" V="2"/><Cell N="Width" V="2"/><Cell N="Height" V="1"/><Cell N="LocPinX" V="1" F="Width*0.5"/><Cell N="LocPinY" V="0.5" F="Height*0.5"/>"#
         )
     };
     let connector = r#"<Cell N="BeginX" V="3" U="IN"/><Cell N="BeginY" V="2" U="IN"/><Cell N="EndX" V="7" U="IN"/><Cell N="EndY" V="2" U="IN"/><Cell N="PinX" V="5" F="(BeginX+EndX)/2"/><Cell N="PinY" V="2" F="(BeginY+EndY)/2"/><Cell N="Width" V="4" F="SQRT((EndX-BeginX)^2+(EndY-BeginY)^2)"/><Cell N="Height" V="0"/><Cell N="LocPinX" V="2" F="Width*0.5"/><Cell N="LocPinY" V="0" F="Height*0.5"/><Cell N="Angle" V="0" F="ATAN2(EndY-BeginY,EndX-BeginX)"/>"#;
-    // An earlier build's connector holds the route marker (a file's own connector, with none, keeps its plain places).
+    // A connector of DiaCraft's holds the route marker (a file's own connector, with none, keeps its plain places).
     let connector = format!("{connector}{ROUTE_MARKER}");
     let shapes = format!("{}{}{}", shape(1, &corners(2.0)), shape(2, &corners(8.0)), shape(3, &connector));
     let connects = r#"<Connect FromSheet="3" FromCell="BeginX" FromPart="9" ToSheet="1" ToCell="PinX" ToPart="3"/><Connect FromSheet="3" FromCell="EndX" FromPart="12" ToSheet="2" ToCell="PinX" ToPart="3"/>"#;
@@ -508,7 +508,7 @@ fn a_drawing_an_earlier_build_saved_as_diacraft_is_given_the_formulas_when_it_is
 
 // ---- a file's own whole-shape ends are what the other program wrote ("Only DiaCraft's ends") --------------------------------------
 
-/// The marker row a connector of DiaCraft's holds: one an earlier build made, and one the `.odg` reader read.
+/// The marker row a connector of DiaCraft's holds, as one the `.odg` reader read does.
 const ROUTE_MARKER: &str = r#"<Section N="User"><Row N="DiaCraftRoute"><Cell N="Value" V="1"/></Row></Section>"#;
 
 /// The six end cells of a connector that is glued to the whole of two shapes and holds plain places: the begin and the end, and the trigger of the end alone, which names shape 2 (the begin's
@@ -580,7 +580,7 @@ fn a_files_own_whole_shape_ends_are_what_the_other_program_wrote_on_every_save_r
 
 #[test]
 fn a_connector_of_ours_with_plain_ends_is_given_the_formulas_and_the_triggers_when_it_is_saved_across() {
-    // The same drawing with the route marker: an earlier build's connector (and an `.odg`'s) is DiaCraft's, and a VSDX type needs the formulas of it.
+    // The same drawing with the route marker: the connector (as an `.odg`'s) is DiaCraft's, and a VSDX type needs the formulas of it.
     let dir = Dir::new();
     let path = dir.path("in.vsdx");
     std::fs::write(&path, plain_glue_file(true)).unwrap();

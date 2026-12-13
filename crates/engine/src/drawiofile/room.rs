@@ -14,7 +14,7 @@ use diacraft_sheetxml::model::{Released, grown, held_bytes_of};
 
 /// What the read may give its evaluators while the import is being finished.
 #[derive(Debug)]
-pub(super) struct Room(Mutex<Live>);
+pub(crate) struct Room(Mutex<Live>);
 
 #[derive(Debug)]
 struct Live {
@@ -33,7 +33,7 @@ struct Live {
 /// Optional independent whole-model counts on the small import fixture. The production path uses changed chunks.
 #[cfg(test)]
 #[derive(Debug, Default, Clone, Copy)]
-pub(super) struct Peaks {
+pub(crate) struct Peaks {
     pub values: u64,
     pub routing: u64,
     pub routing_scratch: u64,
@@ -81,7 +81,7 @@ impl Live {
 }
 
 impl Room {
-    pub(super) fn new(doc: &Document, limit: u64) -> Option<Arc<Self>> {
+    pub(crate) fn new(doc: &Document, limit: u64) -> Option<Arc<Self>> {
         let model = held_bytes_of([doc], limit);
         (model <= limit).then(|| {
             Arc::new(Self(Mutex::new(Live {
@@ -102,7 +102,7 @@ impl Room {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn enter<T>(self: &Arc<Self>, run: impl FnOnce() -> T) -> T {
+    pub(crate) fn enter<T>(self: &Arc<Self>, run: impl FnOnce() -> T) -> T {
         struct Restore(Option<Arc<Room>>);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -117,20 +117,20 @@ impl Room {
     /// (`diacraft_calc::commit_scratch_estimate`): the pages are worked out one after another, each commit lets go what it held, so the finish needs the model and the most one page
     /// asks. The estimate is under what the commit holds, so a drawing this refuses is one the finish would have refused half way, and one it lets by is held to the room as the
     /// evaluator's own charges are.
-    pub(super) fn finish_fits(&self, doc: &Document) -> bool {
+    pub(crate) fn finish_fits(&self, doc: &Document) -> bool {
         let most = doc.pages.iter().map(|page| diacraft_calc::commit_scratch_estimate(doc, diacraft_calc::Scope::Page(page.id))).max().unwrap_or(0);
         let live = self.lock();
         scratch_room(live.limit, live.scratch, most).is_some_and(|(_, model_limit)| live.model <= model_limit)
     }
 
-    pub(super) fn accepted(&self, doc: &Document) -> bool {
+    pub(crate) fn accepted(&self, doc: &Document) -> bool {
         let mut live = self.lock();
         live.observe(doc);
         !live.refused
     }
 
     #[cfg(test)]
-    pub(super) fn measure(doc: &mut Document, report: &diacraft_mxfile::Report) -> (super::Finished, Peaks) {
+    pub(crate) fn measure(doc: &mut Document, report: &diacraft_mxfile::Report) -> (super::Finished, Peaks) {
         let room = Self::new(doc, u64::MAX).unwrap();
         room.lock().measured = Some(Peaks::default());
         let finished = room.enter(|| super::finish(doc, report));

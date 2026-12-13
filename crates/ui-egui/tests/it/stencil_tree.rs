@@ -138,13 +138,11 @@ fn general_has_basic_shapes_and_flowchart_opens_bpmn_exactly_once() {
     assert!(!before.iter().any(|id| id == "bpmn"));
     hit(&mut w, "shapes.more.BPMN Shapes");
     assert_eq!(shown_stencil(&w), "bpmn");
-    // Chosen again, checked, it closes; chosen once more it opens again, once.
-    open_folder(&mut w, &["Flowchart"]);
+    // The menu stays open. Chosen again, checked, it closes; chosen once more it opens again, once.
     assert!(drawn(&w, "shapes.open.BPMN Shapes"), "now it is checked");
     hit(&mut w, "shapes.more.BPMN Shapes");
     assert!(!engine_open(&mut w).iter().any(|id| id == "bpmn"), "the checked entry closes it");
     assert!(!titles(&mut w).iter().any(|n| n == "BPMN Shapes"));
-    open_folder(&mut w, &["Flowchart"]);
     assert!(!drawn(&w, "shapes.open.BPMN Shapes"));
     hit(&mut w, "shapes.more.BPMN Shapes");
     assert_eq!(shown_stencil(&w), "bpmn");
@@ -210,6 +208,8 @@ fn a_change_of_names_keeps_the_open_folder_and_the_stencil_on_view() {
     // A checked row closes its stencil: the engine, which has no such stencil open, names the id it was sent.
     assert!(w.state().notice().is_some_and(|n| n.contains("t-two")), "the row acts by its id, whatever its name: {:?}", w.state().notice());
     run_command(&mut w, "window.stencil", json!({"stencil": "t-two"}));
+    // The choice left the menu open: it is closed and opened again.
+    close_menus(&mut w);
     // The folder of t-two stays open when its new name moves it to the top. The pointer is taken off the menu first: a row that comes under a resting pointer opens, as any menu's does.
     open_folder(&mut w, &["Beta"]);
     move_to(&mut w, pos2(1100.0, 700.0));
@@ -306,7 +306,220 @@ fn the_keyboard_reaches_every_level_with_a_visible_focus() {
     press(&mut w, Key::ArrowRight);
     press(&mut w, Key::Enter);
     assert!(w.state().notice().is_some_and(|n| n.contains("t-charting")), "Enter chooses: {:?}", w.state().notice());
-    assert!(!drawn(&w, "shapes.category.Business"), "and the menus are closed");
+    // The menus stay open and the keyboard stays on the row; Escape closes every one.
+    assert!(drawn(&w, "shapes.category.Business") && drawn(&w, "shapes.more.Test Charting"), "{:?}", menu_names(&w));
+    assert_eq!(focused_row(&w).as_deref(), Some("shapes.more.Test Charting"));
+    press(&mut w, Key::Escape);
+    assert!(!drawn(&w, "shapes.category.Business") && !drawn(&w, "shapes.more.Test Charting"), "{:?}", menu_names(&w));
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A stencil of the Flowchart category that a new drawing keeps closed and that stands after another closed one (BPMN Shapes), so that opening it moves it among the open ones the
+/// next time the menu opens.
+const WORKFLOW: &str = "Work Flow Objects - 3D";
+const WORKFLOW_ID: &str = "workflow-objects-3d";
+
+fn is_open(w: &mut Window, id: &str) -> bool {
+    engine_open(w).iter().any(|open| open == id)
+}
+
+/// A click on a stencil's row opens or closes the stencil and leaves More Shapes and the submenu open, the row where it was; Escape and a click on the
+/// drawing close the menu and open or close nothing.
+#[test]
+fn a_click_on_a_stencil_row_toggles_it_and_more_shapes_stays_open() {
+    let mut w = edit_window(SIZE);
+    open_folder(&mut w, &["Flowchart"]);
+    let row_name = format!("shapes.more.{WORKFLOW}");
+    let mark = format!("shapes.open.{WORKFLOW}");
+    assert!(drawn(&w, &row_name) && !drawn(&w, &mark), "closed in a new drawing: {:?}", menu_names(&w));
+    assert!(!is_open(&mut w, WORKFLOW_ID));
+    let row = rect_of(&w, &row_name);
+    hit(&mut w, &row_name);
+    assert!(is_open(&mut w, WORKFLOW_ID), "the click opens it");
+    assert_eq!(shown_stencil(&w), WORKFLOW_ID, "and shows it");
+    assert_eq!(titles(&mut w).iter().filter(|n| *n == WORKFLOW).count(), 1, "with its title row");
+    assert!(
+        drawn(&w, "shapes.category.General") && drawn(&w, "shapes.submenuOf.Flowchart"),
+        "More Shapes and the submenu stay open: {:?}",
+        menu_names(&w)
+    );
+    assert!(drawn(&w, &mark), "checked at once");
+    assert_eq!(rect_of(&w, &row_name), row, "the row keeps its place while the menu stays open");
+    // A second click closes it, and the menus stay.
+    hit(&mut w, &row_name);
+    assert!(!is_open(&mut w, WORKFLOW_ID), "the second click closes it");
+    assert!(!titles(&mut w).iter().any(|n| n == WORKFLOW));
+    assert!(drawn(&w, "shapes.submenuOf.Flowchart") && !drawn(&w, &mark), "{:?}", menu_names(&w));
+    assert_eq!(rect_of(&w, &row_name), row);
+    // Opened once more; Escape closes every menu and opens or closes nothing.
+    hit(&mut w, &row_name);
+    let open = engine_open(&mut w);
+    assert!(open.iter().any(|id| id == WORKFLOW_ID));
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(!drawn(&w, "shapes.category.General") && !drawn(&w, "shapes.submenuOf.Flowchart"), "{:?}", menu_names(&w));
+    assert_eq!(engine_open(&mut w), open);
+    // Opened again, the menu lists the open stencils first: the row is no longer where it stood when the stencil was closed.
+    open_folder(&mut w, &["Flowchart"]);
+    assert!(drawn(&w, &mark));
+    assert!(rect_of(&w, &row_name).top() < row.top(), "among the open ones now: {:?} was {row:?}", rect_of(&w, &row_name));
+    // A click on the drawing closes the menu too, and places nothing.
+    let canvas = rect_of(&w, "canvas");
+    let spot = pos2(canvas.right() - 80.0, canvas.bottom() - 80.0);
+    assert!(elements_named(&w, "shapes.submenu").iter().all(|(_, r, _)| !r.contains(spot)), "the spot is off the menus");
+    let shapes = shape_ids(&w);
+    click(&mut w, spot);
+    w.rest();
+    assert!(!drawn(&w, "shapes.category.General") && !drawn(&w, "shapes.submenuOf.Flowchart"), "{:?}", menu_names(&w));
+    assert_eq!(engine_open(&mut w), open);
+    assert_eq!(shape_ids(&w), shapes, "the click placed nothing");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Enter and Space on the row that has the keyboard do what a click does, and the menus and the keyboard stay where they were.
+#[test]
+fn enter_and_space_on_a_stencil_row_toggle_it_and_keep_the_menus_and_the_keyboard() {
+    let mut w = edit_window(SIZE);
+    press(&mut w, Key::F6);
+    press(&mut w, Key::Tab);
+    press(&mut w, Key::Tab);
+    assert_eq!(w.state().window_state()["shapesFocus"], "more");
+    press(&mut w, Key::Enter);
+    for _ in 0..16 {
+        if focused_row(&w).as_deref() == Some("shapes.category.Flowchart") {
+            break;
+        }
+        press(&mut w, Key::ArrowDown);
+    }
+    assert_eq!(focused_row(&w).as_deref(), Some("shapes.category.Flowchart"), "{:?}", menu_names(&w));
+    press(&mut w, Key::ArrowRight);
+    let row_name = format!("shapes.more.{WORKFLOW}");
+    for _ in 0..60 {
+        if focused_row(&w).as_deref() == Some(row_name.as_str()) {
+            break;
+        }
+        press(&mut w, Key::ArrowDown);
+    }
+    assert_eq!(focused_row(&w).as_deref(), Some(row_name.as_str()), "{:?}", menu_names(&w));
+    press(&mut w, Key::Enter);
+    assert!(is_open(&mut w, WORKFLOW_ID), "Enter opens it");
+    assert_eq!(shown_stencil(&w), WORKFLOW_ID);
+    assert!(drawn(&w, &format!("shapes.open.{WORKFLOW}")) && drawn(&w, "shapes.category.General"), "{:?}", menu_names(&w));
+    assert_eq!(focused_row(&w).as_deref(), Some(row_name.as_str()), "the keyboard stays on the row");
+    assert!(has_ring(&w, rect_of(&w, &row_name)), "and its ring is drawn");
+    press(&mut w, Key::Space);
+    assert!(!is_open(&mut w, WORKFLOW_ID), "Space closes it");
+    assert!(drawn(&w, "shapes.submenuOf.Flowchart") && !drawn(&w, &format!("shapes.open.{WORKFLOW}")), "{:?}", menu_names(&w));
+    assert_eq!(focused_row(&w).as_deref(), Some(row_name.as_str()));
+    press(&mut w, Key::Space);
+    assert!(is_open(&mut w, WORKFLOW_ID), "Space opens it again");
+    // The arrows still move from there.
+    press(&mut w, Key::ArrowUp);
+    let above = focused_row(&w);
+    assert!(above.is_some() && above.as_deref() != Some(row_name.as_str()), "Up moves to the row above: {above:?}");
+    press(&mut w, Key::Escape);
+    assert!(!drawn(&w, "shapes.category.General") && !drawn(&w, &row_name), "{:?}", menu_names(&w));
+    assert!(is_open(&mut w, WORKFLOW_ID), "Escape opens or closes nothing");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The marks of the folders the last frame drew, for the words of a failure.
+fn marks(w: &Window) -> Vec<String> {
+    names(w, "shapes.holdsOpen.")
+}
+
+/// A dot of the accent colour is painted inside `rect`: the mark of a folder that holds an open stencil.
+fn has_dot(w: &Window, rect: Rect) -> bool {
+    let accent = diacraft_ui_egui::theme::Tokens::get(&w.ctx).accent;
+    w.output().shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Circle(c) if c.fill == accent && rect.contains(c.center)))
+}
+
+/// A category row, and each folder row down to an open stencil, carries a mark while the stencil is open, and loses it when it closes; the stencil's
+/// row keeps its check mark.
+#[test]
+fn a_category_marks_an_open_stencil_inside_it_and_loses_the_mark_when_it_closes() {
+    let mut w = edit_window(SIZE);
+    let list = w.state_mut().execute("stencil.list", &json!({})).expect("stencil.list");
+    let entry = list["available"]
+        .as_array()
+        .expect("available")
+        .iter()
+        .find(|s| s["id"] == "network")
+        .cloned()
+        .expect("the network stencil is closed in a new drawing");
+    let name = entry["name"].as_str().expect("its name").to_owned();
+    let path: Vec<String> =
+        entry["category_path"].as_array().expect("its folders").iter().map(|f| f["name"].as_str().expect("a folder's name").to_owned()).collect();
+    assert!(!path.is_empty(), "{entry}");
+    hit(&mut w, "shapes.more");
+    // The categories of the stencils a new drawing opens carry the mark; the network's does not yet.
+    assert!(drawn(&w, "shapes.holdsOpen.General") && drawn(&w, "shapes.holdsOpen.Flowchart"), "{:?}", marks(&w));
+    assert!(has_dot(&w, rect_of(&w, "shapes.holdsOpen.General")), "the mark is painted");
+    assert!(!drawn(&w, &format!("shapes.holdsOpen.{}", path[0])), "{:?}", marks(&w));
+    for folder in &path {
+        hit(&mut w, &format!("shapes.category.{folder}"));
+    }
+    for folder in &path {
+        assert!(!drawn(&w, &format!("shapes.holdsOpen.{folder}")), "{folder}: {:?}", marks(&w));
+    }
+    let row = format!("shapes.more.{name}");
+    hit(&mut w, &row);
+    assert!(is_open(&mut w, "network"));
+    for folder in &path {
+        let mark = format!("shapes.holdsOpen.{folder}");
+        assert!(drawn(&w, &mark), "{folder} marks the open stencil, at every level: {:?}", marks(&w));
+        let category = rect_of(&w, &format!("shapes.category.{folder}"));
+        assert!(category.contains_rect(rect_of(&w, &mark)), "{folder}: the mark is on its row");
+        assert!(has_dot(&w, rect_of(&w, &mark)), "{folder}: the mark is painted");
+    }
+    assert!(drawn(&w, &format!("shapes.open.{name}")), "the stencil's row keeps its check mark");
+    // The last open stencil inside closes: no folder of its path keeps the mark, and the others keep theirs.
+    hit(&mut w, &row);
+    assert!(!is_open(&mut w, "network"));
+    for folder in &path {
+        assert!(!drawn(&w, &format!("shapes.holdsOpen.{folder}")), "{folder}: {:?}", marks(&w));
+    }
+    assert!(drawn(&w, "shapes.holdsOpen.General"), "{:?}", marks(&w));
+    close_menus(&mut w);
+    assert!(marks(&w).is_empty(), "nothing is marked with the menu closed");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A stencil four folders deep marks each of the four rows, and the marks go when the list the window reads has it closed.
+#[test]
+fn a_stencil_four_folders_deep_marks_every_level_and_the_marks_follow_the_list() {
+    let deep: Vec<Value> = (1..=4).map(|i| folder(&format!("level-{i}"), &format!("Level {i}"))).collect();
+    let business = folder("business", "Business");
+    let general = folder("general", "General");
+    let list = |deep_open: bool| {
+        let (mut stencils, mut available) = (
+            vec![opened("basic", "Basic Shapes", std::slice::from_ref(&general))],
+            vec![closed("t-org", "Test Org", std::slice::from_ref(&business))],
+        );
+        if deep_open {
+            stencils.push(opened("t-deep", "Test Deep", &deep));
+        } else {
+            available.push(closed("t-deep", "Test Deep", &deep));
+        }
+        json!({"stencils": stencils, "available": available})
+    };
+    let levels = ["Level 1", "Level 2", "Level 3", "Level 4"];
+    let mut w = window_with(list(true));
+    open_folder(&mut w, &levels);
+    for level in levels {
+        assert!(drawn(&w, &format!("shapes.holdsOpen.{level}")), "{level}: {:?}", marks(&w));
+    }
+    assert!(drawn(&w, "shapes.holdsOpen.General") && !drawn(&w, "shapes.holdsOpen.Business"), "{:?}", marks(&w));
+    assert!(drawn(&w, "shapes.open.Test Deep"));
+    close_menus(&mut w);
+    // The list changes: the deep stencil is closed now.
+    w.state_mut().set_stencil_list(&list(false));
+    w.step();
+    open_folder(&mut w, &levels);
+    for level in levels {
+        assert!(!drawn(&w, &format!("shapes.holdsOpen.{level}")), "{level}: {:?}", marks(&w));
+    }
+    assert!(drawn(&w, "shapes.more.Test Deep") && !drawn(&w, "shapes.open.Test Deep"), "{:?}", menu_names(&w));
+    assert!(drawn(&w, "shapes.holdsOpen.General"), "{:?}", marks(&w));
     assert_eq!(w.state().ui_panics(), 0);
 }
 
@@ -350,7 +563,164 @@ fn the_minimised_strip_reaches_the_folders() {
     // Checked, the row closes it: the engine names the id it was sent, from the minimised strip too.
     assert!(w.state().notice().is_some_and(|n| n.contains("t-walls")), "{:?}", w.state().notice());
     assert!(drawn(&w, "shapes.strip"), "the pane stays minimised");
+    assert!(
+        drawn(&w, "shapes.submenuOf.Building Plan") && drawn(&w, "shapes.more.Test Walls"),
+        "the strip's menu stays open too: {:?}",
+        menu_names(&w)
+    );
     assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Where the rows of More Shapes and of the open submenus stand, by name: the rows of the stencil commands, of the categories and folders, of the stencils and the lists of the open
+/// submenus. The title rows of the strip's own list and the marks are left out: they are what changes.
+fn menu_places(w: &Window) -> Vec<(String, Rect)> {
+    let mut found: Vec<(String, Rect)> = ["shapes.moreMenu.", "shapes.category.", "shapes.more.", "shapes.submenuOf."]
+        .iter()
+        .flat_map(|prefix| elements_named(w, prefix))
+        .map(|(name, rect, _)| (name, rect))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// How far My Shapes stands below the first row of the strip's list of open stencils: the height of that list, whatever the place the window gave the menu.
+fn list_depth(w: &Window) -> f32 {
+    rect_of(w, "shapes.moreMenu.myShapes").min.y - rect_of(w, "shapes.stripMenu.Quick Shapes").min.y
+}
+
+/// The rows of the minimised strip's More Shapes menu keep their places while a stencil is opened or closed in a submenu and the menu stays open: the list of
+/// open stencils above them is as tall as it was when the menu opened, so My Shapes, the categories and the open submenus do not move by a row.
+fn strip_rows_keep_their_places(folder: &str, stencil: &str, id: &str, opens: bool) {
+    let mut w = edit_window(SIZE);
+    hit(&mut w, "shapes.collapse");
+    hit(&mut w, "shapes.stripMore");
+    hit(&mut w, &format!("shapes.category.{folder}"));
+    assert_eq!(engine_open(&mut w).iter().any(|open| open == id), !opens, "{stencil} starts {}", if opens { "closed" } else { "open" });
+    let first = list_depth(&w);
+    let before = menu_places(&w);
+    assert!(before.len() >= 6, "{before:?}");
+    hit(&mut w, &format!("shapes.more.{stencil}"));
+    assert_eq!(engine_open(&mut w).iter().any(|open| open == id), opens, "the click {} {stencil}", if opens { "opens" } else { "closes" });
+    assert!(drawn(&w, &format!("shapes.submenuOf.{folder}")) && drawn(&w, "shapes.moreMenu.myShapes"), "the menus stay open: {:?}", menu_names(&w));
+    let after = menu_places(&w);
+    assert_eq!(after, before, "every row keeps its place while the menu stays open");
+    // The click is toggled back, and the rows are where they were again.
+    hit(&mut w, &format!("shapes.more.{stencil}"));
+    assert_eq!(engine_open(&mut w).iter().any(|open| open == id), !opens);
+    assert_eq!(menu_places(&w), before, "and again after the second click");
+    assert_eq!(w.state().ui_panics(), 0);
+    // The menu opened again gives the list the rows of that moment: one row more or fewer than at the first opening.
+    close_menus(&mut w);
+    hit(&mut w, "shapes.stripMore");
+    assert_eq!(list_depth(&w), first, "the same rows, the same list");
+    hit(&mut w, &format!("shapes.category.{folder}"));
+    hit(&mut w, &format!("shapes.more.{stencil}"));
+    close_menus(&mut w);
+    hit(&mut w, "shapes.stripMore");
+    let moved = list_depth(&w) - first;
+    assert!(if opens { moved > 20.0 } else { moved < -20.0 }, "the list follows its rows when the menu is opened again: {moved} points taller");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn a_stencil_opened_in_the_minimised_strips_menu_moves_none_of_its_rows() {
+    strip_rows_keep_their_places("Flowchart", "BPMN Shapes", "bpmn", true);
+}
+
+#[test]
+fn a_stencil_closed_in_the_minimised_strips_menu_moves_none_of_its_rows() {
+    strip_rows_keep_their_places("General", "Basic Shapes", "basic", false);
+}
+
+/// Opens More Shapes from the minimised strip with the category `folder` open: where its list of open stencils begins, and the rows of the menu as they stand.
+fn strip_menu_with(w: &mut Window, folder: &str) -> (f32, Vec<(String, Rect)>) {
+    hit(w, "shapes.collapse");
+    hit(w, "shapes.stripMore");
+    hit(w, &format!("shapes.category.{folder}"));
+    (rect_of(w, "shapes.stripMenu.Quick Shapes").min.y, menu_places(w))
+}
+
+/// Whether the title row of `stencil` in the strip menu's list is inside the list: below its top, `top`, and above the rows that follow the list.
+fn row_in_view(w: &Window, stencil: &str, top: f32) -> Result<(), String> {
+    let row = rect_of(w, &format!("shapes.stripMenu.{stencil}"));
+    let below = rect_of(w, "shapes.moreMenu.myShapes").min.y;
+    if row.min.y >= top - 0.5 && row.max.y <= below { Ok(()) } else { Err(format!("{stencil}'s row {row:?} is not between {top} and {below}")) }
+}
+
+/// The list of open stencils at the top of the minimised strip's menu keeps its height, so the title row of a stencil that is opened from a submenu is below
+/// its edge unless the list scrolls to it: it does, and the rows around the list stay where they are. A close scrolls nothing.
+#[test]
+fn the_row_of_a_stencil_opened_from_the_minimised_strips_menu_is_scrolled_into_view() {
+    let mut w = edit_window(SIZE);
+    let (top, before) = strip_menu_with(&mut w, "Flowchart");
+    hit(&mut w, "shapes.more.BPMN Shapes");
+    assert!(engine_open(&mut w).iter().any(|id| id == "bpmn"), "the click opens BPMN Shapes");
+    row_in_view(&w, "BPMN Shapes", top).unwrap();
+    assert_eq!(menu_places(&w), before, "the rows and the open submenu keep their places");
+    assert_eq!(w.state().ui_panics(), 0);
+    // The click that closes it again leaves the list as it was at the first opening.
+    hit(&mut w, "shapes.more.BPMN Shapes");
+    assert!(!engine_open(&mut w).iter().any(|id| id == "bpmn"));
+    assert_eq!(rect_of(&w, "shapes.stripMenu.Quick Shapes").min.y, top, "the list is back at its top");
+    assert_eq!(menu_places(&w), before);
+    // Opened again, it is scrolled to once more.
+    hit(&mut w, "shapes.more.BPMN Shapes");
+    row_in_view(&w, "BPMN Shapes", top).unwrap();
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A stencil that is opened into the room a closed one left in the list needs no scroll: no title row of the list moves, and the new one is in view.
+#[test]
+fn a_stencil_opened_into_the_room_a_closed_one_left_scrolls_nothing() {
+    let mut w = edit_window(SIZE);
+    let (top, _) = strip_menu_with(&mut w, "General");
+    hit(&mut w, "shapes.more.Basic Shapes");
+    assert!(!engine_open(&mut w).iter().any(|id| id == "basic"), "the click closes Basic Shapes");
+    hit(&mut w, "shapes.category.Flowchart");
+    let rows = elements_named(&w, "shapes.stripMenu.");
+    let before = menu_places(&w);
+    assert!(rows.len() >= 5, "{rows:?}");
+    hit(&mut w, "shapes.more.BPMN Shapes");
+    assert!(engine_open(&mut w).iter().any(|id| id == "bpmn"), "the click opens BPMN Shapes");
+    for (name, rect, _) in &rows {
+        assert_eq!(rect_of(&w, name), *rect, "{name} stays where it was: nothing scrolled");
+    }
+    row_in_view(&w, "BPMN Shapes", top).unwrap();
+    assert_eq!(menu_places(&w), before, "the rows and the open submenu keep their places");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Pictures of the minimised strip's More Shapes menu with a submenu open, before a stencil is opened from it, while the menu stays open after the click and after the second click closes
+/// the stencil again, for an open and a closed stencil, at a wide and a narrow window, written to the folder `STRIPMENU_SHOTS` names. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the strip's menu to STRIPMENU_SHOTS, for a person to look at"]
+fn a_look_at_the_minimised_strips_menu() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("STRIPMENU_SHOTS").expect("STRIPMENU_SHOTS names the folder to write to"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (tag, size) in [("wide", [1280.0_f32, 900.0]), ("narrow", [640.0, 520.0])] {
+        for (folder, stencil) in [("Flowchart", "BPMN Shapes"), ("General", "Basic Shapes")] {
+            let textures = Textures::default();
+            let app = DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None)
+                .with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+            let mut w = crate::support::fast_window_with(app, size, textures.clone());
+            w.rest();
+            run_command(&mut w, "view.zoom", json!({"percent": 100}));
+            hit(&mut w, "shapes.collapse");
+            hit(&mut w, "shapes.stripMore");
+            hit(&mut w, &format!("shapes.category.{folder}"));
+            let name = stencil.replace(' ', "-");
+            save_png(&dir.join(format!("{tag}-{name}-1-menu-opened.png")), paint(&w, &textures));
+            hit(&mut w, &format!("shapes.more.{stencil}"));
+            save_png(&dir.join(format!("{tag}-{name}-2-after-the-click.png")), paint(&w, &textures));
+            hit(&mut w, &format!("shapes.more.{stencil}"));
+            save_png(&dir.join(format!("{tag}-{name}-3-after-the-second-click.png")), paint(&w, &textures));
+            close_menus(&mut w);
+            hit(&mut w, "shapes.stripMore");
+            save_png(&dir.join(format!("{tag}-{name}-4-menu-opened-again.png")), paint(&w, &textures));
+            assert_eq!(w.state().ui_panics(), 0);
+        }
+    }
 }
 
 /// A catalogue of several hundred stencils is offered whole, a path that is too deep stops at the depth limit with the stencil still reachable, and a folder that has no name ends its path.
@@ -464,10 +834,12 @@ fn arrow_shapes_opens_from_flowchart_and_from_business_process_as_one_stencil() 
     // Checked, it closes from either path, and the other path shows it closed.
     hit(&mut w, "shapes.more.Arrow Shapes");
     assert!(!engine_open(&mut w).iter().any(|id| id == "arrows"));
+    close_menus(&mut w);
     open_folder(&mut w, &["Business", "Business Process"]);
     assert!(!drawn(&w, "shapes.open.Arrow Shapes"), "{:?}", menu_names(&w));
     hit(&mut w, "shapes.more.Arrow Shapes");
     assert_eq!(shown_stencil(&w), "arrows");
+    close_menus(&mut w);
     open_folder(&mut w, &["Flowchart"]);
     assert!(drawn(&w, "shapes.open.Arrow Shapes"), "one stencil, checked in both folders");
     close_menus(&mut w);
@@ -504,4 +876,34 @@ fn a_tile_of_a_member_drops_with_its_stencil_and_a_long_id_is_not_cut() {
     run_command(&mut w, "window.stencil", json!({"stencil": synthetic::registry::FORMER_TITLE}));
     assert_eq!(shown_stencil(&w), synthetic::registry::ONE);
     assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Pictures of More Shapes before and after a stencil's row is chosen, and of a folder's mark, in each theme, written to the folder `MORE_SHAPES_DUMP` names. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of More Shapes to MORE_SHAPES_DUMP, for a person to look at"]
+fn a_look_at_more_shapes() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("MORE_SHAPES_DUMP").expect("MORE_SHAPES_DUMP names the folder to write to"));
+    for theme in ["light", "dark"] {
+        let textures = Textures::default();
+        let mut session = diacraft_engine::Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        let app = DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+        let mut w: Window = egui_kittest::Harness::builder()
+            .with_size(SIZE)
+            .with_pixels_per_point(1.0)
+            .with_step_dt(1.0 / 60.0)
+            .renderer(textures.clone())
+            .build_eframe(|_| app.with_clock(diacraft_ui_egui::clock::Clock::manual()));
+        w.rest();
+        run_command(&mut w, "window.theme", json!({"theme": theme}));
+        open_folder(&mut w, &["Flowchart"]);
+        save_png(&dir.join(format!("{theme}-1-flowchart.png")), paint(&w, &textures));
+        hit(&mut w, &format!("shapes.more.{WORKFLOW}"));
+        save_png(&dir.join(format!("{theme}-2-after-a-click.png")), paint(&w, &textures));
+        close_menus(&mut w);
+        open_folder(&mut w, &["Business", "Business Process"]);
+        save_png(&dir.join(format!("{theme}-3-business-process.png")), paint(&w, &textures));
+        close_menus(&mut w);
+    }
 }

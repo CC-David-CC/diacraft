@@ -15,16 +15,19 @@
 //!   page of loose shapes has none. A selection that holds a joined shape is read as **the chains of its joined shapes**: those shapes and every shape joined to them through
 //!   connectors, directly or through other shapes, selected or not, and the loose shapes selected with them are left out ((ii), the owner's ruling of 2026-11-29 on Q30). A
 //!   selection that holds no joined shape is read as it is named (iii). Auto Space measures each shape **together with its data graphic** (the owner's
-//!   ruling of 2026-11-29 on Q14, [`Piece::extent`]), and says how the gaps close ([`Closing`]). Re-Layout Page and Move off Page Breaks read the whole page and each shape's own box as before.
+//!   ruling of 2026-11-29 on Q14, [`Piece::extent`]), and says how the gaps close ([`Closing`]). Re-Layout Page and Move off Page Breaks read the whole page and each shape's own box as before;
+//! * **Rotate Diagram** ([`read_diagram`]) reads the shapes of the page that a connector joins to another shape, selected or not, and the links between them from the begin of each
+//!   connector to its end (`turn.rs`).
 //!
 //! **What it costs.** One pass over the page's top list (at most [`MAX_PAGE_SHAPES`] shapes) and one over its `Connect` rows (at most [`MAX_GLUE_ROWS`]), one walk of the
 //! page for the shapes it must find by `ID` (a selection, the connectors of a selection, the shapes inside groups that a connector is glued to), and the callouts'
 //! and containers' one walk. Auto Space on a selection reads the page's top list once more, for the connectors that join the chains, and walks the chains once (each joined pair
-//! once). A page over a count is **refused in words** before any list of it is made.
+//! once). Rotate Diagram reads it twice more at most: for the links, and, where a selection turns, for the shapes that stay ([`staying_boxes`]). A page over a count is **refused in
+//! words** before any list of it is made.
 
 use std::collections::{HashMap, HashSet};
 
-use diacraft_doc::{Document, Owner, ShapeRef, ShapeType, SheetRef};
+use diacraft_doc::{Document, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, Owner, Shape, ShapeRef, ShapeType, SheetRef};
 
 use super::super::callouts;
 use super::super::data_graphic;
@@ -164,6 +167,52 @@ pub(super) fn read_autospace(doc: &Document, page: u32, ids: Option<&[u32]>) -> 
     let list: Vec<(u32, ShapeRef)> = page_tops.into_iter().filter(|(id, _)| chained.contains(id)).collect();
     let scope = read_with(doc, page, &ends, Tops { list, inside_groups, whole_page: false }, Keep::All, true)?;
     Ok((scope, Closing::Around(named)))
+}
+
+/// What Rotate Diagram reads of a page ([`read_diagram`]).
+#[derive(Debug)]
+pub(super) struct Diagram {
+    /// The shapes of the page that a connector joins to another shape, as a layout reads them.
+    pub scope: Scope,
+    /// `(from, to)`, places in `scope.nodes`: one for each connector that joins two of them, from the shape its begin is glued to, to the one at its end.
+    pub links: Vec<(usize, usize)>,
+    /// The shapes named that are at the top of the page; `None` when none was named, and every joined set turns.
+    pub selected: Option<HashSet<u32>>,
+}
+
+/// Reads what Rotate Diagram turns on page `page`: the joined shapes of the whole page, whether shapes are named or not, since a shape named turns
+/// about one that may not be, and the shapes below it go along. A shape named that is inside a group is left to it and counted.
+pub(super) fn read_diagram(doc: &Document, page: u32, ids: Option<&[u32]>) -> Result<Diagram, Problem> {
+    check_glue_rows(doc, page)?;
+    let ends = glue_ends(doc, page);
+    let (selected, inside_groups) = match ids {
+        None => (None, 0),
+        Some(ids) => {
+            let (tops, inside) = named_tops(doc, page, ids)?;
+            (Some(tops.into_iter().map(|(id, _)| id).collect()), inside)
+        }
+    };
+    let (page_tops, page_wires) = tops_and_wires(doc, page, &ends)?;
+    let pairs = join_pairs(doc, page, &page_wires, &ends)?;
+    let tops = Tops { list: page_tops, inside_groups, whole_page: true };
+    let scope = read_with(doc, page, &ends, tops, Keep::Joined, false)?;
+    let index: HashMap<u32, usize> = scope.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let links = pairs.iter().filter_map(|(from, to)| Some((*index.get(from)?, *index.get(to)?))).collect();
+    Ok(Diagram { scope, links, selected })
+}
+
+/// The boxes of the shapes at the top of the page that stay where they are while the shapes `going` move: every shape a layout could place (no connector, line, guide or data
+/// graphic), but those of `going` and those that go along with one of them (a callout, a container's member).
+pub(super) fn staying_boxes(doc: &Document, page: u32, going: &HashSet<u32>) -> Result<Vec<(f64, f64, f64, f64)>, Problem> {
+    let ends = glue_ends(doc, page);
+    let (candidates, _) = classify(doc, top_of_page(doc, page)?, &ends, &|_| false)?;
+    let mut gone = going.clone();
+    for piece in candidates.iter().filter(|c| going.contains(&c.id)) {
+        if let Some(shape) = doc.shape(&piece.at) {
+            gone.extend(callouts::follow_of(doc, page, shape)?);
+        }
+    }
+    Ok(candidates.iter().filter(|c| !gone.contains(&c.id)).map(Piece::bounds).collect())
 }
 
 /// Refuses in words a page with more `Connect` rows than a layout reads, before any list of it is made.
@@ -412,18 +461,18 @@ fn piece_of(reader: &Reader<'_>, id: u32, at: ShapeRef) -> Option<Piece> {
     Some(Piece { id, at, centre: ((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0), size: (hi.0 - lo.0, hi.1 - lo.1), with_graphic: None })
 }
 
-/// Joins to the box of each shape of `nodes` the box of its data graphic (the owner's ruling of 2026-11-29 on Q14), into [`Piece::with_graphic`]. A graphic is a
+/// Joins to the box of each shape of `nodes` the box of its data graphic (the owner's ruling of 2026-11-29 on Q14), into [`Piece::with_graphic`]. A design graphic is a
 /// group at the top of the page that says it is one (`data_graphic::is_graphic`), tied to the shape its `User.DiaCraftDataHost` names; a graphic of a shape inside
-/// a group gives its box to that group. The graphic stays out of the scope and follows its shape by its own formulas: only the box measured grows. A graphic whose box is not a
-/// number, or that names no shape of the scope, is left out. **What it costs**: one pass over the page's top list and, for graphics of shapes inside groups, one walk of the page
-/// that stops at the last of them.
+/// a group gives its box to that group. A data graphic of a definition is the members its shape holds, which give their boxes to the shape at the top of the page that
+/// holds them. The graphic stays out of the scope and follows its shape by its own formulas: only the box measured grows. A graphic whose box is not a number, or that names no shape
+/// of the scope, is left out. **What it costs**: one walk of the page.
 fn join_graphics(doc: &Document, page: u32, nodes: &mut [Piece]) -> Result<(), Problem> {
     let Some(p) = doc.page(page) else { return Ok(()) };
     if nodes.is_empty() {
         return Ok(());
     }
     let reader = Reader::new(doc);
-    let mut shown: Vec<(u32, (P, P))> = Vec::new();
+    let mut shown: Vec<(u32, (P, P))> = member_boxes(doc, page, &reader);
     for (i, shape) in p.shapes.iter().enumerate() {
         if !data_graphic::is_graphic(shape) {
             continue;
@@ -455,6 +504,37 @@ fn join_graphics(doc: &Document, page: u32, nodes: &mut [Piece]) -> Result<(), P
         piece.with_graphic = Some((x0.min(lo.0), y0.min(lo.1), x1.max(hi.0), y1.max(hi.1)));
     }
     Ok(())
+}
+
+/// The box of each member of a data graphic of a definition on the page, with the `ID` of the shape at the top of the page that holds it. One walk of the page, no further than
+/// [`MAX_SHAPES_PER_PAGE`] shapes.
+fn member_boxes(doc: &Document, page: u32, reader: &Reader<'_>) -> Vec<(u32, (P, P))> {
+    let Some(p) = doc.page(page) else { return Vec::new() };
+    let mut found = Vec::new();
+    // The shapes still to look at: each with the `ID` of its top shape, and its path.
+    let mut stack: Vec<(u32, Vec<u32>, &Shape)> =
+        p.shapes.iter().enumerate().map(|(i, s)| (s.id, vec![u32::try_from(i).unwrap_or(u32::MAX)], &**s)).collect();
+    let mut visits = 0_usize;
+    while let Some((top, path, shape)) = stack.pop() {
+        visits += 1;
+        if visits > MAX_SHAPES_PER_PAGE {
+            break;
+        }
+        if data_graphic::is_member(doc, shape) {
+            if let Some(b) = box_of(reader, &ShapeRef { owner: Owner::Page(page), path }) {
+                found.push((top, b));
+            }
+            continue;
+        }
+        if path.len() < MAX_SHAPE_DEPTH {
+            stack.extend(shape.children.iter().enumerate().map(|(i, c)| {
+                let mut below = path.clone();
+                below.push(u32::try_from(i).unwrap_or(u32::MAX));
+                (top, below, &**c)
+            }));
+        }
+    }
+    found
 }
 
 /// The shapes that do not move along with another of them: each shape says which shapes go with it (`callouts::follow_of`: its callouts, and its members if it is a container, and its list's items tied

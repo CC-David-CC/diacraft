@@ -6,15 +6,18 @@ use std::sync::{Arc, OnceLock};
 use diacraft_color::{Rgba, fixed_color};
 
 use crate::comments::Comments;
+use crate::data_sets::DataSets;
 use crate::odf::{DefFamily, MAX_DEFINITIONS, OdfDoc};
 use crate::package::{CustomProp, Ext, Kept, MAX_PARTS, Part, VsdxHeld};
 use crate::part::{Master, Page, Style, Theme};
 use crate::raw::{Passthrough, RawAttrs, RawElement};
 use crate::shape::{MAX_SHAPE_DEPTH, ShapeList};
+use crate::shape_data_sets::{MAX_SHAPE_DATA_SETS, ShapeDataSets};
 use crate::shared::SharedVec;
 use crate::sheet::Sheet;
 use crate::sheet_ref::{Visit, walk};
 use crate::standin::StandIns;
+use crate::validation::Validation;
 use crate::{
     Cell, CellName, DocError, MAX_COLOR_ENTRIES, MAX_MASTERS, MAX_PAGES, MAX_SHAPES_PER_PAGE, MAX_STYLES, Value, check_given_page_name,
     check_page_name, page_name_key,
@@ -95,6 +98,7 @@ pub struct Document {
     pub sheet: Arc<Sheet>,
     /// Elements of `VisioDocument` the model has no field for: `DocumentSettings`, `EventList`, `HeaderFooter`,
     /// `DataTransferInfo`, `PublishSettings`, and anything in another namespace.
+    /// The Snap & Glue words and the print header and footer (`print_header_footer.rs`) are read from and written to these.
     pub passthrough: Passthrough,
     /// The `Data` element of the DiaCraft solution part (`SolutionXML Name="DiaCraft"`), as read: the application's own data,
     /// which has no cell in the ShapeSheet (the Snap & Glue options no specification gives a bit for). `None` for a file
@@ -114,6 +118,14 @@ pub struct Document {
     /// names its page and its shape by id, so no move of a shape parts them; the commands that take a shape or a page out take its comments. Empty for a
     /// drawing that holds none, and a document that holds none writes no comments part.
     pub comments: Comments,
+    /// The rule sets the drawing is checked against and the issues of the last check: VSDX's validation part, `.diacraft`'s own element, and the `.odg` document file's item. Empty for a
+    /// drawing that holds none, and a document that holds none writes no validation part. Behind an `Arc`: a clone takes one count, and an edit copies the one record it changes.
+    pub validation: Arc<Validation>,
+    /// The shape data sets of the drawing: VSDX's `CustomPropertySets` solution part, `.diacraft`'s own element and the `.odg` extension part. Empty for a drawing that never held any, which
+    /// writes nothing for them. Behind an `Arc`, as the validation is.
+    pub shape_data_sets: Arc<ShapeDataSets>,
+    /// The data sets the drawing imported from local files and linked to its shapes, with the External Data window's state. Behind an `Arc`: a clone takes one count.
+    pub data_sets: Arc<DataSets>,
     /// The PNGs shown for pictures that are not drawn from their own bytes, SVG and WebP ([`crate::standin`]). A cache and no content:
     /// two documents are equal whatever it holds, and `.diacraft` stores none (the engine draws them again).
     pub stand_ins: StandIns,
@@ -142,6 +154,9 @@ impl Document {
             parts: SharedVec::new(),
             vsdx: None,
             comments: Comments::new(),
+            validation: Arc::new(Validation::new()),
+            shape_data_sets: Arc::new(ShapeDataSets::default()),
+            data_sets: Arc::new(DataSets::default()),
             stand_ins: StandIns::default(),
         }
     }
@@ -203,8 +218,21 @@ impl Document {
         }
         let id = self.pages.iter().map(|p| p.id).max().map_or(Some(1), |highest| highest.checked_add(1)).ok_or(DocError::IdsExhausted)?;
         let name = name.map_or_else(|| self.default_page_name(id), str::to_owned);
-        self.pages.push(Arc::new(new_page(id, &name)));
+        let universal = self.free_page_universal_name(&name).ok_or(DocError::IdsExhausted)?;
+        let mut page = new_page(id, &name);
+        page.name_u = Some(Arc::from(universal));
+        self.pages.push(Arc::new(page));
         Ok(id)
+    }
+
+    /// A free universal page name. Display names may be reused after a rename, but
+    /// a new page must not take another page's stable formula identifier.
+    pub fn free_page_universal_name(&self, preferred: &str) -> Option<String> {
+        let taken: HashSet<String> = self.pages.iter().filter_map(|p| p.name_u.as_deref()).map(page_name_key).collect();
+        if !taken.contains(&page_name_key(preferred)) {
+            return Some(preferred.to_owned());
+        }
+        (1..=MAX_PAGES.saturating_add(1)).map(|n| n.to_string()).find(|n| !taken.contains(n))
     }
 
     /// The name a page added without one is given: `Page-N` for the number N of the id it will have, or for the next number after it whose name no page has (`Name` and `NameU` both
@@ -365,6 +393,9 @@ impl Document {
         }
         if self.masters.len() > MAX_MASTERS {
             return Err(DocError::Limit { what: "masters", max: MAX_MASTERS });
+        }
+        if self.shape_data_sets.check().is_err() {
+            return Err(DocError::Limit { what: "shape data sets", max: MAX_SHAPE_DATA_SETS });
         }
         if self.colors.len() > MAX_COLOR_ENTRIES {
             return Err(DocError::Limit { what: "colour table entries", max: MAX_COLOR_ENTRIES });

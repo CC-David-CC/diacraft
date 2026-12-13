@@ -9,11 +9,17 @@ use crate::editing::{at, click_at, edit_window, frame_of, key, shape_ids, three_
 use crate::saving::{ctrl, ctrl_shift};
 use crate::support::{Rest, Window, click, drag, press, run_command};
 
+mod box_split;
 mod connector_drag;
 mod rotated_ink;
 
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-3
+}
+
+/// Within the four places a reading is given to.
+fn exact(a: f64, b: f64) -> bool {
+    (a - b).abs() < 5e-5
 }
 
 fn undo(w: &mut Window) {
@@ -37,6 +43,11 @@ fn number(v: &Value) -> f64 {
 /// The page point of corner `n` of a block answer, in inches.
 fn corner(block: &Value, n: usize) -> (f64, f64) {
     (number(&block["corners"][n][0]), number(&block["corners"][n][1]))
+}
+
+/// Whether the text of shape `id` runs down its block, as `shape.formatting` says.
+fn vertical_of(w: &mut Window, id: u32) -> Value {
+    w.state_mut().execute("shape.formatting", &json!({"ids": [id]})).unwrap()["shapes"][0]["vertical"].clone()
 }
 
 fn select_tool(w: &mut Window, id: &str) {
@@ -142,10 +153,131 @@ fn the_text_buttons_turn_the_tool_on_and_show_it() {
     press(&mut w, "ribbon.Insert.TextBoxInsertMenu.menu");
     let item = w.state().element("menu.TextBoxInsertHorizontal").expect("the menu lists Draw Horizontal Text Box").clone();
     assert!(item.enabled);
-    assert!(!w.state().element("menu.TextBoxInsertVertical").unwrap().enabled, "the vertical box has no command yet");
+    assert!(w.state().element("menu.TextBoxInsertVertical").unwrap().enabled);
     click(&mut w, item.rect.center());
     w.rest();
     assert_eq!(w.state().tool().name(), "text");
+}
+
+/// Insert, Text Box, Vertical Text Box: the item turns the tool on, a click opens a tall box, and the words typed make a box whose text runs down.
+/// The box is 0.3194 by 2.1111 inches, and its pin is 0.1333 inch left of and 0.1333 inch above the grid point the click lands on, as one click at (4, 6) with the reference's
+/// tool made it.
+#[test]
+fn the_vertical_text_box_item_makes_a_box_whose_text_runs_down() {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+    press(&mut w, "ribbon.Insert.TextBoxInsertMenu.menu");
+    let item = w.state().element("menu.TextBoxInsertVertical").expect("the menu lists Vertical Text Box").clone();
+    assert!(item.enabled);
+    click(&mut w, item.rect.center());
+    w.rest();
+    assert_eq!(w.state().tool().name(), "vertical_text");
+    click_at(&mut w, 4.0, 6.0);
+    assert!(w.state().window_state()["editingText"].as_bool().unwrap(), "the box is open for typing");
+    assert!(shape_ids(&w).is_empty(), "and no shape has been made yet");
+    assert_eq!(w.state().tool().name(), "pointer", "the tool is used up by the box it opened");
+    type_text(&mut w, "Hello");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    let ids = shape_ids(&w);
+    assert_eq!(ids.len(), 1, "one box");
+    let (x, y, width, height) = frame_of(&w, ids[0]);
+    assert!(exact(width, 0.3194) && exact(height, 2.1111), "a vertical box: {width} x {height}");
+    let (pin_x, pin_y) = (x + width / 2.0, y + height / 2.0);
+    assert!(exact(pin_x, 3.8667) && exact(pin_y, 6.1333), "the pin is offset from the click by (-0.1333, +0.1333): {pin_x} {pin_y}");
+    assert_eq!(text_of(&w, ids[0]), "Hello");
+    assert_eq!(vertical_of(&mut w, ids[0]), json!(true));
+    assert_eq!(w.state().selection(), ids.as_slice());
+    undo(&mut w);
+    assert!(shape_ids(&w).is_empty(), "the box was one undo step");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A click lands on the grid first, and the offset of the vertical box is from the place it lands: the same box is made by a click a little way from (4, 6). Alt turns the snap off, and
+/// the offset stays.
+#[test]
+fn the_offset_of_a_vertical_box_is_from_the_place_the_click_lands() {
+    let mut w = edit_window([1280.0, 900.0]);
+    select_tool(&mut w, "tool.vertical_text");
+    click_at(&mut w, 4.04, 6.04);
+    type_text(&mut w, "Near");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    let ids = shape_ids(&w);
+    let (x, y, width, height) = frame_of(&w, ids[0]);
+    let (pin_x, pin_y) = (x + width / 2.0, y + height / 2.0);
+    assert!(exact(pin_x, 3.8667) && exact(pin_y, 6.1333), "snapped to (4, 6), then offset: {pin_x} {pin_y}");
+
+    select_tool(&mut w, "tool.vertical_text");
+    crate::editing::click_with(&mut w, (6.04, 3.04), Modifiers::ALT);
+    type_text(&mut w, "Free");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    let ids = shape_ids(&w);
+    let (x, y, width, height) = frame_of(&w, ids[1]);
+    let (pin_x, pin_y) = (x + width / 2.0, y + height / 2.0);
+    assert!(
+        (pin_x - (6.04 - 0.1333)).abs() < 0.02 && (pin_y - (3.04 + 0.1333)).abs() < 0.02,
+        "offset from where Alt let the click land: {pin_x} {pin_y}"
+    );
+}
+
+/// A horizontal box is still made centred on the click, 1 by 0.25 inch.
+#[test]
+fn a_horizontal_box_is_still_centred_on_its_click() {
+    let mut w = edit_window([1280.0, 900.0]);
+    select_tool(&mut w, "tool.text");
+    click_at(&mut w, 4.0, 6.0);
+    type_text(&mut w, "Across");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    let (x, y, width, height) = frame_of(&w, shape_ids(&w)[0]);
+    assert!(exact(width, 1.0) && exact(height, 0.25) && exact(x + width / 2.0, 4.0) && exact(y + height / 2.0, 6.0), "{x} {y} {width} {height}");
+}
+
+#[test]
+fn a_drag_with_the_vertical_text_tool_makes_a_vertical_box_of_the_size_dragged() {
+    let mut w = edit_window([1280.0, 900.0]);
+    select_tool(&mut w, "tool.vertical_text");
+    assert_eq!(w.state().tool().name(), "vertical_text");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert_eq!(w.state().tool().name(), "pointer", "Escape leaves the tool");
+    select_tool(&mut w, "tool.vertical_text");
+    crate::editing::drag_with(&mut w, (2.0, 2.0), (3.0, 5.0), Modifiers::NONE);
+    assert!(w.state().window_state()["editingText"].as_bool().unwrap(), "the box is open");
+    type_text(&mut w, "Down");
+    key(&mut w, Key::Enter, ctrl());
+    let ids = shape_ids(&w);
+    assert_eq!(ids.len(), 1);
+    let (x, y, width, height) = frame_of(&w, ids[0]);
+    assert!(near(x, 2.0) && near(y, 2.0) && near(width, 1.0) && near(height, 3.0), "{x} {y} {width} {height}");
+    assert_eq!(vertical_of(&mut w, ids[0]), json!(true));
+}
+
+/// The drag the reference was asked about, from (2, 8) down to (3, 5): the box has the size dragged, whichever way the drag went, and no offset.
+#[test]
+fn a_drag_down_and_right_with_the_vertical_text_tool_keeps_the_size_dragged() {
+    // A tall window, so that the top of the drag is in the drawing area.
+    let mut w = edit_window([1280.0, 1200.0]);
+    select_tool(&mut w, "tool.vertical_text");
+    crate::editing::drag_with(&mut w, (2.0, 8.0), (3.0, 5.0), Modifiers::NONE);
+    type_text(&mut w, "Down");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    let ids = shape_ids(&w);
+    assert_eq!(ids.len(), 1);
+    let (x, y, width, height) = frame_of(&w, ids[0]);
+    assert!(near(x, 2.0) && near(y, 5.0) && near(width, 1.0) && near(height, 3.0), "{x} {y} {width} {height}");
+    assert_eq!(vertical_of(&mut w, ids[0]), json!(true));
+}
+
+/// A click on a shape with the vertical tool types into the shape, as the Text tool does, and leaves the way its text runs alone.
+#[test]
+fn a_click_on_a_shape_with_the_vertical_text_tool_types_into_the_shape_and_keeps_its_direction() {
+    let mut w = edit_window([1280.0, 900.0]);
+    let ids = three_shapes(&mut w);
+    select_tool(&mut w, "tool.vertical_text");
+    click_at(&mut w, 3.0, 6.0);
+    type_text(&mut w, "Start");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert_eq!(shape_ids(&w), ids, "no box was made");
+    assert_eq!(text_of(&w, ids[0]), "Start");
+    assert_eq!(vertical_of(&mut w, ids[0]), json!(false));
 }
 
 /// With Auto Size on, a box put past the edge grows the page, and the window reads the page again.

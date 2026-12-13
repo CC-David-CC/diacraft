@@ -102,7 +102,7 @@ fn is_plain_place(cell: &Cell) -> bool {
 
 /// The shape given the glue formulas of the ends that are glued to the whole of a shape (`ends`: the target of its begin and of its end, from [`whole_ends`]) and hold plain places, as
 /// the application needs them: `_WALKGLUE` in the end cell that holds none, with its place as the result, and the trigger naming the target where the end has no
-/// formula of its own there. A drawing that DiaCraft made before this change and one read from an `.odg` file (gives a whole-shape end plain values) have such ends,
+/// formula of its own there. A connector read from an `.odg` file (gives a whole-shape end plain values) or from a draw.io diagram has such ends,
 /// and so has a file of another program that wrote none: **the caller says whose shape this is** (a save across to a VSDX type gives them to a connector of DiaCraft's, the route marker, and
 /// not to a file's own); a drawing's own formulas, a file's `_WALKGLUE` among them, are left as they are. A save into a VSDX file that writes it again (`cmd/file.rs`)
 /// gives them as a save across does. `None` when the shape needs none.

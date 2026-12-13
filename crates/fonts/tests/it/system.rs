@@ -61,7 +61,7 @@ fn a_collection_file_is_catalogued_by_each_of_its_distinct_faces_and_each_loads_
     let (a, b) = (font("Disk One"), font("Disk Two"));
     d.write("both.ttc", &crate::add::collection(&[&a, &a, &b]));
     let db = db(&d);
-    assert_eq!(db.face_count(), 4, "two bundled and two from the collection");
+    assert_eq!(db.face_count(), crate::bundled().face_count() + 2, "the bundled faces and two from the collection");
     assert_eq!(db.pick("Disk One", REGULAR).family(), "Disk One");
     assert_eq!(db.pick("Disk Two", REGULAR).family(), "Disk Two");
     assert_eq!(db.pick("Disk Two", REGULAR).index(), 2, "the index in the collection");
@@ -165,7 +165,7 @@ fn a_sparse_file_over_the_size_cap_is_neither_read_nor_listed() {
     let read = diacraft_fonts::work::file_bytes_read();
     assert!(read > 0 && read < 1 << 20, "{read} bytes read from a folder of a small font and a file of 600 MiB");
     assert!(db.has_family("Ok Beside Huge"));
-    assert_eq!(db.face_count(), 3, "two bundled and the one font");
+    assert_eq!(db.face_count(), crate::bundled().face_count() + 1, "the bundled faces and the one font");
 }
 
 #[test]
@@ -190,14 +190,14 @@ fn a_folder_link_that_loops_back_does_not_make_the_scan_loop() {
     assert!(start.elapsed() < Duration::from_secs(10));
     assert!(db.has_family("Looped"));
     // Found once, not once per trip round the loop.
-    assert_eq!(db.face_count(), 3);
+    assert_eq!(db.face_count(), crate::bundled().face_count() + 1);
 }
 
 #[test]
 fn a_folder_that_does_not_exist_is_nothing_to_catalogue() {
     let db = FontDb::with_font_dirs(&[Path::new("/nonexistent-font-folder-for-diacraft").to_path_buf()]);
     assert!(db.pick("x", REGULAR).covers('a'));
-    assert_eq!(db.face_count(), 2, "the bundled faces only");
+    assert_eq!(db.face_count(), crate::bundled().face_count(), "the bundled faces only");
 }
 
 /// The count of faces is the claim; the ten seconds are a hang guard and no measure of cost (the 400 small files take a fraction of a second).
@@ -210,7 +210,7 @@ fn the_catalogue_stops_at_the_face_cap() {
     }
     let start = Instant::now();
     let db = db(&d);
-    assert_eq!(db.face_count(), 402);
+    assert_eq!(db.face_count(), crate::bundled().face_count() + 400);
     assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
 }
 

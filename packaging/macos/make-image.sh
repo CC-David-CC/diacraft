@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # Build Finder metadata at the path macOS assigns the image when someone opens it.
 set -euo pipefail
+die() {
+    echo "make-image.sh: $*" >&2
+    exit 1
+}
 stage=$1
 source_dir=$2
 destination=$3
 here=$(cd "$(dirname "$0")" && pwd)
 mount=/Volumes/DiaCraft
+# The stencil files, and the checks of them.
+# shellcheck source=packaging/stencils.sh
+source "$here/../stencils.sh"
 tiffutil -cathidpicheck "$here/dmg/disk-background.png" "$here/dmg/disk-background@2x.png" -out "$source_dir/.background.tiff"
 
 # Install exactly the two pinned wheels in the temporary build stage. A Mac's system Python may predate 3.11.
@@ -91,6 +98,14 @@ output.write_bytes(stored)
 "$stage/image-bookmark" verify "$mount/.background.tiff" "$stage/readback.bookmark" "$stage/stored.bookmark" > "$stage/readback.identity"
 cmp "$stage/tiff.identity" "$stage/readback.identity"
 codesign --verify --strict "$mount/DiaCraft.app"
+# The stencil files in the app's Resources are exactly the build's (the signature covers them), and the command line beside the app finds them there by its own place
+# (`DiaCraft.app/Contents/Resources/stencils`), where it is run: a program that holds no code for this Mac (the Intel one on an Apple silicon runner with no Rosetta) is not run.
+check_stencils "$mount/DiaCraft.app/Contents/Resources/stencils" "the disk image"
+if lipo -archs "$mount/diacraft-cli" | tr ' ' '\n' | grep -qx "$(uname -m)"; then
+    check_cli_stencils "$mount/diacraft-cli" "$stage"
+else
+    echo "make-image.sh: the command line in the image holds no code for this Mac ($(uname -m)): its stencil files are counted, and it is not run" >&2
+fi
 for type in diacraft vsdx vssx vstx odg; do
     cmp "$here/icons/$type.icns" "$mount/DiaCraft.app/Contents/Resources/Document-$type.icns"
 done

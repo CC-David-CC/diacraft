@@ -111,7 +111,7 @@ const LEG_SLACK: f64 = 0.5;
 
 impl DiacraftApp {
     /// Once a frame, with the drawing area: reads the route of the connector selected (when it is the one shape selected, the Pointer Tool is on and no text is being
-    /// typed), once for each revision, and tells the frame's elements where the handles are.
+    /// typed), once for each revision, and tells the frame's elements where the handles are. A drawn line (1-D, no connector) has no legs: its two ends are its handles.
     pub(crate) fn legs_update(&mut self, cx: &Cx) {
         let id = match self.single() {
             Some(item) if item.kind == Kind::Connector && self.ui.edit.tool == Tool::Pointer && self.ui.edit.text.is_none() => Some(item.id),
@@ -127,6 +127,7 @@ impl DiacraftApp {
             self.ui.edit.legs = self
                 .session
                 .document()
+                .filter(|doc| !diacraft_engine::draw::pen::is_drawn_line(doc, cx.page, id))
                 .and_then(|doc| connector_path(doc, cx.page, id))
                 .filter(|path| path.editable)
                 .map(|path| Legs { key, units: path.points, per_inch });

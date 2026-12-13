@@ -10,7 +10,7 @@
 //! the cases of one process do not charge each other (they once ran in a process of their own each).
 
 use diacraft_engine::memory::Budget;
-use diacraft_engine::stencil::bundled::BUNDLED;
+use diacraft_engine::stencil::bundled_rows;
 use diacraft_engine::{Session, memory};
 use serde_json::{Value, json};
 
@@ -31,7 +31,7 @@ fn slice_taken(budget: &Budget) -> memory::Reservation {
 fn save_with_every_stencil(path: &str) {
     let mut s = Session::isolated();
     run(&mut s, "file.new", json!({}));
-    for row in &BUNDLED {
+    for row in bundled_rows::rows() {
         run(&mut s, "stencil.open", json!({"id": row.id}));
     }
     run(&mut s, "file.save_as", json!({"path": path}));
@@ -45,7 +45,7 @@ fn warnings(answer: &Value) -> String {
 /// Every bundled stencil is open in `s`, and the answer warns of none.
 fn all_are_open(s: &Session, answer: &Value, what: &str) {
     assert!(!warnings(answer).contains("was not opened"), "{what}: {}", warnings(answer));
-    for row in &BUNDLED {
+    for row in bundled_rows::rows() {
         assert!(s.stencils().bundled_open(row.id).is_some(), "{what}: {} is open: {}", row.id, warnings(answer));
         assert!(s.stencils().open_builtins().contains(&row.id), "{what}: {}", row.id);
     }
@@ -102,15 +102,17 @@ fn a_drawing_opened_near_the_limit_refuses_a_stencil_in_words_and_charges_what_i
     let path = dir.path("beds.diacraft");
     save_with_every_stencil(&path);
     assert_eq!(budget.held(), 0, "nothing is held on the case's budget yet");
-    // What is left is what the reader keeps back for a list that grows and little more: a drawing of nothing fits, a stencil of hundreds of masters does not.
-    let room = diacraft_vsdx::cost::GROWTH_BYTES + (8 << 20);
+    // What is left holds a drawing of nothing and the stencils whose masters are small. A stencil keeps its bytes and reads a master at a time, so it is refused for the
+    // memory its largest master is read in and not for the number of its masters.
+    let room = 8 << 20;
     let others = budget.hold(diacraft_vsdx::MAX_MEMORY - room);
     let mut again = Session::with_budget(budget.clone());
     let opened = run(&mut again, "file.open", json!({"path": path}));
     assert!(again.document().is_some(), "the drawing opens");
     let said = warnings(&opened);
-    let refused: Vec<&str> = BUNDLED.iter().filter(|row| again.stencils().bundled_open(row.id).is_none()).map(|row| row.title).collect();
+    let refused: Vec<&str> = bundled_rows::rows().iter().filter(|row| again.stencils().bundled_open(row.id).is_none()).map(|row| row.title).collect();
     assert!(!refused.is_empty(), "not all the stencils fit in {room} bytes: {said}");
+    assert!(refused.len() < bundled_rows::rows().len(), "and some do: {said}");
     for title in refused {
         assert!(said.contains(title) && said.contains("was not opened") && said.contains("not enough memory"), "{title} is refused in words: {said}");
     }
@@ -126,7 +128,7 @@ const FORMATS: [&str; 3] = ["diacraft", "vsdx", "odg"];
 
 /// The ids of the bundled stencils open in `s`, in the table's order.
 fn bundled_open(s: &Session) -> Vec<&'static str> {
-    BUNDLED.iter().map(|row| row.id).filter(|id| s.stencils().bundled_open(id).is_some()).collect()
+    bundled_rows::rows().iter().map(|row| row.id).filter(|id| s.stencils().bundled_open(id).is_some()).collect()
 }
 
 /// Opens `path` in a session of its own → the session and the answer.
@@ -158,7 +160,7 @@ fn opened_with_no_room(dir: &Dir, path: &str) -> Session {
 #[test]
 fn each_bundled_stencil_alone_opens_again_and_a_save_changes_nothing() {
     let (dir, budget) = (Dir::new(), Budget::private());
-    for row in &BUNDLED {
+    for row in bundled_rows::rows() {
         for ext in FORMATS {
             let mut s = Session::isolated();
             run(&mut s, "file.new", json!({}));
@@ -216,25 +218,25 @@ fn a_stencil_that_a_person_closes_leaves_the_list() {
     for ext in FORMATS {
         let path = dir.path(&format!("all.{ext}"));
         save_with_every_stencil(&path);
-        let closed = BUNDLED[BUNDLED.len() - 1].id;
+        let closed = bundled_rows::rows()[bundled_rows::rows().len() - 1].id;
         let (mut s, _) = reopened(&path);
         run(&mut s, "stencil.close", json!({"id": closed}));
         run(&mut s, "file.save", json!({}));
         let (again, _) = reopened(&path);
         assert!(!bundled_open(&again).contains(&closed), "{ext}: a closed stencil is not listed");
-        assert_eq!(bundled_open(&again).len(), BUNDLED.len() - 1, "{ext}: the others are");
+        assert_eq!(bundled_open(&again).len(), bundled_rows::rows().len() - 1, "{ext}: the others are");
 
         // Refused for want of a place, opened by hand when one is made, then closed by the person.
         let path = dir.path(&format!("refused.{ext}"));
         save_with_every_stencil(&path);
         let mut full = opened_with_no_room(&dir, &path);
-        let gone = BUNDLED[0].id;
+        let gone = bundled_rows::rows()[0].id;
         run(&mut full, "stencil.close", json!({"id": "file-1"}));
         run(&mut full, "stencil.open", json!({"id": gone}));
         run(&mut full, "stencil.close", json!({"id": gone}));
         run(&mut full, "file.save", json!({}));
         let (again, _) = reopened(&path);
-        let wanted: Vec<&str> = BUNDLED.iter().map(|row| row.id).filter(|id| *id != gone).collect();
+        let wanted: Vec<&str> = bundled_rows::rows().iter().map(|row| row.id).filter(|id| *id != gone).collect();
         assert_eq!(bundled_open(&again), wanted, "{ext}: {gone} was closed by the person, and the others were never closed");
     }
 }

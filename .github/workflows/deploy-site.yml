@@ -28,8 +28,49 @@ env:
   RUST_VERSION: 1.100.1
 
 jobs:
+  # The stencil files of the web app, made as the release makes them (release.yml, the job `stencils`, says why). The `site` job holds them to the index.
+  stencils:
+    name: Stencil files
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      # Main only. A run on another branch stops here, with a word, and builds and deploys nothing.
+      - name: Stop unless this is main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != refs/heads/main ]; then
+            echo "::error::this workflow deploys the live website and runs on main only; it was started on '$REF'"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      - name: Write the stencil files
+        run: cargo xtask stencils --out stencil-files
+
+      - name: Keep the stencil files as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diacraft-stencils-by-hand
+          path: stencil-files
+          if-no-files-found: error
+          retention-days: 7
+
   site:
     name: Build the website and the web app
+    needs: [stencils]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     permissions:
@@ -80,10 +121,16 @@ jobs:
       - name: Check the pages
         run: cargo xtask site
 
+      - name: Take the stencil files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diacraft-stencils-by-hand
+          path: stencil-files
+
       # The pages copied into site-dist (their links to the app are the address in site/site.json, and their download links the files of the release in Cargo.toml), trunk build
       # --release --locked in apps/diacraft-web, the app made into app-dist, and the checks of what is there.
       - name: Build the web app and make the two sites
-        run: cargo xtask site --web --out site-dist --app-out app-dist
+        run: cargo xtask site --web --stencils stencil-files --out site-dist --app-out app-dist
 
       - name: Keep the pages as an artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -117,7 +164,7 @@ jobs:
       group: deploy-site
       cancel-in-progress: false
     env:
-      WRANGLER_VERSION: 4.169.0
+      WRANGLER_VERSION: 4.172.0
       # wrangler sends Cloudflare a report of each command unless told not to.
       WRANGLER_SEND_METRICS: "false"
     steps:

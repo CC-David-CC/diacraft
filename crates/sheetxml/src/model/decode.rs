@@ -25,15 +25,16 @@ use diacraft_container::XmlLimits;
 use diacraft_container::limits::XML_DEPTH_CEILING;
 use diacraft_container::xml::{El, Node, ParseOptions, Pull, PullLimits, XmlError, XmlText, parse_size};
 use diacraft_doc::{
-    Cell, CellExtra, CellName, ColorEntry, Connect, Connects, DocProps, Document, Ext, FaceName, ForeignData, FormulaSlot, INHERIT_MARKER, Kept,
-    Links, MAX_CELLS_PER_CONTAINER, MAX_COLOR_ENTRIES, MAX_MASTERS, MAX_NAME_BYTES, MAX_PAGES, MAX_PARTS, MAX_ROWS_PER_SECTION,
+    Cell, CellExtra, CellName, Cells, ColorEntry, Connect, Connects, DocProps, Document, Ext, FaceName, ForeignData, FormulaSlot, INHERIT_MARKER,
+    Kept, Links, MAX_CELLS_PER_CONTAINER, MAX_COLOR_ENTRIES, MAX_MASTERS, MAX_NAME_BYTES, MAX_PAGES, MAX_PARTS, MAX_ROWS_PER_SECTION,
     MAX_SECTIONS_PER_SHEET, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, MAX_STYLES, Master, Media, NO_FORMULA_MARKER, Page, Part, Passthrough, RawAttrs,
     RawElement, RawNode, Row, Rows, Section, SectionName, Shape, ShapeList, ShapeType, Sheet, Style, Text, TextPart, Theme, Value, VsdxHeld,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::cost::{
     ATTR_BYTES, ATTR_PAIR_BYTES, PLACED_BYTES, RAW_NODE_BYTES, TEXT_PART_BYTES, UNKNOWN_ATTR_BYTES, UNKNOWN_COMMENT_BYTES, UNKNOWN_ELEMENT_BYTES,
-    UNKNOWN_PI_BYTES, UNKNOWN_TEXT_BYTES, cells_bytes, element_bytes, push_bytes, text_bytes, tree_text_bytes, vec_bytes,
+    UNKNOWN_PI_BYTES, UNKNOWN_TEXT_BYTES, cells_bytes, element_bytes, order_bytes, push_bytes, text_bytes, tree_text_bytes, vec_bytes,
 };
 use super::encode::MAX_KEPT_DEPTH;
 use super::escape::{ATTR_WRITTEN_MAX, attr_written_len, base64_string, comment_writable, pi_writable};
@@ -47,6 +48,8 @@ use super::{
     PREFIX, PartLists, PartSource, URN,
 };
 use crate::ns::{MAX_PREFIXES_PER_ELEMENT, Scope, Vocabulary, frame_bytes};
+use crate::orders::Orders;
+use crate::price::ORDER_ENTRY_BYTES;
 
 /// The vocabulary a reader of the codec's parts reads: the codec's namespace and no other.
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,7 +57,7 @@ pub(crate) struct Ours;
 
 impl Vocabulary for Ours {
     fn reads(self, uri: Option<&str>) -> bool {
-        uri.is_some_and(diacraft_doc::is_diacraft_urn)
+        uri == Some(URN)
     }
 }
 
@@ -71,10 +74,11 @@ enum Named {
 pub const DEF_ENTRY_BYTES: u64 = 96;
 
 /// The children of which an element holds at most one, by local name: a second is not read (see [`Dec::children`]).
-const ONCE: [&str; 18] = [
+const ONCE: [&str; 19] = [
     el::PROPS,
     el::SHEET,
     el::SOLUTION,
+    el::SHAPE_DATA_SETS,
     el::VSDX_HELD,
     el::EXT,
     el::FOREIGN,
@@ -132,7 +136,7 @@ pub(crate) struct Dec<'b> {
     pub(super) notes: &'b mut Vec<DecodeNote>,
     blobs: &'b dyn BlobSource,
     /// What the document part states of each blob, when a document is being decoded: a blob is checked against its record. `None` for a fragment.
-    pub(super) records: Option<HashMap<u32, BlobRecord>>,
+    pub(super) records: Option<Arc<HashMap<u32, BlobRecord>>>,
     cache: HashMap<u32, Option<Arc<[u8]>>>,
     media: HashMap<u32, Vec<Arc<Media>>>,
     noted: HashSet<u32>,
@@ -151,6 +155,10 @@ pub(crate) struct Dec<'b> {
     defs: Defs,
     /// The name the unit being read gave itself, until the unit is done ([`Dec::shared`]).
     pending_def: Option<String>,
+    /// The orders the places read so far held their cells in, each shared by the places that hold it ([`Dec::build_cells`]).
+    orders: Orders,
+    /// The names of the place being built, in the order of the file: kept to be made again.
+    order: Vec<CellName>,
 }
 
 /// The cells of one place as they are read, to be built into a map when the place is done ([`Dec::build_cells`]).
@@ -203,6 +211,21 @@ pub(super) fn limit(what: &'static str, max: usize) -> CodecError {
     CodecError::Limit { what, max: u64::try_from(max).unwrap_or(u64::MAX) }
 }
 
+/// The shape data sets the `Custom_Property_Sets` element of a `shape-data-sets` holds. An element of another name is no sets at all (nothing is taken from it), and one that passes a cap is refused
+/// as any part past a cap is.
+fn shape_data_sets_of(raw: &RawElement) -> Result<diacraft_doc::ShapeDataSets, CodecError> {
+    use diacraft_doc::ShapeDataSetsError as E;
+    match diacraft_doc::ShapeDataSets::from_element(raw) {
+        Ok(sets) => Ok(sets),
+        Err(E::NotShapeDataSets) => Ok(diacraft_doc::ShapeDataSets::default()),
+        Err(E::TooManySets) => Err(limit("shape data sets", diacraft_doc::MAX_SHAPE_DATA_SETS)),
+        Err(E::TooManyFields) => Err(limit("fields of a shape data set", diacraft_doc::MAX_SET_FIELDS)),
+        Err(E::TooManyCells) => Err(limit("cells of a field of a shape data set", diacraft_doc::MAX_FIELD_CELLS)),
+        Err(E::TooManyLogItems) => Err(limit("entries of the shape data sets' change log", diacraft_doc::MAX_LOG_ITEMS)),
+        Err(E::TooMuchText) => Err(limit("bytes of shape data set text", diacraft_doc::MAX_SHAPE_DATA_SET_BYTES)),
+    }
+}
+
 /// Puts `native` in the slot when it holds anything.
 pub(super) fn set_native<T: Default + Clone + PartialEq>(slot: &mut Ext<T>, native: Kept) {
     if native != Kept::default() {
@@ -229,6 +252,8 @@ impl<'b> Dec<'b> {
             share,
             defs: Defs::default(),
             pending_def: None,
+            orders: Orders::default(),
+            order: Vec::new(),
         }
     }
 
@@ -277,12 +302,10 @@ impl<'b> Dec<'b> {
         Ok(())
     }
 
-    /// Pushes an attribute onto the kept attributes of one element, charging what the push adds to the list. **A declaration of the namespace that earlier builds wrote**
-    /// (`diacraft_doc::DIACRAFT_URN_LEGACY`) **is kept as a declaration of the current one** (APPID), so that what a build keeps whole of a file made before is what it writes.
+    /// Pushes an attribute onto the kept attributes of one element, charging what the push adds to the list.
     pub(super) fn push_attr(&mut self, raw: &mut RawAttrs, name: &str, value: &str) -> Result<(), CodecError> {
         self.budget.charge_bytes(push_bytes(raw.len(), ATTR_PAIR_BYTES))?;
-        let is_declaration = name == "xmlns" || name.starts_with("xmlns:");
-        raw.push(name, if is_declaration { diacraft_doc::current_namespace(value) } else { value });
+        raw.push(name, value);
         Ok(())
     }
 
@@ -446,7 +469,7 @@ impl<'b> Dec<'b> {
                 if prefix == PREFIX {
                     // The codec's own prefix is declared by every part it writes, for its own namespace: kept, it would be declared twice. Bound to another
                     // namespace it could not be written back at all, and every element of the part would change namespace with it.
-                    if !diacraft_doc::is_diacraft_urn(&uri) {
+                    if uri != URN {
                         return Err(self.bad("the codec's own prefix bound to another namespace on an attribute"));
                     }
                 } else {
@@ -661,7 +684,6 @@ impl<'b> Dec<'b> {
                     return Err(limit("bytes of an unknown attribute as written", ATTR_WRITTEN_MAX));
                 }
                 self.budget.charge_text(uri.len())?;
-                let uri = diacraft_doc::current_namespace(&uri).to_owned();
                 declarations.push((key, uri));
             }
         }
@@ -741,6 +763,10 @@ impl<'b> Dec<'b> {
         let mut themes: Vec<Arc<Theme>> = Vec::new();
         let mut diacraft = None;
         let mut comments = diacraft_doc::Comments::new();
+        let mut validation = diacraft_doc::Validation::new();
+        let mut saw_validation = false;
+        let mut shape_data_sets = diacraft_doc::ShapeDataSets::default();
+        let mut data_sets: Option<diacraft_doc::data_sets::DataSets> = None;
         let mut parts: Vec<Arc<Part>> = Vec::new();
         let mut vsdx: Option<Arc<VsdxHeld>> = None;
         let mut ext = Ext::default();
@@ -777,9 +803,23 @@ impl<'b> Dec<'b> {
                     }
                 }
                 el::SOLUTION => diacraft = d.solution(child, csc)?.map(Arc::new),
+                el::SHAPE_DATA_SETS => {
+                    if let Some(raw) = d.solution(child, csc)? {
+                        shape_data_sets = shape_data_sets_of(&raw)?;
+                    }
+                }
                 // A document holds one list of comments: the first, and a second is not read and is counted.
                 el::COMMENT_LIST if !comments.is_empty() => d.unknown_el(child)?,
                 el::COMMENT_LIST => comments = d.comment_list(child, csc)?,
+                // A document holds one validation: the first, and a second is not read and is counted.
+                el::VALIDATION if saw_validation => d.unknown_el(child)?,
+                // One list of data sets, as one validation.
+                el::DATA_RECORDSETS if data_sets.is_some() => d.unknown_el(child)?,
+                el::DATA_RECORDSETS => data_sets = Some(d.data_sets(child, csc)?),
+                el::VALIDATION => {
+                    saw_validation = true;
+                    validation = d.validation(child, csc)?;
+                }
                 el::EXT => d.ext_child(child, csc, &mut ext, |d, o, osc, odf| d.odf_doc(o, osc, odf))?,
                 el::PART => {
                     if parts.len() >= MAX_PARTS {
@@ -827,6 +867,9 @@ impl<'b> Dec<'b> {
             parts: parts.into_iter().collect(),
             vsdx,
             comments,
+            validation: Arc::new(validation),
+            shape_data_sets: Arc::new(shape_data_sets),
+            data_sets: Arc::new(data_sets.unwrap_or_default()),
             stand_ins: diacraft_doc::standin::StandIns::default(),
         })
     }
@@ -1699,14 +1742,33 @@ impl<'b> Dec<'b> {
     }
 
     /// The map of the cells of one place, built from the cells in one go (`BTreeMap::from_iter` sorts them and fills every node, where one insert at a time
-    /// in the order of the file leaves leaves half empty). A name twice in one place refuses the document.
-    fn build_cells(&self, list: CellList) -> Result<diacraft_doc::Cells, CodecError> {
+    /// in the order of the file leaves leaves half empty), with the order they stand in the file, which the place is written back in.
+    /// A name twice in one place refuses the document.
+    fn build_cells(&mut self, list: CellList) -> Result<Cells, CodecError> {
         let n = list.0.len();
-        let cells: diacraft_doc::Cells = list.0.into_iter().collect();
+        self.order.clear();
+        self.order.extend(list.0.iter().map(|(name, _)| name.clone()));
+        let mut cells: Cells = list.0.into_iter().collect();
         if cells.len() != n {
             return Err(self.bad("two cells of one name in one place"));
         }
+        if n > 0 {
+            let order = self.shared_order()?;
+            cells.set_read_order(Some(order));
+        }
         Ok(cells)
+    }
+
+    /// The list that holds the order in `self.order`: the one of the table, or a new one, charged to the budget and kept for the places after.
+    fn shared_order(&mut self) -> Result<Arc<Vec<CellName>>, CodecError> {
+        if let Some(shared) = self.orders.find(&self.order) {
+            return Ok(shared);
+        }
+        let entry = if self.orders.has_room() { ORDER_ENTRY_BYTES } else { 0 };
+        self.budget.charge_bytes(order_bytes(self.order.len()).saturating_add(entry))?;
+        let order = Arc::new(self.order.clone());
+        self.orders.keep(&order);
+        Ok(order)
     }
 
     /// A `Cell` element. What a newer build wrote on it is kept in the native slot of the cell's extra (a cell has no slot of its own, so that it costs
@@ -2077,8 +2139,77 @@ pub fn part_lists(document: &El) -> Result<PartLists, CodecError> {
             }
         }
     }
-    blobs.sort_by_key(|r| r.id);
+    blobs.shared_sort_by_key(|r| r.id);
     Ok(PartLists { pages, masters, blobs })
+}
+
+/// What the document part of a package says that every other part of it is read against: the record of each blob. Made once of the lists, and given to every
+/// later read of one part ([`decode_master_part`], [`decode_page_part`]).
+#[derive(Clone, Debug)]
+pub struct PartContext {
+    records: Arc<HashMap<u32, BlobRecord>>,
+}
+
+impl PartContext {
+    /// The context of a package whose document part lists `lists`.
+    #[must_use]
+    pub fn new(lists: &PartLists) -> PartContext {
+        PartContext { records: Arc::new(lists.blobs.iter().map(|r| (r.id.0, r.clone())).collect()) }
+    }
+}
+
+/// The document part alone: the document with **no pages and no masters**, for a reader that reads those parts one at a time when they are asked for. What
+/// it charges and notes is what [`decode_from`] does of the document part, and the room of its tree is given back when it ends, since no part is read while
+/// the tree is held.
+pub fn decode_document_part(
+    document: &El,
+    context: &PartContext,
+    blobs: &dyn BlobSource,
+    budget: &mut Budget,
+    notes: &mut Vec<DecodeNote>,
+) -> Result<Document, CodecError> {
+    let mut dec = Dec::new(budget, notes, blobs);
+    dec.records = Some(Arc::clone(&context.records));
+    let held_back = dec.budget.reserve_tree(super::save::items_and_depth(document).0)?;
+    dec.begin_part("document");
+    let sc = part_scope(&mut dec, document, el::DOCUMENT, "document")?;
+    let doc = dec.document(document, &sc)?;
+    dec.budget.release_tree(held_back);
+    finish(dec)?;
+    Ok(doc)
+}
+
+/// One master part of a package from its bytes, read as [`decode_from`] reads it (a stream of the children of its root), with nothing shared with any
+/// other part: the master whose `ID` the list gives as `id`.
+pub fn decode_master_part(
+    bytes: &[u8],
+    id: u32,
+    context: &PartContext,
+    blobs: &dyn BlobSource,
+    budget: &mut Budget,
+    notes: &mut Vec<DecodeNote>,
+) -> Result<Master, CodecError> {
+    let mut dec = Dec::new(budget, notes, blobs);
+    dec.records = Some(Arc::clone(&context.records));
+    let master = dec.read_master_bytes(bytes, id)?;
+    finish(dec)?;
+    Ok(master)
+}
+
+/// [`decode_master_part`], for a page part.
+pub fn decode_page_part(
+    bytes: &[u8],
+    id: u32,
+    context: &PartContext,
+    blobs: &dyn BlobSource,
+    budget: &mut Budget,
+    notes: &mut Vec<DecodeNote>,
+) -> Result<Page, CodecError> {
+    let mut dec = Dec::new(budget, notes, blobs);
+    dec.records = Some(Arc::clone(&context.records));
+    let page = dec.read_page_bytes(bytes, id)?;
+    finish(dec)?;
+    Ok(page)
 }
 
 /// The parts of a document that a caller already holds, as references: what [`decode`] and [`check_decodes`] give [`decode_from`].
@@ -2175,7 +2306,7 @@ fn decode_parts<S: PartSource>(
         return Err(CodecError::malformed("document", "the lists name other parts than were given"));
     }
     let mut dec = Dec::new(budget, notes, blobs).sharing(sharing_for(keep));
-    dec.records = Some(lists.blobs.iter().map(|r| (r.id.0, r.clone())).collect());
+    dec.records = Some(PartContext::new(&lists).records);
     // The document part's tree is held by the caller for as long as the pages are read: what it has beyond what is free is held back from the model's pool.
     let held_back = dec.budget.reserve_tree(super::save::items_and_depth(document).0)?;
     dec.begin_part("document");
@@ -2239,7 +2370,7 @@ impl<'b> Check<'b> {
     ) -> Result<Check<'b>, CodecError> {
         let lists = part_lists(document)?;
         let mut dec = Dec::new(budget, notes, blobs).sharing(Sharing::Count);
-        dec.records = Some(lists.blobs.iter().map(|r| (r.id.0, r.clone())).collect());
+        dec.records = Some(PartContext::new(&lists).records);
         let held_back = dec.budget.reserve_tree(super::save::items_and_depth(document).0)?;
         dec.begin_part("document");
         let sc = part_scope(&mut dec, document, el::DOCUMENT, "document")?;
@@ -2325,6 +2456,20 @@ pub fn decode_shape(el: &El, blobs: &dyn BlobSource, budget: &mut Budget, notes:
     dec.begin_part("shape");
     let sc = fragment_scope(&mut dec, el)?;
     let out = dec.shape(el, &sc, 1)?;
+    finish(dec)?;
+    Ok(out)
+}
+
+/// Where a data set's rows came from, from an element made by [`encode_data_source`](super::encode_data_source), within `budget`.
+pub fn decode_data_source(el: &El, budget: &mut Budget, notes: &mut Vec<DecodeNote>) -> Result<diacraft_doc::data_sets::Source, CodecError> {
+    let blobs = super::MemBlobs::default();
+    let mut dec = Dec::new(budget, notes, &blobs);
+    dec.begin_part("data-source");
+    let sc = fragment_scope(&mut dec, el)?;
+    if !sc.is(el, super::vocab::el::DATA_SOURCE) {
+        return Err(dec.bad("an element that is not a data source"));
+    }
+    let out = dec.data_source(el, &sc)?;
     finish(dec)?;
     Ok(out)
 }

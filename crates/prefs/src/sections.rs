@@ -1,4 +1,4 @@
-//! The sections of `config.toml` the engine owns: proofing, AutoCorrect and the editing languages, each with its defaults and caps.
+//! The sections of `config.toml` the engine owns: proofing, AutoCorrect, the editing languages and the theme setting, each with its defaults and caps.
 //!
 //! **A key is added by adding a field.** Every struct has `#[serde(default)]`, so a file without the key reads as the default, and a file with keys this build does not know keeps them
 //! (craft-settings merges key by key). The store (`profile.rs`) holds no list of keys. A value that does not fit a section's types resets that section alone and says so.
@@ -55,6 +55,7 @@ pub struct EnginePrefs {
     pub proofing: ProofingPrefs,
     pub autocorrect: AutoCorrectPrefs,
     pub language: LanguagePrefs,
+    pub themes: ThemesPrefs,
 }
 
 impl Settings for EnginePrefs {
@@ -335,3 +336,17 @@ impl LanguagePrefs {
 
 /// The language the programs read for a profile that has decided none ([`LanguagePrefs::preferred`]): it is read and never stored.
 pub const DEFAULT_LANGUAGE: &str = "en-US";
+
+/// `[themes]`: how the person works with themes. It is not part of a drawing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemesPrefs {
+    /// Apply Theme to New Shapes: a new shape on a page with a theme takes it (on).
+    pub apply_to_new_shapes: bool,
+}
+
+impl Default for ThemesPrefs {
+    fn default() -> Self {
+        ThemesPrefs { apply_to_new_shapes: true }
+    }
+}

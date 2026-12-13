@@ -1,0 +1,13 @@
+[package]
+name = "diacraft-sort"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "DiaCraft's one sort: every sort of a list that is not hot goes through it, so the WebAssembly module holds one copy of the standard library's sort for them"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]

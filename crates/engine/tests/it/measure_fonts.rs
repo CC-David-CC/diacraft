@@ -80,7 +80,8 @@ fn a_commit_that_measures_text_waits_for_the_scan_and_one_that_does_not_does_not
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "a commit that measures text waits for the scan");
     release.send(()).unwrap();
     let measured = commit.join().unwrap();
-    assert!((measured - (2.0 / 6.0 + TERM)).abs() < 1e-9, "measured in the faces the scan found and not in the bundled ones: {measured}");
+    // Two letters and the space the end of the text measures as, an em each.
+    assert!((measured - (3.0 / 6.0 + TERM)).abs() < 1e-9, "measured in the faces the scan found and not in the bundled ones: {measured}");
     assert!(fonts.is_ready());
     set_measure_fonts(None);
 }
@@ -89,21 +90,22 @@ fn a_commit_that_measures_text_waits_for_the_scan_and_one_that_does_not_does_not
 fn typing_works_text_out_in_the_faces_that_were_shared() {
     let _only = SETTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     assert!(measure_fonts().is_none(), "nothing is shared until an application shares its renderer's faces");
-    // Two letters in a face of one em an advance, and in one of half an em: 12 points an em, so a third of an inch and a sixth.
+    // Two letters and the space the end of the text measures as, in a face of one em an advance and in one of half an em: 12 points an
+    // em, so half an inch and a quarter.
     set_measure_fonts(Some(em(1000)));
     let mut wide = doc();
     set_text(&mut wide, 1, 1, "ab").unwrap();
-    assert!((width(&wide) - (2.0 / 6.0 + TERM)).abs() < 1e-9, "{}", width(&wide));
+    assert!((width(&wide) - (3.0 / 6.0 + TERM)).abs() < 1e-9, "{}", width(&wide));
     set_measure_fonts(Some(em(500)));
     let mut narrow = doc();
     set_text(&mut narrow, 1, 1, "ab").unwrap();
-    assert!((width(&narrow) - (1.0 / 6.0 + TERM)).abs() < 1e-9, "{}", width(&narrow));
+    assert!((width(&narrow) - (1.5 / 6.0 + TERM)).abs() < 1e-9, "{}", width(&narrow));
     // Taken back, the commits measure in the bundled faces, in which there is no `Em`: another width again, and the same on every machine.
     set_measure_fonts(None);
     let mut bundled = doc();
     set_text(&mut bundled, 1, 1, "ab").unwrap();
     let alone = width(&bundled);
-    assert!((alone - 2.0 / 6.0).abs() > 1e-3 && (alone - 1.0 / 6.0).abs() > 1e-3, "{alone}");
+    assert!((alone - 3.0 / 6.0).abs() > 1e-3 && (alone - 1.5 / 6.0).abs() > 1e-3, "{alone}");
     assert!(measure_fonts().is_none());
 }
 

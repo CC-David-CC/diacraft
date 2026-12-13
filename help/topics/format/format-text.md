@@ -16,7 +16,7 @@ Each box shows what the selection has. A box is blank when the shapes differ in 
 
 ## Font {#font}
 
-- **Font**: type part of a name to narrow the list, then choose a face.
+- **Font**: type part of a name to narrow the list, then choose a face. The desktop app carries **Caveat**, a handwriting face, so that one is in the list on every computer; the web app does not have it. A drawing keeps the name of a face, so another program shows Caveat only on a computer that has it. Caveat's letters are small for their size and its lines are thin, so give a label set in it a larger size than usual. Every DiaCraft app, the web app too, carries **DejaVu Sans**, the face of the themes the BPMN Diagram, Basic Flowchart and other templates start with, so their words break into lines the same way on every computer.
 - **Size**: type a size in points, or choose one from the list beside the box (6 to 60 points).
 - **Bold**, **Italic**, **Underline** and **Strikethrough**.
 - **Case**: Normal, All Caps, Initial Caps or Small Caps. Case changes how the letters show, never the text itself.

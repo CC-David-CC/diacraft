@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 pub(crate) const BACKGROUND_KEY: &str = "background_color";
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::ribbon::controls::{Cx, chosen};
 use crate::theme::{self, size};
 use crate::widgets;
@@ -116,6 +117,31 @@ impl DiacraftApp {
         let page = self.page_on_view().ok_or_else(|| EngineError::BadParams { cmd: ID.to_owned(), msg: "no page is shown".to_owned() })?;
         self.execute("page.design_background_color", &json!({ "color": colour, "page": page })).map(|_| ())
     }
+
+    /// Whether the page on view shows the Sketch Paper design.
+    fn page_has_paper(&self) -> bool {
+        let shown = self.session.document().zip(self.page_on_view()).and_then(|(doc, page)| decor::shown(doc, page).background);
+        shown.as_deref() == Some(decor::SKETCH_PAPER)
+    }
+
+    /// What the row that runs `format.paper` reads now: Remove Paper on a page that shows the paper, else Add Paper.
+    pub fn paper_caption(&self) -> &'static str {
+        if self.page_has_paper() { "Remove Paper" } else { "Add Paper" }
+    }
+
+    /// `format.paper`: the Sketch Paper behind the page on view, or taken off it, with `page.design_background`. `wanted` says which; without it the page turns the other way
+    /// from how it is. A page that is as wanted is left alone, so another background design stays when the paper is to come off.
+    pub(crate) fn format_paper(&mut self, wanted: Option<bool>) -> Result<()> {
+        const ID: &str = "format.paper";
+        let page = self.page_on_view().ok_or_else(|| EngineError::BadParams { cmd: ID.to_owned(), msg: "no page is shown".to_owned() })?;
+        let on = self.page_has_paper();
+        let wanted = wanted.unwrap_or(!on);
+        if wanted == on {
+            return Ok(());
+        }
+        let design = if wanted { decor::SKETCH_PAPER } else { "none" };
+        self.execute("page.design_background", &json!({ "design": design, "page": page })).map(|_| ())
+    }
 }
 
 /// The words of a family's gallery: its command, the element names' part, and the two headings.
@@ -170,7 +196,7 @@ fn tile(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, words: &Words, enabled: bool
     if focused && spec.current {
         painter.rect_stroke(rect.shrink(3.0), CornerRadius::same(1), Stroke::new(1.5, t.accent), StrokeKind::Inside);
     }
-    resp.clone().on_hover_text(if enabled { spec.name.to_owned() } else { format!("{} (no document open)", spec.name) });
+    resp.clone().menu_tip(if enabled { spec.name.to_owned() } else { format!("{} (no document open)", spec.name) });
     app.note(format!("menu.design.{}.{}", words.element, spec.design), rect, enabled);
     if resp.clicked() && enabled {
         if let Some(page) = app.page_on_view() {

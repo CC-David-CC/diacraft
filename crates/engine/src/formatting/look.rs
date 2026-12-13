@@ -23,8 +23,11 @@ use diacraft_render::with_face_reader;
 
 use super::effects::{GradientLook, ShadowLook, fx_look};
 use super::face::{Faces, query_fonts};
+use super::fx_read::{EffectLooks, effect_looks};
 use super::runs::{Kind, last_row, paragraph_bounds, rows_in_range, rows_when_empty};
+use super::sketch::{SketchHeld, SketchLook};
 use super::text::{check_range, single, total_chars};
+use super::theme_link::{ThemeLink, ThemedEffect, link_of};
 use super::{Rgb, holds_words, leaf_below};
 use crate::draw::{Problem, shown_parts};
 
@@ -123,13 +126,28 @@ impl<'a, 'c> Reader<'a, 'c> {
     /// leaves empty). A cell that holds the marker is its marker, as ever: `Themed` is a value the planners ask about..
     pub(crate) fn held(&self, at: &SheetRef, addr: &CellAddr) -> Option<Held> {
         let found = self.res.resolve(at, addr)?;
-        if found.holds_unsaved_formula() { self.worked(at, addr, &found) } else { found.value.cell.and_then(|c| c.value.clone()) }
+        if self.needs_working_out(at, addr, &found) { self.worked(at, addr, &found) } else { found.value.cell.and_then(|c| c.value.clone()) }
+    }
+
+    /// Whether the cell is worked out on its shape in place of read as saved: it holds a formula and no value, or a cache of another sheet's formula that calls a function
+    /// that answers for the shape or reads, through other such cells, one that does (`calc`'s `Evaluator::needs_working_out`). The
+    /// first part costs nothing; the rest is asked only of a cache of another sheet's formula, with the steps of the cells with no saved value.
+    fn needs_working_out(&self, at: &SheetRef, addr: &CellAddr, found: &Resolved<'_>) -> bool {
+        if found.needs_working_out() {
+            return true;
+        }
+        if !found.inherits_formula_cache() {
+            return false;
+        }
+        let asked = CellAddress::new(at.clone(), addr.clone());
+        let mut own = self.own.borrow_mut();
+        self.ev.borrow_mut().needs_working_out_in(&mut own, &asked, found)
     }
 
     /// What a cell that holds a formula and no saved value works out to, as a value a copy of the cell can hold; `None` for any other cell (it is read as saved) and for a
     /// formula that gives none. `found` is the cell's resolution on `at`.
     pub(crate) fn worked(&self, at: &SheetRef, addr: &CellAddr, found: &Resolved<'_>) -> Option<Held> {
-        if !found.holds_unsaved_formula() {
+        if !self.needs_working_out(at, addr, found) {
             return None;
         }
         match self.val(at, addr) {
@@ -145,12 +163,23 @@ impl<'a, 'c> Reader<'a, 'c> {
         self.res.resolve(at, addr).is_some_and(|found| found.reads_theme())
     }
 
+    /// Lets go of the answers kept for the cells asked so far: a walk of every shape of a drawing asks none of them again past its shape, and would hold one for each.
+    pub(crate) fn forget(&self) {
+        self.themed.borrow_mut().clear();
+    }
+
+    /// The answers kept now.
+    #[cfg(test)]
+    pub(crate) fn answers_kept(&self) -> usize {
+        self.themed.borrow().len()
+    }
+
     /// What the cell holds, found by inheritance.
     pub(crate) fn val(&self, at: &SheetRef, addr: &CellAddr) -> Val {
         let Some(found) = self.res.resolve(at, addr) else { return Val::Missing };
         // A formula with no value saved anywhere on the way is worked out, as the renderer does (`crates/render/src/read.rs`): the controls show what
         // the picture draws.
-        if found.holds_unsaved_formula() {
+        if self.needs_working_out(at, addr, &found) {
             return self.unsaved(at, addr, &found);
         }
         self.val_found(at, addr, &found)
@@ -568,16 +597,27 @@ pub struct FxLook {
     pub line_gradient: Option<GradientLook>,
     /// The shadow the shape shows, when it shows one.
     pub shadow: Option<ShadowLook>,
+    /// How that shadow follows the theme, when any cell of it does: what the Format Painter passes on as a link and not as constants.
+    pub shadow_theme: Option<ThemeLink>,
+    /// The hand-drawn sketch the shape shows, while it is active.
+    pub sketch: Option<SketchLook>,
+    /// The sketch cells the shape holds itself or through its master, which the Format Painter copies.
+    pub sketch_held: SketchHeld,
     /// The `NameU` of the master the fill's pattern (254) and the line's pattern name by `USE`; `None` where the pattern is no master.
     pub fill_pattern_master: Option<String>,
     pub line_pattern_master: Option<String>,
+    /// The reflection, glow, soft edges, bevel and 3-D rotation, each while it is active. Of a group they are the group's own, unlike every other field.
+    pub effects: EffectLooks,
+    /// How the cells of the glow, the reflection, the soft edges, the bevel and the sketch follow the theme, each effect that does, drawn or not.
+    pub effect_themes: Vec<(ThemedEffect, ThemeLink)>,
 }
 
 /// The default text size of a run no cell sets: 12 points.
 const DEFAULT_SIZE_INCHES: f64 = 1.0 / 6.0;
 
 /// The resolved formatting of the shapes `ids` of a page, in the order named: for a group, its first member with no members of its own
-/// Shapes that are not on the page are refused. The font, size, style, colour and alignment are the first run's and paragraph's.
+/// And for the five effects beside the shadow the group itself. Shapes that are not on the page are refused. The font, size, style, colour
+/// and alignment are the first run's and paragraph's.
 pub fn look_of(doc: &Document, page: u32, ids: &[u32]) -> Result<Vec<ShapeLook>, Problem> {
     look_of_in(doc, page, ids, &query_fonts())
 }
@@ -596,32 +636,33 @@ pub fn look_of_in(doc: &Document, page: u32, ids: &[u32], fonts: &FontDb) -> Res
             let top = named.require(*id)?;
             // A group that shows words of its own answers for its words with its own text, for its look with its first member.
             let words_at = holds_words(doc, &top).then(|| top.clone());
+            let own = top.clone();
             let at = leaf_below(doc, top);
             let words_at = words_at.unwrap_or_else(|| at.clone());
             let sheet = SheetRef::Shape(words_at.clone());
             let text = text_of(&reader.res, &words_at);
             let (run, para) = first_rows(text.as_deref());
             let words = Words { at: &words_at, run: &run_props(&reader, &faces, &words_at, run), para: &paragraph_props(&reader, &sheet, para) };
-            out.push(look_at(&reader, *id, &at, page, &words));
+            out.push(look_at(&reader, *id, (&own, &at), page, &words));
         }
         Ok(out)
     })
 }
 
 /// What one `Character` row says that the window's Font group shows.
-struct RunProps {
-    font: Option<String>,
+pub(super) struct RunProps {
+    pub(super) font: Option<String>,
     /// Points.
-    size: f64,
+    pub(super) size: f64,
     /// The `Style` bit set: 1 bold, 2 italic, 4 underline.
-    style: u32,
+    pub(super) style: u32,
     strike: bool,
-    color: Rgb,
+    pub(super) color: Rgb,
     case: Case,
 }
 
 /// The cells of the `Character` row `run` of a shape, as the renderer reads them. The face is the one the renderer sets the run in.
-fn run_props(r: &Reader<'_, '_>, faces: &Faces<'_>, at: &ShapeRef, run: u32) -> RunProps {
+pub(super) fn run_props(r: &Reader<'_, '_>, faces: &Faces<'_>, at: &ShapeRef, run: u32) -> RunProps {
     #[cfg(test)]
     super::counts::row_read(Kind::Run);
     let sheet = &SheetRef::Shape(at.clone());
@@ -638,16 +679,16 @@ fn run_props(r: &Reader<'_, '_>, faces: &Faces<'_>, at: &ShapeRef, run: u32) -> 
 
 /// What one `Paragraph` row says that the window's Paragraph group shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ParaProps {
-    align: Align,
+pub(super) struct ParaProps {
+    pub(super) align: Align,
     bullet: u8,
     /// Paper inches.
     ind_left: f64,
-    direction: Direction,
+    pub(super) direction: Direction,
 }
 
 /// The cells of the `Paragraph` row `para` of a shape (a missing `HorzAlign` is centred).
-fn paragraph_props(r: &Reader<'_, '_>, sheet: &SheetRef, para: u32) -> ParaProps {
+pub(super) fn paragraph_props(r: &Reader<'_, '_>, sheet: &SheetRef, para: u32) -> ParaProps {
     #[cfg(test)]
     super::counts::row_read(Kind::Paragraph);
     let cell = |name: &str, default: f64| r.num(sheet, &row_addr("Paragraph", para, name), default);
@@ -666,7 +707,8 @@ struct Words<'a> {
     para: &'a ParaProps,
 }
 
-fn look_at(r: &Reader<'_, '_>, id: u32, at: &ShapeRef, page: u32, words: &Words<'_>) -> ShapeLook {
+/// The look of the shape `id`: its cells are read at `at` (a group's first member), its effects beside the shadow at `own`, the shape itself.
+fn look_at(r: &Reader<'_, '_>, id: u32, (own, at): (&ShapeRef, &ShapeRef), page: u32, words: &Words<'_>) -> ShapeLook {
     let sheet = SheetRef::Shape(at.clone());
     let direct = CellAddr::direct;
     let number = |name: &str, default: f64| r.num(&sheet, &direct(name), default);
@@ -703,8 +745,27 @@ fn look_at(r: &Reader<'_, '_>, id: u32, at: &ShapeRef, page: u32, words: &Words<
         case: run.case,
         direction: para.direction,
         vertical: text_number("TextDirection", 0.0).round() as i64 == 1,
-        fx: fx_look(r, &sheet, page),
+        fx: FxLook {
+            effects: effect_looks(r, own),
+            effect_themes: effect_links(r, &SheetRef::Shape(own.clone()), &sheet),
+            ..fx_look(r, &sheet, page)
+        },
     }
+}
+
+/// How the cells of the reflection, the glow, the soft edges, the bevel and the sketch follow the theme, each effect that does. The first four are read where
+/// they are written, on the shape named itself; the sketch is read with the rest of the look, a group's first member.
+fn effect_links(r: &Reader<'_, '_>, own: &SheetRef, leaf: &SheetRef) -> Vec<(ThemedEffect, ThemeLink)> {
+    [
+        (ThemedEffect::Glow, own),
+        (ThemedEffect::Reflection, own),
+        (ThemedEffect::SoftEdges, own),
+        (ThemedEffect::Bevel, own),
+        (ThemedEffect::Sketch, leaf),
+    ]
+    .into_iter()
+    .filter_map(|(effect, sheet)| link_of(r, sheet, effect).map(|link| (effect, link)))
+    .collect()
 }
 
 /// Which of the properties a range shows differ between the runs (or paragraphs) it touches. A property that differs has no one value to show.
@@ -844,7 +905,7 @@ pub fn look_of_range_in(doc: &Document, page: u32, ids: &[u32], start: usize, en
             mixed.direction |= other.direction != para.direction;
         }
         let id = ids.first().copied().unwrap_or(0);
-        Ok(RangeLook { look: look_at(&reader, id, &at, page, &Words { at: &at, run: &first, para: &para }), mixed })
+        Ok(RangeLook { look: look_at(&reader, id, (&at, &at), page, &Words { at: &at, run: &first, para: &para }), mixed })
     })
 }
 

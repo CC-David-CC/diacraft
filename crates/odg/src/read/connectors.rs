@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_doc::{Cell, CellName, Connect, RawAttrs, Row, Section};
+use diacraft_sort::SharedSort as _;
 
 use super::Reader;
 use super::cells::{self, Forms};
@@ -374,7 +375,7 @@ pub(crate) fn glue_points<'t>(
         }
         names.leave(mark);
     }
-    found.sort_by_key(|(id, _)| *id);
+    found.shared_sort_by_key(|(id, _)| *id);
     Ok(found.into_iter().map(|(_, row)| row).collect())
 }
 
@@ -420,7 +421,10 @@ pub(crate) enum Boxed {
     /// LibreOffice puts the four standard glue points at the middles of its sides too, numbered on the page (0 top, 1 right, 2 bottom, 3 left, whatever the turn
     /// and the flips), each leaving the box outwards.
     Outline(Extent),
-    /// Not measured: the shape's own frame, turning and flipping with it, as before (an arc, a caption, a line).
+    /// The box of a `draw:line`'s two ends on the page: LibreOffice 26.8.3.1 places a line's `draw:glue-point` there, in the page's axes, whatever way the line runs, and so a way out is the
+    /// page's own direction (a black box, 2026-12-10). The line runs along the frame's `Width`; an upright box has no width and a level one no height.
+    Line,
+    /// Not measured: the shape's own frame, turning and flipping with it, as before (an arc, a caption).
     Own,
 }
 
@@ -460,13 +464,13 @@ impl Extent {
 
 impl Place {
     /// Whether the reading of R17 in the frame is LibreOffice's: the shape's frame stands square on the page and unflipped and the box is the frame's, or the box is not
-    /// measured.
+    /// measured. A line that is level and runs from left to right has its own frame for a box.
     pub(crate) fn is_own(&self) -> bool {
         let square = self.angle == 0.0 && !self.flip.0 && !self.flip.1;
         match self.boxed {
             Boxed::Own => true,
             Boxed::Outline(e) => square && e.is_frame(),
-            Boxed::Frame | Boxed::Ellipse => square,
+            Boxed::Frame | Boxed::Ellipse | Boxed::Line => square,
         }
     }
 
@@ -481,6 +485,12 @@ impl Place {
         let (s, c) = self.sin_cos();
         match self.boxed {
             Boxed::Outline(e) => e,
+            // A line's two ends: `|c| W` by `|s| W`.
+            Boxed::Line => {
+                let x = Linear { w: c.abs() / 2.0, ..Linear::ZERO };
+                let y = Linear { w: s.abs() / 2.0, ..Linear::ZERO };
+                Extent { left: x.times(-1.0), right: x, bottom: y.times(-1.0), top: y }
+            }
             // A whole ellipse's own extent at this size: `hypot(W cos, H sin)` by `hypot(W sin, H cos)`, a share of the width and of the height.
             Boxed::Ellipse if w > 0.0 && h > 0.0 => {
                 let (ew, eh) = ((w * c).hypot(h * s), (w * s).hypot(h * c));
@@ -521,7 +531,8 @@ impl Place {
     /// **The inverse of [`Place::local`] and of how [`placed`] reads LibreOffice's own form** (for the writer of a `draw:glue-point`): a point of the shape's own frame
     /// (`x` and `y` inches from its bottom left, y up) as the place LibreOffice reads it at, a share of the box on the page of the shape of `size` from the box's centre, `x` right and `y`
     /// **down** the page (10 cm of `svg:x` and `svg:y` is the whole box). Forward through the mirrors and then the turn (the reader undoes the turn and then the mirrors); the box is
-    /// [`Place::extent`]'s. `None` for a box with no width or height, or a place that is no number.
+    /// [`Place::extent`]'s. `None` for a box with no width or height (a line's box has none along an axis it runs square to, where the share is 0: its points are on it), or a
+    /// place that is no number.
     pub(crate) fn page_share(&self, (x, y): (f64, f64), size: (f64, f64)) -> Option<(f64, f64)> {
         let (s, c) = self.sin_cos();
         let (fx, fy) = (if self.flip.0 { -1.0 } else { 1.0 }, if self.flip.1 { -1.0 } else { 1.0 });
@@ -531,8 +542,10 @@ impl Place {
         let e = self.extent(size);
         let (bw, bh) = (e.right.plus(e.left.times(-1.0)).at(size), e.top.plus(e.bottom.times(-1.0)).at(size));
         let (mx, my) = (e.mid_x().at(size), e.mid_y().at(size));
-        let share = ((px - mx) / bw, -(py - my) / bh);
-        (bw > 0.0 && bh > 0.0 && share.0.is_finite() && share.1.is_finite()).then_some(share)
+        let line = self.boxed == Boxed::Line;
+        let along = |offset: f64, length: f64| if length > 0.0 { Some(offset / length) } else { line.then_some(0.0) };
+        let share = (along(px - mx, bw)?, along(-(py - my), bh)?);
+        (share.0.is_finite() && share.1.is_finite()).then_some(share)
     }
 
     /// A direction of the shape's own frame (y up) as the page's: the inverse of [`Place::local_direction`], forward through the mirrors and then the turn. The turn's sine and cosine are

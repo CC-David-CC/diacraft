@@ -1,0 +1,28 @@
+{"sample": {"name": "Office floor plan", "description": "A small office drawn to scale at 1:50 in metres, with walls, doors, windows and furniture. The page has a border and a title and is set up to print on one landscape sheet.", "stencils": ["walls-shell-structure", "office-furniture", "office-accessories"]}}
+{"command":"page.orientation","params":{"orientation":"landscape"}}
+{"command":"page.auto_size","params":{"on":false}}
+{"command":"page.scale","params":{"preset":"metric_1_50"}}
+{"command":"page.units","params":{"units":"M"}}
+{"command":"shape.drop","params":{"master":"walls-shell-structure.room","stencil":"walls-shell-structure","page":1,"x":4.25,"y":4.4}}
+{"command":"shape.size","params":{"ids":[1],"width":4.7,"height":4.0}}
+{"command":"shape.drop","params":{"master":"walls-shell-structure.room","stencil":"walls-shell-structure","page":1,"x":7.895,"y":4.4}}
+{"command":"shape.size","params":{"ids":[2],"width":2.9,"height":4.0}}
+{"command":"shape.drop","params":{"master":"walls-shell-structure.door","stencil":"walls-shell-structure","page":1,"x":2.65,"y":2.4775}}
+{"command":"shape.drop","params":{"master":"walls-shell-structure.door","stencil":"walls-shell-structure","page":1,"x":7.095,"y":2.4775}}
+{"command":"shape.drop","params":{"master":"walls-shell-structure.window","stencil":"walls-shell-structure","page":1,"x":3.2,"y":6.322500000000001}}
+{"command":"shape.drop","params":{"master":"walls-shell-structure.window","stencil":"walls-shell-structure","page":1,"x":5.3,"y":6.322500000000001}}
+{"command":"shape.drop","params":{"master":"walls-shell-structure.window","stencil":"walls-shell-structure","page":1,"x":7.895,"y":6.322500000000001}}
+{"command":"shape.drop","params":{"master":"office-furniture.private-office-desk","stencil":"office-furniture","page":1,"x":2.65,"y":5.3500000000000005}}
+{"command":"shape.drop","params":{"master":"office-furniture.desk-chair","stencil":"office-furniture","page":1,"x":3.2,"y":5.300000000000001}}
+{"command":"shape.drop","params":{"master":"office-furniture.private-office-desk","stencil":"office-furniture","page":1,"x":4.15,"y":5.3500000000000005}}
+{"command":"shape.drop","params":{"master":"office-furniture.desk-chair","stencil":"office-furniture","page":1,"x":4.7,"y":5.300000000000001}}
+{"command":"shape.drop","params":{"master":"office-furniture.private-office-desk","stencil":"office-furniture","page":1,"x":5.55,"y":5.3500000000000005}}
+{"command":"shape.drop","params":{"master":"office-furniture.desk-chair","stencil":"office-furniture","page":1,"x":6.1,"y":5.300000000000001}}
+{"command":"shape.drop","params":{"master":"office-accessories.large-foliage","stencil":"office-accessories","page":1,"x":6.0,"y":3.0999999999999996}}
+{"command":"shape.drop","params":{"master":"office-furniture.multi-chair-racetrack","stencil":"office-furniture","page":1,"x":7.895,"y":4.5}}
+{"command":"text.box","params":{"page":1,"x":4.25,"y":2.85,"width":2.0,"height":0.3,"text":"Open office"}}
+{"command":"text.format","params":{"ids":[16],"size":12,"bold":true}}
+{"command":"text.box","params":{"page":1,"x":8.145,"y":2.85,"width":2.0,"height":0.3,"text":"Meeting room"}}
+{"command":"text.format","params":{"ids":[17],"size":12,"bold":true}}
+{"command":"page.design_border","params":{"design":"reed-ledger"}}
+{"command":"page.design_title","params":{"text":"Ground floor plan, scale 1:50"}}

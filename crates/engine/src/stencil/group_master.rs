@@ -252,7 +252,7 @@ impl Outline {
     pub(super) fn text_box(&self) -> TextBox {
         match self {
             Outline::Paths { text, .. } | Outline::Code { text, .. } | Outline::Group { text, .. } => *text,
-            Outline::Polygon(_) | Outline::Ellipse | Outline::Connector(_) | Outline::Fixed1D { .. } => TextBox::FULL,
+            Outline::Polygon(_) | Outline::Ellipse | Outline::Connector(_) | Outline::Fixed1D { .. } | Outline::Record(_) => TextBox::FULL,
         }
     }
 }

@@ -20,14 +20,13 @@
 use diacraft_engine::doc::Document;
 use diacraft_engine::shown;
 use egui::{
-    Align2, Context, CornerRadius, Direction, Event, EventFilter, Id, Key, Layout, Modifiers, Painter, Rect, Response, RichText, Sense, Stroke,
-    StrokeKind, Ui, UiBuilder, pos2, vec2,
+    Context, CornerRadius, Direction, Event, EventFilter, Id, Key, Layout, Modifiers, Painter, Rect, Response, RichText, Sense, Stroke, StrokeKind,
+    Ui, UiBuilder, pos2, vec2,
 };
 use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
 use crate::theme::{self, Tokens, size};
-use crate::widgets::{label_colour, paint_button_bg};
 
 /// The most characters of a page's name a row shows: a file may hold a name of 255.
 const NAME_CHARS: usize = 64;
@@ -46,25 +45,6 @@ fn place_button(ui: &mut Ui, rect: Rect, enabled: bool, widget: impl egui::Widge
     let builder = UiBuilder::new().max_rect(rect).layout(Layout::centered_and_justified(Direction::TopDown));
     let builder = if enabled { builder } else { builder.disabled() };
     ui.scope_builder(builder, |ui| ui.add(widget)).inner
-}
-
-/// Help's button: quiet, as the window has no Help pane, but it still takes the keyboard's focus in the census's Tab order.
-struct QuietButton<'a> {
-    t: &'a Tokens,
-    label: &'a str,
-}
-
-impl egui::Widget for QuietButton<'_> {
-    fn ui(self, ui: &mut Ui) -> Response {
-        let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON_W, BUTTON_H), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, self.label));
-        paint_button_bg(ui, rect, &resp, false, false, self.t, 4);
-        if resp.has_focus() {
-            ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.5, self.t.accent), StrokeKind::Inside);
-        }
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, self.label, theme::font(size::LABEL), label_colour(self.t, false));
-        resp.on_hover_text(crate::widgets::tip(self.label, false))
-    }
 }
 
 /// An entry of the list: a page, the name it shows and whether it is a background page.
@@ -269,9 +249,14 @@ impl DiacraftApp {
             let ok_rect = Rect::from_min_size(row.min, size);
             let cancel_rect = Rect::from_min_size(pos2(ok_rect.right() + gap, row.top()), size);
             let help_rect = Rect::from_min_size(pos2(cancel_rect.right() + gap, row.top()), size);
-            // The census's Tab order is the list, Help, OK, Cancel, so Help is built first although it is drawn last; it is quiet until the window has a Help pane.
-            let help = place_button(ui, help_rect, true, QuietButton { t, label: "Help" });
-            seen.push(("pageDialog.help".to_owned(), help.rect, false));
+            // The census's Tab order is the list, Help, OK, Cancel, so Help is built first although it is drawn last. It opens the dialog's help topic in the Help pane
+            // And the dialog stays open.
+            let help = place_button(ui, help_rect, true, egui::Button::new(RichText::new("Help").font(theme::font(size::LABEL))));
+            seen.push(("pageDialog.help".to_owned(), help.rect, true));
+            crate::help::record_dialog(
+                ui.ctx(),
+                crate::help::DrawnDialog { dialog: "page", tab: None, button: help.rect, clicked: help.clicked(), window: None },
+            );
             let ok = place_button(ui, ok_rect, active, egui::Button::new(RichText::new("OK").font(theme::font(size::LABEL))));
             seen.push(("pageDialog.ok".to_owned(), ok.rect, active));
             if ok.clicked()

@@ -37,11 +37,15 @@ pub(crate) mod comments;
 mod connectors;
 mod custom;
 mod equations;
+mod extrude;
 mod flat;
 pub(crate) mod geometry;
 mod gradient;
 mod held;
-pub(crate) use self::held::{End as HeldEnd, Value as HeldValue};
+pub(crate) use self::held::{
+    EXTRUSION as EXTRUSION_HELD, EXTRUSION_PARTS as EXTRUSION_PARTS_HELD, EXTRUSION_RECORD as EXTRUSION_RECORD_HELD, End as HeldEnd,
+    Value as HeldValue,
+};
 mod keep;
 pub(crate) mod layers;
 mod links;
@@ -128,6 +132,9 @@ pub(crate) mod cost {
     pub(crate) const EXT_SHAPE: usize = (ARC + size_of::<diacraft_doc::ExtData<diacraft_doc::OdfShape>>()).div_ceil(ITEM_BYTES);
     /// The extension slot of a page that holds `.odg` data (`Page::ext`).
     pub(crate) const EXT_PAGE: usize = (ARC + size_of::<diacraft_doc::ExtData<diacraft_doc::OdfPage>>()).div_ceil(ITEM_BYTES);
+    /// A common style sheet beside its cells, rows and extension slot (charged where they are made): the style in the list and its sheet behind an `Arc`. It was one item; a
+    /// sheet's cells then held one pointer more (the order they are written in), and a style that holds a fill was charged 0.998 of the law.
+    pub(crate) const STYLE_SHEET: usize = 2;
     /// The extension slot of a style sheet that holds `.odg` data (`Style::ext`).
     pub(crate) const EXT_STYLE: usize = (ARC + size_of::<diacraft_doc::ExtData<diacraft_doc::OdfStyle>>()).div_ceil(ITEM_BYTES);
     /// The extension slot of the document (`Document::ext`): one, whatever it holds.
@@ -302,6 +309,8 @@ pub(crate) struct Reader<'l> {
     pub(crate) marks: crate::ext::docfile::MasterMarks,
     /// The place in the document of the background page each master page is read as, by the master page's name.
     pub(crate) master_pages: HashMap<String, usize>,
+    /// The pictures DiaCraft's document file lists, read once (`ext::docfile::pictures_of`).
+    pub(crate) docfile_pictures: Option<std::sync::Arc<crate::ext::body::Pictures>>,
     /// The master pages that are copies of a background page's, each with the name of the one it is a copy of.
     pub(crate) master_copies: Vec<(String, String)>,
     /// Style names already warned of as held twice by one container (one warning per name), by a hash of the name.
@@ -364,6 +373,7 @@ impl<'l> Reader<'l> {
             groups: crate::ext::docfile::Groups::default(),
             marks: crate::ext::docfile::MasterMarks::default(),
             master_pages: HashMap::new(),
+            docfile_pictures: None,
             master_copies: Vec::new(),
             repeated: HashSet::new(),
             document_layers: None,

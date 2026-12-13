@@ -3,6 +3,7 @@
 
 use crate::stencil::MASTER_SHAPE_ID;
 use crate::stencil::family_general::figure::{E, Member, Path, f, h, w};
+use crate::stencil::maths::SameMaths;
 
 /// The group's sheet, as a member's formulas name it.
 pub(in crate::stencil) const GROUP: &str = "Sheet.5";
@@ -64,7 +65,7 @@ pub(in crate::stencil) fn star_points(n: usize, start: f64, r: f64) -> Vec<(f64,
         .map(|k| {
             #[allow(clippy::cast_precision_loss, reason = "a corner count of a figure, a few dozen at most")]
             let a = (start + 360.0 * k as f64 / n as f64).to_radians();
-            (tidy(0.5 + 0.5 * r * a.cos()), tidy(0.5 + 0.5 * r * a.sin()))
+            (tidy(0.5 + 0.5 * r * a.same_cos()), tidy(0.5 + 0.5 * r * a.same_sin()))
         })
         .collect()
 }
@@ -144,7 +145,7 @@ pub(in crate::stencil) fn along() -> Path {
 /// The place on the ellipse that fills the box, a share `r` of the half box out from the middle, at `degrees` anticlockwise from the x axis.
 pub(in crate::stencil) fn on_ring(r: f64, degrees: f64) -> (E, E) {
     let a = degrees.to_radians();
-    (w(tidy(0.5 + 0.5 * r * a.cos())), h(tidy(0.5 + 0.5 * r * a.sin())))
+    (w(tidy(0.5 + 0.5 * r * a.same_cos())), h(tidy(0.5 + 0.5 * r * a.same_sin())))
 }
 
 /// The steps of an arc from `from` to `to` degrees, each at most 120 degrees, as (end, middle) angles.

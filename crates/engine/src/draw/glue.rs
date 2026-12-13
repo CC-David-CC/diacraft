@@ -5,6 +5,11 @@
 //! of the outline nearest the other end (`nearest_spot`). When both ends are glued to the whole of a shape, the pair of places, one on each,
 //! with the least distance between them (`pair`), is taken, which is the rule for the ends of a new connector.
 //!
+//! `slant_glue.rs` go first: a right-angle connector glued to the whole of two boxes that lie on a slant from each other, apart on both
+//! axes or touching on one, has its begin at the middle of the top or bottom side of its box that faces the other box (of the left or right side where the boxes are
+//! three eighths of an inch or less apart up and down, or touch) and its end at the middle of the side that meets the begin's leg in one bend; two boxes that share a stretch of one axis are joined by one straight leg through the
+//! middle of that stretch (`slant_place`).
+//!
 //! Our rule: the outline of a shape, for this, is the boundary of its box (`Width` by `Height` in its own frame, carried to the
 //! page through its poses and its groups'). `ShapeFixedCode` is documented as a flag that makes a connector glue to a shape's alignment box in place
 //! of its perimeter, so a box is a place the reference app glues to; the drawn curve of a round shape is not followed.
@@ -12,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use diacraft_calc::{Budget, CellAddress, EvalCtx, Value as Calc};
-use diacraft_doc::{CellAddr, CellEdit, CellWrite, Document, FormulaSlot, ShapeRef, SheetRef, Value, WriteOrigin};
+use diacraft_doc::{CellAddr, CellEdit, CellWrite, Document, FormulaSlot, OdfDoc, OdfShape, ShapeRef, SheetRef, Value, WriteOrigin};
 
 use super::Problem;
 use super::connectors::Which;
@@ -20,6 +25,7 @@ use super::read::{ConnectionPoint, GluedPoints, Reader};
 use super::reroute::MAX_CROSSING_POINT_ROWS;
 use super::route::{Dir, P};
 use super::scan::Located;
+use super::slant_glue::{shared_pair, slant_pair, square_box};
 use crate::stencil::number_text;
 
 /// `ToPart` of a `Connect` row that glues to the whole of a shape.
@@ -142,18 +148,57 @@ fn pair(reader: &Reader<'_>, first: (&ShapeRef, &[ConnectionPoint]), second: (&S
     best.map(|(_, x, y)| (x, y))
 }
 
-/// The way a connector leaves shape `target` at the place `at` on it, its other end being at `other`: a connection point's direction where `at` is
-/// one, and the way out of the outline there where it is not (an end that was glued to the whole of the shape and put on its outline). `points` are the connection
+/// The way a connector leaves shape `target` at the place `at` on it, its other end being at `other`: a connection point's way where `at` is
+/// one ([`point_way`]), and the way out of the outline there where it is not (an end that was glued to the whole of the shape and put on its outline). `points` are the connection
 /// points of `target`, read once for a call (the crossing tests and the routings of a call read them once for each shape, within a number of
 /// rows, and have none for a shape past it, whose ends then leave by the outline).
 pub(crate) fn exit_at_among(reader: &Reader<'_>, target: &ShapeRef, points: &[ConnectionPoint], at: P, other: P) -> Option<Dir> {
     let point = points.iter().find(|p| (p.x - at.0).abs() < AT_POINT && (p.y - at.1).abs() < AT_POINT);
     if let Some(p) = point {
-        return Dir::from_vector(p.dir_x, p.dir_y);
+        return point_way(reader, target, p, other).map(|way| way.dir);
     }
     // On the outline: the side `at` is on, and at a corner the side that faces the other end of the connector.
     let (_, out) = outline_nearest(reader, target, at, other)?;
     Dir::from_vector(out.0, out.1)
+}
+
+/// The way a connector leaves a shape from a connection point ([`point_way`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PointWay {
+    pub(crate) dir: Dir,
+    /// The point faces no way and stands on the outline of its shape's box, so `dir` is the way out of the side it is on. A Z between two such ends turns near one of
+    /// them ([`super::route::Turn`]).
+    pub(crate) from_outline: bool,
+}
+
+/// The way a connector leaves shape `target` from its connection point `point`, its other end being at `other` (ours, after a change
+/// item 5: an end that may leave any way and stands on the shape it is glued to leaves that shape's box outward, so that no route starts along its shape's own side):
+///
+/// * the point's own direction (`DirX`, `DirY`, turned to the page), on the nearest axis, where it has one;
+/// * for a point that faces no way (`DirX` and `DirY` 0) and stands on the outline of the shape's box (within [`AT_POINT`]), the way out of
+///   the side it is on, and at a corner the side that faces `other` more ([`outline_nearest`]). A UML Class's four points face no way and stand at the middles of its sides,
+///   so a line glued to its top point leaves it upward, wherever the line's other end is;
+/// * `None` for a point that faces no way and stands inside the box, and for one of a shape that has no box to leave: a connector, a line or another open path (whose points
+///   [`super::connector_glue::takes_places`] adds face no way), or a shape whose box has no area. Such an end is a free end, which gives a way.
+pub(crate) fn point_way(reader: &Reader<'_>, target: &ShapeRef, point: &ConnectionPoint, other: P) -> Option<PointWay> {
+    if let Some(own) = Dir::from_vector(point.dir_x, point.dir_y) {
+        return Some(PointWay { dir: own, from_outline: false });
+    }
+    if !has_area(&corners(reader, target)) || super::connector_glue::takes_places(reader, target) {
+        return None;
+    }
+    let at = (point.x, point.y);
+    let (on, out) = outline_nearest(reader, target, at, other)?;
+    if distance_squared(on, at) > AT_POINT * AT_POINT {
+        return None;
+    }
+    Dir::from_vector(out.0, out.1).map(|dir| PointWay { dir, from_outline: true })
+}
+
+/// Whether a box of four corners in order round it has an area: it is not a line or a point, and its corners are numbers.
+fn has_area(corners: &[P; 4]) -> bool {
+    let twice: f64 = (0..4).map(|i| corners[i].0 * corners[(i + 1) % 4].1 - corners[(i + 1) % 4].0 * corners[i].1).sum();
+    twice.is_finite() && twice.abs() > NEAR_SIDE
 }
 
 // ---- placing the ends calc cannot ----------------------------------------------------------------------------------------------------------
@@ -362,6 +407,60 @@ fn odg_place(
     }
 }
 
+/// Whether connector `at` is drawn by LibreOffice's rule: it is one an `.odg` file gave (the `.odg` reader holds the data of its `draw:connector` beside it, where
+/// [`odg_kind`] reads its type), or the drawing came from an `.odg` file (the reader holds the document's ODF data). LibreOffice places every end glued to the whole of a shape
+/// itself whenever it loads such a file, a connector DiaCraft made in it too.
+fn from_odg(reader: &Reader<'_>, at: &ShapeRef) -> bool {
+    let doc = reader.doc();
+    doc.ext.get().is_some_and(|ext| ext.odf != OdfDoc::default())
+        || doc.shape(at).and_then(|shape| shape.ext.get()).is_some_and(|ext| ext.odf != OdfShape::default())
+}
+
+/// The place `at` on a shape whose connection points are `points`: `at` itself for a shape that has none (an end glued to the whole of it is on its box), the point that stands
+/// there (within [`AT_POINT`] on each axis) for a shape that has one, and `None` for a shape whose points all stand elsewhere.
+fn on_point(points: &[ConnectionPoint], at: P) -> Option<P> {
+    if points.is_empty() {
+        return Some(at);
+    }
+    points.iter().find(|p| (p.x - at.0).abs() < AT_POINT && (p.y - at.1).abs() < AT_POINT).map(|p| (p.x, p.y))
+}
+
+/// `slant_glue.rs` for connector `at` of page `page`: the places of its two ends, both glued to the whole of a shape, when the shapes'
+/// boxes stand square to the page and are apart on at least one axis and the connector draws right angles. `None` where the rule does not hold, and the ends are then placed by the other rules: one end to place, both
+/// ends on one shape, a connector of an `.odg` file or of a drawing that came from one, a straight, curved or centre-to-centre connector, a box turned by other than a quarter turn, boxes that overlap or
+/// touch at a corner, and, on a slant, a shape that has connection points but none at the middle of the side the rule names. The points come from `cache`, read once for the call.
+fn slant_place(
+    reader: &Reader<'_>,
+    page: u32,
+    paths: &Located,
+    cache: &mut GluedPoints,
+    at: &ShapeRef,
+    ends: &[Unplaced],
+) -> Option<Vec<(Which, P)>> {
+    let [first, second] = ends else { return None };
+    let (begin, end) = match (first.which, second.which) {
+        (Which::Begin, Which::End) => (first, second),
+        (Which::End, Which::Begin) => (second, first),
+        _ => return None,
+    };
+    if begin.part != WHOLE_SHAPE || end.part != WHOLE_SHAPE || begin.target == end.target || from_odg(reader, at) {
+        return None;
+    }
+    if super::style::path_style(reader, page, &SheetRef::Shape(at.clone())) != super::style::PathStyle::RightAngle {
+        return None;
+    }
+    let (a, b) = (paths.get(&begin.target)?, paths.get(&end.target)?);
+    let (box_a, box_b) = (square_box(corners(reader, a))?, square_box(corners(reader, b))?);
+    // Two boxes that share a stretch of one axis: on their boxes, at the middle of the stretch, whatever points they have.
+    if let Some((pa, pb)) = shared_pair(box_a, box_b) {
+        return Some(vec![(Which::Begin, pa), (Which::End, pb)]);
+    }
+    let (pa, pb) = slant_pair(box_a, box_b)?;
+    let pa = on_point(cache.points(reader, begin.target, a), pa)?;
+    let pb = on_point(cache.points(reader, end.target, b), pb)?;
+    Some(vec![(Which::Begin, pa), (Which::End, pb)])
+}
+
 /// Where the engine puts the unplaced ends of connector `id`: an end glued to a connection point is at that point; ends glued
 /// to the whole of a shape are at the places [`pair`] picks, or, with the other end placed or calc's, at the place nearest it ([`nearest_spot`]). The points of the
 /// shapes come from `cache`, read once for the call.
@@ -472,8 +571,10 @@ fn place_ends(
         for (id, ends) in unplaced {
             let Some(at) = paths.get(&id) else { continue };
             let sheet = SheetRef::Shape(at.clone());
-            // An `.odg` connector's ends glued to the whole of a shape go where LibreOffice puts them; every other end, and one the rule says nothing of.
-            let placed = if reader.is_routed(&sheet) { odg_place(&reader, paths, &mut cache, at, &ends, glue.get(&id)) } else { None };
+            // A right-angle connector glued to the whole of two boxes on a slant or side by side first; an `.odg` connector's ends glued to the whole of a shape go where LibreOffice
+            // puts them; every other end, and one the rules say nothing of.
+            let placed = slant_place(&reader, page, paths, &mut cache, at, &ends)
+                .or_else(|| if reader.is_routed(&sheet) { odg_place(&reader, paths, &mut cache, at, &ends, glue.get(&id)) } else { None });
             for (which, page_spot) in placed.unwrap_or_else(|| place(&reader, paths, &mut cache, at, &ends)) {
                 if only.is_some_and(|only| !only.contains(&which)) {
                     continue;

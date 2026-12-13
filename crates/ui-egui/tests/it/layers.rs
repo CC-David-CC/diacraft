@@ -2,12 +2,17 @@
 //! Layer dialogs, and OK sends one `command.batch` that is one undo step. The pointer is given to egui as a person's would be, and what is checked is the document the commands
 //! changed.
 
+use diacraft_engine::Session;
+use diacraft_ui_egui::DiacraftApp;
+use diacraft_ui_egui::render_worker::bundled_drawer;
 use egui::accesskit::Toggled;
+use egui::{Key, Modifiers};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
-use crate::editing::{click_at, drag_with, edit_window, frame_of, three_shapes, type_text};
-use crate::support::{Rest, Window, press, run_command};
+use crate::editing::{click_at, drag_with, edit_window, frame_of, key, shape_ids, three_shapes, type_text};
+use crate::saving::ctrl;
+use crate::support::{Rest, Window, press, run_command, window};
 
 fn centre(w: &Window, id: u32) -> (f64, f64) {
     let (x, y, width, height) = frame_of(w, id);
@@ -34,6 +39,55 @@ fn members(w: &Window, id: u32) -> Option<String> {
     let page = doc.pages.get(0).unwrap().id;
     let at = doc.find_shape(diacraft_engine::doc::Owner::Page(page), id)?;
     doc.shape(&at)?.sheet.cell("LayerMember").and_then(|c| c.value.as_ref()).map(|v| v.text().to_owned())
+}
+
+/// Whether the control named `name` is drawn and can be used.
+fn usable(w: &Window, name: &str) -> bool {
+    w.state().element(name).unwrap_or_else(|| panic!("{name} is not drawn")).enabled
+}
+
+fn drawn(w: &Window, name: &str) -> bool {
+    w.state().element(name).is_some()
+}
+
+/// Whether the New Layer dialog is open, as the window state says.
+fn new_layer(w: &Window) -> bool {
+    w.state().window_state()["newLayer"] == true
+}
+
+/// A press on a New... button, and the frames the New Layer dialog needs to come up and take the keyboard.
+fn press_new(w: &mut Window, button: &str) {
+    press(w, button);
+    w.rest();
+}
+
+/// A name typed in the New Layer dialog, which has the keyboard, and its OK.
+fn give_name(w: &mut Window, name: &str) {
+    type_text(w, name);
+    press(w, "new_layer.ok");
+    w.rest();
+}
+
+/// A click in the New Layer dialog's name box and `name` in place of what it held, then OK.
+fn replace_name(w: &mut Window, name: &str) {
+    press(w, "new_layer.name");
+    w.rest();
+    key(w, Key::A, ctrl());
+    give_name(w, name);
+}
+
+/// The Assign to Layer dialog's rows, as `[("L1", On)]`.
+fn boxes(w: &Window) -> String {
+    let rows = w.state().assign_layer_boxes();
+    format!("{:?}", rows.iter().map(|(n, t)| (n.as_str(), *t)).collect::<Vec<_>>())
+}
+
+fn undo_len(w: &Window) -> usize {
+    w.state().session().history().unwrap().undo_len()
+}
+
+fn undo_label(w: &Window) -> Option<String> {
+    w.state().session().history().unwrap().next_undo_label().map(str::to_owned)
 }
 
 #[test]
@@ -98,10 +152,9 @@ fn layer_properties_makes_changes_and_removes_layers_in_one_undo_step() {
     let undo_before = w.state().session().history().unwrap().undo_len();
     run_command(&mut w, "window.layerProperties", json!({}));
     assert_eq!(w.state().layer_properties_names(), ["Old"]);
-    // New...: a name is typed and added; the new row's boxes are the new layer's.
-    press(&mut w, "layers.new");
-    type_text(&mut w, "Notes");
-    press(&mut w, "layers.add");
+    // New...: a name is typed in the New Layer dialog and OK adds it; the new row's boxes are the new layer's.
+    press_new(&mut w, "layers.new");
+    give_name(&mut w, "Notes");
     assert_eq!(w.state().layer_properties_names(), ["Old", "Notes"]);
     // Hide Old, lock Notes, then OK.
     press(&mut w, "layers.row.0.visible");
@@ -115,7 +168,7 @@ fn layer_properties_makes_changes_and_removes_layers_in_one_undo_step() {
     assert_eq!((now[1]["name"].clone(), now[1]["lock"].clone(), now[1]["active"].clone()), (json!("Notes"), json!(true), json!(false)));
     let history = w.state().session().history().unwrap();
     assert_eq!(history.undo_len(), undo_before + 1, "the whole dialog is one undo step");
-    assert_eq!(history.next_undo_label(), Some("Layer properties"));
+    assert_eq!(history.next_undo_label(), Some("Layer Properties"));
     // Remove asks first for a layer that has shapes: keeping them leaves them on no layer.
     run_command(&mut w, "window.layerProperties", json!({}));
     press(&mut w, "layers.row.0.name");
@@ -141,16 +194,20 @@ fn a_dialog_that_is_cancelled_sends_nothing_and_a_refused_name_is_said_in_it() {
     w.rest();
     assert!(!w.state().layer_properties_open());
     assert_eq!(w.state().session().revision(), revision, "Cancel sends nothing");
-    // A repeated name is refused by the engine and said in the dialog, which stays open.
+    // A rename to another layer's name is refused by the engine at OK and said in the dialog, which stays open.
+    run_command(&mut w, "layer.add", json!({"name": "Two"}));
+    let revision = w.state().session().revision();
     run_command(&mut w, "window.layerProperties", json!({}));
-    press(&mut w, "layers.new");
+    press(&mut w, "layers.row.1.name");
+    press(&mut w, "layers.rename");
+    w.rest();
+    key(&mut w, Key::A, ctrl());
     type_text(&mut w, "Old");
-    press(&mut w, "layers.add");
     press(&mut w, "layers.ok");
     w.rest();
     assert!(w.state().layer_properties_open(), "the dialog stays open");
     assert!(w.state().layers_dialog_error().is_some_and(|e| e.contains("already")), "{:?}", w.state().layers_dialog_error());
-    assert_eq!(layers(&mut w).len(), 1, "and nothing was made");
+    assert_eq!(w.state().session().revision(), revision, "and nothing was changed");
 }
 
 #[test]
@@ -175,9 +232,9 @@ fn assign_to_layer_ticks_the_layers_of_the_selection_and_sends_what_changed() {
     assert_eq!(members(&w, ids[1]).as_deref(), Some("1"), "a mixed box left alone changes nothing");
     // New... adds a layer and puts the shapes on it.
     run_command(&mut w, "window.assignLayer", json!({}));
-    press(&mut w, "assign.new");
-    type_text(&mut w, "Fresh");
-    press(&mut w, "assign.add");
+    assert!(!new_layer(&w), "a page that has a layer opens the Layer dialog alone");
+    press_new(&mut w, "assign.new");
+    give_name(&mut w, "Fresh");
     press(&mut w, "assign.ok");
     w.rest();
     assert_eq!(layers(&mut w).len(), 3);
@@ -262,4 +319,236 @@ fn a_shape_deleted_leaves_a_connector_glued_to_it_that_is_on_a_locked_layer() {
     crate::editing::key(&mut w, egui::Key::Delete, egui::Modifiers::NONE);
     let left = crate::editing::shape_ids(&w);
     assert_eq!(left, [ids[1], ids[2], connector], "the shape is gone and the locked connector stays");
+}
+
+/// R34 (a), V39: Assign to Layer on a page with no layer opens New Layer over the Layer dialog at once, whose list is empty and whose All and None are greyed. The prompt's OK
+/// lists the layer ticked and the layer is made only by the Layer dialog's OK, in one step; the prompt's Cancel or Escape leaves the Layer dialog open with its empty list.
+#[test]
+fn assign_to_layer_on_a_page_with_no_layer_opens_new_layer_first() {
+    let mut w = edit_window([1280.0, 900.0]);
+    let ids = three_shapes(&mut w);
+    run_command(&mut w, "edit.select", json!({"ids": [ids[0]]}));
+    let steps = undo_len(&w);
+    run_command(&mut w, "window.assignLayer", json!({}));
+    assert!(w.state().assign_layer_open(), "the Layer dialog opens");
+    assert!(new_layer(&w), "and New Layer over it");
+    assert_eq!(boxes(&w), "[]", "the list is empty");
+    assert!(!usable(&w, "assign.all"), "All is greyed with an empty list");
+    assert!(!usable(&w, "assign.none"), "and None");
+    for name in ["assign.new", "assign.ok", "assign.cancel"] {
+        assert!(usable(&w, name), "{name} is live");
+    }
+    give_name(&mut w, "L1");
+    assert!(!new_layer(&w) && !drawn(&w, "new_layer.ok"), "OK closes New Layer");
+    assert_eq!(boxes(&w), r#"[("L1", On)]"#, "and lists the layer ticked");
+    assert!(usable(&w, "assign.all") && usable(&w, "assign.none"));
+    assert!(layers(&mut w).is_empty(), "the page has no layer until the Layer dialog's OK");
+    press(&mut w, "assign.ok");
+    w.rest();
+    assert!(!w.state().assign_layer_open());
+    assert_eq!(layers(&mut w).iter().map(|l| l["name"].clone()).collect::<Vec<_>>(), [json!("L1")]);
+    assert_eq!(members(&w, ids[0]).as_deref(), Some("0"), "the rectangle is on it");
+    assert_eq!((undo_len(&w), undo_label(&w).as_deref()), (steps + 1, Some("Assign to layer")), "in one step");
+    run_command(&mut w, "edit.undo", json!({}));
+    assert!(layers(&mut w).is_empty(), "one Undo takes the layer away");
+    assert_ne!(members(&w, ids[0]).as_deref(), Some("0"), "and the rectangle off it");
+
+    run_command(&mut w, "edit.select", json!({"ids": [ids[0]]}));
+    for cancel in ["Cancel", "Escape"] {
+        run_command(&mut w, "window.assignLayer", json!({}));
+        assert!(new_layer(&w), "{cancel}: the prompt opens");
+        if cancel == "Cancel" {
+            press(&mut w, "new_layer.cancel");
+            w.rest();
+        } else {
+            key(&mut w, Key::Escape, Modifiers::NONE);
+        }
+        assert!(!new_layer(&w), "{cancel} closes New Layer");
+        assert!(w.state().assign_layer_open(), "{cancel} leaves the Layer dialog open");
+        assert_eq!(boxes(&w), "[]", "{cancel}: with its empty list");
+        assert!(!usable(&w, "assign.all") && !usable(&w, "assign.none"), "{cancel}");
+        press(&mut w, "assign.cancel");
+        w.rest();
+        assert!(!w.state().assign_layer_open(), "{cancel}");
+    }
+    assert!(layers(&mut w).is_empty(), "nothing was made");
+}
+
+/// R34 (b), V40: New... in Layer Properties and in the Layer dialog opens the same New Layer dialog (a Layer name box, OK, Cancel and Help). A name the engine refuses is said
+/// in it and it stays open.
+#[test]
+fn new_layer_is_a_dialog_of_its_own_and_a_refused_name_keeps_it_open() {
+    let mut w = edit_window([1280.0, 900.0]);
+    let ids = three_shapes(&mut w);
+    run_command(&mut w, "layer.add", json!({"name": "Old"}));
+    run_command(&mut w, "window.layerProperties", json!({}));
+    assert!(!new_layer(&w));
+    press_new(&mut w, "layers.new");
+    assert!(new_layer(&w), "New... opens New Layer");
+    for name in ["new_layer.name", "new_layer.ok", "new_layer.cancel", "dialog.help.new_layer"] {
+        assert!(drawn(&w, name), "{name} is drawn");
+    }
+    assert!(!drawn(&w, "layers.new_name"), "and there is no name box under the list");
+    give_name(&mut w, "Old");
+    assert!(new_layer(&w), "a name the page has is refused, and the dialog stays");
+    assert!(drawn(&w, "new_layer.error"));
+    assert!(w.state().layers_dialog_error().is_some_and(|e| e.contains("already")), "{:?}", w.state().layers_dialog_error());
+    assert_eq!(w.state().layer_properties_names(), ["Old"], "and nothing was added");
+    replace_name(&mut w, "Notes");
+    assert!(!new_layer(&w), "a free name closes it");
+    assert_eq!(w.state().layer_properties_names(), ["Old", "Notes"]);
+    assert!(w.state().layer_properties_open());
+
+    // A name of spaces is an empty one; Cancel adds nothing.
+    press_new(&mut w, "layers.new");
+    give_name(&mut w, "   ");
+    assert!(new_layer(&w) && w.state().layers_dialog_error().is_some_and(|e| e.contains("empty")), "{:?}", w.state().layers_dialog_error());
+    press(&mut w, "new_layer.cancel");
+    w.rest();
+    assert!(!new_layer(&w));
+    assert_eq!(w.state().layers_dialog_error(), None);
+    assert_eq!(w.state().layer_properties_names(), ["Old", "Notes"]);
+
+    // Enter is New Layer's OK and Escape its Cancel: neither reaches the dialog under it.
+    press_new(&mut w, "layers.new");
+    type_text(&mut w, "Third");
+    key(&mut w, Key::Enter, Modifiers::NONE);
+    assert!(!new_layer(&w));
+    assert!(w.state().layer_properties_open(), "Enter in New Layer is not the OK of Layer Properties");
+    assert_eq!(w.state().layer_properties_names(), ["Old", "Notes", "Third"]);
+    press_new(&mut w, "layers.new");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(!new_layer(&w) && w.state().layer_properties_open(), "Escape ends New Layer alone");
+    press(&mut w, "layers.cancel");
+    w.rest();
+    assert_eq!(layers(&mut w).len(), 1, "Cancel in Layer Properties makes none of them");
+
+    // The same dialog from the Layer dialog; a layer made there is a name taken too.
+    run_command(&mut w, "edit.select", json!({"ids": [ids[0]]}));
+    run_command(&mut w, "window.assignLayer", json!({}));
+    press_new(&mut w, "assign.new");
+    assert!(new_layer(&w) && drawn(&w, "dialog.help.new_layer"));
+    give_name(&mut w, "Old");
+    assert!(new_layer(&w) && w.state().layers_dialog_error().is_some_and(|e| e.contains("already")));
+    assert_eq!(boxes(&w), r#"[("Old", Off)]"#);
+    replace_name(&mut w, "Fresh");
+    assert!(!new_layer(&w));
+    assert_eq!(boxes(&w), r#"[("Old", Off), ("Fresh", On)]"#);
+    press_new(&mut w, "assign.new");
+    give_name(&mut w, "Fresh");
+    assert!(new_layer(&w) && w.state().layers_dialog_error().is_some_and(|e| e.contains("already")));
+}
+
+/// R34 (c), V41: Apply is greyed until the draft differs from the page, greyed again once it is applied, and the step it makes is named "Layer Properties".
+#[test]
+fn apply_is_greyed_until_the_draft_changes_and_the_step_is_named_layer_properties() {
+    let mut w = edit_window([1280.0, 900.0]);
+    three_shapes(&mut w);
+    run_command(&mut w, "layer.add", json!({"name": "Old"}));
+    let steps = undo_len(&w);
+    run_command(&mut w, "window.layerProperties", json!({}));
+    for name in ["layers.remove", "layers.rename", "layers.colour.none", "layers.transparency", "layers.transparency_box", "layers.apply"] {
+        assert!(!usable(&w, name), "{name} is greyed with no row chosen and nothing changed");
+    }
+    assert_eq!(w.get_by_label("Remove unreferenced layers").accesskit_node().toggled(), Some(Toggled::False));
+    press(&mut w, "layers.row.0.visible");
+    assert!(usable(&w, "layers.apply"), "a change makes Apply live");
+    press(&mut w, "layers.row.0.visible");
+    assert!(!usable(&w, "layers.apply"), "and taking the change back greys it");
+    press(&mut w, "layers.row.0.visible");
+    press(&mut w, "layers.apply");
+    w.rest();
+    assert!(w.state().layer_properties_open(), "Apply keeps the dialog open");
+    assert_eq!(layers(&mut w)[0]["visible"], false, "and the page has the change");
+    assert!(!usable(&w, "layers.apply"), "Apply is greyed again");
+    assert_eq!((undo_len(&w), undo_label(&w).as_deref()), (steps + 1, Some("Layer Properties")));
+    press(&mut w, "layers.row.0.visible");
+    assert!(usable(&w, "layers.apply"));
+    press(&mut w, "layers.cancel");
+    w.rest();
+    assert_eq!(layers(&mut w)[0]["visible"], false, "Cancel keeps what was applied and drops the rest");
+}
+
+/// R34 (e), V42: with no drawing open Home, Editing, Layers is greyed. On a new blank drawing with nothing selected it is live, Layer Properties... is live and
+/// Assign to Layer... greyed.
+#[test]
+fn the_layers_menu_is_greyed_with_no_drawing_and_assign_needs_a_selection() {
+    let app = DiacraftApp::new(Session::new(), None).with_inline_pictures(bundled_drawer());
+    let mut w = window(app, [1600.0, 900.0]);
+    w.rest();
+    assert!(!usable(&w, "ribbon.Home.LayersMenu"), "greyed with no drawing");
+    run_command(&mut w, "file.new", json!({}));
+    assert!(usable(&w, "ribbon.Home.LayersMenu"), "live on a new blank drawing");
+    press(&mut w, "ribbon.Home.LayersMenu");
+    w.rest();
+    assert!(usable(&w, "menu.LayerPropertiesDialog"));
+    assert!(!usable(&w, "menu.LayerDialog"), "Assign to Layer... needs a selection");
+}
+
+/// R34 (d) as the owner ruled it, V42: Remove on a layer with shapes asks three ways. Cancel keeps the layer, and deleting the layer with its shapes deletes only those that
+/// are on that layer alone.
+#[test]
+fn delete_with_shapes_keeps_a_shape_that_is_on_another_layer_too() {
+    let mut w = edit_window([1280.0, 900.0]);
+    let ids = three_shapes(&mut w);
+    for name in ["A", "B"] {
+        run_command(&mut w, "layer.add", json!({"name": name}));
+    }
+    run_command(&mut w, "layer.assign", json!({"ids": [ids[0]], "layers": ["A"]}));
+    run_command(&mut w, "layer.assign", json!({"ids": [ids[1]], "layers": ["A", "B"]}));
+    let steps = undo_len(&w);
+    run_command(&mut w, "window.layerProperties", json!({}));
+    press(&mut w, "layers.row.0.name");
+    press(&mut w, "layers.remove");
+    for answer in ["layers.remove_with_shapes", "layers.remove_keep", "layers.remove_cancel"] {
+        assert!(usable(&w, answer), "the question has its three answers: {answer}");
+    }
+    press(&mut w, "layers.remove_cancel");
+    assert_eq!(w.state().layer_properties_names(), ["A", "B"], "Cancel keeps the layer");
+    press(&mut w, "layers.remove");
+    press(&mut w, "layers.remove_with_shapes");
+    assert_eq!(w.state().layer_properties_names(), ["B"]);
+    assert_eq!(shape_ids(&w), ids, "every shape is still on the page");
+    press(&mut w, "layers.apply");
+    w.rest();
+    assert_eq!(layers(&mut w).iter().map(|l| l["name"].clone()).collect::<Vec<_>>(), [json!("B")]);
+    assert_eq!(shape_ids(&w), [ids[1], ids[2]], "the shape on A alone is gone, the one on B too is kept");
+    assert_eq!(members(&w, ids[1]).as_deref(), Some("0"), "on B alone");
+    assert_eq!(undo_len(&w), steps + 1);
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(layers(&mut w).len(), 2);
+    assert_eq!(shape_ids(&w), ids);
+    assert_eq!(members(&w, ids[1]).as_deref(), Some("0;1"));
+}
+
+/// Pictures of the Layers dialogs, written to the folder `LAYERS_SHOTS` names, in a wide and a narrow window: New Layer over the Layer dialog on a page with no layer, the
+/// Layer dialog with the layer it named, Layer Properties with Apply greyed, and New Layer refusing a name over it. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the Layers dialogs to LAYERS_SHOTS, for a person to look at"]
+fn a_look_at_the_layers_dialogs() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("LAYERS_SHOTS").expect("LAYERS_SHOTS names the folder to write to"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (size, wide) in [([1280.0_f32, 900.0], "wide"), ([640.0, 480.0], "narrow")] {
+        let textures = Textures::default();
+        let app = DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None).with_inline_pictures(bundled_drawer());
+        let mut w = crate::support::fast_window_with(app, size, textures.clone());
+        w.rest();
+        let ids = three_shapes(&mut w);
+        let shot = |w: &Window, name: &str| save_png(&dir.join(format!("{wide}-{name}.png")), paint(w, &textures));
+        run_command(&mut w, "edit.select", json!({"ids": [ids[0]]}));
+        run_command(&mut w, "window.assignLayer", json!({}));
+        shot(&w, "1-prompt-on-a-page-with-no-layer");
+        give_name(&mut w, "Walls");
+        shot(&w, "2-layer-dialog-after-the-prompt");
+        press(&mut w, "assign.cancel");
+        w.rest();
+        run_command(&mut w, "layer.add", json!({"name": "Walls"}));
+        run_command(&mut w, "window.layerProperties", json!({}));
+        shot(&w, "3-layer-properties-apply-greyed");
+        press_new(&mut w, "layers.new");
+        give_name(&mut w, "Walls");
+        shot(&w, "4-new-layer-refuses-a-name");
+        assert_eq!(w.state().ui_panics(), 0);
+    }
 }

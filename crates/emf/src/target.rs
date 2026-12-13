@@ -388,10 +388,24 @@ impl EmfTarget {
             self.out.simple(ty::DELETEOBJECT, &[slot]);
             self.null_brush = true;
         }
+        self.release_font();
+    }
+
+    /// Selects the stock font and deletes the live one, if one is live (the font's part). A run above 12 pt is written with a
+    /// font of its own on each side of a change of the map.
+    pub(crate) fn release_font(&mut self) {
         if let Some((slot, _)) = self.font.take() {
             self.out.simple(ty::SELECTOBJECT, &[DEVICE_DEFAULT_FONT]);
             self.out.simple(ty::DELETEOBJECT, &[slot]);
         }
+    }
+
+    /// `EMR_SETVIEWPORTEXTEX` for units of `twips` twips each: the picture's size in pixels times `twips`, which maps the window extent in
+    /// twips so that one unit is `twips` / 15 pixels on each axis. `twips` 1 gives the prologue's map back. The most `twips` is 202 and
+    /// the longest side 19,200 pixels, so nothing wraps.
+    pub(crate) fn set_text_units(&mut self, twips: u32) {
+        let extent = [self.width.saturating_mul(twips), self.height.saturating_mul(twips)];
+        self.out.simple(ty::SETVIEWPORTEXTEX, &extent);
     }
 
     /// `EMR_SAVEDC` after the clean-up, or false (the file refused) past [`MAX_SAVES`].
@@ -1388,3 +1402,6 @@ impl Target for EmfTarget {
         crate::text::write_run(self, run, self.to_px)
     }
 }
+
+#[cfg(kani)]
+mod kani_k10;

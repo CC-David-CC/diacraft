@@ -153,3 +153,26 @@ fn a_scratch_folder_never_takes_or_removes_a_folder_it_did_not_make() {
     assert_eq!(std::fs::read(stale.join("keep")).unwrap(), b"x".to_vec(), "the folder the test did not make is left alone");
     assert!(stale.is_dir());
 }
+
+#[test]
+fn scenejson_open_is_the_engine_open() {
+    use diacraft_engine::file_access::{self, AutomationRoots};
+    use diacraft_testkit::scenejson::{encoded, rect};
+    let folder = Folder::new();
+    let other = Folder::new();
+    let bytes = encoded(&[rect("a", 0., 0., 96., 48.)]);
+    let path = folder.write("scene.json", &bytes);
+    let outside = other.write("outside.json", &bytes);
+    let roots = AutomationRoots::new(&[folder.path()], &[folder.path()]).unwrap().unwrap();
+    let mut server = Server::new();
+    let denied = file_access::confine(Some(&roots), || server.run("file.open", json!({"path":outside}))).unwrap_err();
+    assert!(denied.contains("--automation-read-root"), "{denied}");
+    let opened = file_access::confine(Some(&roots), || server.run("file.open", json!({"path":path}))).unwrap();
+    assert_eq!(opened["file"]["variant"], "excalidraw");
+    assert_eq!(opened["file"]["form"], "scene");
+    assert_eq!(opened["title"], "scene");
+    assert_eq!(opened["history"], json!({"undo":0,"redo":0}));
+    assert_eq!(opened["file"]["new_from_import"], true);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert!(server.run("file.save", json!({})).unwrap_err().contains("file.save_as"));
+}

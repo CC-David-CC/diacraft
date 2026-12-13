@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_fonts::script::FontSlot;
+use diacraft_sort::SharedSort as _;
 
 use diacraft_doc::{
     Document, HeldStyleValue, MAX_LIST_LEVELS, OdfListLevel, OdfParagraph, OdfRun, OdfText, RawAttrs, RawElement, RawNode, Row, Shape, Sheet,
@@ -892,7 +893,7 @@ impl Editor<'_, '_> {
         // The held spans in the order they begin, outer first, so that the writing is the same on every machine (the map's order is not).
         let mut wanted: Vec<(&(usize, usize), &&OdfRun)> = span_by.iter().filter(|(range, _)| !seen.contains(range)).collect();
         self.work.charge_steps(wanted.len().saturating_mul(2))?;
-        wanted.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(b.0.1.cmp(&a.0.1)));
+        wanted.shared_sort_by(|a, b| a.0.0.cmp(&b.0.0).then(b.0.1.cmp(&a.0.1)));
         for (&(from, to), run) in wanted {
             let Some(stamp) = run.style.stamp else { continue };
             let Some(name) = run.style.name.as_deref() else { continue };
@@ -1518,9 +1519,9 @@ impl Editor<'_, '_> {
     ) -> Result<String, WriteError> {
         let total = para.count;
         // Outer first: by place, the longer first, and the order they were made in (the sort is stable).
-        covers.sort_by(|a, b| a.from.cmp(&b.from).then(b.to.cmp(&a.to)));
-        marks.sort_by_key(|m| m.0);
-        fields.sort_by_key(|f| f.at);
+        covers.shared_sort_by(|a, b| a.from.cmp(&b.from).then(b.to.cmp(&a.to)));
+        marks.shared_sort_by_key(|m| m.0);
+        fields.shared_sort_by_key(|f| f.at);
         let mut cuts: Vec<usize> = Vec::new();
         cuts.try_reserve(2 + covers.len() * 2 + fields.len() * 2 + marks.len())
             .map_err(|_| WriteError::Limit { what: "memory for the runs of a paragraph", max: covers.len() as u64 })?;
@@ -2006,7 +2007,7 @@ fn list_signature(text: &str) -> Option<String> {
 /// **A held cover that would be nested deeper than `max_depth` is not written either** (the part must stay as deep as the files DiaCraft reads allow, and the model's own runs go inside it):
 /// the stack of the sweep is the nesting.
 fn drop_crossing(covers: &mut Vec<Cover>, max_depth: usize) -> usize {
-    covers.sort_by(|a, b| a.from.cmp(&b.from).then(b.to.cmp(&a.to)));
+    covers.shared_sort_by(|a, b| a.from.cmp(&b.from).then(b.to.cmp(&a.to)));
     let mut stack: Vec<usize> = Vec::new();
     let mut dropped = vec![false; covers.len()];
     for i in 0..covers.len() {

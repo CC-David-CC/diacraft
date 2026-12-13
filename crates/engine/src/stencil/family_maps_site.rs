@@ -14,14 +14,11 @@
 //!   copy keeps its own copy, as every drawing does with a master the catalogue does not know. Its ordinal is never used.
 //! * The twelve tiles of Garden Accessories are fill patterns only: hidden masters that declare a repeated fill pattern (`Catalog::pattern`), offered in the
 //!   fill pattern list while Garden Accessories is open, and never dropped as scenery (a drop by id is refused in words, `shape.drop`).
-//! * The stencils' own rules: road widths from the page ([`roads`]), smart roads and junctions ([`smart`]), parking that lays itself out
-//!   ([`parking`]), and the show and hide items of the menus ([`finish`]).
+//! * The stencils' own rules: road widths from the page (`hooks::road_width`), smart roads and junctions (`hooks::smart_roads`), parking that lays itself
+//!   out (`hooks::parking`), and the show and hide items of the menus ([`finish`]).
 
 mod finish;
 mod looks;
-mod parking;
-mod roads;
-mod smart;
 mod spec;
 mod tables;
 
@@ -50,17 +47,11 @@ fn extra_of(spec: &MasterSpec) -> Option<&'static spec::Extra> {
     table.binary_search_by_key(&spec.identity, |e| e.identity).ok().and_then(|at| table.get(at))
 }
 
-/// The writes of a drag of a control handle the family gives a law of its own: a road's or a metro line's width handle; `None` for every other drag.
-pub(super) fn control_drag_writes(
-    spec: &MasterSpec,
-    doc: &diacraft_doc::Document,
-    page: u32,
-    id: u32,
-    row: &str,
-    delta: (f64, f64),
-) -> Option<serde_json::Value> {
+/// The behaviour codes of the width handle of a road or a metro line, as the family's tables have it: for the test that holds the hooks' table to them.
+#[cfg(test)]
+pub(in crate::stencil) fn width_handle(spec: &MasterSpec) -> Option<(u8, u8)> {
     let handle = extra_of(spec)?.handles.first()?;
-    roads::control_drag_writes(handle, doc, page, id, row, delta)
+    matches!(handle.tip, "Modify Road Width" | "Modify Metro Line Width").then_some((handle.xcon, handle.ycon))
 }
 
 /// The Shape Data rows a drop of `spec` puts on the page when it has none of that name: a road's and a metro line's base width; none for any other master.

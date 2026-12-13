@@ -36,8 +36,7 @@ pub(crate) enum Ns {
     Dr3d,
     /// The prefix `xml`, bound without a declaration (XML Namespaces 1.0, section 3).
     Xml,
-    /// DiaCraft's own extension, `urn:app.diacraft:extension`, **and the namespace that builds made before the id moved to `diacraft.app` wrote**
-    /// (`urn:io.github.one_bit.diacraft:extension`, APPID): both are DiaCraft's own, read alike. A writer writes the first only.
+    /// DiaCraft's own extension, `urn:app.diacraft:extension`.
     Diacraft,
     /// LibreOffice's pre-standard office namespace, `http://openoffice.org/2009/office`: a drawing it saves holds a page's comments as `officeooo:annotation`.
     Officeooo,
@@ -76,7 +75,7 @@ pub(crate) fn ns_of_uri(uri: &str) -> Ns {
         // The pre-standard URIs (module documentation).
         "http://www.w3.org/1999/XSL/Format" => Ns::Fo,
         "http://www.w3.org/2000/svg" => Ns::Svg,
-        _ if diacraft_doc::is_diacraft_urn(uri) => Ns::Diacraft,
+        diacraft_doc::DIACRAFT_URN => Ns::Diacraft,
         _ => Ns::Other,
     }
 }

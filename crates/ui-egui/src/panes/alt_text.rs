@@ -432,7 +432,7 @@ impl DiacraftApp {
         let quiet = view.blocked.as_deref().or(side.read_only.as_deref());
         let enabled = quiet.is_none();
         let field = Field { label: access, name, shown: Some(side.shown.clone()), enabled, why_not: quiet, target: Some(Target { page, ids }) };
-        self.pane_box(ui, t, field, None, BoxLook { rows, hint: side.hint.as_deref(), limit: BOX_CHARS, stacked: true });
+        self.pane_box(ui, t, field, None, BoxLook { rows, hint: side.hint.as_deref(), limit: BOX_CHARS, stacked: true, label_lines: false });
         if enabled {
             let typed = self.pane_field_text(name).map_or(0, |text| text.chars().count());
             let words = if typed >= BOX_CHARS {

@@ -12,7 +12,7 @@
 //! fields of Size & Position send `shape.move`, `shape.size`, `shape.rotate`, `shape.pin`, `shape.set_end` and `shape.set_length`, Format Shape sends the
 //! window's `format.shape` (and `shape.format` with the ids of the shapes a typed weight or rounding was for), Pan & Zoom changes the view (`view.zoom`,
 //! `view.pan`) and Drawing Explorer goes to a page (`page.select`). **What is only view state of a pane is not a command**: the Fill & Line and Effects
-//! tabs of Format Shape.
+//! tabs of Format Shape, and which sections of the Effects tab are open (`effect_sections.rs`).
 //!
 //! Choices no specification settles (ours): the stack shares the dock's height equally among its spaces; a pane takes a space of its own at the bottom of the
 //! stack when it opens; the dock is as wide as the person drags it, from 200 points up to 45% of the window; a pane cannot float.
@@ -21,17 +21,26 @@ use egui::{Align2, CornerRadius, Frame, Rect, Sense, Stroke, Ui, UiBuilder, pos2
 use serde_json::Value;
 
 use crate::app::DiacraftApp;
+use crate::external_data::DataDock;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, label_colour, paint_button_bg, text_width};
 
 mod accessibility;
 pub(crate) mod alt_text;
+mod data_graphic_fields;
+mod effect_3d;
+mod effect_art;
+mod effect_fields;
+mod effect_sections;
 mod explorer;
 mod fields;
 mod format_fx;
 mod format_shape;
+mod issues;
 mod pan_zoom;
 mod shape_data;
+mod shape_data_sets;
 mod size_position;
 
 pub use explorer::Branch;
@@ -47,16 +56,45 @@ pub enum Pane {
     DrawingExplorer,
     /// The Shape Data window (`panes/shape_data.rs`).
     ShapeData,
+    /// The Shape Data Sets window (`panes/shape_data_sets.rs`), which the Shape Data window's right-click menu opens.
+    ShapeDataSets,
     /// The Comments pane (`comments_ui.rs`).
     Comments,
     /// The Accessibility Assistant pane that Review, Accessibility, Check Accessibility opens (`panes/accessibility.rs`).
     Accessibility,
+    /// The Issues pane that Process, Diagram Validation, Check Diagram opens (`panes/issues.rs`).
+    Issues,
+    /// The Help pane (`help/mod.rs`), which the Help tab, F1 and `window.help` open.
+    Help,
+    /// The Compare pane (`compare_ui.rs`), which Review, Compare, Compare Drawings opens.
+    Compare,
+    /// The Data Graphic Fields pane (`panes/data_graphic_fields.rs`), which Data, Show/Hide, Data Graphic Fields opens.
+    DataGraphicFields,
+    /// The External Data window while it docks at the right (`external_data/`): it docks below the drawing instead until its menu moves it here, so it
+    /// is opened and closed through the window's own command ([`DiacraftApp::set_external_data_shown`]).
+    ExternalData,
+    /// The Refresh Conflicts pane (`refresh_conflicts.rs`), which a refresh that leaves conflicts opens.
+    RefreshConflicts,
 }
 
 impl Pane {
-    /// Every pane, in the order the View tab lists them (then Format Shape and Drawing Explorer, which other places open, Shape Data, which the Data tab and the shape's menu open, Comments, which the Review tab and the title bar open, and Accessibility, which the Review tab opens).
-    pub const ALL: [Pane; 7] =
-        [Pane::SizePosition, Pane::FormatShape, Pane::PanZoom, Pane::DrawingExplorer, Pane::ShapeData, Pane::Comments, Pane::Accessibility];
+    /// Every pane, in the order the View tab lists them (then Format Shape and Drawing Explorer, which other places open, Shape Data, which the Data tab and the shape's menu open, Shape Data Sets, which the Shape Data window's menu opens, Comments, which the Review tab and the title bar open, Accessibility, which the Review tab opens, Help, Compare, Data Graphic Fields and the External Data window, which the Data tab opens).
+    pub const ALL: [Pane; 14] = [
+        Pane::SizePosition,
+        Pane::FormatShape,
+        Pane::PanZoom,
+        Pane::DrawingExplorer,
+        Pane::ShapeData,
+        Pane::ShapeDataSets,
+        Pane::Comments,
+        Pane::Accessibility,
+        Pane::Issues,
+        Pane::Help,
+        Pane::Compare,
+        Pane::DataGraphicFields,
+        Pane::ExternalData,
+        Pane::RefreshConflicts,
+    ];
 
     /// The word the window's commands and the elements of `ui.elements` call it.
     pub const fn word(self) -> &'static str {
@@ -66,8 +104,15 @@ impl Pane {
             Pane::PanZoom => "pan_zoom",
             Pane::DrawingExplorer => "drawing_explorer",
             Pane::ShapeData => "shape_data",
+            Pane::ShapeDataSets => "shape_data_sets",
             Pane::Comments => "comments",
             Pane::Accessibility => "accessibility",
+            Pane::Issues => "issues",
+            Pane::Help => "help",
+            Pane::Compare => "compare",
+            Pane::DataGraphicFields => "data_graphic_fields",
+            Pane::ExternalData => "external_data",
+            Pane::RefreshConflicts => "refresh_conflicts",
         }
     }
 
@@ -79,8 +124,15 @@ impl Pane {
             Pane::PanZoom => "Pan & Zoom",
             Pane::DrawingExplorer => "Drawing Explorer",
             Pane::ShapeData => "Shape Data",
+            Pane::ShapeDataSets => "Shape Data Sets",
             Pane::Comments => "Comments",
             Pane::Accessibility => "Accessibility Assistant",
+            Pane::Issues => "Issues",
+            Pane::Help => "Help",
+            Pane::Compare => "Compare",
+            Pane::DataGraphicFields => "Data Graphic Fields",
+            Pane::ExternalData => "External Data",
+            Pane::RefreshConflicts => "Refresh Conflicts",
         }
     }
 
@@ -121,10 +173,16 @@ pub struct PanesState {
     pub(crate) explorer: explorer::ExplorerState,
     /// The last `shapedata.list` the Shape Data window asked, and the variable list row being typed in (`shape_data.rs`).
     pub(crate) data: shape_data::DataCache,
+    /// What the Shape Data Sets window has chosen and ticked, and the name being typed in it (`shape_data_sets.rs`).
+    pub(crate) sets: shape_data_sets::SetsState,
     /// The last reading of the shapes' alt text that the Alt Text tab of Format Shape drew (`alt_text.rs`).
     pub(crate) alt: alt_text::AltCache,
     /// The Accessibility pane's last check, the finding selected and how often it has checked (`accessibility.rs`).
     pub(crate) access: accessibility::AccessState,
+    /// The Issues pane's list, the issue selected and the box that says no issue was found (`issues.rs`).
+    pub(crate) issues: issues::IssuesState,
+    /// The field highlighted in Data Graphic Fields and the last reading of the page's fields (`data_graphic_fields.rs`).
+    pub(crate) data_fields: data_graphic_fields::FieldsState,
 }
 
 /// The height of a space's header, in points.
@@ -239,6 +297,12 @@ impl DiacraftApp {
                 msg: format!("no pane `{}`; the panes are: {}", diacraft_engine::shown(name, 32), names.join(", ")),
             }
         })?;
+        // The External Data window is shown where it docks, which may be below the drawing.
+        if pane == Pane::ExternalData {
+            let on = shown.unwrap_or(!self.external_data_shown());
+            self.set_external_data_shown(on);
+            return Ok(());
+        }
         match shown.unwrap_or(!self.ui.panes.is_open(pane)) {
             true => self.ui.panes.open(pane),
             false => self.ui.panes.close(pane),
@@ -255,6 +319,10 @@ impl DiacraftApp {
             None => None,
             Some(w) => Some(Pane::from_name(w).ok_or_else(|| bad(format!("no pane `{}`", diacraft_engine::shown(w, 32))))?),
         };
+        // Docking the External Data window with a pane, or in a space of its own, moves it to the right dock. Nothing moves when the pane named is not open.
+        if pane == Pane::ExternalData && with.is_none_or(|w| w == pane || self.ui.panes.is_open(w)) {
+            self.set_external_data_dock(DataDock::Right);
+        }
         if !self.ui.panes.dock(pane, with) {
             return Err(bad(format!("`{}` is not open, so a pane cannot share its space", with.map_or("", Pane::title))));
         }
@@ -287,9 +355,12 @@ impl DiacraftApp {
     /// The dock at the right of the drawing area, when a pane is open. Drawn before the page tabs and the drawing area, so that the tabs and the page keep the room
     /// that is left.
     pub(crate) fn right_dock(&mut self, ui: &mut Ui, t: Tokens) {
+        // Where the Help pane is, when this frame draws it.
+        self.help_area(None);
         self.ui.panes.fields.next_frame();
         self.ui.panes.alt.next_frame();
         self.ui.panes.access.next_frame();
+        self.ui.panes.issues.next_frame();
         // (A value typed in a field is sent at the top of the frame, by `ui`, whether or not a pane is open.)
         self.forget_stale_refusal();
         if self.ui.panes.spaces.is_empty() {
@@ -336,28 +407,70 @@ impl DiacraftApp {
         let tabs = if space.panes.len() > 1 { TABS_H } else { 0.0 };
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H));
         let body = Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), (rect.bottom() - tabs).max(head.bottom())));
+        // The Help pane has a bar that stays and a topic that scrolls under it, so it lays itself out (`help/pane.rs`), in a ui whose ids do not change when it is
+        // drawn above a dialog instead (`help/over_dialog.rs`), so that its scroll and focus stay.
+        if pane == Pane::Help {
+            let whole = Rect::from_min_max(rect.min, pos2(rect.right(), body.bottom()));
+            if self.help_dialog_up() {
+                self.help_leave_to_dialog(whole);
+            } else {
+                self.help_area(Some(rect));
+                let mut inner = ui.new_child(UiBuilder::new().max_rect(whole).scope_id(egui::Id::unique("help.pane")));
+                inner.set_clip_rect(whole);
+                self.help_space(&mut inner, t, whole);
+            }
+            if tabs > 0.0 {
+                let row = Rect::from_min_max(pos2(rect.left(), rect.bottom() - tabs), rect.max);
+                self.pane_tabs(ui, t, index, &space, row);
+            }
+            return;
+        }
         self.note(format!("pane.{}", pane.word()), rect, true);
         self.pane_head(ui, t, pane, head);
         let mut inner = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(0.0, 0.0))));
         inner.set_clip_rect(body);
-        egui::ScrollArea::vertical().id_salt(("pane_body", pane.word())).auto_shrink([false, false]).show(&mut inner, |ui| {
-            egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 6, top: 8, bottom: 8 }).show(ui, |ui| {
-                ui.set_width(body.width() - 28.0);
-                match pane {
-                    Pane::SizePosition => self.size_position_body(ui, t),
-                    Pane::FormatShape => self.format_shape_body(ui, t),
-                    Pane::PanZoom => self.pan_zoom_body(ui, t, body),
-                    Pane::DrawingExplorer => self.explorer_body(ui, t),
-                    Pane::ShapeData => self.shape_data_body(ui, t),
-                    Pane::Comments => self.comments_body(ui, t),
-                    Pane::Accessibility => self.accessibility_body(ui, t),
-                }
+        // The External Data window has a list that scrolls and tabs of its own, so it lays itself out (`external_data/`).
+        if pane == Pane::ExternalData {
+            self.external_data_content(&mut inner, t, body);
+            self.note("externaldata", body, true);
+        } else {
+            egui::ScrollArea::vertical().id_salt(("pane_body", pane.word())).auto_shrink([false, false]).show(&mut inner, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 6, top: 8, bottom: 8 }).show(ui, |ui| {
+                    ui.set_width(body.width() - 28.0);
+                    match pane {
+                        Pane::SizePosition => self.size_position_body(ui, t),
+                        Pane::FormatShape => self.format_shape_body(ui, t),
+                        Pane::PanZoom => self.pan_zoom_body(ui, t, body),
+                        Pane::DrawingExplorer => self.explorer_body(ui, t),
+                        Pane::ShapeData => self.shape_data_body(ui, t),
+                        Pane::ShapeDataSets => self.shape_data_sets_body(ui, t),
+                        Pane::Comments => self.comments_body(ui, t),
+                        Pane::Accessibility => self.accessibility_body(ui, t),
+                        Pane::Compare => self.compare_body(ui, t),
+                        Pane::Issues => self.issues_body(ui, t),
+                        Pane::DataGraphicFields => self.data_graphic_fields_body(ui, t),
+                        Pane::RefreshConflicts => self.refresh_conflicts_body(ui, t),
+                        // Drawn above.
+                        Pane::Help | Pane::ExternalData => {}
+                    }
+                });
             });
-        });
+        }
         if tabs > 0.0 {
             let row = Rect::from_min_max(pos2(rect.left(), rect.bottom() - tabs), rect.max);
             self.pane_tabs(ui, t, index, &space, row);
         }
+    }
+
+    /// The Help pane in `area`: its header and its body. Noted as `pane.help`.
+    pub(crate) fn help_space(&mut self, ui: &mut Ui, t: &Tokens, area: Rect) {
+        let head = Rect::from_min_size(area.min, vec2(area.width(), HEAD_H));
+        let body = Rect::from_min_max(pos2(area.left(), head.bottom()), pos2(area.right(), area.bottom().max(head.bottom())));
+        self.note(format!("pane.{}", Pane::Help.word()), area, true);
+        self.pane_head(ui, t, Pane::Help, head);
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(body));
+        inner.set_clip_rect(body);
+        self.help_pane_body(&mut inner, t, body);
     }
 
     /// The title, the menu of the docking choices and the close button.
@@ -392,7 +505,7 @@ impl DiacraftApp {
             ui.painter().circle_filled(menu.center() + vec2(dx, 0.0), 1.4, t.text_dim);
         }
         self.note(format!("pane.{}.menu", pane.word()), menu, true);
-        self.pane_menu(&resp.on_hover_text(words), pane);
+        self.pane_menu(&resp.screen_tip(words), pane);
         // The close button, an X drawn in code.
         let resp = ui.interact(close, ui.scope_id().with(("pane_close", pane.word())), Sense::click());
         let words = format!("Close {}", pane.title());
@@ -403,7 +516,7 @@ impl DiacraftApp {
         ui.painter().line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
         ui.painter().line_segment([c + vec2(-r, r), c + vec2(r, -r)], stroke);
         self.note(format!("pane.{}.close", pane.word()), close, true);
-        if resp.on_hover_text(words).clicked() {
+        if resp.screen_tip(words).clicked() {
             let _ = self.execute("window.pane", &serde_json::json!({ "pane": pane.word(), "shown": false }));
         }
     }
@@ -413,6 +526,7 @@ impl DiacraftApp {
         match pane {
             Pane::SizePosition => self.size_position_title(),
             Pane::ShapeData => self.shape_data_title(),
+            Pane::Compare => self.compare_title(),
             other => other.title().to_owned(),
         }
     }
@@ -421,8 +535,14 @@ impl DiacraftApp {
     fn pane_menu(&mut self, resp: &egui::Response, pane: Pane) {
         let t = Tokens::get(&resp.ctx);
         let mut chosen: Option<Choice> = None;
+        // The External Data window's own rows (`external_data/menu.rs`), over the rows of every pane and, for Close, under them.
+        let mut data: Option<Value> = None;
         egui::Popup::menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
             ui.set_width(210.0);
+            if pane == Pane::ExternalData {
+                data = self.external_data_dock_rows(ui, &t);
+                ui.separator();
+            }
             let layout = self.ui.panes.spaces.clone();
             let shared = layout.iter().find(|s| s.panes.contains(&pane)).is_some_and(|s| s.panes.len() > 1);
             let others: Vec<Pane> = Pane::ALL.into_iter().filter(|p| *p != pane && self.ui.panes.is_open(*p)).collect();
@@ -442,7 +562,16 @@ impl DiacraftApp {
             if self.pane_menu_row(ui, &t, "pane.menu.down", "Move the space down", at + 1 < layout.len()) {
                 chosen = Some(Choice::Down);
             }
+            if pane == Pane::ExternalData {
+                ui.separator();
+                let close = self.external_data_close_row(ui, &t);
+                data = data.take().or(close);
+            }
         });
+        if let Some(params) = data {
+            // The rows of the menu send what the command takes.
+            let _ = self.execute("window.externalData", &params);
+        }
         let sent = match chosen {
             Some(Choice::Share(other)) => Some(("window.paneDock", serde_json::json!({ "pane": pane.word(), "with": other.word() }))),
             Some(Choice::Own) => Some(("window.paneDock", serde_json::json!({ "pane": pane.word() }))),
@@ -495,12 +624,15 @@ impl DiacraftApp {
     /// keyed by the revision alone would show the old drawing's numbers for the new one until the first edit. The questions about saving the old drawing are
     /// closed too (`forget_save_questions`).
     pub(crate) fn drawing_replaced(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.retire_recovery();
         self.ui.generation = self.ui.generation.wrapping_add(1);
         self.close_wizard();
         // A new or an opened drawing closes stencils: the sessions that draw their tiles must not keep their models alive.
         self.ui.stencils.forget_scratch();
         self.ui.new_page.initial_blank = None;
         self.forget_save_questions();
+        self.ui.break_master = None;
         // The card of an import was about the drawing that is gone.
         self.forget_import_note();
         self.forget_edits();
@@ -508,8 +640,11 @@ impl DiacraftApp {
         self.ui.panes.pan_zoom.forget_picture();
         self.ui.panes.explorer.forget_tree();
         self.forget_shape_data_pane();
+        self.forget_data_sets_pane();
         self.forget_alt_pane();
         self.forget_access_pane();
+        self.forget_issues_pane();
+        self.forget_data_fields_pane();
         self.ui.format.forget_looks();
         // The sheets open were the old drawing's (`sheet/mod.rs`).
         self.forget_sheets();

@@ -281,8 +281,8 @@ pub(crate) fn take_next_format(doc: &mut Document, page: u32, id: u32) -> Result
 }
 
 /// A copy of the drawing that holds the shape the Rectangle tool would draw on `page` now: on a page of its own, with `page`'s sheet and background page and no other shape,
-/// given the page's theme as a drawn shape is and the next shape's cells. → the copy, the probe's page and the probe's `ID`.
-fn probe(doc: &Document, page: u32) -> Result<(Document, u32, u32), Problem> {
+/// given the page's theme as a drawn shape is (with `follow`, Apply Theme to New Shapes) and the next shape's cells. → the copy, the probe's page and the probe's `ID`.
+fn probe(doc: &Document, page: u32, follow: bool) -> Result<(Document, u32, u32), Problem> {
     let source = doc.page(page).ok_or_else(|| Problem::bad(format!("there is no page {page}")))?;
     let probe_page = doc.pages.iter().map(|p| p.id).max().unwrap_or(0).checked_add(1).ok_or_else(|| Problem::failed("no page ids are left"))?;
     let mut own = Page::new(probe_page, "Next shape");
@@ -292,14 +292,15 @@ fn probe(doc: &Document, page: u32) -> Result<(Document, u32, u32), Problem> {
     copy.pages.push(Arc::new(own));
     let drawn = pen::draw(Tool::Rectangle, &[(0.0, 0.0), (1.0, 1.0)], &Settings::default())?;
     let made = add_drawn_shape_above(&mut copy, probe_page, Tool::Rectangle, &drawn, 0)?;
-    crate::theme::follow_page_theme(&mut copy, probe_page, made.id)?;
+    crate::theme::new_shapes(&mut copy, probe_page, &[made.id], follow)?;
     take_next_format(&mut copy, probe_page, made.id)?;
     Ok((copy, probe_page, made.id))
 }
 
-/// What the next shape drawn on `page` looks like: the look ([`look_of`]) of the shape the Rectangle tool would draw there now. What the controls show with nothing selected.
-pub fn next_shape_look(doc: &Document, page: u32) -> Result<ShapeLook, Problem> {
-    let (copy, probe_page, id) = probe(doc, page)?;
+/// What the next shape drawn on `page` looks like: the look ([`look_of`]) of the shape the Rectangle tool would draw there now, with the page's theme where `follow` (Apply Theme to New
+/// Shapes) is on. What the controls show with nothing selected.
+pub fn next_shape_look(doc: &Document, page: u32, follow: bool) -> Result<ShapeLook, Problem> {
+    let (copy, probe_page, id) = probe(doc, page, follow)?;
     let mut looks = look_of(&copy, probe_page, &[id])?;
     if looks.is_empty() {
         return Err(Problem::failed("the next shape has no look"));
@@ -322,9 +323,10 @@ fn changed_cells(before: &Sheet, after: &Sheet) -> Vec<(CellAddr, Cell)> {
 }
 
 /// Sets what the next shapes drawn take: `shape` and `text` are put on the probe of `page` as `shape.format` and `text.format` put them on a shape, and what they
-/// changed is written into DiaCraft's data. → whether the drawing changed: a press that changes nothing on the probe (Bold on a next shape that is bold) writes nothing.
-pub fn format_next_shape(doc: &mut Document, page: u32, shape: &ShapeFormat, text: &TextFormat) -> Result<bool, Problem> {
-    let (mut copy, probe_page, id) = probe(doc, page)?;
+/// changed is written into DiaCraft's data. → whether the drawing changed: a press that changes nothing on the probe (Bold on a next shape that is bold) writes nothing. `follow` is
+/// Apply Theme to New Shapes, as [`next_shape_look`] takes it.
+pub fn format_next_shape(doc: &mut Document, page: u32, shape: &ShapeFormat, text: &TextFormat, follow: bool) -> Result<bool, Problem> {
+    let (mut copy, probe_page, id) = probe(doc, page, follow)?;
     let before = sheet_of(&copy, probe_page, id)?;
     if *shape != ShapeFormat::default() {
         format_shapes(&mut copy, probe_page, &[id], shape)?;

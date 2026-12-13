@@ -24,6 +24,7 @@ use crate::file::{
 };
 use crate::memory::Reservation;
 use crate::nativefile::{self, NativeState};
+use crate::session::{Recorded, Restamp};
 use crate::{HeldMemory, Result, Session, template};
 use diacraft_native::Kind as NativeKind;
 
@@ -39,6 +40,13 @@ fn listed_warnings(first: Option<String>, reader: &[String], last: impl IntoIter
     first.into_iter().chain(reader.iter().take(room).cloned()).chain(last).collect()
 }
 
+/// The open's note of the picture shapes on the drawing's pages that show a picture with no visible pixels: one sentence with their count, a note the open
+/// makes itself (never cut), `None` when no shape shows one.
+fn no_visible_pixels_note(s: &Session) -> Option<String> {
+    let n = s.document().map_or(0, crate::draw::pictures::no_visible_pixels_count);
+    (n > 0).then(|| crate::draw::pictures::no_visible_pixels_words(n))
+}
+
 pub(super) fn specs() -> Vec<CommandSpec> {
     let mut specs = vec![
         cmd!(query "document.inspect", "Inspect Document", [], None, "none", has_document, inspect),
@@ -47,7 +55,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "New",
             ["File"],
             Some("Cmd+N"),
-            "template: text, optional, a built-in id from template.list or a template file (.diacraft-template, .otg, .vstx or .vstm), blank when omitted; units: metric or us for a built-in or blank drawing, defaulting to the system measurement region; wizard: optional object for a built-in startup wizard, either {empty:true} to create its template page or {input:{...}} with the complete parameters of its diagram builder",
+            "template: text, optional, a built-in id from template.list or a template file (.diacraft-template, .otg, .vstx or .vstm), blank when omitted; units: metric or us for a built-in or blank drawing, defaulting to the system measurement region; variant: text, optional, only with a built-in template that has variant_choices in template.list, which today is cross_functional_flowchart: cross_functional (the template's own drawing), horizontal, shared_process or vertical, the last three making their lanes with a sample flowchart on them (not with wizard or sample); wizard: optional object for a built-in startup wizard, either {empty:true} to create its template page or {input:{...}} with the complete parameters of its diagram builder; sample: text, optional, an id from sample.list: that sample diagram is made by running its script into a new drawing, unsaved and with no file, in the units given (not with template or wizard)",
             always,
             new
         ),
@@ -61,7 +69,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
              or a draw.io diagram (.drawio or .dio, and any file whose bytes are one, a .xml among them, and an SVG or a PNG image that holds a diagram, since the bytes decide and the window's Open dialog lists only .drawio and .dio): it opens as a new drawing that has no file, \
              clean and with nothing to undo, and the result's imported field says what the open left out, drew plainly or routed again (an opened diagram is a new drawing: file.save_as writes it as a .drawio file too, or as a .diacraft file, an .odg or a VSDX type, and its own file is written only by a save or an export that names it), \
              or an SVG drawing (.svg or .svgz, told by its bytes) that holds no diagram, which opens as a new drawing holding it as one picture in the middle of its page, with no file, clean and with nothing to undo, \
-             the result's warnings saying why a picture shows as a placeholder; \
+             the result's warnings saying why a picture shows as a placeholder, \
+             or a scene JSON drawing (.excalidraw or .json) or saved clipboard JSON payload: it opens as a new drawing with counted import notes and no source file to save over; \
              edit_template: true to open a template file itself, to change the template (false when left out: a template opens as a new drawing made from it, \
              which has no file until it is saved with file.save_as); \
              as_copy: true to open the file as a copy (Open a copy on a recent drawing's row): a new drawing that holds what the file holds, has no file, is clean and has nothing to undo, and that file.save_as \
@@ -103,12 +112,15 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Export",
             ["File"],
             None,
-            "path: where to write the picture, and its extension (.png, .svg or .pdf, in any case) says which, or a .drawio or .dio file, a copy of every page of the drawing as one diagram file, whose `written` field says what the file could not keep (a stencil is refused, a macro project is left out and said there), or a .drawio.svg or .drawio.png, the picture of one page with that diagram file inside it; \
-             page: the ID of the page to export (the first page that is not a background when left out, ignored for a .drawio file, which holds every page, and the page drawn by a .drawio.svg or .drawio.png); \
-             dpi: pixels to the inch of a PNG (96 when left out, above 0 and at most 2400, refused for a .drawio file); \
-             text: for an SVG or a PDF, `text` (the default: letters are text where the font allows it) or `outlines` (every letter as paths), refused for a .drawio file; \
-             transparent: true for no white paper under the drawing, refused for a .drawio file; \
-             compressed: true for the compressed form of a .drawio or .dio file, or of the file inside a .drawio.svg or .drawio.png (false when left out: plain). Another type takes no form from it",
+            "path: where to write the picture, and its extension (.png, .svg or .pdf, in any case) says which, or a .drawio or .dio file, a copy of every page of the drawing as one diagram file, whose `written` field says what the file could not keep (a stencil is refused, a macro project is left out and said there), or a .drawio.svg or .drawio.png, the picture of one page with that diagram file inside it, or an .html or .htm file, a web page: one file of inline SVG with a list of links to the pages, no script and nothing fetched, whose `pages`, `title` and `details` are below; \
+             page: the ID of the page to export (the first page that is not a background when left out, ignored for a .drawio file, which holds every page, and the page drawn by a .drawio.svg or .drawio.png, and the one page of a web page, which is refused with pages); \
+             pages: for a web page only, `all` (the default: every page that is not a background, in order) or a list of page ids (each a page of the drawing, refused with page); \
+             title: for a web page only, the title and heading of the page (the drawing's file name without its type when left out); \
+             details: for a web page only, true (the default) for a closed Shape data table under each page that has shown shape data rows, false for none; \
+             dpi: pixels to the inch of a PNG (96 when left out, above 0 and at most 2400, refused for a .drawio file or a web page); \
+             text: for an SVG, a PDF or a web page, `text` (the default: letters are text where the font allows it) or `outlines` (every letter as paths), refused for a .drawio file; \
+             transparent: true for no white paper under the drawing, refused for a .drawio file or a web page; \
+             compressed: true for the compressed form of a .drawio or .dio file, or of the file inside a .drawio.svg or .drawio.png (false when left out: plain). Another type takes no form from it, and a web page refuses it",
             has_document,
             export
         ),
@@ -215,10 +227,17 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     // The file that would be written, and what it is: a link is refused unless it leads to the open drawing, and then the drawing itself is.
     let target = save_target(path, s.path()).map_err(|e| failed(ID, format!("the picture could not be saved: {e}")))?;
     // A draw.io file is no picture: it is a copy of every page of the drawing, written by [`drawio::export`]. A diagram inside a picture is that picture of a page, holding the file.
+    // A web page is no picture of one page: every page of the drawing in one file of inline SVG, made by `crate::webpage`.
+    if webpage::is_web_page(&target) {
+        if is_the_open_drawing(&target, s.path()) {
+            return Err(failed(ID, "the picture could not be saved: that is the drawing's own file, which an export never writes"));
+        }
+        return webpage::export(s, ID, p, path, &target, text);
+    }
     let (format, image) = match Target::of_path(&target) {
         Target::Drawio => (None, None),
         Target::DrawioImage(image) => (Some(Picture::holding(image)), Some(image)),
-        _ => (Some(Picture::of(&target).ok_or_else(|| bad(ID, "the file name must end in .png, .svg, .pdf or .drawio"))?), None),
+        _ => (Some(Picture::of(&target).ok_or_else(|| bad(ID, "the file name must end in .png, .svg, .pdf, .html or .drawio"))?), None),
     };
     if is_the_open_drawing(&target, s.path()) {
         return Err(failed(ID, "the picture could not be saved: that is the drawing's own file, which an export never writes"));
@@ -281,11 +300,8 @@ fn draw_page<'d>(cmd: &str, doc: &'d Document, page: Option<u32>, drawing: &Draw
     let paper = (!drawing.transparent).then_some(Rgba::WHITE);
     let title = Some(page.name.to_string());
     let text = drawing.text;
-    // The machine's faces first, as the window lays text out, so that an export is set in the faces the person sees.
-    let mut renderer = Renderer::with_shared_fonts(crate::measure::renderer_fonts());
+    let mut renderer = export_renderer();
     renderer.set_paper(paper);
-    // A PNG is drawn on the machine's cores less one (`DIACRAFT_THREADS` says otherwise); the picture is the same bytes at any count.
-    renderer.set_parallel(Parallel::with_threads(default_threads()));
     let made: std::result::Result<Exported, ExportError> = match drawing.format {
         Picture::Png => export_png(&mut renderer, doc, page.id, drawing.dpi.unwrap_or(DEFAULT_DPI)),
         Picture::Svg => {
@@ -296,6 +312,14 @@ fn draw_page<'d>(cmd: &str, doc: &'d Document, page: Option<u32>, drawing: &Draw
         }
     };
     Ok(Drawn { page, exported: made.map_err(|e| failed(cmd, e.to_string()))? })
+}
+
+/// The renderer an export draws with: the machine's faces first, as the window lays text out, so that an export is set in the faces the person sees, and a PNG drawn on the machine's cores
+/// less one (`DIACRAFT_THREADS` says otherwise), the same bytes at any count.
+fn export_renderer() -> Renderer {
+    let mut renderer = Renderer::with_shared_fonts(crate::measure::renderer_fonts());
+    renderer.set_parallel(Parallel::with_threads(default_threads()));
+    renderer
 }
 
 /// `skipped` of an answer: what the picture left out or drew by a stand-in.
@@ -418,12 +442,20 @@ pub(crate) struct Made {
     path: std::path::PathBuf,
     target: std::path::PathBuf,
     settle: Settle,
+    /// What the drawing records once the file is on the disk ([`save_time`]).
+    recorded: Recorded,
 }
 
 impl Made {
     fn new(writer: Writer, format: FileFormat, result: Value, bytes: Vec<u8>, path: &Path, target: std::path::PathBuf, settle: Settle) -> Made {
         crate::file::note_save_made();
-        Made { writer, format, result, bytes, path: path.to_path_buf(), target, settle }
+        Made { writer, format, result, bytes, path: path.to_path_buf(), target, settle, recorded: Recorded::default() }
+    }
+
+    /// The save records `at` as the drawing's modified time, and takes the content stamp again as `restamp` says.
+    fn records(mut self, at: Option<Arc<str>>, restamp: Option<Restamp>) -> Made {
+        self.recorded = Recorded { at, restamp };
+        self
     }
 
     /// **What `file.check_compatibility` answers** (plan PL8): `{writer, format, variant, carried, checked, bytes}`, the fields of the save's own result that a person is asked about, and the writer that made the file.
@@ -442,16 +474,25 @@ impl Made {
     /// Writes the file (to a temporary file beside the target, renamed over it, so a disk that cannot be written leaves the old file as it was) and only then tells the session the drawing is saved.
     /// → the save's result.
     fn commit(self, s: &mut Session, cmd: &str) -> Result<Value> {
-        let Made { format, result, bytes, path, target, settle, .. } = self;
+        let Made { format, result, bytes, path, target, settle, recorded, .. } = self;
         write_target(&target, &bytes).map_err(|e| failed(cmd, format!("the drawing could not be saved: {e}")))?;
         // The file as it is now, and where the path led: the next save compares with this, and writes there.
         let stamp = FileStamp::of_path(&target);
         let led_to = (target != path).then_some(target);
         // **No byte of a draw.io file is kept**: every save writes it whole from the model, so nothing is spliced into it.
         let kept = if format == FileFormat::Drawio { Vec::new() } else { bytes };
+        s.record_save(recorded);
         settle(s, OpenFile::new(&path, kept).with_stamp(stamp).with_target(led_to));
         Ok(result)
     }
+}
+
+/// **The time this save records as the drawing's modified time** (the owner's rulings of 2026-12-08): every Save As, edited or not, and
+/// every save of a changed drawing (changes that are not saved, or no file of its own yet) record it, in the file and in the drawing that is open, for every format; a Save with no edit into
+/// the drawing's own file records none and writes what it wrote. `None` when no clock can be read.
+fn save_time(s: &Session, save_as: bool) -> Option<Arc<str>> {
+    let records = save_as || s.is_dirty() || !s.source().is_some_and(OpenFile::is_named);
+    records.then(|| s.now().and_then(diacraft_calc::utc_iso)).flatten().map(Arc::from)
 }
 
 /// **The first half of the save both commands share: the file made in memory** ([`save_to`] commits it, and `file.check_compatibility` stops here). It is given `&Session` and changes nothing in
@@ -555,14 +596,15 @@ fn make_save_in_form(s: &Session, cmd: &str, path: &Path, by_extension: bool, fo
              save again with `force` to replace it, or save as another file",
         ));
     }
+    let time = save_time(s, by_extension);
     let named = match route {
-        SavePath::Native(kind) => return make_native(s, cmd, path, target, kind),
+        SavePath::Native(kind) => return make_native(s, cmd, path, target, kind, time),
         // The kind a Save As names (`.odg` a drawing, `.otg` a template) is asked of the writer, and a Save keeps the kind the file has.
-        SavePath::OdgSplice(variant) => return make_odg(s, cmd, path, target, by_extension.then_some(variant), options),
+        SavePath::OdgSplice(variant) => return make_odg(s, cmd, path, target, by_extension.then_some(variant), options, time),
         // An `.odg` or `.otg` written from the model alone: the drawing's working file is a `.diacraft` file, or it has none.
-        SavePath::OdgModel(variant) => return make_odg_model(s, cmd, path, target, variant, options),
+        SavePath::OdgModel(variant) => return make_odg_model(s, cmd, path, target, variant, options, time),
         // Every page as a draw.io file, from the model: the form is the Save As's, or for a Save the one the file has.
-        SavePath::DrawioModel => return drawio::make(s, cmd, path, target, drawio::Asked { by_extension, options, compressed }),
+        SavePath::DrawioModel => return drawio::make(s, cmd, path, target, drawio::Asked { by_extension, options, compressed, time }),
         _ => named.ok_or_else(|| internal(cmd, "a save of a VSDX file with no type"))?,
     };
     // (No content stamp is made here: a pending one keeps the document the drawing was read as, and is made when something asks for it; and the blocker of its re-review.)
@@ -596,8 +638,18 @@ fn make_save_in_form(s: &Session, cmd: &str, path: &Path, by_extension: bool, fo
     // **A Save with no edit into a file this session wrote writes the bytes the last save wrote**, the program's name in its properties included: the model writer keeps the
     // name of the program a drawing was read from while its content is as read (the unedited visit), and the splice named DiaCraft on every save.
     let resave_unedited = !from_model && !by_extension && !s.is_dirty() && source.as_ref().is_some_and(OpenFile::written_here);
-    let mut write_options =
-        WriteOptions { variant, now: s.now(), recalc_document: false, drop_macros: asked.drop_macros, new_copy, content_unchanged, resave_unedited };
+    let mut write_options = WriteOptions {
+        variant,
+        now: s.now(),
+        recalc_document: false,
+        drop_macros: asked.drop_macros,
+        new_copy,
+        content_unchanged,
+        resave_unedited,
+        save_as: by_extension,
+    };
+    // The modified time the drawing holds before the save, to see whether the file it writes holds another.
+    let held_time = doc.props.modified.clone();
     // **Background pages first**: a drawing with no file to splice into (a new one, and one written from the model alone) and a Save As, which writes a
     // file of its own, list every background page before every foreground one, as all 70 files of the corpus that hold both kinds do. A drawing a session makes keeps them so and is
     // not touched; the drawing of a file that has another order is put in order here, and **becomes the order the file holds** below, so that the next save compares the same order (no undo step).
@@ -605,11 +657,11 @@ fn make_save_in_form(s: &Session, cmd: &str, path: &Path, by_extension: bool, fo
     let ordered: Option<Arc<Document>> = if original.is_none() || by_extension { doc.pages_background_first().map(Arc::new) } else { None };
     let reordered = ordered.is_some();
     let settled: Arc<Document> = ordered.unwrap_or_else(|| Arc::clone(&doc));
-    // **An old whole-shape glue is given its formulas by a save that writes the file again**. The application drops a whole-shape `Connect` row whose end cells
-    // hold no glue formula, and a file of an earlier build can hold plain places there. A save into the file after a change, and any Save As, give the ends of a connector of DiaCraft's the cells
-    // that a save across gives them (another program's own ends are kept), on every page, as `write/diacraft.rs` takes an old declaration out of DiaCraft's part. **A Save As also
-    // gives an old connector of DiaCraft's the cells that make it one the application routes**, which a Save into the file gives only to a connector an edit
-    // routed again. The cells **become the drawing's**, like the order above (no undo step), so that the next save compares the file with a drawing that holds them. A Save with no change writes
+    // **A whole-shape glue of plain places is given its formulas by a save that writes the file again**. The application drops a whole-shape `Connect` row whose
+    // end cells hold no glue formula, and a connector pasted from a draw.io diagram or copied from an `.odg` drawing holds plain places there. A save into the file after a change, and any Save As,
+    // give the ends of a connector of DiaCraft's the cells that a save across gives them (another program's own ends are kept), on every page. **A Save As also gives a connector of
+    // DiaCraft's that lacks them the cells that make it one the application routes**, which a Save into the file does not give.
+    // The cells **become the drawing's**, like the order above (no undo step), so that the next save compares the file with a drawing that holds them. A Save with no change writes
     // the pages as they were read. (A save from the model dresses its own copy below.)
     let dressed =
         if original.is_some() { across::onto::for_splice(&settled, by_extension, s.is_dirty()).map_err(|why| failed(cmd, why))? } else { None };
@@ -689,15 +741,6 @@ fn make_save_in_form(s: &Session, cmd: &str, path: &Path, by_extension: bool, fo
     // cells an edit wrote the same way, and leaves the ones the file holds as they are.
     let plain = from_model.then(|| diacraft_vsdx::plain_languages(&to_write, None)).flatten();
     let to_write = plain.map_or(to_write, std::borrow::Cow::Owned);
-    // **A built-in master of the old form has the `UniqueID` it has today in every VSDX file written** (owner ruling 2026-11-28, on every route: a save into the file, the model
-    // writer, a Save As, a stencil or a template type). The application that opens a file keeps the first three groups of a master's `UniqueID`, and 0.2.3 and the first builds of 0.2.4 wrote the
-    // `BaseID`'s text, which is one in those groups for every master of a stencil. The writer is handed the drawing with the `UniqueID` of such a master replaced (its `BaseID` stays, and every other
-    // master is as it was: `stencil::repair_old_ids`), so that a splice patches the master's row, the check after the save compares the file with the drawing it was written from, and the next save, which
-    // repairs the same masters again to the same ids, finds nothing to change. The drawing in the session keeps the ids it was read with (no edit, no undo step; a lookup of a master is by its `BaseID`),
-    // and the repair is **no edit of the content**: a drawing that is as it was read keeps the bookkeeping of an unedited visit (the program's name, the time and the thumbnail the file had), whose rule
-    // is about what the drawing says and shows, and a master's `UniqueID` is neither.
-    let repaired = crate::stencil::repair_old_ids(&to_write);
-    let to_write = repaired.map_or(to_write, std::borrow::Cow::Owned);
     // **What a stencil file says** (to -3; `stencil_meta`): its title, its masters' prompts and no Quick Shapes, in the copy that is written and never in
     // the drawing. A save into its own file with no change writes that file as it was.
     let written_kind = if by_extension {
@@ -709,9 +752,8 @@ fn make_save_in_form(s: &Session, cmd: &str, path: &Path, by_extension: bool, fo
     let into_own_file =
         original.is_some() && (!by_extension || own.as_ref().is_some_and(|(_, resolved, _)| is_the_open_drawing(&target, Some(resolved))));
     let dressed = if stencil {
-        // Match the same master on either side of the old-ID repair, including the first save back into a legacy stencil. Subsequent saves keep the prompt the file already holds.
-        let repaired = baseline.as_deref().and_then(crate::stencil::repair_old_ids);
-        let held = repaired.as_ref().or(baseline.as_deref());
+        // A save back into the file keeps the prompt the file already holds.
+        let held = baseline.as_deref();
         stencil_meta::for_file(&to_write, &stencil_meta::Save { new_file: !into_own_file, rewrites: !into_own_file || s.is_dirty(), held })
     } else {
         None
@@ -780,6 +822,9 @@ fn make_save_in_form(s: &Session, cmd: &str, path: &Path, by_extension: bool, fo
     let bytes = std::mem::take(&mut written.bytes);
     // (The copy given to the writer is let go of before the closure takes the drawing: the copy may borrow it.)
     drop(to_write);
+    // The writers give an edited file and every Save As the save's time, and leave a Save with no edit the file's own: the drawing takes what the file holds.
+    let saved_at = written.document.props.modified.clone();
+    let restamp = restamp_of_a_new_time(s, saved_at.as_ref(), held_time.as_ref(), content_unchanged);
     let writer = if from_model { Writer::VsdxModel } else { Writer::VsdxSplice };
     let settle: Settle = Box::new(move |s, file| {
         let adopt = from_model && across::adopts_by_working_file(working, &given) && across::adopts(&written, &given) && check_clean;
@@ -819,7 +864,7 @@ fn make_save_in_form(s: &Session, cmd: &str, path: &Path, by_extension: bool, fo
             marked(s, file, written.document);
         }
     });
-    Ok(Made::new(writer, FileFormat::Vsdx, result, bytes, path, target, settle))
+    Ok(Made::new(writer, FileFormat::Vsdx, result, bytes, path, target, settle).records(saved_at, restamp))
 }
 
 /// Whether the check after a save found that the file holds what the drawing holds: it finished with no class that differs. A check that could not finish says so only when `strict`: a save into the file
@@ -1106,10 +1151,25 @@ fn refused_save(cmd: &str, why: Why, by_extension: bool) -> crate::EngineError {
     if by_extension { bad(cmd, words) } else { failed(cmd, own_file.unwrap_or(words)) }
 }
 
+/// The content stamp a VSDX save takes again: when the file holds another modified time than the drawing did (`saved_at` against `held`), and the drawing was what its stamp said.
+fn restamp_of_a_new_time(s: &Session, saved_at: Option<&Arc<str>>, held: Option<&Arc<str>>, content_unchanged: bool) -> Option<Restamp> {
+    let new_time = saved_at.is_some() && saved_at != held;
+    (new_time && (content_unchanged || s.is_as_stamped())).then_some(Restamp::Pending)
+}
+
+/// The drawing a save is given, with `at` as its modified time; as it is when the save records none.
+fn with_time<'d>(doc: std::borrow::Cow<'d, Document>, at: Option<&Arc<str>>) -> std::borrow::Cow<'d, Document> {
+    let Some(at) = at else { return doc };
+    let mut timed = doc.into_owned();
+    Arc::make_mut(&mut timed.props).modified = Some(Arc::clone(at));
+    std::borrow::Cow::Owned(timed)
+}
+
 /// A save as a `.diacraft` file made and committed in one call, for the tests that call it by name: [`make_native`] and then [`Made::commit`].
 #[cfg(test)]
 pub(crate) fn save_native(s: &mut Session, cmd: &str, path: &Path, target: std::path::PathBuf, kind: NativeKind) -> Result<Value> {
-    make_native(s, cmd, path, target, kind)?.commit(s, cmd)
+    let time = save_time(s, true);
+    make_native(s, cmd, path, target, kind, time)?.commit(s, cmd)
 }
 
 /// The save of a drawing as a `.diacraft` file (`nativefile::save`): the bytes are made whole in memory, and what the package cannot hold is refused in its words, leaving the disk and the
@@ -1119,7 +1179,7 @@ pub(crate) fn save_native(s: &mut Session, cmd: &str, path: &Path, target: std::
 /// `diacraft-template`), `format` the version of the format (`1.1`) and `copied` how many entries of the package were copied as they were from the file the drawing was read from or last saved as.
 ///
 /// This is the making of it ([`make_save`]): the file in memory, the check after the save of a drawing that came from another format, and what the session is told when it is written. It writes no file and changes no session.
-fn make_native(s: &Session, cmd: &str, path: &Path, target: std::path::PathBuf, kind: NativeKind) -> Result<Made> {
+fn make_native(s: &Session, cmd: &str, path: &Path, target: std::path::PathBuf, kind: NativeKind, saved_at: Option<Arc<str>>) -> Result<Made> {
     let crate::session::SaveInputs { doc, source, .. } = s.save_inputs().ok_or_else(|| failed(cmd, "no document open"))?;
     // A template and a drawing keep the built-in stencils open at that moment, as a VSDX file does.
     let (to_write, not_recorded) = with_stencil_list(s, &doc, StencilList::of_native(kind));
@@ -1127,7 +1187,10 @@ fn make_native(s: &Session, cmd: &str, path: &Path, target: std::path::PathBuf, 
     // A drawing that stands on an `.odg` takes the package data of that file as it is now: it is no edit of the drawing.
     let to_write = with_file_package_data(cmd, source.as_ref(), to_write)?;
     let took_file_data = took_the_files_package_data(source.as_ref(), matches!(to_write, std::borrow::Cow::Owned(_)));
-    let saved = nativefile::save::save(cmd, s, &to_write, source.as_ref(), kind, edited)?;
+    let to_write = with_time(to_write, saved_at.as_ref());
+    // A drawing that is what its stamp says is stamped again with its new time, and the file holds that stamp.
+    let restamp = saved_at.as_ref().filter(|_| s.is_as_stamped()).map(|at| s.stamp_at(at));
+    let saved = nativefile::save::save(cmd, s, &to_write, source.as_ref(), kind, edited, restamp)?;
     // **The check after the save**: a `.diacraft` file written from a drawing that came from a file of another format is read back and compared with the drawing. One written from
     // a `.diacraft` drawing, or a new one, is not: it holds the whole model, and copies what did not change. **A drawing made from a template file** has no file of its own,
     // and came from the VSDX or the `.odg` reader all the same: it is checked as one opened from such a file is.
@@ -1177,7 +1240,7 @@ fn make_native(s: &Session, cmd: &str, path: &Path, target: std::path::PathBuf, 
             }
         }
     });
-    Ok(Made::new(Writer::Diacraft, FileFormat::Diacraft, result, saved.bytes, path, target, settle))
+    Ok(Made::new(Writer::Diacraft, FileFormat::Diacraft, result, saved.bytes, path, target, settle).records(saved_at, restamp.map(Restamp::Known)))
 }
 
 /// Whether a save was given the package data of the `.odg` the drawing stands on ([`with_file_package_data`]) rather than the drawing as it is: what it was given is a copy (`copied`), for a drawing
@@ -1242,6 +1305,7 @@ fn make_odg(
     target: std::path::PathBuf,
     wanted: Option<diacraft_odg::Variant>,
     options: Options,
+    time: Option<Arc<str>>,
 ) -> Result<Made> {
     let crate::session::SaveInputs { doc, source, baseline } = s.save_inputs().ok_or_else(|| failed(cmd, "no document open"))?;
     let source = source.ok_or_else(|| internal(cmd, "an .odg drawing with no file"))?;
@@ -1262,10 +1326,13 @@ fn make_odg(
         &write_doc,
         &source,
         s.is_dirty(),
-        crate::odgfile::save::Beside { history: s.history(), baseline: baseline.as_deref() },
+        crate::odgfile::save::Beside { history: s.history(), baseline: baseline.as_deref(), modified: time.as_ref(), save_as: wanted.is_some() },
         ask,
         options,
     )?;
+    // The splice writes the time into an edited file and into every Save As: a Save with no edit keeps its own, and the drawing with it.
+    let saved_at = time.filter(|_| saved.edited || wanted.is_some());
+    let restamp = (saved_at.is_some() && s.is_as_stamped()).then_some(Restamp::Pending);
     if let Some(what) = not_recorded {
         saved.warnings.insert(0, not_recorded_words(what));
     }
@@ -1303,7 +1370,7 @@ fn make_odg(
         let baseline = Document::clone(&doc);
         s.mark_saved(&doc, file, baseline);
     });
-    Ok(Made::new(Writer::OdgSplice, FileFormat::Odg, result, saved.bytes, path, target, settle))
+    Ok(Made::new(Writer::OdgSplice, FileFormat::Odg, result, saved.bytes, path, target, settle).records(saved_at, restamp))
 }
 
 /// The save of a drawing that has no `.odg` to splice into as an `.odg` or an `.otg` (the design's 4.1): a `.diacraft` drawing, or a new one. The bytes are made whole in memory by the
@@ -1315,7 +1382,15 @@ fn make_odg(
 /// `edited` is whether the content is not what a file it was read from held (a drawing made new has no such file, and is edited).
 ///
 /// This is the making of it ([`make_save`]): the file in memory, which writes no file and changes no session.
-fn make_odg_model(s: &Session, cmd: &str, path: &Path, target: std::path::PathBuf, variant: diacraft_odg::Variant, options: Options) -> Result<Made> {
+fn make_odg_model(
+    s: &Session,
+    cmd: &str,
+    path: &Path,
+    target: std::path::PathBuf,
+    variant: diacraft_odg::Variant,
+    options: Options,
+    saved_at: Option<Arc<str>>,
+) -> Result<Made> {
     let crate::session::SaveInputs { doc, source, .. } = s.save_inputs().ok_or_else(|| failed(cmd, "no document open"))?;
     // A drawing that stands on an `.odg` (a Save As of it to another `.odg` that leaves something out) takes the package data of that file as it is now, as every save from the model of one does, and
     // what the file was written without stays out of the file written.
@@ -1337,6 +1412,7 @@ fn make_odg_model(s: &Session, cmd: &str, path: &Path, target: std::path::PathBu
         // A template keeps the behaviour it had: a Save As to `.otg` writes no list from the model yet.
         diacraft_odg::Variant::Template => (Arc::clone(&given_doc), None),
     };
+    let write_doc = crate::view::with_modified(write_doc, saved_at.as_ref());
     let mut saved = crate::odgfile::save::save_model(cmd, s, &write_doc, variant, choice)?;
     if let Some(what) = not_recorded {
         saved.warnings.insert(0, not_recorded_words(what));
@@ -1375,7 +1451,8 @@ fn make_odg_model(s: &Session, cmd: &str, path: &Path, target: std::path::PathBu
             s.mark_saved(&doc, file, baseline);
         }
     });
-    Ok(Made::new(Writer::OdgModel, FileFormat::Odg, result, saved.bytes, path, target, settle))
+    let restamp = (saved_at.is_some() && s.is_as_stamped()).then_some(Restamp::Pending);
+    Ok(Made::new(Writer::OdgModel, FileFormat::Odg, result, saved.bytes, path, target, settle).records(saved_at, restamp))
 }
 
 /// Whether a save as `.diacraft` is checked: the drawing's working file is a VSDX file or an `.odg`, or it has none and **holds the data of one** (a drawing
@@ -1427,7 +1504,8 @@ const MAX_PATH_BYTES: usize = 4_096;
 /// `file.save_as`), **keeping its model and no file's bytes** (NP10: the package it was read from is let go, and the model holds every part of it), so its first save is `.diacraft`
 /// (the window's default) or, by Save As to a VSDX type, written from the model; and **the stencils the template names are open**
 /// A template that cannot be read leaves the open document as it is.
-/// → the new document, as `document.inspect`; and, when a template was used, `template` (`{id, name, builtin: true}` or `{id: null, name: null,
+/// **A variant** of a built-in template makes the drawing that `variant` names: [`start_variant`].
+/// → the new document, as `document.inspect`; and, when a template was used, `template` (`{id, name, builtin: true, units}`, with `variant` when one was asked for, or `{id: null, name: null,
 /// builtin: false}`), `stencils` (`{open: [ids], ignored}`: the built-in stencils now open, and how many names in the template were not opened),
 /// `warnings`, and for a template file `file`: `{variant, kind, bytes, warning_count, skipped_count}`.
 fn new(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1438,7 +1516,29 @@ fn new(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let units = template::requested_units(p)?;
     let key = optional_text(p, "template", ID)?;
-    let (started, completed) = if let Some(setup) = p.get("wizard") {
+    let variant = optional_text(p, "variant", ID)?;
+    let wizard_asked = p.get("wizard").is_some_and(|v| !v.is_null());
+    if let Some(sample) = optional_text(p, "sample", ID)? {
+        if key.is_some() || variant.is_some() || wizard_asked {
+            return Err(bad(ID, "give `sample` alone (with `units` if you like), not with `template`, `variant` or `wizard`"));
+        }
+        return start_sample(s, ID, sample, units);
+    }
+    let chosen = variant.map(|word| chosen_variant(ID, key, word)).transpose()?;
+    if chosen.is_some() && wizard_asked {
+        return Err(bad(ID, "`variant` is not given with `wizard`"));
+    }
+    let (started, completed) = if let Some((spec, kind)) = chosen {
+        // The first of a template's variants is its own drawing.
+        let started = if template::variants_of(spec.id).first() == Some(&kind) {
+            let (mut started, _) = start_builtin(s, ID, spec, units, None)?;
+            started.template["variant"] = json!(kind.id);
+            started
+        } else {
+            start_variant(s, ID, spec, units, kind)?
+        };
+        (Some(started), None)
+    } else if let Some(setup) = p.get("wizard") {
         let spec = key.and_then(template::find).ok_or_else(|| bad(ID, "wizard requires an available built-in wizard template"))?;
         let wizard = crate::startup_wizard::StartupWizard::for_template(spec).ok_or_else(|| bad(ID, "this template has no startup wizard"))?;
         let (start, result) = start_builtin(s, ID, spec, units, Some(wizard.completion(setup)?))?;
@@ -1463,6 +1563,25 @@ fn new(s: &mut Session, p: &Value) -> Result<Value> {
             result["file"] = file;
         }
     }
+    Ok(result)
+}
+
+/// The sample diagram `id` as a new drawing: its script runs in a session of its own and only a drawing it finished is installed, so a script
+/// that fails leaves the drawing on view as it was. → the new drawing as `document.inspect`, with `sample` (`{id, name}`), `stencils` (`{open, ignored}`) and `warnings`.
+fn start_sample(s: &mut Session, cmd: &str, id: &str, units: crate::stencil::Units) -> Result<Value> {
+    let Some(found) = crate::sample::find(id) else {
+        let ids: Vec<&str> = crate::sample::SAMPLES.iter().map(|sample| sample.id).collect();
+        return Err(bad(cmd, format!("no sample `{}` (see sample.list): {}", shown(id), ids.join(", "))));
+    };
+    let not_made = |e: String| failed(cmd, format!("the sample `{}` was not made: {e}", found.id));
+    let script = crate::sample::parse(found.script).map_err(not_made)?;
+    let doc = crate::sample::build(s.budget(), &script, units).map_err(not_made)?;
+    begin_from_template(s, cmd, doc, None)?;
+    let warnings = super::stencils::open_listed(s, &script.header.stencils);
+    let mut result = describe(cmd, s)?;
+    result["sample"] = json!({ "id": found.id, "name": script.header.name });
+    result["stencils"] = stencils_json(s, 0);
+    result["warnings"] = json!(warnings);
     Ok(result)
 }
 
@@ -1632,6 +1751,51 @@ fn start_builtin(
     Ok((started, result))
 }
 
+/// The built-in template that `key` names and its variant `word`: a variant belongs to a template that has some (`template.list`'s `variant_choices`).
+fn chosen_variant(cmd: &str, key: Option<&str>, word: &str) -> Result<(&'static template::TemplateSpec, template::TemplateVariant)> {
+    let spec = key.and_then(template::find);
+    let choices = spec.map_or(&[][..], |spec| template::variants_of(spec.id));
+    match (spec, choices.iter().find(|v| v.id == word)) {
+        (Some(spec), Some(kind)) => Ok((spec, *kind)),
+        (Some(spec), None) if !choices.is_empty() => {
+            let ids: Vec<&str> = choices.iter().map(|v| v.id).collect();
+            Err(bad(cmd, format!("no variant `{}` of `{}`: it has {}", shown(word), spec.id, ids.join(", "))))
+        }
+        _ => Err(bad(
+            cmd,
+            "`variant` is for a built-in template that has variants (template.list's variant_choices), such as `template: cross_functional_flowchart`",
+        )),
+    }
+}
+
+/// A built-in template's variant as a new drawing: the template's page with nothing on it, the variant's lanes and sample drawn on it by commands in a session of its own,
+/// and only a drawing that was finished installed, so that a failure leaves the drawing on view as it was.
+fn start_variant(
+    s: &mut Session,
+    cmd: &str,
+    spec: &template::TemplateSpec,
+    units: crate::stencil::Units,
+    kind: template::TemplateVariant,
+) -> Result<Started> {
+    let start = spec.start(units);
+    let built = template::build_variant(cmd, &template::TemplateSpec { seed: None, ..*spec }, start)?;
+    drop(built.bytes);
+    let mut empty = built.document;
+    // The page grows with what is put past it, as the template's own drawing's does.
+    if let Some(page) = empty.first_foreground_page().map(|p| p.id) {
+        crate::draw::set_auto_size(&mut empty, page, true).map_err(|e| e.into_engine(cmd))?;
+    }
+    // The drawing the sample is made in is held beside this session's: on its budget.
+    let mut drawing = Session::with_budget(s.budget().clone());
+    begin_from_template(&mut drawing, cmd, empty, None)?;
+    template::draw_variant(cmd, &mut drawing, kind.id, start.units)?;
+    let doc = drawing.document().ok_or_else(|| failed(cmd, "the sample left no drawing"))?.clone();
+    let told = begin_from_template(s, cmd, doc, None)?;
+    let warnings = listed_warnings(None, &built.warnings, told.words());
+    let template = json!({ "id": spec.id, "name": spec.name, "builtin": true, "units": start.units.word(), "variant": kind.id });
+    Ok(Started { template, told, warnings, file: None })
+}
+
 /// The template `key` names (an id, or a file) as a new drawing.
 fn start_from(s: &mut Session, cmd: &str, key: &str, units: crate::stencil::Units) -> Result<Started> {
     if key.len() > MAX_PATH_BYTES {
@@ -1657,7 +1821,7 @@ fn start_from(s: &mut Session, cmd: &str, key: &str, units: crate::stencil::Unit
         return start_from_odg(s, cmd, key, loaded, variant);
     }
     // The reservation of the read is kept until the template is held (the drawing is installed): `begin_from_template` gives it back then, before the stencils are opened.
-    let (doc, report) = read_package(s, cmd, &loaded.bytes, &loaded.room)?;
+    let (doc, report) = read_package(s, cmd, &loaded.bytes, &loaded.room, Path::new(key).extension().and_then(|e| e.to_str()))?;
     match report.variant {
         Some(v) if v.kind == Kind::Template => {}
         Some(v) => {
@@ -1788,7 +1952,28 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     if as_copy {
         result = become_copy(s, cmd, result)?;
     }
+    note_missing_colour_sets(s, &mut result);
     Ok(result)
+}
+
+/// A page that takes a custom set of theme colours the drawing does not hold is drawn with its theme's own colours, and the open says so
+/// The note goes in front and is not cut; a reader's warning makes room for it, and the cells stay as read.
+fn note_missing_colour_sets(s: &Session, result: &mut Value) {
+    let pages = s.document().map_or_else(Vec::new, crate::theme::pages_missing_their_set);
+    if pages.is_empty() {
+        return;
+    }
+    let note = format!("{} page(s) take custom theme colors that the drawing does not hold, so their theme's own colors are drawn", pages.len());
+    let Some(file) = result.get_mut("file").and_then(Value::as_object_mut) else { return };
+    let count = file.get("warning_count").and_then(Value::as_u64).unwrap_or(0);
+    file.insert("warning_count".to_owned(), json!(count.saturating_add(1)));
+    if let Some(list) = file.entry("warnings").or_insert_with(|| json!([])).as_array_mut() {
+        list.insert(0, json!(note));
+        if list.len() > WARNINGS_SHOWN {
+            // The second after this note is a reader's: a note the open makes itself stands first or last.
+            list.remove(2);
+        }
+    }
 }
 
 /// **Open a copy**: the drawing just read from its file becomes a new drawing that has no file, as a drawing made from a template has
@@ -1838,8 +2023,14 @@ fn open_file(s: &mut Session, p: &Value) -> Result<Value> {
     // to the readers below.
     if diacraft_mxfile::sniff(&loaded.bytes).is_some() {
         match crate::drawiofile::open(s, cmd, path, loaded.bytes, &loaded.room)? {
-            crate::drawiofile::Outcome::Done(done) => return open_drawio_result(cmd, s, &done),
+            crate::drawiofile::Outcome::Done(done) => return open_import_result(cmd, s, "drawio", &done),
             crate::drawiofile::Outcome::NotMine(given_back) => loaded.bytes = given_back,
+        }
+    }
+    if diacraft_scenejson::sniff(&loaded.bytes).is_some() {
+        match crate::scenejsonfile::open(s, cmd, path, loaded.bytes, &loaded.room)? {
+            crate::scenejsonfile::Outcome::Done(done) => return open_import_result(cmd, s, "excalidraw", &done),
+            crate::scenejsonfile::Outcome::NotMine(given_back) => loaded.bytes = given_back,
         }
     }
     // An SVG or an SVGZ, asked after the draw.io reader, which declines an SVG that holds no diagram: a new drawing holding one picture.
@@ -1847,7 +2038,7 @@ fn open_file(s: &mut Session, p: &Value) -> Result<Value> {
         return open_svg(s, cmd, path, loaded);
     }
     // The read holds the memory it may use while it runs, and the session's file makes its own hold: the reservation is kept until it has, and is given back before the stencils are opened.
-    let (doc, report, as_read) = read_package_as_read(s, cmd, &loaded.bytes, &loaded.room)?;
+    let (doc, report, as_read) = read_package_as_read(s, cmd, &loaded.bytes, &loaded.room, Path::new(path).extension().and_then(|e| e.to_str()))?;
     let size = loaded.bytes.len();
     let mut warning_count: u64 = report.warning_counts.values().sum();
     // The extension against what the package is. The bytes carry no name, so this is the one place that can say so.
@@ -1898,8 +2089,12 @@ fn open_file(s: &mut Session, p: &Value) -> Result<Value> {
     if ignored_note.is_some() {
         warning_count = warning_count.saturating_add(1);
     }
+    let invisible = no_visible_pixels_note(s);
+    if invisible.is_some() {
+        warning_count = warning_count.saturating_add(1);
+    }
     // The notes are listed with the reader's, at most `WARNINGS_SHOWN` in all, and none of them is cut.
-    let warnings = listed_warnings(extension_note, &report.warnings, ignored_note);
+    let warnings = listed_warnings(extension_note, &report.warnings, ignored_note.into_iter().chain(invisible));
     let mut result = describe(cmd, s)?;
     if told.report {
         result["stencils"] = stencils_json(s, told.ignored);
@@ -1943,16 +2138,17 @@ fn open_svg(s: &mut Session, cmd: &str, path: &str, loaded: Loaded) -> Result<Va
     Ok(result)
 }
 
-/// The result of the open of a draw.io file (`drawiofile`): the document as `document.inspect` gives it, `file`: `{variant: "drawio", kind: "drawing", form: "plain" | "compressed" | "svg" | "png" |
-/// "page", new_from_import: true, bytes, pages, warnings: [..first 20..], warning_count, skipped_count: 0, diacraft: {state: "absent"}}`, and **`imported`**: `{name, notes: [{class, count, cases:
-/// [..up to 5..]}], routed, left_unrouted}`, which the window turns into the card's words (`import::words`). The `warnings` are the sentences of what the import changed, the lines of the card
-/// after its first: what was left out, drawn plainly or not understood, and the connectors the engine routed. An import is a new drawing: no file, no bytes, nothing to undo.
-fn open_drawio_result(cmd: &str, s: &Session, done: &crate::drawiofile::Done) -> Result<Value> {
+/// The result of the open of an import, a draw.io file (`drawiofile`, `variant` `drawio`) or a scene (`scenejsonfile`, `variant` `excalidraw`): the document as `document.inspect` gives it,
+/// `file`: `{variant, kind: "drawing", form, new_from_import: true, bytes, pages, warnings: [..first 20..], warning_count, skipped_count: 0, diacraft: {state: "absent"}}`, and
+/// **`imported`**: `{name, notes: [{class, count, cases: [..up to 5..]}], routed, left_unrouted}`, which the window turns into the card's words (`import::words`). `form` is how the file
+/// stored its drawing: `plain`, `compressed`, `svg`, `png` or `page` for draw.io, `scene` or `clipboard` for a scene. The `warnings` are the sentences of what the import changed, the lines
+/// of the card after its first: what was left out, drawn plainly or not understood, and the connectors the engine routed. An import is a new drawing: no file, no bytes, nothing to undo.
+fn open_import_result(cmd: &str, s: &Session, variant: &str, done: &crate::drawiofile::Done) -> Result<Value> {
     let mut result = describe(cmd, s)?;
     let sentences = crate::import::what_changed(&done.imported);
     let warnings: Vec<String> = sentences.into_iter().take(WARNINGS_SHOWN).collect();
     result["file"] = json!({
-        "variant": "drawio",
+        "variant": variant,
         "kind": "drawing",
         "form": done.form,
         "new_from_import": true,
@@ -2016,7 +2212,11 @@ fn open_native(s: &mut Session, cmd: &str, path: &str, loaded: Loaded, edit_temp
     if ignored_note.is_some() {
         warning_count = warning_count.saturating_add(1);
     }
-    let warnings = listed_warnings(extension_note, &reader_warnings, ignored_note);
+    let invisible = no_visible_pixels_note(s);
+    if invisible.is_some() {
+        warning_count = warning_count.saturating_add(1);
+    }
+    let warnings = listed_warnings(extension_note, &reader_warnings, ignored_note.into_iter().chain(invisible));
     let mut result = describe(cmd, s)?;
     if told.report {
         result["stencils"] = stencils_json(s, told.ignored);
@@ -2092,9 +2292,16 @@ fn open_odg(s: &mut Session, cmd: &str, path: &str, loaded: Loaded, variant: dia
     if told_note.is_some() {
         warning_count = warning_count.saturating_add(1);
     }
+    let invisible = no_visible_pixels_note(s);
+    if invisible.is_some() {
+        warning_count = warning_count.saturating_add(1);
+    }
     // The notes are listed with the reader's, at most `WARNINGS_SHOWN` in all.
-    let warnings =
-        listed_warnings(flat.then(|| crate::odgfile::FLAT_OPEN_NOTE.to_owned()), &report.warnings, [extension_note, told_note].into_iter().flatten());
+    let warnings = listed_warnings(
+        flat.then(|| crate::odgfile::FLAT_OPEN_NOTE.to_owned()),
+        &report.warnings,
+        [extension_note, told_note, invisible].into_iter().flatten(),
+    );
     let mut result = describe(cmd, s)?;
     if is_template || told.report {
         result["stencils"] = stencils_json(s, told.ignored);
@@ -2184,14 +2391,43 @@ pub(super) fn package_problem(e: &VsdxError) -> OpenProblem {
 }
 
 /// What a person is told when the file is not a drawing we open: by what kind of trouble it is, and then the reader's own words, which hold
-/// numbers, class words and part names escaped, and no content.
-pub(super) fn refused(e: &VsdxError) -> String {
+/// numbers, class words and part names escaped, and no content. **A compound file is told what it is by its extension**:
+/// the sentence is DiaCraft's own and is not cut, and the reader's class word stays in brackets for scripts.
+pub(super) fn refused(e: &VsdxError, extension: Option<&str>) -> String {
+    if e.class() == "ole_with_package_extension" {
+        return older_binary_words(extension);
+    }
     let how = match package_problem(e) {
         OpenProblem::NotAPackage => "this is not a drawing file",
         OpenProblem::TooBig => "this file is too big to open safely",
         _ => "this file is damaged",
     };
     shown(&format!("{how} ({}): {e}", e.class()))
+}
+
+/// The refusal of an old binary (compound) file, in DiaCraft's words by the file's extension, and whole: a `.vsd` is a drawing, a `.vss` a stencil
+/// and a `.vst` a template, each in an older binary format; any other extension is an older binary format or an encrypted package.
+/// The class word the reader gives is kept in brackets, as it is for scripts.
+fn older_binary_words(extension: Option<&str>) -> String {
+    let what = extension.and_then(|extension| {
+        if extension.eq_ignore_ascii_case("vsd") {
+            Some(("drawing", ".vsd"))
+        } else if extension.eq_ignore_ascii_case("vss") {
+            Some(("stencil", ".vss"))
+        } else if extension.eq_ignore_ascii_case("vst") {
+            Some(("template", ".vst"))
+        } else {
+            None
+        }
+    });
+    match what {
+        Some((what, extension)) => {
+            format!("this is a {what} in an older binary format ({extension}), which DiaCraft cannot open yet (ole_with_package_extension)")
+        }
+        None => {
+            "this file is in an older binary format or is an encrypted package, which DiaCraft cannot open (ole_with_package_extension)".to_owned()
+        }
+    }
 }
 
 /// What a file that was refused for memory beside what is held would have been refused as **alone**, as far as the report of the refusal can say.
@@ -2255,9 +2491,9 @@ pub(super) fn problem_beside(e: &VsdxError, held: &crate::HeldMemory, alone: Alo
 
 /// [`refused`], for a read made beside what the process holds: a refusal for memory says that it is beside what is open, what is held and what to do (`HeldMemory`), or,
 /// when a file is being read at this moment and holds the budget (`reads` bytes of it), to wait for that to finish; and **a file that is too big alone is told as it is told alone**.
-pub(super) fn refused_beside(e: &VsdxError, held: &crate::HeldMemory, alone: Alone, reads: u64) -> String {
+pub(super) fn refused_beside(e: &VsdxError, held: &crate::HeldMemory, alone: Alone, reads: u64, extension: Option<&str>) -> String {
     if e.class() != "too_much_memory" || held.total() == 0 || alone == Alone::TooBig {
-        return refused(e);
+        return refused(e, extension);
     }
     // What is held is told in the engine's own words and numbers, none of the file's, and is not cut as the reader's text is.
     let head = shown(&format!("not enough memory beside what is open ({}): {e}", e.class()));
@@ -2304,12 +2540,13 @@ pub(super) fn load_for_read(s: &Session, cmd: &str, path: &Path, take: impl FnOn
     }
     let reservation = take();
     let room = reservation.bytes();
+    let extension = path.extension().and_then(|e| e.to_str());
     let no_room = |size: u64| {
         // What the process held when the reservation was made: the session's own drawing and stencils, other sessions and the reads that were running, and not this read's own.
         let held = HeldMemory { process: reservation.beside(), ..s.held_memory() };
         let e = VsdxError::Limit { kind: LimitKind::Memory, max: room };
         let alone = if size >= diacraft_vsdx::MAX_MEMORY { Alone::TooBig } else { Alone::MayFit };
-        cannot_open(cmd, problem_beside(&e, &held, alone), refused_beside(&e, &held, alone, reservation.beside_reads()))
+        cannot_open(cmd, problem_beside(&e, &held, alone), refused_beside(&e, &held, alone, reservation.beside_reads(), extension))
     };
     // The read needs the file and more (the reader counts the file in its budget), so a file that is all the room is refused as the read refuses it.
     if size >= room {
@@ -2329,8 +2566,14 @@ pub(super) fn load_for_read(s: &Session, cmd: &str, path: &Path, take: impl FnOn
 /// template read wait for a read that is running ([`crate::memory::reserve_read_waiting`], [`crate::memory::read_wait`]: they run on a thread of their own in the window), and are read
 /// against what that read left, or refused in words where the two do not fit together or the wait ends; `stencil.open`, which the window runs on its own thread, waits for none and is
 /// given a slice beside the read that runs ([`crate::memory::reserve_read_brief`]).
-pub(super) fn read_package(s: &Session, cmd: &str, bytes: &[u8], reservation: &Reservation) -> Result<(Document, ReadReport)> {
-    read_package_as_read(s, cmd, bytes, reservation).map(|(doc, report, _)| (doc, report))
+pub(super) fn read_package(
+    s: &Session,
+    cmd: &str,
+    bytes: &[u8],
+    reservation: &Reservation,
+    extension: Option<&str>,
+) -> Result<(Document, ReadReport)> {
+    read_package_as_read(s, cmd, bytes, reservation, extension).map(|(doc, report, _)| (doc, report))
 }
 
 /// [`read_package`], and **the document as the file holds it** where the open changed the one it gives (a loop of containers broken): `file.open` makes it the
@@ -2341,6 +2584,7 @@ pub(super) fn read_package_as_read(
     cmd: &str,
     bytes: &[u8],
     reservation: &Reservation,
+    extension: Option<&str>,
 ) -> Result<(Document, ReadReport, Option<Document>)> {
     // What the process held when the reservation was made: the session's own drawing and stencils, other sessions and the reads that were running, and not this read's own.
     let held = crate::HeldMemory { process: reservation.beside(), ..s.held_memory() };
@@ -2349,7 +2593,11 @@ pub(super) fn read_package_as_read(
         // The reader counts the file in its budget, and would inflate the package before it found that nothing is left: it is not read (a file's bytes past what is left of the budget
         // cannot be read, whatever the file is).
         let e = VsdxError::Limit { kind: LimitKind::Memory, max: room };
-        return Err(cannot_open(cmd, problem_beside(&e, &held, Alone::MayFit), refused_beside(&e, &held, Alone::MayFit, reservation.beside_reads())));
+        return Err(cannot_open(
+            cmd,
+            problem_beside(&e, &held, Alone::MayFit),
+            refused_beside(&e, &held, Alone::MayFit, reservation.beside_reads(), extension),
+        ));
     }
     let limits = diacraft_vsdx::Limits { threads: crate::open_threads::open_threads(), ..reservation.limits() };
     let (read, mut report) = diacraft_vsdx::read_partial(bytes, &limits);
@@ -2370,7 +2618,7 @@ pub(super) fn read_package_as_read(
         }
         Err(e) => {
             let alone = judged_alone(&report, xml_part_bytes(bytes));
-            Err(cannot_open(cmd, problem_beside(&e, &held, alone), refused_beside(&e, &held, alone, reservation.beside_reads())))
+            Err(cannot_open(cmd, problem_beside(&e, &held, alone), refused_beside(&e, &held, alone, reservation.beside_reads(), extension)))
         }
     }
 }
@@ -2396,6 +2644,7 @@ mod check_before;
 mod drawio;
 mod save_types;
 mod stencil_meta;
+mod webpage;
 pub use save_types::save_as_allows;
 
 #[cfg(test)]
@@ -2444,13 +2693,13 @@ mod tests {
         let held = crate::HeldMemory { drawing: 700, stencils: 30, process: 900 };
         // Nothing held: the words of `refused`, to the letter, and the problem it always was, whatever the refusal is.
         for alone in [Alone::MayFit, Alone::TooBig] {
-            assert_eq!(refused_beside(&memory, &nothing, alone, 0), refused(&memory), "{alone:?}");
+            assert_eq!(refused_beside(&memory, &nothing, alone, 0, None), refused(&memory, None), "{alone:?}");
             assert_eq!(problem_beside(&memory, &nothing, alone), OpenProblem::TooBig, "{alone:?}");
         }
-        assert_eq!(refused_beside(&other, &held, Alone::MayFit, 0), refused(&other), "only a refusal for memory is told what is held");
+        assert_eq!(refused_beside(&other, &held, Alone::MayFit, 0, None), refused(&other, None), "only a refusal for memory is told what is held");
         assert_eq!(problem_beside(&other, &held, Alone::MayFit), package_problem(&other));
         // Something held (by this session or by another in the process): there is not enough memory beside it, what is held and what to do, in the engine's own numbers.
-        let text = refused_beside(&memory, &held, Alone::MayFit, 0);
+        let text = refused_beside(&memory, &held, Alone::MayFit, 0, None);
         assert!(text.starts_with("not enough memory beside what is open (too_much_memory)"), "{text}");
         assert!(text.ends_with(&held.words()), "{text}");
         assert!(text.contains("hold 700 bytes, the open stencils 30 and the rest of the process 170 of the 2600000000 bytes"), "{text}");
@@ -2459,14 +2708,14 @@ mod tests {
         assert_eq!(problem_beside(&memory, &elsewhere, Alone::MayFit), OpenProblem::OutOfMemory, "what another session holds is held");
         // A file that is too big for the whole budget alone is told as it is told alone, and is the problem it is alone: closing what is open does not help.
         assert_eq!(problem_beside(&memory, &held, Alone::TooBig), OpenProblem::TooBig);
-        let alone_text = refused_beside(&memory, &held, Alone::TooBig, 0);
-        assert_eq!(alone_text, refused(&memory));
+        let alone_text = refused_beside(&memory, &held, Alone::TooBig, 0, None);
+        assert_eq!(alone_text, refused(&memory, None));
         assert!(
             alone_text.starts_with("this file is too big to open safely (too_much_memory)") && !alone_text.contains("close a stencil"),
             "{alone_text}"
         );
         // A file that is being read holds the budget: wait for it, and the words are not about closing the drawing.
-        let waiting = refused_beside(&memory, &held, Alone::MayFit, 1_234);
+        let waiting = refused_beside(&memory, &held, Alone::MayFit, 1_234, None);
         assert!(waiting.starts_with("not enough memory beside what is open (too_much_memory)"), "{waiting}");
         assert!(waiting.contains("another file is being read, and holds 1234 of the 2600000000 bytes"), "{waiting}");
         assert!(waiting.ends_with("wait for it to finish, and open this file again") && !waiting.contains("close a stencil"), "{waiting}");
@@ -2474,6 +2723,19 @@ mod tests {
     }
 
     use super::*;
+
+    /// The 64-character limit of [`crate::error::shown`] stays for the text around a refusal that is not the legacy one, while the legacy sentence is whole.
+    #[test]
+    fn a_clients_text_in_a_refusal_is_still_cut_at_64_characters() {
+        let e = diacraft_vsdx::VsdxError::NoDrawingParts(
+            "the document part, the pages index and the masters index are all missing, and no part of this package is one DiaCraft reads",
+        );
+        let words = refused(&e, None);
+        assert_eq!(words.chars().count(), 65, "{words}");
+        assert!(words.ends_with('…'), "{words}");
+        assert!(!older_binary_words(Some("vsd")).contains('…'));
+        assert!(older_binary_words(Some("vsd")).chars().count() > 64);
+    }
 
     /// The report of a read that was refused: the file and the package it inflated, how far it got (bytes of XML taken in and of pictures kept), and the most it had charged.
     fn refused_report(file: u64, package: u64, xml: u64, media: u64, peak: u64) -> ReadReport {

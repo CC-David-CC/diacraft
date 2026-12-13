@@ -8,7 +8,7 @@
 //!
 //! An outline lists the children of a shape (or of a page's sheet) in order: a cell as `c:Name`, a section as `Name[its rows and its unknown nodes]`, a row by its `K` (`new` for a
 //! row the command made) with its own cells and nodes in braces when it holds a node, an unknown element as `?Name`, a comment as `#text` and the text as `Text`. A model writer writes
-//! the cells of an element in the order of their names, so the cells of the drawing are named in that order.
+//! the cells of an element in the order they were read in, with a new one where puts it, so the cells of the drawing are written in the order of their names here.
 
 use diacraft_container::xml::{El, Node};
 use diacraft_engine::Session;
@@ -305,7 +305,7 @@ fn cases() -> Vec<Case> {
         |s| call(s, "sheet.set_cell", json!({"id": 4, "cell": "Angle", "formula": "30 deg"})),
         SHAPE_4,
         false,
-        &["c:Angle", "c:PinX", "?AfterPinX4", "c:PinY", "Scratch[?Lead4,i1,?Note4]", "?Tail4"],
+        &["c:PinX", "?AfterPinX4", "c:PinY", "c:Angle", "Scratch[?Lead4,i1,?Note4]", "?Tail4"],
     );
     case(
         "an instance: a cell it did not hold, which sorts between the cells it holds",
@@ -313,7 +313,7 @@ fn cases() -> Vec<Case> {
         |s| call(s, "sheet.set_cell", json!({"id": 4, "cell": "LocPinX", "formula": "1"})),
         SHAPE_4,
         false,
-        &["c:LocPinX", "c:PinX", "?AfterPinX4", "c:PinY", "Scratch[?Lead4,i1,?Note4]", "?Tail4"],
+        &["c:PinX", "?AfterPinX4", "c:PinY", "c:LocPinX", "Scratch[?Lead4,i1,?Note4]", "?Tail4"],
     );
     case(
         "an instance: a batch of writes that make a cell, a row and a section",
@@ -331,7 +331,7 @@ fn cases() -> Vec<Case> {
         },
         SHAPE_4,
         false,
-        &["c:Angle", "c:PinX", "?AfterPinX4", "c:PinY", "Scratch[?Lead4,i1,new,?Note4]", "User[new]", "?Tail4"],
+        &["c:PinX", "?AfterPinX4", "c:PinY", "c:Angle", "Scratch[?Lead4,i1,new,?Note4]", "User[new]", "?Tail4"],
     );
     // ---- a copy into an instance of a section whose own rows are out of order (a file another program wrote lists the rows of a section by descending numbers): the rows are
     // put in order whole, and **each node stays with the row it followed** (it used to keep its count and stand after another row).
@@ -351,13 +351,13 @@ fn cases() -> Vec<Case> {
         SHAPE_3,
         false,
         &[
-            "c:Angle",
             "c:Height",
             "#after Height",
             "c:PinX",
             "?AfterPinX",
             "c:PinY",
             "c:Width",
+            "c:Angle",
             "?AfterCells",
             "Scratch[?Lead,r1{c:A,?InRow},?Hint,r2,?Trail]",
             "#between the sections",
@@ -377,12 +377,12 @@ fn cases() -> Vec<Case> {
         false,
         &[
             "c:Height",
-            "c:LocPinX",
             "#after Height",
             "c:PinX",
             "?AfterPinX",
             "c:PinY",
             "c:Width",
+            "c:LocPinX",
             "?AfterCells",
             "Scratch[?Lead,r1{c:A,?InRow},?Hint,r2,?Trail]",
             "#between the sections",
@@ -571,7 +571,7 @@ fn cases() -> Vec<Case> {
         |s| call(s, "shape.connection_points", json!({"id": 8, "action": "double", "edge": 1})),
         SHAPE_8,
         false,
-        &["c:PinX", "c:PinY", "Connection[?L0,i0{c:DirX,c:DirY,c:Prompt,c:Type,c:X,c:Y,?InI0},new,new,new,?L1]", "User[new]"],
+        &["c:PinX", "c:PinY", "Connection[?L0,i0{c:X,c:Y,c:DirX,c:DirY,c:Type,c:Prompt,?InI0},new,new,new,?L1]", "User[new]"],
     );
     list
 }

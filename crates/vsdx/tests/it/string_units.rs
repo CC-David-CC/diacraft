@@ -1,11 +1,12 @@
-//! **The `Value` of a `User` or `Field` row that holds a text says `U="STR"` in every file the VSDX writers write**.
-//! No `Type` cell in those rows says the value is a string, so the unit alone does: the program that opens the file takes a text with none for a value of the wrong
-//! type and says so for each cell ("an element in this file contains data that is invalid or inappropriate for the expected type of data"). Gave the unit to the cells a build makes; these
-//! are the cells that pass through a writer as the drawing holds them: the `Value` of the `User` rows of containers and swimlanes that a `.diacraft` file of an earlier build holds, and the cached text of the
-//! `Field` rows of a VSDX file an earlier build wrote.
+//! **The `Value` of a `User` or `Field` row that holds a text DiaCraft made says `U="STR"` in the files the VSDX writers write**.
+//! No `Type` cell in those rows says the value is a string, so the unit alone does: the program that opens the file
+//! takes a text with none for a value of the wrong type and says so for each cell ("an element in this file contains data that is invalid or inappropriate for the expected type of data").
+//! Gave the unit to the cells a build makes; these are the cells that pass through a writer as the drawing holds them. A text that a VSDX file holds with no unit is the file's,
+//! whatever the file names, and stays so (owner, 2026-12-07).
 //!
-//! * **The writers that write from the model** (a drawing never saved, and the model writer: a Save As from a `.diacraft` file or an `.odg`) say the unit on every such cell, whatever made it.
-//! * **A save into a file** says it only in a file DiaCraft wrote (`docProps/app.xml` names it): the cells another program wrote are kept as it wrote them.
+//! * **The writers that write from the model** (a drawing never saved, and the model writer: a Save As from a `.diacraft` file or an `.odg`) say the unit on every such cell of a drawing whose units
+//!   are DiaCraft's to state: one that came from no VSDX package, or from one that names DiaCraft.
+//! * **A save into a file** says it only on a text the file does not hold.
 //! * **No other cell is touched.** A `Property` row's `Value` is typed by its `Type` (104,655 string rows of the sample files say no unit), and the cells of a text kind carry none in the files of the program
 //!   that opens them (`Prop.Format`, `User.Prompt`), so a file that went through the model is not changed there.
 //!
@@ -45,7 +46,7 @@ const DIACRAFT_APP: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=
 /// `docProps/app.xml` of a file another program wrote.
 const OTHER_APP: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>Test Writer</Application></Properties>";
 
-/// The `User` rows of a container and a swimlane as a 0.2.3 `.diacraft` file holds them: the text in `V`, a string formula for two of them, and no unit.
+/// The `User` rows of a container and a swimlane with no unit: the text in `V`, a string formula for two of them, and no unit.
 const USER_ROWS: &str = "<Section N=\"User\">\
 <Row N=\"msvStructureType\"><Cell N=\"Value\" V=\"Container\" F=\"&quot;Container&quot;\"/></Row>\
 <Row N=\"DiaCraftContainerStyle\"><Cell N=\"Value\" V=\"frame\" F=\"&quot;frame&quot;\"/></Row>\
@@ -55,7 +56,7 @@ const USER_ROWS: &str = "<Section N=\"User\">\
 <Row N=\"DiaCraftTint\"><Cell N=\"Value\" V=\"#FFCC00\"/></Row>\
 </Section>";
 
-/// The `Field` row of a network shape of 0.2.3: the cached text of an instance's own cell beside `F="Inh"`, with no unit, over a `Property` row that says `STR`.
+/// The `Field` row of a network shape: the cached text of an instance's own cell beside `F="Inh"`, with no unit, over a `Property` row that says `STR`.
 const FIELD_ROWS: &str = "<Section N=\"Property\"><Row N=\"NetworkName\"><Cell N=\"Value\" V=\"web-01\" U=\"STR\"/><Cell N=\"Label\" V=\"Network Name\"/></Row></Section>\
 <Section N=\"Field\"><Row IX=\"0\"><Cell N=\"Value\" V=\"web-01\" F=\"Inh\"/><Cell N=\"Format\" V=\"@\" U=\"STR\"/><Cell N=\"Type\" V=\"0\"/></Row></Section>";
 
@@ -158,7 +159,7 @@ fn string_formula(v: &str) -> Cell {
     Cell::with_formula(&format!("\"{v}\""), Some(Value::from_text(v)))
 }
 
-/// A drawing never saved that holds the cells of an earlier build in each place a file holds one: a shape's `User` rows and `Field` row, a master's shape, a page's and the
+/// A drawing never saved that holds text cells with no unit in each place a file holds one: a shape's `User` rows and `Field` row, a master's shape, a page's and the
 /// document's `User` row. No cell of it says `STR`.
 fn drawing() -> Document {
     let container = ShapeBuilder::new(11)
@@ -182,7 +183,7 @@ fn drawing() -> Document {
         .build()
 }
 
-/// A file with a shape that holds the cells of an earlier build, and a master that holds a `User` row, written by the program the `app.xml` names.
+/// A file with a shape that holds text cells with no unit, and a master that holds a `User` row, written by the program the `app.xml` names.
 fn file_of(app: &str) -> Vec<u8> {
     let cells = format!("{}{}{USER_ROWS}{FIELD_ROWS}", cell("PinX", "1"), cell("PinY", "1"));
     let master = MasterSpec::new(1, "Container").shapes(&shape_with(5, " Type=\"Shape\"", &format!("{}{USER_ROWS}", cell("PinX", "1"))));
@@ -193,11 +194,6 @@ fn file_of(app: &str) -> Vec<u8> {
 fn save_into(doc: &Document, original: &[u8], baseline: &Document) -> Written {
     let original = OriginalBytes { bytes: original, baseline: Some(baseline) };
     write_with(doc, Some(&original), &options()).unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// The page text of `bytes` with every ` U="STR"` taken out, for a comparison of what is left.
-fn without_str(text: &str) -> String {
-    text.replace(" U=\"STR\"", "")
 }
 
 // ---- the writers that write from the model -----------------------------------------------------------------------------------------------
@@ -224,9 +220,9 @@ fn a_drawing_never_saved_writes_every_text_cell_with_str() {
 }
 
 #[test]
-fn the_model_writer_writes_every_text_cell_with_str_whatever_made_it() {
-    // A drawing read from a file is written from the model alone; the cells are the earlier build's, in both the visit that keeps the bookkeeping and the edited one.
-    let (doc, _) = read_ok(&file_of(DIACRAFT_APP));
+fn the_model_writer_writes_every_text_cell_of_a_drawing_of_no_package_with_str() {
+    // A drawing built in code is written from the model alone; the cells say no unit, in both the visit that keeps the bookkeeping and the edited one.
+    let doc = drawing();
     for unchanged in [true, false] {
         let written = model_write(&doc, unchanged);
         assert_every_text_says_str(&format!("the model writer, content unchanged: {unchanged}"), &written.bytes);
@@ -256,38 +252,45 @@ fn what_a_writer_wrote_reads_back_as_the_drawing_with_the_units() {
 
 // ---- a save into a file ------------------------------------------------------------------------------------------------------------------
 
+/// A save names `DiaCraft` in the file it writes, so the name cannot say whose a cell is. What the file holds with no unit stays so (owner, 2026-12-07).
 #[test]
-fn a_save_into_a_file_diacraft_wrote_gives_its_text_cells_the_unit_they_lack() {
-    let bytes = file_of(DIACRAFT_APP);
-    let (base, _) = read_ok(&bytes);
-    assert!(!unitless_text_cells(&bytes).is_empty(), "the control: the file holds cells that say no unit");
-    // No edit at all: the splice writes the cells the file has, with the unit a text carries.
-    let written = save_into(&base, &bytes, &base);
-    assert_every_text_says_str("an unedited save into a file DiaCraft wrote", &written.bytes);
-    let page = text_of(&written.bytes, &page1());
-    assert_eq!(cell_at(&written.bytes, &page1(), "Field/0/Value"), cell3("web-01", Some("STR"), Some("Inh")));
-    assert_eq!(cell_at(&written.bytes, &page1(), "User/msvStructureType/Value"), cell3("Container", Some("STR"), Some("\"Container\"")));
-    assert_eq!(cell_at(&written.bytes, &master1(), "User/DiaCraftSwimlane/Value"), cell3("phase", Some("STR"), None), "a master's shape too");
-    // Nothing else of the page or the master changed: what is left when the units are taken out is the file's own text, in the order it had.
-    assert_eq!(without_str(&page), without_str(&text_of(&bytes, &page1())));
-    assert_eq!(without_str(&text_of(&written.bytes, &master1())), without_str(&text_of(&bytes, &master1())));
-    // The drawing a save hands back is what the file reads as, and is the baseline of the next save, which then has nothing more to give.
-    let again = save_into(&written.document, &written.bytes, &written.document);
-    assert_eq!(text_of(&again.bytes, &page1()), page, "a second save writes the same page");
-    assert_eq!(text_of(&again.bytes, &master1()), text_of(&written.bytes, &master1()), "and the same master");
+fn a_save_into_a_file_gives_no_unit_to_a_cell_the_file_holds_without_one() {
+    for app in [DIACRAFT_APP, OTHER_APP] {
+        let bytes = file_of(app);
+        let (base, _) = read_ok(&bytes);
+        assert!(!unitless_text_cells(&bytes).is_empty(), "the control: the file holds cells that say no unit");
+        let written = save_into(&base, &bytes, &base);
+        assert_eq!(text_of(&written.bytes, &page1()), text_of(&bytes, &page1()), "{app}");
+        assert_eq!(text_of(&written.bytes, &master1()), text_of(&bytes, &master1()), "{app}");
+        // The next save reads the file the first one wrote, which names DiaCraft.
+        let (next, _) = read_ok(&written.bytes);
+        let again = save_into(&next, &written.bytes, &next);
+        assert_eq!(text_of(&again.bytes, &page1()), text_of(&bytes, &page1()), "{app}: after a second save");
+        assert_eq!(text_of(&again.bytes, &master1()), text_of(&bytes, &master1()), "{app}: after a second save");
+    }
 }
 
 #[test]
-fn a_save_into_a_file_diacraft_wrote_gives_the_unit_to_an_edited_drawing_too() {
-    let bytes = file_of(DIACRAFT_APP);
-    let (base, _) = read_ok(&bytes);
-    let mut doc = base.clone();
-    let sheet = diacraft_doc::SheetRef::Shape(diacraft_doc::ShapeRef::top(diacraft_doc::Owner::Page(1), 0));
-    doc.write_cell(&sheet, &CellAddr::direct("PinX"), diacraft_doc::CellEdit::Value(Value::from_text("2")), diacraft_doc::WriteOrigin::Drawing)
+fn a_save_into_a_file_gives_the_unit_to_a_text_cell_diacraft_made_and_to_no_cell_the_file_holds() {
+    for app in [DIACRAFT_APP, OTHER_APP] {
+        let bytes = file_of(app);
+        let (base, _) = read_ok(&bytes);
+        let mut doc = base.clone();
+        let sheet = diacraft_doc::SheetRef::Shape(diacraft_doc::ShapeRef::top(diacraft_doc::Owner::Page(1), 0));
+        // A row made after the file was read, with a text the file does not hold.
+        doc.write_cell(
+            &sheet,
+            &row("User", "Mark", "Value"),
+            diacraft_doc::CellEdit::Value(Value::from_text("draft")),
+            diacraft_doc::WriteOrigin::Drawing,
+        )
         .unwrap();
-    let written = save_into(&doc, &bytes, &base);
-    assert_every_text_says_str("an edited save into a file DiaCraft wrote", &written.bytes);
-    assert!(text_of(&written.bytes, &page1()).contains("<Cell N=\"PinX\" V=\"2\"/>"), "the edit is written");
+        let written = save_into(&doc, &bytes, &base);
+        assert_eq!(cell_at(&written.bytes, &page1(), "User/Mark/Value"), cell3("draft", Some("STR"), None), "{app}");
+        assert_eq!(cell_at(&written.bytes, &page1(), "User/msvStructureType/Value"), cell3("Container", None, Some("\"Container\"")), "{app}");
+        assert_eq!(cell_at(&written.bytes, &page1(), "Field/0/Value"), cell3("web-01", None, Some("Inh")), "{app}");
+        assert_eq!(text_of(&written.bytes, &master1()), text_of(&bytes, &master1()), "{app}: the master stays");
+    }
 }
 
 #[test]
@@ -425,37 +428,30 @@ fn a_hostile_section_of_two_rows_of_one_name_gives_the_unit_to_both() {
 }
 
 #[test]
-fn only_a_file_whose_extended_properties_name_diacraft_is_a_file_of_ours() {
+fn whatever_the_extended_properties_say_a_save_keeps_the_cells_the_file_holds() {
     let props = |inner: &str| {
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">{inner}</Properties>"
         )
     };
-    let cases: [(&str, String, bool); 7] = [
-        ("DiaCraft", props("<Application>DiaCraft</Application>"), true),
-        ("DiaCraft among other elements", props("<AppVersion>1</AppVersion><Application>DiaCraft</Application><Company>c</Company>"), true),
-        ("DiaCraft with white space round it", props("<Application> DiaCraft </Application>"), true),
-        ("another program", props("<Application>Test Writer</Application>"), false),
-        ("no Application at all", props("<AppVersion>16</AppVersion>"), false),
-        ("the name in another case", props("<Application>diacraft</Application>"), false),
-        ("a part that is no XML", "<Properties><Application>DiaCraft".to_owned(), false),
+    let cases: [(&str, String); 4] = [
+        ("DiaCraft", props("<Application>DiaCraft</Application>")),
+        ("another program", props("<Application>Test Writer</Application>")),
+        ("no Application at all", props("<AppVersion>16</AppVersion>")),
+        ("a part that is no XML", "<Properties><Application>DiaCraft".to_owned()),
     ];
-    for (what, app, ours) in cases {
+    for (what, app) in cases {
         let bytes = file_of(&app);
         let (base, _) = read_ok(&bytes);
         // The file may not read its properties (a part that is no XML is kept as it was, with a warning): the save is the same either way.
         let written = save_into(&base, &bytes, &base);
-        let page = text_of(&written.bytes, &page1());
-        assert_eq!(unitless_text_cells(&written.bytes).is_empty(), ours, "{what}: a file of ours is given the unit, any other is kept");
-        if !ours {
-            assert_eq!(page, text_of(&bytes, &page1()), "{what}: the page is the file's own");
-        }
+        assert_eq!(text_of(&written.bytes, &page1()), text_of(&bytes, &page1()), "{what}: the page is the file's own");
     }
 }
 
 #[test]
-fn a_file_with_no_properties_part_is_not_a_file_of_ours_and_saves() {
-    // A package that holds no extended properties at all: the writer makes none for a file it saves into, and the file is another program's.
+fn a_file_with_no_properties_part_keeps_its_cells_and_saves() {
+    // A package that holds no extended properties at all: the writer makes none for a file it saves into.
     let bytes = VsdxBuilder::new()
         .page(PageSpec::new(1, "Page-1").shapes(&shape_with(11, " Type=\"Shape\"", &format!("{}{USER_ROWS}", cell("PinX", "1")))))
         .pkg()
@@ -499,13 +495,10 @@ fn a_package_that_names_diacraft_is_diacraft_s_to_state_and_so_is_a_drawing_of_n
     assert!(diacraft_doc::units_are_ours_to_state(&ours));
     assert!(!diacraft_doc::units_are_ours_to_state(&theirs));
     assert!(diacraft_doc::units_are_ours_to_state(&drawing()), "a drawing built in code came from no package");
-    // The model route asks it; the save into a file of DiaCraft's is judged by the file's properties, whatever the model holds of them.
+    // The writers that write from the model ask it. A save into a file asks the file instead: what it holds stays, whatever it names.
     assert!(diacraft_vsdx::string_units(&ours).is_some());
     assert!(diacraft_vsdx::string_units(&theirs).is_none());
-    assert!(
-        diacraft_vsdx::string_units_in_file(&theirs).is_some(),
-        "a file of DiaCraft's that a program of another name once edited is judged by its own properties"
-    );
+    assert!(diacraft_vsdx::string_units_in_file(&ours, &ours).is_none());
 }
 
 #[test]

@@ -3,7 +3,8 @@
 //! [`FontDb::pick`] always answers. A name the machine has gets its own face. A name it lacks gets the stand-in for that name,
 //! then the default stand-in for its kind of face, then a bundled face, so text is never left undrawn.
 //! At each step the faces are searched in this order: those the caller added, the craft-fonts faces built into the binary,
-//! the machine's, and the bundled Hack and Ubuntu Light last. Nothing here is ever a Microsoft face's metrics from memory: see
+//! the machine's, and the bundled faces last (Ubuntu Light, Hack and, on a desktop build, the handwriting face,
+//! [`HANDWRITING_FAMILY`](crate::HANDWRITING_FAMILY)). Nothing here is ever a Microsoft face's metrics from memory: see
 //! [`standin`](crate::standin).
 //!
 //! The database is built once and shared. A face is parsed the first time it is wanted, behind a `OnceLock`, so lookups take `&self`
@@ -23,10 +24,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::CRAFT_FONTS;
 use crate::catalog::{Budgets, Cov, Entry, Hint, MAX_ENTRIES, Origin, entries_from_bytes, hint};
 use crate::face::{Face, FontBytes};
 use crate::standin::{GenericClass, class_defaults, classify, is_no_font, key, stand_ins};
+use crate::{CRAFT_FONTS, DEJAVU_SANS_FACES, HANDWRITING_FACE};
 
 /// What a request asks of a face's weight and slant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -158,7 +159,8 @@ impl FontDb {
         FontDb::build(Vec::new())
     }
 
-    /// The craft-fonts faces built into the binary, if any, and the bundled Hack and Ubuntu Light: the same on every machine.
+    /// The craft-fonts faces built into the binary, if any, and the bundled Ubuntu Light, Hack and, on a desktop build, the handwriting
+    /// face: the same on every machine (on `wasm32` the handwriting face is not in the module).
     pub fn bundled() -> FontDb {
         FontDb::build(FontDb::built_in())
     }
@@ -187,7 +189,8 @@ impl FontDb {
         FontDb::build(entries)
     }
 
-    /// The craft-fonts faces, then the bundled ones. A face whose bytes don't parse is dropped with a log line.
+    /// The craft-fonts faces, then the bundled ones: Ubuntu Light, Hack and, except on `wasm32`, the handwriting face. A face whose
+    /// bytes don't parse is dropped with a log line.
     fn built_in() -> Vec<Entry> {
         let mut entries = Vec::new();
         for f in CRAFT_FONTS {
@@ -197,7 +200,10 @@ impl FontDb {
             }
             entries.extend(found);
         }
-        for bytes in [epaint_default_fonts::UBUNTU_LIGHT, epaint_default_fonts::HACK_REGULAR] {
+        // DejaVu Sans after the two typefaces, which stay the stand-ins of a name nothing else answers (the first bundled sans that is
+        // not Hack is the default of its class: Ubuntu Light), and the handwriting face last.
+        let faces = [epaint_default_fonts::UBUNTU_LIGHT, epaint_default_fonts::HACK_REGULAR].into_iter().chain(DEJAVU_SANS_FACES);
+        for bytes in faces.chain(HANDWRITING_FACE) {
             entries.extend(entries_from_bytes(FontBytes::Static(bytes), Origin::Bundled).0);
         }
         entries
@@ -232,7 +238,10 @@ impl FontDb {
             }
         }
         let bundled = |db: &FontDb, mono: bool| {
-            db.order.iter().copied().find(|i| db.entries.get(*i).is_some_and(|e| e.origin == Origin::Bundled && (e.info.family == "Hack") == mono))
+            db.order
+                .iter()
+                .copied()
+                .find(|i| db.entries.get(*i).is_some_and(|e| e.origin == Origin::Bundled && !e.last_resort && (e.info.family == "Hack") == mono))
         };
         self.bundled_sans = bundled(self, false);
         self.bundled_mono = bundled(self, true);
@@ -395,7 +404,8 @@ impl FontDb {
     /// once, not the file, and the faces are looked at in one fixed order whatever is loaded: first those whose `OS/2` ranges say they
     /// have the block, then those that say nothing, then those whose ranges leave it out (the ranges are a hint: 15 faces on one
     /// machine hold Han with the bit clear). Within each, the order is the one lookups use: callers' faces, craft-fonts, the
-    /// machine's, then the bundled.
+    /// machine's, then the bundled. The handwriting face DiaCraft carries comes after all of those, whatever it declares: it is the
+    /// answer only where no other face has the characters.
     ///
     /// A face that holds pictures of glyphs, such as a colour emoji face ([`Face::has_pictures`]), is passed over where its glyph for a
     /// character has no outline that puts ink on the page, since the renderer draws outlines only: a blank outline, or one of points that
@@ -444,22 +454,34 @@ impl FontDb {
     fn search_covering(&self, wanted: &[char]) -> (Option<usize>, bool) {
         let Some(&first) = wanted.first() else { return (None, false) };
         let mut cut = false;
-        for pass in [Hint::Declared, Hint::Silent, Hint::Denied] {
-            for &i in &self.order {
-                let Some(e) = self.entries.get(i) else { continue };
-                if hint(&e.info.ranges, first) != pass {
-                    continue;
-                }
-                match self.judge(e, wanted).0 {
-                    Verdict::Draws => return (Some(i), cut),
-                    // A face that is damaged is skipped for good; one that can't be held right now may be wanted later.
-                    Verdict::NotLoaded => cut |= !e.face_failed(),
-                    Verdict::OverBudget => cut = true,
-                    Verdict::PicturesOnly | Verdict::Lacks | Verdict::Unreadable => {}
-                }
+        for (_, i) in self.search_order(first) {
+            let Some(e) = self.entries.get(i) else { continue };
+            match self.judge(e, wanted).0 {
+                Verdict::Draws => return (Some(i), cut),
+                // A face that is damaged is skipped for good; one that can't be held right now may be wanted later.
+                Verdict::NotLoaded => cut |= !e.face_failed(),
+                Verdict::OverBudget => cut = true,
+                Verdict::PicturesOnly | Verdict::Lacks | Verdict::Unreadable => {}
             }
         }
         (None, cut)
+    }
+
+    /// The faces in the order a search for `first` looks at them, each once, with the pass it is looked at in: every face but the
+    /// handwriting one and the system's last-resort faces by what its `OS/2` ranges say of `first` (declared, silent, denied), then the
+    /// handwriting face the same way. A last-resort face draws a box for anything, so it is never looked at ([`Entry::is_system_last_resort`]).
+    fn search_order(&self, first: char) -> impl Iterator<Item = (Hint, usize)> + '_ {
+        self.passes(first, false).chain(self.passes(first, true))
+    }
+
+    /// The faces whose `last_resort` is `last_resort`, pass by pass, in [`FontDb::order`] within each.
+    fn passes(&self, first: char, last_resort: bool) -> impl Iterator<Item = (Hint, usize)> + '_ {
+        [Hint::Declared, Hint::Silent, Hint::Denied].into_iter().flat_map(move |pass| {
+            self.order.iter().copied().filter_map(move |i| {
+                let e = self.entries.get(i)?;
+                (e.last_resort == last_resort && !e.is_system_last_resort() && hint(&e.info.ranges, first) == pass).then_some((pass, i))
+            })
+        })
     }
 
     /// What the search makes of one entry for `wanted`, and its face where the `cmap` has them and it loaded: the one test of
@@ -486,27 +508,22 @@ impl FontDb {
         let wanted: Vec<char> = cluster.iter().copied().filter(|c| !is_ignorable(*c)).collect();
         let mut trace = CoverTrace { wanted: wanted.clone(), ..CoverTrace::default() };
         let Some(&first) = wanted.first() else { return trace };
-        for pass in [Hint::Declared, Hint::Silent, Hint::Denied] {
-            for &i in &self.order {
-                let Some(e) = self.entries.get(i) else { continue };
-                if hint(&e.info.ranges, first) != pass {
-                    continue;
-                }
-                let (verdict, face) = self.judge(e, &wanted);
-                if verdict == Verdict::Draws && trace.chosen.is_none() {
-                    trace.chosen = Some(trace.steps.len());
-                }
-                trace.steps.push(CoverStep {
-                    family: e.info.family.clone(),
-                    style: e.info.style.clone(),
-                    origin: e.origin,
-                    file: e.file(),
-                    index: e.index(),
-                    pass,
-                    verdict,
-                    face: face.cloned(),
-                });
+        for (pass, i) in self.search_order(first) {
+            let Some(e) = self.entries.get(i) else { continue };
+            let (verdict, face) = self.judge(e, &wanted);
+            if verdict == Verdict::Draws && trace.chosen.is_none() {
+                trace.chosen = Some(trace.steps.len());
             }
+            trace.steps.push(CoverStep {
+                family: e.info.family.clone(),
+                style: e.info.style.clone(),
+                origin: e.origin,
+                file: e.file(),
+                index: e.index(),
+                pass,
+                verdict,
+                face: face.cloned(),
+            });
         }
         trace
     }

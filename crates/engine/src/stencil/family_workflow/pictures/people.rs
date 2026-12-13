@@ -2,6 +2,7 @@
 
 use super::super::pen::{Ink, Pen};
 use super::motifs::{arrow_bar, coin, easel, figure, gear, monitor};
+use crate::stencil::maths::SameMaths;
 
 /// A head-and-shoulders figure.
 pub(super) fn person(p: &mut Pen) {
@@ -86,7 +87,7 @@ pub(super) fn chief_executive(p: &mut Pen) {
                 .map(|n| {
                     let a = std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * f64::from(n) / 5.0;
                     let r = if n % 2 == 0 { 11.0 } else { 4.6 };
-                    (78.0 + r * a.cos(), 24.0 + r * a.sin())
+                    (78.0 + r * a.same_cos(), 24.0 + r * a.same_sin())
                 })
                 .collect();
             p.poly(Ink::Gold, &ring);

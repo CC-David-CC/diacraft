@@ -6,6 +6,7 @@ use std::f64::consts::{PI, SQRT_2};
 use diacraft_doc::Cell;
 
 use super::super::figure::{E, Path, Pen, UserValue, Z, f, h, w};
+use crate::stencil::maths::SameMaths;
 
 /// The fill of the Venn Diagram Shape: our own violet, which a theme replaces with its accent.
 pub(in crate::stencil) const MARK: &str = "THEMEVAL(\"AccentColor\",RGB(122,110,190))";
@@ -138,7 +139,7 @@ fn turned_plus(reach: f64, half: f64, turn: f64) -> Vec<(f64, f64)> {
         (-reach, -half),
         (-half, -half),
     ];
-    let (c, s) = (turn.cos(), turn.sin());
+    let (c, s) = (turn.same_cos(), turn.same_sin());
     upright.iter().map(|(x, y)| (round6(0.5 + x * c - y * s), round6(0.5 + x * s + y * c))).collect()
 }
 
@@ -165,7 +166,7 @@ fn equals(p: &mut Pen) {
 fn not_equals(p: &mut Pen) {
     // The stroke runs from (0.1776, 0.059) to (0.8224, 0.941), which is `half` long each way from the middle, and is 0.1 wide each side.
     let (end, half) = ((0.8224_f64 - 0.5, 0.941_f64 - 0.5), 0.1);
-    let length = end.0.hypot(end.1);
+    let length = end.0.same_hypot(end.1);
     let (ux, uy) = (end.0 / length, end.1 / length);
     // The two long edges of the stroke: the right one is below and to the right of its middle line, the left above and to the left.
     let right = (0.5 + uy * half, 0.5 - ux * half);

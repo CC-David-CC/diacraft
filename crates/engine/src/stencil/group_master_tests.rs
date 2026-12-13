@@ -830,7 +830,9 @@ fn assert_nominal_height(spec: &MasterSpec) {
     let id = ensure_master(&mut doc, spec).unwrap();
     let top = doc.master(id).unwrap().shapes.get(0).unwrap().clone();
     let settled = top.sheet.cell("Height").and_then(|c| c.value.as_ref()).and_then(|v| v.number()).unwrap();
-    assert!((settled - spec.height).abs() < 0.02, "{}: the table says {} inch and the master is {settled} tall", spec.id, spec.height);
+    // A master with two sizes is made at the size of the drawing's units.
+    let tall = spec.declared_size_in(super::Units::of_drawing(Some(&doc))).1;
+    assert!((settled - tall).abs() < 0.02, "{}: the table says {tall} inch and the master is {settled} tall", spec.id);
 }
 
 #[test]

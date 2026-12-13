@@ -20,6 +20,12 @@
 //!   turns by the angle and `angle` sets the way it points from its begin to its end exactly ("a line takes the angle from its
 //!   begin point"); a set turned `by` turns its free ends about the joint box like everything else. A glued end stays with its target. A connector
 //!   with both ends glued has nothing to turn.
+//! * **FLIP-1D-1**. A **plain line** (a one-dimensional shape of its own, of no master, that is no connector: no routable `ObjType` and no route of
+//!   DiaCraft's) also **toggles its `FlipY`**, whichever the axis: its ends are mirrored and its angle follows them, and the flip makes the shape the mirror image of what it was
+//!   (`M·R(θ) = R(θ')·F` for the angle `θ'` of the mirrored ends and the flip `F` across the line). `FlipX` is not written. Text is turned as the angle says and never mirrored. A line
+//!   with both ends glued has nothing to flip, and a `FlipY` that `GUARD` protects is left as it is. Every other one-dimensional shape (a dimension, a master's, a connector) moves
+//!   its ends only. The box a flip mirrors about takes a plain line by its frame, so an arc or a curve is mirrored about the middle of what it covers. A line, an arc, a curve or a
+//!   one-segment stroke that the Line, Arc, Pencil or Freeform tool draws is such a plain line; every other drawn shape has a box and flips.
 //! * Our rule (document order is drawing order): the order of a list is the order of the shapes in it, and
 //!   the commands reorder that list (the page's, or a group's own for a member). Front and back go to the end of the shape's *band*
 //!   The shape stays behind every shape of a higher `DisplayLevel` and in front of every shape of a
@@ -37,9 +43,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
-use diacraft_doc::{CellAddr, CellEdit, Document, Owner, Shape, ShapeList, ShapeRef, SheetRef, Value, WriteOrigin, WriteOutcome};
+use diacraft_doc::{Cell, CellAddr, CellEdit, Document, Owner, Shape, ShapeList, ShapeRef, SheetRef, Value, WriteOrigin, WriteOutcome};
+use diacraft_sort::SharedSort as _;
 use diacraft_units::{Quantity, Unit};
 
+use super::pen::oned::is_drawn_line_at;
 use super::read::Reader;
 use super::route::P;
 use super::scan::{Named, distinct};
@@ -461,7 +469,7 @@ pub struct Flipped {
     pub locked: Vec<super::protect::Passed>,
 }
 
-/// Flips shapes (**ROTATE-1D-1**). → how many were flipped: a connector with both ends glued is not counted, and when none is the
+/// Flips shapes (**ROTATE-1D-1**, **FLIP-1D-1**). → how many were flipped: a connector with both ends glued is not counted, and when none is the
 /// document is not touched. **A shape whose `LockRotate` is set is left alone** (owner ruling 2026-11-30: a flip is a turn under the lock, the project
 /// rule flipped), as `shape.rotate` leaves it: its box still counts in the joint box the others flip about, and when every shape named is locked the flip is
 /// refused in words.
@@ -483,7 +491,7 @@ pub fn flip_shapes(doc: &mut Document, page: u32, ids: &[u32], axis: FlipAxis) -
         if !targets.is_empty() && locked.len() == targets.len() {
             return Err(super::protect::refusal(&locked, "flipped"));
         }
-        let rect = joint_box(&reader, &targets)?;
+        let rect = Rect::of(targets.iter().flat_map(|t| flip_points(&reader, t)))?;
         let c = match axis {
             FlipAxis::Horizontal => (rect.x0 + rect.x1) / 2.0,
             FlipAxis::Vertical => (rect.y0 + rect.y1) / 2.0,
@@ -494,6 +502,7 @@ pub fn flip_shapes(doc: &mut Document, page: u32, ids: &[u32], axis: FlipAxis) -
             let planned = writes.len();
             if t.one_d {
                 plan_line(doc, page, &reader, t, &|p| mirror(axis, c, p), &mut writes);
+                plan_plain_line_flip(doc, page, &reader, t, &mut writes);
             } else {
                 plan_shape_flip(&reader, t, axis, c, &mut writes);
             }
@@ -510,6 +519,12 @@ pub fn flip_shapes(doc: &mut Document, page: u32, ids: &[u32], axis: FlipAxis) -
     Ok(Flipped { count, locked })
 }
 
+/// The points of a target that the box a flip mirrors about is taken from: its [`page_points`], but **a plain line counts by its frame**,
+/// so that an arc or a curve is mirrored about the middle of what it covers and not about its chord. The frame of a straight line has its chord along its middle, so nothing changes for one.
+fn flip_points(reader: &Reader<'_>, t: &Target) -> Vec<P> {
+    if t.one_d && is_drawn_line_at(reader, &t.at) { reader.corners(&t.at).to_vec() } else { page_points(reader, t) }
+}
+
 /// The writes that flip a two-dimensional shape: its pin mirrored, its flip toggled, its angle negated.
 fn plan_shape_flip(reader: &Reader<'_>, t: &Target, axis: FlipAxis, c: f64, writes: &mut Vec<Write>) {
     let pose = reader.pose(&t.sheet);
@@ -521,6 +536,19 @@ fn plan_shape_flip(reader: &Reader<'_>, t: &Target, axis: FlipAxis, c: f64, writ
     };
     writes.push(Write { sheet: t.sheet.clone(), name, kind: Kind::Flag, value: if flipped { 0.0 } else { 1.0 } });
     plan_angle(writes, t, pose.angle, -pose.angle);
+}
+
+/// The write that toggles the `FlipY` of a plain line that is flipped (**FLIP-1D-1**); none for any other shape, for a line both of whose ends are glued, and for a `FlipY` under `GUARD`.
+fn plan_plain_line_flip(doc: &Document, page: u32, reader: &Reader<'_>, t: &Target, writes: &mut Vec<Write>) {
+    if glued_ends(doc, page, t.id) == (true, true) || !is_drawn_line_at(reader, &t.at) {
+        return;
+    }
+    let found = reader.resolver().resolve(&t.sheet, &CellAddr::direct("FlipY"));
+    if found.is_some_and(|f| f.formula.cell.is_some_and(Cell::is_guarded)) {
+        return;
+    }
+    let flipped = reader.pose(&t.sheet).flip_y;
+    writes.push(Write { sheet: t.sheet.clone(), name: "FlipY", kind: Kind::Flag, value: if flipped { 0.0 } else { 1.0 } });
 }
 
 // ---- drawing order -----------------------------------------------------------------------------------------------------------------
@@ -539,7 +567,7 @@ pub fn order_shapes(doc: &mut Document, page: u32, ids: &[u32], to: Stack) -> Re
     }
     // The deepest lists first: reordering a list changes the places of its members, which are on the way to the lists inside them.
     let mut lists: Vec<(Vec<u32>, BTreeSet<usize>)> = lists.into_iter().collect();
-    lists.sort_by_key(|(parent, _)| std::cmp::Reverse(parent.len()));
+    lists.shared_sort_by_key(|(parent, _)| std::cmp::Reverse(parent.len()));
     let mut moved = 0_usize;
     for (parent, picked) in lists {
         let Some(list) = siblings(doc, page, &parent) else { continue };

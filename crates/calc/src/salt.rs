@@ -284,7 +284,7 @@ fn class_of(outcome: &CellEval) -> Option<SaltClass> {
         (_, Some(Value::Currency { .. })) => Some(SaltClass::Currency),
         (_, Some(Value::Point(_))) => Some(SaltClass::Point),
         (_, Some(Value::Constructor(_))) => Some(SaltClass::Constructor),
-        (_, Some(Value::Sheet(_) | Value::Error(_))) => None,
+        (_, Some(Value::Sheet(_) | Value::Set(_) | Value::Error(_))) => None,
     }
 }
 
@@ -341,6 +341,6 @@ fn wrong_value(computed: &Value, saved: &Value) -> Option<(Value, SaltClass)> {
             }
             (Value::Constructor(m), SaltClass::Constructor)
         }
-        Value::Sheet(_) | Value::Error(_) | Value::Unsupported(_) => return None,
+        Value::Sheet(_) | Value::Set(_) | Value::Error(_) | Value::Unsupported(_) => return None,
     })
 }

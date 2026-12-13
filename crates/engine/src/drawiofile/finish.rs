@@ -9,6 +9,8 @@
 //!   it), and **the cells that read the new routes worked out again** (a label tied to a route by `POINTALONGPATH`, a text that shows a length): they are worked out in the routing's own
 //!   finish (`draw::settle`), where every edit that routes needs it, and not here. A connector's own label is put at its anchor along the new route, as the file puts it, and not on the middle
 //!   leg. At most [`MAX_ROUTED_PER_EDIT`] connectors are routed for the whole open, **in the order of the file**: the rest keep the route the reader gave them, and the card says how many.
+//! * **The turned labels the reader lists** (`Report::label_turns`) are tested against the lines the routes above leave, once, and those within 3 degrees are laid along them
+//!   by formula (`draw::lay_along`), within the same budget of steps.
 //! * **A connector on a connector** (`Report::on_connectors`) is taken after the one it is on, a link of a chain at a time: its end follows the route that one was
 //!   given by its formulas, so it is routed then, when the reader listed it, and else the legs it has are followed to the end. Past [`MOST_LINKS`] links the rest are taken
 //!   together. A page with such connectors is taken **twice**: the end of one is where the reader put it until its target is routed, and a line jump made over it there would stay in the
@@ -76,6 +78,9 @@ pub fn finish_within(doc: &mut Document, report: &Report, steps: u64) -> Finishe
         }
     }
     let routed = if spent { 0 } else { route(doc, read.as_ref(), report, &pages, &mut left) };
+    if !spent {
+        lay_labels(doc, report, &pages, &mut left);
+    }
     let listed = u64::try_from(report.to_route.len()).unwrap_or(u64::MAX);
     Finished { routed, left_unrouted: listed.saturating_sub(routed), values_left, steps: steps.saturating_sub(left) }
 }
@@ -106,6 +111,27 @@ fn work(report: &Report) -> BTreeMap<u32, PageWork<'_>> {
         pages.entry(on.page).or_default().follows.push((links.get(&(on.page, on.id)).copied().unwrap_or(0), on.id));
     }
     pages
+}
+
+/// Lays the turned labels of `report.label_turns` along their lines, a page at a time, taking the steps off `steps`. A page that cannot be laid keeps the turns
+/// the reader gave its labels.
+fn lay_labels(doc: &mut Document, report: &Report, pages: &[u32], steps: &mut u64) {
+    let mut turns: BTreeMap<u32, Vec<draw::TurnedLabel>> = BTreeMap::new();
+    for turn in &report.label_turns {
+        let anchor = LabelAnchor { t: turn.anchor.t, d: turn.anchor.d, offset: turn.anchor.offset };
+        let turned = draw::TurnedLabel { connector: turn.connector, label: turn.label, rotation: turn.rotation, anchor, tied: turn.tied };
+        turns.entry(turn.page).or_default().push(turned);
+    }
+    // As the routing, so that the commits of many pages do not each walk the whole drawing for the cells that read across pages.
+    let kept = KeptIndex::default();
+    let _index = InUse::enter(&kept);
+    for (position, turns) in turns {
+        let Some(page) = usize::try_from(position).ok().and_then(|at| pages.get(at)) else { continue };
+        draw::lay_along(doc, *page, &turns, steps).ok();
+        if super::room::observe(doc).is_err() {
+            return;
+        }
+    }
 }
 
 /// Routes the connectors of `report.to_route`, a page at a time and a link of a chain at a time, and follows the connectors on connectors that are not listed from where `read`, the drawing

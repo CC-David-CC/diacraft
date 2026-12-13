@@ -5,9 +5,9 @@
 //! `ID` of `007` is kept in `raw` as it was, and the typed field holds the number; `passthrough.rs`). The patcher uses the same lists to see
 //! which attribute of an element the model changed, so a reader and a writer cannot disagree about what an attribute is.
 //!
-//! **Order.** New elements are written in the order of R18: `Cell`, then `Section`; cells in the model are kept by name, so they come out in
-//! the order of their names. Unknown nodes (the model's `Passthrough`) are put back after as many of the typed children as they followed
-//! (`Placed::after`). Attributes come typed first, in the order of the schema, then the rest of `raw` in the order it was read.
+//! **Order.** New elements are written in the order of R18: `Cell`, then `Section`; **cells come out in the order they were read in, and a new one where puts it**
+//! ([`diacraft_doc::Cells::written`]), the same for a sheet's cells, a section's and a row's. Unknown nodes (the model's `Passthrough`) are put back after
+//! as many of the typed children as they followed (`Placed::after`). Attributes come typed first, in the order of the schema, then the rest of `raw` in the order it was read.
 //!
 //! **Cells are written as the strings held**: `V` is the text of the value, `F` the text of the formula or its marker, `U` and `E`
 //! verbatim. Nothing is parsed and printed again.
@@ -16,7 +16,8 @@
 //! the part they are put in.
 
 use diacraft_container::xml::{El, Node};
-use diacraft_doc::{Cell, Cells, Passthrough, Placed, RawAttrs, Row, Section, Sheet};
+use diacraft_doc::{Cell, CellPlace, Cells, Passthrough, Placed, RawAttrs, Row, Section, Sheet};
+use diacraft_sort::SharedSort as _;
 
 use crate::passthrough::node_to_tree;
 
@@ -111,12 +112,25 @@ pub fn row_attrs(r: &Row) -> Attrs {
     b.finish()
 }
 
-/// A `Cell`'s attributes but its name: `V`, `U`, `E`, `F`, then the rest.
+/// A `Cell`'s attributes but its name: `V`, `U`, `E`, `F`, then the rest. **For the attributes of a cell given as an element, which may hold text, use [`element_attrs`]**: a cell
+/// whose value is the text of its element has no `V`.
 #[must_use]
 pub fn cell_attrs(c: &Cell) -> Attrs {
+    attrs_of(c, true)
+}
+
+/// The attributes of the `Cell` element called `name` that holds `c`: [`cell_attrs`], but **a cell that holds its value as the text of its element has no `V`** (a writer does not add a `V` to a cell that had none, and the reader reads the text as the value again).
+/// The patcher uses it on both models, so a text left as
+/// it is gives no change of `V`.
+#[must_use]
+pub fn element_attrs(name: &str, c: &Cell) -> Attrs {
+    attrs_of(c, !c.value_is_text(name))
+}
+
+fn attrs_of(c: &Cell, with_value: bool) -> Attrs {
     let raws = [&c.raw];
     let mut b = AttrBuilder::new(&raws);
-    b.typed("V", c.value.as_ref().map(|v| v.text().to_owned()));
+    b.typed("V", c.value.as_ref().filter(|_| with_value).map(|v| v.text().to_owned()));
     b.typed("U", text(&c.unit));
     b.typed("E", text(&c.error));
     b.typed("F", c.formula.text().map(str::to_owned));
@@ -168,7 +182,7 @@ fn place(typed: Vec<Node>, mut extra: Vec<(usize, Node)>) -> Vec<Node> {
     if extra.is_empty() {
         return typed;
     }
-    extra.sort_by_key(|(after, _)| *after);
+    extra.shared_sort_by_key(|(after, _)| *after);
     let mut out = Vec::with_capacity(typed.len() + extra.len());
     let mut extra = extra.into_iter().peekable();
     for (at, node) in typed.into_iter().enumerate() {
@@ -186,7 +200,7 @@ fn place(typed: Vec<Node>, mut extra: Vec<(usize, Node)>) -> Vec<Node> {
 #[must_use]
 pub fn cell_el(name: &str, c: &Cell) -> El {
     let mut attrs = vec![("N".to_owned(), name.to_owned())];
-    attrs.extend(cell_attrs(c));
+    attrs.extend(element_attrs(name, c));
     element("Cell", attrs, cell_children(c))
 }
 
@@ -202,28 +216,28 @@ pub fn cell_children(c: &Cell) -> Vec<Node> {
     children
 }
 
-fn cell_nodes(cells: &Cells) -> Vec<Node> {
-    cells.iter().map(|(name, cell)| Node::El(cell_el(name.as_str(), cell))).collect()
+fn cell_nodes(cells: &Cells, place: CellPlace<'_>) -> Vec<Node> {
+    cells.written(place).into_iter().map(|(name, cell)| Node::El(cell_el(name.as_str(), cell))).collect()
 }
 
-/// A row as an element.
+/// A row of the section called `section` as an element (the section says the order of a new row's cells).
 #[must_use]
-pub fn row_el(r: &Row) -> El {
-    element("Row", row_attrs(r), weave(cell_nodes(&r.cells), &[&r.passthrough]))
+pub fn row_el(section: &str, r: &Row) -> El {
+    element("Row", row_attrs(r), weave(cell_nodes(&r.cells, CellPlace::Row(section)), &[&r.passthrough]))
 }
 
 /// A section as an element.
 #[must_use]
 pub fn section_el(s: &Section) -> El {
-    let mut typed = cell_nodes(&s.cells);
-    typed.extend(s.rows.iter().map(|r| Node::El(row_el(r))));
+    let mut typed = cell_nodes(&s.cells, CellPlace::Section);
+    typed.extend(s.rows.iter().map(|r| Node::El(row_el(s.name.as_str(), r))));
     element("Section", section_attrs(s), weave(typed, &[&s.passthrough]))
 }
 
 /// The cells and then the sections of a sheet, as nodes.
 #[must_use]
 pub fn sheet_nodes(sheet: &Sheet) -> Vec<Node> {
-    let mut nodes = cell_nodes(&sheet.cells);
+    let mut nodes = cell_nodes(&sheet.cells, CellPlace::Sheet);
     nodes.extend(sheet.sections.iter().map(|s| Node::El(section_el(s))));
     nodes
 }

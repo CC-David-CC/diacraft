@@ -3,14 +3,16 @@
 //!
 //! **The rule**: the `Font` cell of the run's
 //! `Character` row, found through the shape's own cells, its master and the style chain, the theme's font when the cell holds the marker (`calc`
-//! runs the cell's own `THEMEVAL` call), and for a shape with no style link the root style's cell. A name that is empty or the number 0 says no font
-//! is specified, and the run then takes the **root style's** `Font`, read the same way. When that names none either, the run
-//! names no face: the layout asks the font database for the default of its kind (`FontDb::resolve("")`, `FontDb::default_family`).
+//! runs the cell's own `THEMEVAL` call, and where no theme gives a face the root style's cell stands for the marker), and for a shape
+//! that finds no cell the root style's. A name that is empty or the number 0 says no font is specified, wherever the cell found it, the
+//! root style included, and the run then **names no face** (as the reference application draws such a run in a default face of
+//! its own): neither the root style's `Font`, the font table nor the theme stands in for it. The layout asks the font database for the
+//! default of its kind (`FontDb::resolve("")`, `FontDb::default_family`).
 //!
 //! The name is the document's, or the theme's, as it is written: Calibri stays Calibri where Carlito draws it. Which face a name is drawn with is the
 //! font database's (`FontDb::resolve`: the name, then its stand-in, then the default), and not read here.
 
-use diacraft_doc::{CellAddr, Document, RowKey, SectionKey, SheetRef};
+use diacraft_doc::{CellAddr, Document, Reading, RowKey, SectionKey, SheetRef};
 
 use crate::read::{Cx, eval_ctx};
 
@@ -25,16 +27,21 @@ pub(crate) fn face_name(cx: &Cx<'_, '_>, at: &SheetRef, addr: &CellAddr) -> Stri
     if name == "0" { String::new() } else { name }
 }
 
-/// The face the run `ix` of the shape `at` names for its text: its `Font` cell, and when that names none the root style's. Empty when no
-/// cell names a face. **The one function the renderer's layout and the readers of [`FaceReader`] both use.**
+/// The face the run `ix` of the shape `at` names for its text, as its `Font` cell is found by inheritance. Empty when that cell holds 0 or nothing
+/// or no cell is found. A cell that holds the theme marker and gets no face from a theme reads the root style's.
+/// **The one function the renderer's layout and the readers of [`FaceReader`] both use.**
 pub(crate) fn run_font(cx: &Cx<'_, '_>, at: &SheetRef, ix: u32) -> String {
     let cell = row_cell("Character", ix, "Font");
     let font = face_name(cx, at, &cell);
-    if font.is_empty() {
-        // `Font` of 0 takes the root style's.
+    if font.is_empty() && holds_marker(cx, at, &cell) {
         return face_name(cx, &SheetRef::Style(0), &cell);
     }
     font
+}
+
+/// Whether the cell, found by inheritance, holds the theme marker and so no value of its own.
+fn holds_marker(cx: &Cx<'_, '_>, at: &SheetRef, addr: &CellAddr) -> bool {
+    cx.res.resolve_or_root(at, addr).and_then(|found| found.value.cell?.value.as_ref()).is_some_and(|value| value.reading() == Reading::Themed)
 }
 
 /// Reads the faces the renderer sets text in, from a document, as the renderer reads them. Made by [`with_face_reader`].

@@ -66,6 +66,7 @@ mod change_copy;
 mod change_ids;
 mod clipboard;
 pub mod comments;
+pub(crate) mod component_tags;
 pub mod conn_marker;
 pub mod conn_points;
 pub mod conn_refs;
@@ -76,6 +77,8 @@ pub mod container;
 pub mod controls;
 pub mod convert_group;
 pub mod data_graphic;
+pub(crate) mod data_linking;
+pub(crate) mod data_refresh;
 pub mod decor;
 mod diagram_copy;
 pub mod double_click;
@@ -93,6 +96,7 @@ mod hand;
 mod jump_settings;
 mod jumps;
 mod label;
+mod label_line;
 pub mod layers;
 mod lift;
 mod line_ends;
@@ -101,11 +105,13 @@ pub mod links;
 mod local;
 #[cfg(test)]
 mod loops_cost;
+mod members;
 pub mod move_lock;
 pub(crate) mod names;
 mod nested;
 mod obstacle;
 mod odg_glue;
+pub mod overlap;
 mod page_fit;
 pub(crate) mod page_index;
 mod page_setup;
@@ -138,19 +144,23 @@ mod rows;
 pub mod ruler_grid;
 mod scale;
 mod scan;
+pub mod screen_tip;
 mod select;
 mod settle;
 pub mod shapedata;
+pub mod shapedata_sets;
 mod shapeops;
 mod shapes;
 pub mod sheet;
 mod sheet_copy;
 mod sheet_follow;
 pub mod sheet_rows;
+mod slant_glue;
 mod style;
 mod text_block;
 mod text_box;
 mod text_edit;
+pub(crate) use text_edit::unfit_char;
 pub(crate) mod ties;
 mod unpaged;
 pub(crate) mod walkglue;
@@ -174,11 +184,14 @@ pub use clipboard::{
     Clipboard, ClipboardPicture, MAX_COPY_SHAPES, MAX_PICTURE_PIXELS, MAX_PICTURE_SIDE, PICTURE_PPI, PICTURE_TIME, PasteRoute, Pasted, PictureBudget,
     PictureError, Placement, Raster, copy_page, copy_shapes, cut_takes, duplicate_shapes, page_shapes, paste_shapes,
 };
-pub(crate) use clipboard::{check_cut, cut_copy, cut_remove, paste_step};
+pub(crate) use clipboard::{check_cut, cut_copy, cut_remove, paste_step, transfer_shapes};
+pub(crate) use connectors::frame_cells as line_frame_cells;
+pub(crate) use connectors::glue_place;
 pub use connectors::{
     ConnectorInfo, End, EndGlue, Which, add_connector, add_connector_above, attach_connector, attach_connector_above, connector_info,
     reconnect_connector,
 };
+pub(crate) use diagram_copy::line_thickness;
 pub use diagram_copy::{
     DiagramCopy, DrawingBudgets, DrawioOptions, DrawioSave, copy_diagram, save_drawio, save_drawio_in_picture, save_drawio_within,
     save_drawio_within_budgets, save_drawio_within_rows,
@@ -190,21 +203,28 @@ pub(crate) use external::insert_link;
 pub(crate) use external::{external_centre, insert as insert_external};
 pub(crate) use fit_drawing::drawn_extent;
 pub use fit_drawing::{FitPlan, Fitted, Margins as FitMargins, PaperBox, contents_box, fit_to_drawing, plan_fit};
+pub(crate) use group::is_memberless_group;
 pub use group::{Grouped, MAX_GROUP_DEPTH, MAX_UNGROUP_MEMBERS, Ungrouped, group_shapes, ungroup_shapes};
+pub(crate) use group::{ungroup_names_a_graphic, ungroup_takes_nothing_apart};
 pub use hand::{ConnectorPath, HAND_EDITED, LegSubject, MAX_HAND_POINTS, connector_path, edit_leg, leg_subject, moved_route, reset_connectors};
 pub use jump_settings::{JumpChange, LineJumpSettings, line_jump_settings, set_line_jumps};
 pub use jumps::{MAX_JUMP_ROWS, MAX_PARTICIPANTS as MAX_JUMP_PARTICIPANTS};
 pub(crate) use label::Anchored as LabelAnchor;
+pub(crate) use label_line::{TurnedLabel, lay_along};
 pub use line_ends::{set_end, set_length};
 pub use local::MAX_LOCALISED_WORK;
 pub(crate) use local::{below, charge_all, localise_geometry};
+pub use members::{Removed, add_to_group, remove_from_group};
 pub(crate) use nested::tie_to_group;
 pub use page_fit::{MAX_SHIFT_SHAPES, enlarge_page, fit_page};
+pub(crate) use page_setup::set_size_with_origin;
 pub use page_setup::{
-    MAX_PAGE_INCHES, MIN_PAGE_INCHES, PageSetup, PaperChoice, PaperSetup, ScaleChoice, ScaleSetup, SizeChoice, copy_setup, length_unit, read_setup,
-    set_auto_size, set_orientation, set_paper, set_scale, set_size, set_units,
+    MAX_PAGE_INCHES, MIN_PAGE_INCHES, PageSetup, PaperChoice, PaperSetup, ScaleChoice, ScaleSetup, SizeChoice, copy_setup, drawing_length_code,
+    length_unit, read_setup, set_auto_size, set_orientation, set_paper, set_scale, set_size, set_units,
 };
-pub use pages::{Deleted, Duplicated, Moved, Retyped, add_background_page, delete_page, duplicate_page, move_page, set_background, set_page_type};
+pub use pages::{
+    Deleted, Duplicated, Moved, Retyped, add_background_page, delete_page, duplicate_page, move_page, put_page_after, set_background, set_page_type,
+};
 pub use place::{Placed, place_shapes};
 pub use placement::{Glue, LineEnd, LineFacts, PinAt, Place, ShapePlacement, SizedShapes, pin_shapes, placements, size_shapes};
 pub(crate) use read::Reader;
@@ -243,6 +263,7 @@ pub use style::{
     set_connector_style, set_page_route_style, set_page_style,
 };
 pub(crate) use style::{path_style, style_of};
+pub(crate) use text_block::reading_direction;
 pub use text_block::{BlockPlace, move_text_block, resize_text_block, rotate_text_block, text_block_in_frame, text_block_place};
 pub use text_box::{TextBoxInfo, add_text_box_above};
 pub use text_edit::{TextField, TextView, set_text, set_text_range, shown_parts_with, shown_text_view, text_edit_refusal, text_view};
@@ -267,20 +288,31 @@ pub struct Problem {
     /// Whether the fault is in what the caller asked (bad parameters), and not in the document's state.
     pub bad_params: bool,
     pub message: String,
+    /// The built-in stencil whose master could not be had, which makes the error the one with the code `stencil_unavailable`.
+    pub stencil_unavailable: Option<&'static str>,
+    /// The built-in stencil whose file has not come yet, which makes the error the one with the code `not_loaded`.
+    pub not_loaded: Option<&'static str>,
 }
 
 impl Problem {
     pub(crate) fn bad(message: impl Into<String>) -> Problem {
-        Problem { bad_params: true, message: message.into() }
+        Problem { bad_params: true, message: message.into(), stencil_unavailable: None, not_loaded: None }
     }
 
     pub(crate) fn failed(message: impl Into<String>) -> Problem {
-        Problem { bad_params: false, message: message.into() }
+        Problem { bad_params: false, message: message.into(), stencil_unavailable: None, not_loaded: None }
     }
 
     /// The error a command `cmd` reports for it.
     pub fn into_engine(self, cmd: &str) -> EngineError {
-        if self.bad_params { crate::error::bad(cmd, self.message) } else { crate::error::failed(cmd, self.message) }
+        if let Some(stencil) = self.not_loaded {
+            return crate::error::not_loaded(cmd, stencil, self.message);
+        }
+        match self.stencil_unavailable {
+            Some(stencil) => crate::error::stencil_unavailable(cmd, stencil, self.message),
+            None if self.bad_params => crate::error::bad(cmd, self.message),
+            None => crate::error::failed(cmd, self.message),
+        }
     }
 }
 

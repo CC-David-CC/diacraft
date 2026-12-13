@@ -651,7 +651,7 @@ fn uc_r26_a_box_whose_words_need_less_keeps_its_least_width_and_height() {
 #[test]
 fn uc_r26_beyond_the_range_of_the_drawing_scale_the_least_sizes_and_the_step_in_follow_the_drop_factor() {
     let mut s = blank();
-    run(&mut s, "page.scale", json!({"paper": 1.0, "drawing": 100.0}));
+    run(&mut s, "page.scale", json!({"paper": 1.0, "paper_unit": "mm", "drawing": 100.0, "drawing_unit": "mm"}));
     let class = drop_at(&mut s, "uml-class.class", 5.5, 4.25);
     toggle(&mut s, class, "Row_1");
     let (width, height) = assert_shown_box("1:100", s.document().unwrap(), class, HIDDEN_BASE, 100.0);
@@ -919,9 +919,21 @@ fn the_resize_list_handle_writes_the_width_keeps_the_left_edge_and_stops_at_the_
 }
 
 #[test]
+fn a_resize_list_handle_given_a_length_of_its_own_follows_the_width_again_after_a_drag() {
+    let mut s = metric();
+    let class = drop_mm(&mut s, "uml-class.class");
+    run(&mut s, "sheet.set_cells", json!({"writes": [{"page": 1, "id": class, "cell": "Controls.Row_1.X", "formula": "40 mm"}]}));
+    run(&mut s, "shape.move_control", json!({"id": class, "page": 1, "row": "Row_1", "dx": 10.0 * MM, "dy": 0.0}));
+    let doc = s.document().unwrap();
+    assert!((at_cell(doc, class, "Width") - 50.0 * MM).abs() < 1e-6, "{}", at_cell(doc, class, "Width") / MM);
+    let handle = value(doc, class, &CellAddr::in_row("Control", None, RowKey::name("Row_1"), "X"));
+    assert!((handle - at_cell(doc, class, "Width")).abs() < 1e-9, "the handle follows the width again: {handle}");
+}
+
+#[test]
 fn a_drop_beyond_the_range_of_the_drawing_scale_gives_the_items_the_classifiers_factor() {
     let mut s = blank();
-    run(&mut s, "page.scale", json!({"paper": 1.0, "drawing": 100.0}));
+    run(&mut s, "page.scale", json!({"paper": 1.0, "paper_unit": "mm", "drawing": 100.0, "drawing_unit": "mm"}));
     let id = drop_at(&mut s, "uml-class.class", 5.5, 4.25);
     let doc = s.document().unwrap();
     let paper = |inches: f64| inches / 100.0 / MM;
@@ -949,20 +961,33 @@ fn a_second_drop_uses_the_same_masters_and_two_classes_do_not_share_items() {
 // ---- the identity (owner ruling 2026-12-03) ----------------------------------------------------------------------------
 
 #[test]
-fn cls_v20_the_old_base_id_stays_an_identity_of_each_classifier_and_still_names_it() {
-    for (id, now, was) in [("uml-class.class", 20, 1), ("uml-class.interface", 21, 2), ("uml-class.enumeration", 22, 3)] {
+fn each_classifier_has_one_identity_and_the_one_of_before_the_lists_names_nothing() {
+    for (id, now, was) in [("uml-class.class", 42, 1), ("uml-class.interface", 43, 2), ("uml-class.enumeration", 44, 3)] {
         let spec = crate::stencil::find_master(id).unwrap();
         let old = format!("{{D1AC0009-0000-4000-8000-{was:012X}}}");
         let new = format!("{{D1AC0009-0000-4000-8000-{now:012X}}}");
-        assert_eq!(spec.guid(), new, "{id}: the BaseID a drop writes");
-        assert_eq!(spec.identities(), [new.clone(), old.clone()], "{id}");
-        assert_eq!(crate::stencil::stencil_of_guid(&old), Some("uml-class"), "{id}");
+        assert_eq!(spec.guid(), new, "{id}: its own BaseID");
+        // The Class has a size of each unit system, and so an identity of each; the two others have the one.
+        let written = if id == "uml-class.class" {
+            ["0001", "0002"].map(|units| format!("{{D1AC0009-{units}-4000-8000-{now:012X}}}")).to_vec()
+        } else {
+            vec![new.clone()]
+        };
+        assert_eq!(spec.identities(), written, "{id}");
+        assert_eq!(crate::stencil::stencil_of_guid(&old), None, "{id}");
         let mut master = diacraft_doc::Master::default();
         master.raw.push("BaseID", &old);
-        assert_eq!(crate::stencil::builtin_of_master(&master).map(|m| m.id), Some(id), "{id}: an old drawing's master is known");
+        assert_eq!(crate::stencil::builtin_of_master(&master).map(|m| m.id), None, "{id}: an old drawing's master is foreign");
     }
-    for (id, ordinal) in [("uml-class.member", 16), ("uml-class.separator", 17)] {
-        assert_eq!(crate::stencil::find_master(id).unwrap().identity, (9, ordinal), "{id} keeps its identity");
+    // The items keep the ordinal their descriptors declare and write a new one, as the classifiers do (their quick-style cells changed).
+    for (id, declared, written) in [("uml-class.member", 16, 45), ("uml-class.separator", 17, 46)] {
+        let spec = crate::stencil::find_master(id).unwrap();
+        assert_eq!(spec.identity, (9, declared), "{id} keeps its declared ordinal");
+        assert_eq!(spec.guid(), format!("{{D1AC0009-0000-4000-8000-{written:012X}}}"), "{id}: the BaseID it writes");
+    }
+    for old in [16, 17, 20, 21, 22] {
+        let guid = format!("{{D1AC0009-0000-4000-8000-{old:012X}}}");
+        assert_eq!(crate::stencil::stencil_of_guid(&guid), None, "ordinal {old}: an identity of before names no master");
     }
 }
 
@@ -982,7 +1007,8 @@ fn old_class(doc: &Document) -> u32 {
 
 #[test]
 fn cls_v19_v26_an_old_drawing_opens_unchanged_and_a_new_drop_of_class_makes_a_list_beside_it() {
-    for (what, bytes) in [("The one shape", ONE_SHAPE_CLASS), ("0.2.5's compartments", COMPARTMENTS)] {
+    // The first drawing's page is metric and the second's is US, so each takes the Class of its units.
+    for (what, bytes, units) in [("The one shape", ONE_SHAPE_CLASS, "0002"), ("0.2.5's compartments", COMPARTMENTS, "0001")] {
         let (mut s, _dir) = open_bytes(bytes);
         let opened = s.document().unwrap().clone();
         assert_eq!(undo_len(&s), 0, "{what}: opening is no edit");
@@ -992,7 +1018,7 @@ fn cls_v19_v26_an_old_drawing_opens_unchanged_and_a_new_drop_of_class_makes_a_li
         assert_eq!(list.is_some(), what.contains("one shape"), "{what}: {list:?}");
         let made = drop_at(&mut s, "uml-class.class", 8.0, 3.0);
         let doc = s.document().unwrap();
-        assert_eq!(base_of(doc, made), "{D1AC0009-0000-4000-8000-000000000014}", "{what}: a new document master of ordinal 20");
+        assert_eq!(base_of(doc, made), format!("{{D1AC0009-{units}-4000-8000-00000000002A}}"), "{what}: a new document master of ordinal 42");
         assert_ne!(shape_of(doc, made).master, shape_of(doc, old).master, "{what}");
         assert_eq!(parts_of(doc, made).len(), 4, "{what}: a group of four parts");
         assert_eq!(ties(doc, made).len(), 3, "{what}: with three items");
@@ -1021,42 +1047,15 @@ fn cls_v21_v22_old_classes_open_as_saved_and_a_member_over_a_compartment_class_s
 }
 
 #[test]
-fn the_resize_list_handle_of_a_one_shape_class_of_an_earlier_build_widens_it_and_follows() {
+fn the_handle_of_a_one_shape_class_of_an_earlier_build_is_a_plain_control_that_leaves_its_width() {
+    // Its master is foreign (no compatibility with older DiaCraft before 1.0.0, owner 2026-12-05), so no construction of the classifier's reaches it.
     let (mut s, _dir) = open_bytes(ONE_SHAPE_CLASS);
     let class = old_class(s.document().unwrap());
-    let left = left_edge(s.document().unwrap(), class);
+    let (left, width) = (left_edge(s.document().unwrap(), class), at_cell(s.document().unwrap(), class, "Width"));
     run(&mut s, "shape.move_control", json!({"id": class, "page": 1, "row": "Row_1", "dx": 10.0 * MM, "dy": 0.0}));
     let doc = s.document().unwrap();
-    assert!((at_cell(doc, class, "Width") - 75.0 * MM).abs() < 1e-6, "{}", at_cell(doc, class, "Width") / MM);
-    assert!((left_edge(doc, class) - left).abs() < 1e-6);
-    let handle = value(doc, class, &CellAddr::in_row("Control", None, RowKey::name("Row_1"), "X"));
-    assert!((handle - at_cell(doc, class, "Width")).abs() < 1e-9, "the handle goes with the right edge: {handle}");
-}
-
-#[test]
-fn a_vsdx_save_of_a_drawing_with_an_old_class_of_0_2_3_repairs_its_unique_id_and_leaves_the_new_one() {
-    let (mut s, dir) = open_bytes(ONE_SHAPE_CLASS);
-    // As 0.2.3 wrote the master: its `UniqueID` is its `BaseID`'s text.
-    s.edit("as 0.2.3 wrote it", |doc| {
-        let found = doc.masters.iter().position(|m| m.raw.get("BaseID") == Some(OLD_CLASS_BASE)).unwrap();
-        std::sync::Arc::make_mut(doc.masters.get_mut(found).unwrap()).unique_id = Some(std::sync::Arc::from(OLD_CLASS_BASE));
-        Ok(())
-    })
-    .unwrap();
-    drop_at(&mut s, "uml-class.class", 8.0, 3.0);
-    let made = s.document().unwrap().clone();
-    let new_unique = made.masters.iter().find(|m| m.raw.get("BaseID") == Some("{D1AC0009-0000-4000-8000-000000000014}")).unwrap().unique_id.clone();
-    let path = dir.path("saved.vsdx");
-    run(&mut s, "file.save_as", json!({ "path": path }));
-    let mut again = Session::new();
-    run(&mut again, "file.open", json!({ "path": path }));
-    let doc = again.document().unwrap();
-    let old = doc.masters.iter().find(|m| m.raw.get("BaseID") == Some(OLD_CLASS_BASE)).expect("the old master");
-    let old_unique = old.unique_id.as_deref().unwrap().to_ascii_uppercase();
-    assert_ne!(old_unique, OLD_CLASS_BASE, "repaired on the way to the file");
-    let new = doc.masters.iter().find(|m| m.raw.get("BaseID") == Some("{D1AC0009-0000-4000-8000-000000000014}")).expect("the list master");
-    assert_eq!(new.unique_id.as_deref().map(str::to_ascii_uppercase), new_unique.as_deref().map(str::to_ascii_uppercase));
-    assert_ne!(new.unique_id.as_deref().map(str::to_ascii_uppercase), Some(old_unique));
+    assert!((at_cell(doc, class, "Width") - width).abs() < 1e-9, "{}", at_cell(doc, class, "Width") / MM);
+    assert!((left_edge(doc, class) - left).abs() < 1e-9);
 }
 
 #[test]
@@ -1803,6 +1802,219 @@ fn uc_r29_on_a_blank_page_the_formulas_read_the_root_style() {
     }
 }
 
+// ---- the quick-style cells of each shape -------------------------------------------------------------------------------------
+
+/// The formula the cell at `addr` of a shape reads, through its master and its style ("" for a constant or no cell).
+fn formula_at(doc: &Document, id: u32, addr: &CellAddr) -> String {
+    let at = doc.find_shape(Owner::Page(1), id).unwrap_or_else(|| panic!("no shape {id}"));
+    let found = Resolver::new(doc).resolve(&SheetRef::Shape(at), addr);
+    found.and_then(|f| f.formula.cell).and_then(|c| c.formula.text()).map(str::to_owned).unwrap_or_default()
+}
+
+/// The cell that colours the words of a shape (`Char.Color`).
+fn words_colour() -> CellAddr {
+    CellAddr::in_row("Character", None, RowKey::Ix(0), "Color")
+}
+
+/// The words' colour a shape holds as the last recalculation left it (what is drawn).
+fn held_words_colour(doc: &Document, id: u32) -> String {
+    let at = doc.find_shape(Owner::Page(1), id).unwrap_or_else(|| panic!("no shape {id}"));
+    let found = Resolver::new(doc).resolve(&SheetRef::Shape(at), &words_colour());
+    let text = found.and_then(|f| f.value.cell).and_then(|c| c.value.as_ref()).map(|v| v.text().to_ascii_uppercase());
+    text.unwrap_or_else(|| panic!("shape {id} holds no colour for its words"))
+}
+
+fn first_geometry(cell: &str) -> CellAddr {
+    CellAddr::in_section("Geometry", Some(0), cell)
+}
+
+/// A cell of a shape is the number `want`, now and as drawn.
+fn assert_number(what: &str, doc: &Document, id: u32, addr: &CellAddr, want: f64) {
+    let (live, drawn) = (value(doc, id, addr), held(doc, id, addr));
+    assert!(near(live, want) && near(drawn, want), "{what}: {live} now and {drawn} drawn, want {want}");
+}
+
+/// Whether the shape, or the shape of a master it stands for, has a `Geometry` section.
+fn has_geometry(doc: &Document, id: u32) -> bool {
+    let at = doc.find_shape(Owner::Page(1), id).unwrap_or_else(|| panic!("no shape {id}"));
+    let own = doc.shape(&at).unwrap();
+    let master = Resolver::new(doc).master_step(&at).ok().flatten().and_then(|step| doc.shape(&step.shape).cloned());
+    std::iter::once(own).chain(master.as_ref()).any(|shape| shape.sheet.sections.iter().any(|section| section.name.as_str() == "Geometry"))
+}
+
+fn light((r, g, b): (u8, u8, u8)) -> bool {
+    u16::from(r) + u16::from(g) + u16::from(b) > 600
+}
+
+#[test]
+fn uc_r30_each_shape_of_a_classifier_holds_the_measured_quick_style_cells() {
+    for master in CLASSIFIERS {
+        let mut s = uml_template();
+        let (id, shapes) = shapes_of(&mut s, master);
+        let doc = s.document().unwrap();
+        // The classifier takes its words' colour and its fill's transparency from the theme, and draws no outline of its own.
+        assert_eq!(formula_at(doc, id, &words_colour()), "THEMEVAL()", "{master}: the name's colour");
+        assert_eq!(formula_of(doc, id, "FillForegndTrans"), "THEMEVAL()", "{master}: the classifier's transparency");
+        assert!(!has_geometry(doc, id), "{master}: the classifier has no Geometry section");
+        // A group follows no style, so it holds what says which theme and which entries it reads: the page's scheme and the numbers of the Theme style.
+        for (cell, want) in
+            [("ColorSchemeIndex", 65_534.0), ("QuickStyleLineMatrix", 100.0), ("QuickStyleFontColor", 0.0), ("QuickStyleVariation", 0.0)]
+        {
+            assert_number(&format!("{master}: the classifier's {cell}"), doc, id, &direct_cell(cell), want);
+        }
+        // A Member's words and line contrast with the page, and it draws neither a fill nor a line. Its `NoFill` was 1 already: its geometry is the box of its words.
+        for member in shapes.members {
+            for (what, addr, want) in [
+                ("QuickStyleVariation", direct_cell("QuickStyleVariation"), 6.0),
+                ("FillForegndTrans", direct_cell("FillForegndTrans"), 1.0),
+                // The fill's background is the style's own 0 % (census (a)): the Member holds none of its own.
+                ("FillBkgndTrans", direct_cell("FillBkgndTrans"), 0.0),
+                ("NoLine", first_geometry("NoLine"), 1.0),
+                ("NoFill", first_geometry("NoFill"), 1.0),
+            ] {
+                assert_number(&format!("{master}: Member {member}'s {what}"), doc, member, &addr, want);
+            }
+        }
+        // The Separator takes the first line style for a 1-D shape.
+        for cell in ["QuickStyleType", "QuickStyleLineMatrix", "QuickStyleFillMatrix", "QuickStyleEffectsMatrix"] {
+            assert_number(&format!("{master}: the Separator's {cell}"), doc, shapes.separator, &direct_cell(cell), 1.0);
+        }
+        // The four parts take nothing new.
+        for part in shapes.parts {
+            for (cell, want) in
+                [("QuickStyleType", 0.0), ("QuickStyleVariation", 0.0), ("QuickStyleLineMatrix", 100.0), ("QuickStyleFillMatrix", 100.0)]
+            {
+                assert_number(&format!("{master}: part {part}'s {cell}"), doc, part, &direct_cell(cell), want);
+            }
+        }
+    }
+}
+
+/// Census, the owner's ruling (a): the Member master holds no `FillBkgndTrans` of its own, so a dropped Member (alone, or an item of a classifier) reads the style's 0 %, as the
+/// reference's does, and keeps its `FillForegndTrans` at 100 %.
+#[test]
+fn uc_r30_the_member_master_holds_no_fill_background_transparency_and_a_dropped_member_reads_0() {
+    let mut s = uml_template();
+    let alone = drop_at(&mut s, "uml-class.member", 9.0, 2.0);
+    let mut members = vec![alone];
+    for master in CLASSIFIERS {
+        let (_, shapes) = shapes_of(&mut s, master);
+        members.extend(shapes.members);
+    }
+    let doc = s.document().unwrap();
+    for member in members {
+        let at = doc.find_shape(Owner::Page(1), member).unwrap_or_else(|| panic!("no shape {member}"));
+        let step = Resolver::new(doc).master_step(&at).ok().flatten().unwrap_or_else(|| panic!("Member {member} stands for no master shape"));
+        let master_shape = doc.shape(&step.shape).unwrap_or_else(|| panic!("Member {member}'s master shape is missing"));
+        assert!(master_shape.sheet.cell("FillBkgndTrans").is_none(), "Member {member}: the master holds a FillBkgndTrans of its own");
+        assert_number(&format!("Member {member}'s FillBkgndTrans"), doc, member, &direct_cell("FillBkgndTrans"), 0.0);
+        assert_number(&format!("Member {member}'s FillForegndTrans"), doc, member, &direct_cell("FillForegndTrans"), 1.0);
+    }
+}
+
+#[test]
+fn uc_r30_in_the_uml_class_template_the_name_is_the_themes_colour_and_no_longer_black() {
+    for master in CLASSIFIERS {
+        let mut s = uml_template();
+        let (id, shapes) = shapes_of(&mut s, master);
+        let doc = s.document().unwrap();
+        // The keyword line's words read `THEMEVAL()` already: the name now reads as they do.
+        let themed = colour_of(doc, shapes.parts[2], "Char.Color");
+        assert_ne!(themed, (0, 0, 0), "{master}: the theme's words are a colour");
+        assert_eq!(colour_of(doc, id, "Char.Color"), themed, "{master}: the name now");
+        assert_eq!(held_words_colour(doc, id), hex(themed), "{master}: the name drawn");
+        assert_number(&format!("{master}: the transparency"), doc, id, &direct_cell("FillForegndTrans"), 0.0);
+    }
+}
+
+#[test]
+fn uc_r30_a_members_words_contrast_with_the_page_and_a_parts_do_not() {
+    let mut s = uml_template();
+    let (_, shapes) = shapes_of(&mut s, "uml-class.class");
+    let (member, part) = (shapes.members[0], shapes.parts[0]);
+    // The theme's light colour for the words of both (`QuickStyleFontColor` 1): on the light page a Member's are made darker, and a part's are drawn as the theme gives them.
+    for id in [member, part] {
+        run(&mut s, "sheet.set_cells", json!({"writes": [{"page": 1, "id": id, "cell": "QuickStyleFontColor", "formula": "1"}]}));
+    }
+    let doc = s.document().unwrap();
+    let (of_part, of_member) = (colour_of(doc, part, "Char.Color"), colour_of(doc, member, "Char.Color"));
+    assert!(light(of_part), "a part draws the light colour: {of_part:?}");
+    assert!(!light(of_member), "a Member's words stand out from the page: {of_member:?}");
+}
+
+#[test]
+fn uc_r30_the_separators_line_is_not_its_fill_colour() {
+    for master in CLASSIFIERS {
+        let mut s = uml_template();
+        let (_, shapes) = shapes_of(&mut s, master);
+        let doc = s.document().unwrap();
+        let (line, fill) = (colour_of(doc, shapes.separator, "LineColor"), colour_of(doc, shapes.separator, "FillForegnd"));
+        assert_ne!(line, fill, "{master}: the Separator's line is the theme's line colour");
+    }
+}
+
+#[test]
+fn uc_r30_a_theme_applied_before_or_after_the_drop_colours_the_name() {
+    // A drop on a page that holds each variant of the template's theme already.
+    for variant in [0, 1, 3] {
+        let mut s = uml_template();
+        run(&mut s, "theme.apply", json!({"theme": "tidepool", "variant": variant}));
+        let (id, shapes) = shapes_of(&mut s, "uml-class.class");
+        let doc = s.document().unwrap();
+        let want = colour_of(doc, shapes.parts[2], "Char.Color");
+        assert_eq!(held_words_colour(doc, id), hex(want), "variant {variant}");
+    }
+    // A drop on a page with no theme follows one applied later, and gives it up with "No theme".
+    let mut s = metric();
+    let (id, shapes) = shapes_of(&mut s, "uml-class.class");
+    for theme in ["cinderglow", "tidepool"] {
+        run(&mut s, "theme.apply", json!({"theme": theme}));
+        let doc = s.document().unwrap();
+        let want = colour_of(doc, shapes.parts[2], "Char.Color");
+        assert_ne!(want, (0, 0, 0), "{theme}: the theme's words are a colour");
+        assert_eq!(colour_of(doc, id, "Char.Color"), want, "{theme}: the name now");
+        assert_eq!(held_words_colour(doc, id), hex(want), "{theme}: the name drawn");
+    }
+    run(&mut s, "theme.apply", json!({"theme": "none"}));
+    let doc = s.document().unwrap();
+    assert_eq!(colour_of(doc, id, "Char.Color"), (0, 0, 0), "no theme: the name is black again");
+}
+
+#[test]
+fn uc_r30_with_apply_theme_to_new_shapes_off_the_name_waits_for_a_theme_as_the_parts_do() {
+    for master in CLASSIFIERS {
+        let mut s = uml_template();
+        run(&mut s, "theme.apply_to_new_shapes", json!({"on": false}));
+        let (id, shapes) = shapes_of(&mut s, master);
+        let doc = s.document().unwrap();
+        for at in [id, shapes.parts[2]] {
+            assert_eq!(colour_of(doc, at, "Char.Color"), (0, 0, 0), "{master}: shape {at} keeps its own look");
+            let drawn = held_words_colour(doc, at);
+            assert!(drawn == "0" || drawn == "#000000", "{master}: shape {at} is drawn {drawn}");
+        }
+        // A later theme reaches the waiting shapes, the name with them, and a theme after that one does too.
+        for theme in ["cinderglow", "tidepool"] {
+            run(&mut s, "theme.apply", json!({"theme": theme}));
+            let doc = s.document().unwrap();
+            let want = colour_of(doc, shapes.parts[2], "Char.Color");
+            assert_ne!(want, (0, 0, 0), "{master}, {theme}: the waiting parts take the theme");
+            assert_eq!(colour_of(doc, id, "Char.Color"), want, "{master}, {theme}: the name now");
+            assert_eq!(held_words_colour(doc, id), hex(want), "{master}, {theme}: the name drawn");
+        }
+    }
+}
+
+#[test]
+fn uc_r30_on_a_blank_page_a_classifiers_words_are_black_as_before() {
+    let mut s = metric();
+    let (id, shapes) = shapes_of(&mut s, "uml-class.class");
+    let doc = s.document().unwrap();
+    for at in [id, shapes.members[0], shapes.separator] {
+        assert_eq!(colour_of(doc, at, "Char.Color"), (0, 0, 0), "shape {at}");
+    }
+    assert_number("the transparency", doc, id, &direct_cell("FillForegndTrans"), 0.0);
+}
+
 #[test]
 fn cls_v5_v7_v11_leaving_removing_and_a_tall_member_with_the_real_masters() {
     // The second Member moved out of the class leaves it.
@@ -2036,7 +2248,7 @@ fn cls_r14_a_turn_or_a_flip_written_in_the_shapesheet_turns_the_classifier_about
 fn a_drop_at_a_scale_where_the_class_is_taller_than_its_master_keeps_the_middle_where_it_was_let_go() {
     for (master, _) in TALLS {
         let mut s = metric();
-        run(&mut s, "page.scale", json!({"page": 1, "paper": 1.0, "drawing": 2.0}));
+        run(&mut s, "page.scale", json!({"page": 1, "paper": 1.0, "paper_unit": "mm", "drawing": 2.0, "drawing_unit": "mm"}));
         let id = drop_at(&mut s, master, 4.0, 5.0);
         let doc = s.document().unwrap();
         let (left, bottom, right, top) = corner_box(doc, id);
@@ -2054,7 +2266,7 @@ fn a_drop_at_a_scale_where_the_class_is_taller_than_its_master_keeps_the_middle_
 #[test]
 fn a_classifier_held_to_a_guide_by_its_drop_keeps_the_hold_when_its_items_change_its_height() {
     let mut s = metric();
-    run(&mut s, "page.scale", json!({"page": 1, "paper": 1.0, "drawing": 2.0}));
+    run(&mut s, "page.scale", json!({"page": 1, "paper": 1.0, "paper_unit": "mm", "drawing": 2.0, "drawing_unit": "mm"}));
     run(&mut s, "snap.set", json!({"grid": false, "ruler": false, "dynamic_grid": false}));
     // The master's bottom edge at the drop, in paper inches (the box is the master's in drawing units, so half as tall on paper): the guide is put a hair above it. `guide.add` takes paper inches.
     let bottom = 5.0 - 26.7785 * MM / 4.0;

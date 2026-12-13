@@ -4,6 +4,8 @@
 //!   is a whole number is shown whole (an index or a code, `1`), and one that is not has its four decimals; a true-false cell reads `TRUE` or `FALSE`; text is shown without
 //!   its quotation marks; a colour reads `RGB(0, 0, 0)`.
 //! * **Formulas view**: a plain value shows with **at most four decimals and the trailing zeros dropped** (`2.5 mm`, `0.6667`); text is in quotation marks.
+//! * **The two sketch percentages**: `SketchLineChange` and `SketchFillChange` read in percent in both views, with
+//!   no zeros after the last digit (`30%`, `0.5%`).
 //!
 //! **The unit.** A value is held in the internal unit of its measure (inches, radians, days) and the cell's `U` says the unit it shows in; a cell
 //! with no `U` shows a length in inches and an angle in degrees, the implicit unit of its kind. The drawing's own unit (the page's measurement choice) is not read
@@ -13,7 +15,7 @@
 //! is shown whole, so a real number that happens to be whole (`Transparency` 0) is shown `0` and not `0.0000`.
 
 use diacraft_calc::Value as Calc;
-use diacraft_doc::{Reading, Value as Held, ValueKind};
+use diacraft_doc::{CellAddr, Reading, Value as Held, ValueKind};
 use diacraft_units::{Measure, Quantity, Unit, parse_unit};
 use serde_json::{Number, Value};
 
@@ -225,6 +227,7 @@ pub(crate) fn typed_calc(v: &Calc) -> Typed {
             Typed { value: CellValue::None, unit: None, shown: word.to_owned(), literal: word.to_owned() }
         }
         Calc::Sheet(_) => Typed { value: CellValue::None, unit: None, shown: "(a sheet)".to_owned(), literal: "(a sheet)".to_owned() },
+        Calc::Set(_) => Typed { value: CellValue::None, unit: None, shown: "(a set of shapes)".to_owned(), literal: "(a set of shapes)".to_owned() },
         Calc::Error(e) => Typed { value: CellValue::None, unit: None, shown: e.text().to_owned(), literal: e.text().to_owned() },
         Calc::Unsupported(name) => Typed { value: CellValue::None, unit: None, shown: format!("{name}?"), literal: format!("{name}?") },
     }
@@ -245,6 +248,28 @@ pub(crate) fn default_of(kind: ValueKind) -> Typed {
         ValueKind::Font => Typed::text("0"),
         ValueKind::Point => Typed { value: CellValue::None, unit: None, shown: "PNT(0, 0)".to_owned(), literal: "PNT(0, 0)".to_owned() },
     }
+}
+
+// ---- the two sketch percentages ---------------------------------------------------------------------------------------------
+
+/// Whether the cell is `SketchLineChange` or `SketchFillChange`: a share that the sheet reads and types in percent.
+pub(crate) fn is_sketch_percent(addr: &CellAddr) -> bool {
+    addr.section.is_none() && matches!(addr.cell.as_str(), "SketchLineChange" | "SketchFillChange")
+}
+
+/// The unit the cell at `addr` is read in, of the one it holds: a sketch percentage is read in percent, whatever it holds.
+pub(crate) fn unit_at<'a>(addr: &CellAddr, held: Option<&'a str>) -> Option<&'a str> {
+    if is_sketch_percent(addr) { Some("PER") } else { held }
+}
+
+/// The value of the cell at `addr` as the two views show it: a sketch percentage has no zeros after its last digit (`30%`, not `30.0000%`).
+pub(crate) fn shown_at(addr: &CellAddr, typed: Typed) -> Typed {
+    if is_sketch_percent(addr) && typed.unit == Some("PER") { Typed { shown: typed.literal.clone(), ..typed } } else { typed }
+}
+
+/// What the cell at `addr` reads when no sheet holds it: its kind's default, and `0%` for a sketch percentage.
+pub(crate) fn default_at(addr: &CellAddr, kind: ValueKind) -> Typed {
+    if is_sketch_percent(addr) { shown_at(addr, typed("0", Some("PER"), kind)) } else { default_of(kind) }
 }
 
 /// `text` cut to at most `max` characters, and whether it was.

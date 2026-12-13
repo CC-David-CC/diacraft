@@ -2,7 +2,8 @@
 //! `docs/editing-commands.md` ("Classifier lists").
 //!
 //! **A classifier list is told by its cells**: a top-level shape typed `List` by `User.msvStructureType` whose `User.msvSDListRequiredCategories` names `Member` or
-//! `Separator`, that is no list of lanes or phases, and whose `Relationships` is a plain list of ties. Its items are the shapes it names under code 2, in that order, and each names it
+//! `Separator`, or names `DbListItem` while the list holds `User.HdrHgt` and `User.TypeWidth` (an entity with a header and a type column: Crow's Foot's), or names
+//! `Interaction operand` while it holds `User.HdrHgt` (UML Sequence's alternative fragment), that is no list of lanes or phases, and whose `Relationships` is a plain list of ties. Its items are the shapes it names under code 2, in that order, and each names it
 //! under code 5. DiaCraft's own and a file's are the same to every step here. **No row of DiaCraft's is written on one**: its direction, alignment, spacing, margin and header are read
 //! from the reference's cells ([`Classifier`]).
 //!
@@ -20,6 +21,7 @@ use diacraft_doc::{
     Cell, CellAddr, Document, FormulaSlot, RowKey, Shape, ShapeRef, ShapeType, SheetRef, Source, TextPart, WriteOrigin, WriteOutcome,
 };
 use diacraft_formula::Expr;
+use diacraft_sort::SharedSort as _;
 use diacraft_units::{Quantity, Unit};
 
 use super::lists::{self, Role};
@@ -55,7 +57,7 @@ const TEXT_PER_STEP: usize = 16;
 /// What kind of list a shape is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListKind {
-    /// A UML classifier's list: its required categories name `Member` or `Separator`.
+    /// A UML classifier's list, or a database entity's laid out as one.
     Classifier,
     /// The list of lanes of a cross-functional flowchart.
     Lanes,
@@ -110,14 +112,24 @@ pub(super) fn is_classifier(page: &Page<'_>, id: u32) -> Result<bool, Problem> {
 }
 
 /// The conditions of for a shape typed `List` at `sheet`: no `User.DiaCraftSwimlane` row, ties that are a plain list, required categories that name `Member`
-/// or `Separator`, and no item that is a container. `sheet_of` finds an item's sheet.
+/// or `Separator` (or `DbListItem`, for a list that holds the header's height and a type column; or `Interaction operand`, for a list that holds the header's height),
+/// and no item that is a container. `sheet_of` finds an item's sheet.
 fn classifier_cells(reader: &Reader<'_>, work: &Work, sheet: &SheetRef, sheet_of: impl Fn(u32) -> Option<SheetRef>) -> Result<bool, Problem> {
     work.charge(4)?;
     if reader.is_set(sheet, &row(crate::stencil::swimlane::ROLE_ROW)) {
         return Ok(false);
     }
     let required = categories_of(reader, work, sheet, "msvSDListRequiredCategories")?;
-    if !required.iter().any(|word| word.eq_ignore_ascii_case("Member") || word.eq_ignore_ascii_case("Separator")) {
+    let classifier = required.iter().any(|word| word.eq_ignore_ascii_case("Member") || word.eq_ignore_ascii_case("Separator"));
+    // An entity whose header has a height of its own: a list of the reference's that holds no `User.HdrHgt` would be laid out over its header, and stays as built.
+    let entity = || {
+        required.iter().any(|word| word.eq_ignore_ascii_case("DbListItem"))
+            && reader.is_set(sheet, &row("HdrHgt"))
+            && reader.is_set(sheet, &row("TypeWidth"))
+    };
+    // An alternative fragment under a header of its own height: the reference's holds no `User.HdrHgt`, and stays as built.
+    let operands = || required.iter().any(|word| word.eq_ignore_ascii_case("Interaction operand")) && reader.is_set(sheet, &row("HdrHgt"));
+    if !(classifier || entity() || operands()) {
         return Ok(false);
     }
     let ties = ties_of(reader, work, sheet)?;
@@ -439,29 +451,29 @@ fn put(doc: &mut Document, page: u32, writes: &[Write]) -> Result<bool, Problem>
     // Working the cells out reads the page once, as a lane's layout does: charged to the edit's budget, so that an edit that lays many lists out ends.
     Work::new().charge(16 + doc.page(page).map_or(0, |p| p.shapes.len()) / 64)?;
     let before = doc.clone();
-    let mut cells: Vec<(SheetRef, CellAddr)> = Vec::new();
+    let mut changed: Vec<(SheetRef, CellAddr)> = Vec::new();
     let mut touched = Unique::new();
     for (sheet, id, name, value) in wanted {
         let addr = CellAddr::direct(name);
         let outcome =
             write_value(doc, &sheet, &addr, &Quantity::new(value, Unit::Inch), WriteOrigin::Drawing).map_err(|e| Problem::failed(e.to_string()))?;
         if outcome == WriteOutcome::Written {
-            cells.push((sheet, addr));
+            changed.push((sheet, addr));
             touched.push(id);
         }
     }
-    if cells.is_empty() {
+    if changed.is_empty() {
         return Ok(false);
     }
-    work_out(doc, &before, page, cells, touched.into_vec())?;
+    work_out(doc, &before, page, changed, touched.into_vec())?;
     Ok(true)
 }
 
 /// Works out what reads the `cells` written on the shapes `touched` of `page`, `before` being the document as it was before the writes.
-fn work_out(doc: &mut Document, before: &Document, page: u32, cells: Vec<(SheetRef, CellAddr)>, touched: Vec<u32>) -> Result<(), Problem> {
+fn work_out(doc: &mut Document, before: &Document, page: u32, changed: Vec<(SheetRef, CellAddr)>, touched: Vec<u32>) -> Result<(), Problem> {
     // A page with no connection has no connector to route and no shape held to a guide: the cells alone are worked out, with no walk of the page's list.
     if doc.page(page).is_none_or(|p| p.connects.is_empty()) {
-        let changes = Changes { cells, ..Changes::default() };
+        let changes = Changes { cells: changed, ..Changes::default() };
         settle::commit(doc, page, &changes)?;
         crate::draw::fields::refresh_changed(doc, page, &changes.cells);
     } else {
@@ -474,6 +486,20 @@ fn work_out(doc: &mut Document, before: &Document, page: u32, cells: Vec<(SheetR
 /// the master's and its local pin and text follow. **What is not the layout's stays**: a width the item holds as a formula (the person's own, a `GUARD` among them, which the layout keeps too) and the
 /// width of a shape with no master to take one from. An item dropped beyond the range of its drawing scale (`DropOnPageScale`) takes the master's width times that factor, as its drop did.
 pub(super) fn restore_widths(doc: &mut Document, page: u32, ids: &[u32]) -> Result<(), Problem> {
+    // An item that holds `User.ItemIndex` reads its place from its ties (`LISTORDER()`, -1 out of any list), and an entity's attribute its height from that: the ties the move
+    // wrote are worked out first.
+    let placed: Vec<u32> = {
+        let worked = Worked::new(doc);
+        let addr = row("ItemIndex");
+        ids.iter()
+            .copied()
+            .filter(|id| {
+                page_index::find_shape(doc, page, *id)
+                    .is_some_and(|at| worked.resolver().resolve(&SheetRef::Shape(at), &addr).is_some_and(|found| found.formula.cell.is_some()))
+            })
+            .collect()
+    };
+    work_out_ties(doc, page, placed)?;
     // What each item takes: `None` inherits the master's width, `Some` is the master's at the item's drop factor.
     let mut takes: Vec<(u32, ShapeRef, Option<f64>)> = Vec::new();
     {
@@ -503,7 +529,7 @@ pub(super) fn restore_widths(doc: &mut Document, page: u32, ids: &[u32]) -> Resu
     // Working the cells out reads the page once, as the layout's writes do: charged to the edit's budget.
     Work::new().charge(16 + doc.page(page).map_or(0, |p| p.shapes.len()) / 64)?;
     let before = doc.clone();
-    let mut cells: Vec<(SheetRef, CellAddr)> = Vec::with_capacity(takes.len());
+    let mut changed: Vec<(SheetRef, CellAddr)> = Vec::with_capacity(takes.len());
     let mut touched = Unique::new();
     for (id, at, value) in takes {
         let shape = shape_mut(doc, page, &at.path).ok_or_else(|| Problem::failed(format!("shape {id} went away")))?;
@@ -517,10 +543,20 @@ pub(super) fn restore_widths(doc: &mut Document, page: u32, ids: &[u32]) -> Resu
                 sheet.remove_cell(&addr);
             }
         }
-        cells.push((SheetRef::Shape(at), addr));
+        changed.push((SheetRef::Shape(at), addr));
         touched.push(id);
     }
-    work_out(doc, &before, page, cells, touched.into_vec())
+    work_out(doc, &before, page, changed, touched.into_vec())
+}
+
+/// Works out what reads the `Relationships` of the shapes `ids` of `page`: the ties a join, a leave or a reorder wrote (a shape that is not on the page is passed over).
+fn work_out_ties(doc: &mut Document, page: u32, ids: impl IntoIterator<Item = u32>) -> Result<(), Problem> {
+    let changed: Vec<(SheetRef, CellAddr)> = ids
+        .into_iter()
+        .filter_map(|id| page_index::find_shape(doc, page, id))
+        .map(|at| (SheetRef::Shape(at), CellAddr::direct("Relationships")))
+        .collect();
+    crate::draw::drop_scale::recalculate(doc, page, changed)
 }
 
 /// A Member's text needs more height than its cell holds and its `Height` is no formula: the height it needs, else `None`. Each measurement is charged to the edit's budget.
@@ -553,6 +589,9 @@ fn has_formula(reader: &Reader<'_>, sheet: &SheetRef, name: &str) -> bool {
 struct Subject {
     rules: Rules,
     items: Vec<u32>,
+    /// Whether its items' heights follow their place (a database entity's, whose required categories name `DbListItem`: an attribute's `User.ItemIndex` reads `LISTORDER()`),
+    /// so that the ties are worked out before the heights are read.
+    by_place: bool,
     /// Where its left and top edges are, which the layout keeps.
     left: f64,
     top: f64,
@@ -574,7 +613,8 @@ fn subject(lens: &Lens<'_>, list: u32) -> Result<Option<Subject>, Problem> {
             items.push(item);
         }
     }
-    Ok(Some(Subject { rules: Rules::read(lens, list), items, left: b.x0, top: b.y1 }))
+    let by_place = lens.categories(list, "msvSDListRequiredCategories")?.iter().any(|word| word.eq_ignore_ascii_case("DbListItem"));
+    Ok(Some(Subject { rules: Rules::read(lens, list), items, by_place, left: b.x0, top: b.y1 }))
 }
 
 /// The first pass: every item takes the width of the inside; an item turned or flipped keeps its own. A list that runs across takes no first pass: every classifier runs down.
@@ -649,12 +689,18 @@ fn pin_writes(lens: &Lens<'_>, id: u32, b: &Rect, (left, top): (f64, f64)) -> [W
 /// Lays out the classifier list `list` in the current edit. → whether anything was written. A shape that is no classifier list writes nothing and is no error. **A list with
 /// no item is not laid out**: it keeps its `Width` and `Height`, and only a `Height` under its header and margins is raised to them.
 pub(crate) fn lay_out_classifier(doc: &mut Document, page: u32, list: u32) -> Result<bool, Problem> {
-    let (s, widths) = {
-        let lens = Lens::new(doc, page);
-        let Some(s) = subject(&lens, list)? else { return Ok(false) };
-        let widths = width_writes(&lens, &s, list);
-        (s, widths)
-    };
+    lay_out(doc, page, list, None)
+}
+
+/// [`lay_out_classifier`], keeping the top edge at `top` where one is given, else where the list's is.
+fn lay_out(doc: &mut Document, page: u32, list: u32, top: Option<f64>) -> Result<bool, Problem> {
+    let Some(mut s) = subject(&Lens::new(doc, page), list)? else { return Ok(false) };
+    s.top = top.unwrap_or(s.top);
+    // A join, a leave or a reorder wrote ties that the cells reading them (`LISTORDER()`, `LISTSHEETREF()`) have not seen: an entity's items' heights follow them.
+    if s.by_place {
+        work_out_ties(doc, page, std::iter::once(list).chain(s.items.iter().copied()))?;
+    }
+    let widths = width_writes(&Lens::new(doc, page), &s, list);
     let mut written = put(doc, page, &widths)?;
     let heights: Vec<Write> = {
         let lens = Lens::new(doc, page);
@@ -1118,7 +1164,7 @@ fn in_order(page: &Page<'_>, way: Way, now: &[u32], block: Vec<u32>) -> Result<V
         let along = page.bounds(id)?.map_or(0.0, |b| way.along(b.centre()));
         keyed.push((along, index.get(&id).copied().unwrap_or(usize::MAX), id));
     }
-    keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    keyed.shared_sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     Ok(keyed.into_iter().map(|(_, _, id)| id).collect())
 }
 
@@ -1278,10 +1324,31 @@ pub(crate) fn follow_edit(before: &Document, doc: &mut Document) -> Result<(), P
     }
     for (page, lists) in wanted {
         for list in lists {
-            lay_out_classifier(doc, page, list)?;
+            let top = top_to_keep(before, doc, page, list)?;
+            lay_out(doc, page, list, top)?;
         }
     }
     Ok(())
+}
+
+/// Where the layout after an edit puts the top edge of the alternative fragment `list` when the edit changed its height and no operand's: where the edge was before the edit (the
+/// owner's ruling (a)). The fragment is as tall as its header and operands, so a drag of its top or bottom edge snaps back, and a drag of the top edge does not move it. `None` for any
+/// other list and any other edit: the layout keeps the top edge it finds.
+fn top_to_keep(before: &Document, doc: &Document, page: u32, list: u32) -> Result<Option<f64>, Problem> {
+    let now = Lens::new(doc, page);
+    if !now.categories(list, "msvSDListRequiredCategories")?.iter().any(|word| word.eq_ignore_ascii_case("Interaction operand")) {
+        return Ok(None);
+    }
+    let then = Lens::new(before, page);
+    let same = |id: u32| (now.number(id, "Height") - then.number(id, "Height")).abs() <= EPS;
+    if then.at(list).is_none() || same(list) {
+        return Ok(None);
+    }
+    let items = now.items(list)?;
+    if items != then.items(list)? || !items.iter().all(|item| same(*item)) {
+        return Ok(None);
+    }
+    Ok(then.bounds(list)?.map(|b| b.y1))
 }
 
 // ---- the place of a drop, and the commands -----------------------------------------------------------------------------------------------------------------------
@@ -1490,7 +1557,7 @@ fn editable(page: &Page<'_>, list: u32) -> Result<(), Problem> {
     }
     if !is_classifier(page, list)? {
         return Err(Problem::bad(format!(
-            "shape {list} is no classifier list: its User.msvSDListRequiredCategories names neither Member nor Separator, or it is no list"
+            "shape {list} is no classifier list: its User.msvSDListRequiredCategories names no Member, Separator or Interaction operand, or it is no list"
         )));
     }
     if Settings::read(page, list)?.locked {

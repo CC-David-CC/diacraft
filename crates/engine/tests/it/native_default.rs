@@ -35,6 +35,8 @@ fn fingerprint(doc: &Document) -> String {
     props.created = None;
     props.modified = None;
     props.last_printed = None;
+    // The rule sets a flowchart template adds are no part of the model the template started with: the pins below are of that model.
+    doc.validation = std::sync::Arc::new(diacraft_doc::Validation::new());
     let mut budget = Budget::for_open(&open_limits());
     content_stamp(&doc, &mut budget).expect("the model of a new drawing encodes").text()
 }
@@ -116,18 +118,23 @@ fn legacy_start(template: Option<&str>) -> Session {
 /// **And once more** (the owner's ruling of 2026-11-30): a new drawing's page holds its two scale cells in fractional inches (`IN_F`). `fractional` are the pins as
 /// left them, which a new drawing's model has once those units are put back to `IN` (`with_decimal_inch_scale`); the earlier template files, which held `IN`, keep their pins.
 ///
+/// **And once more**: the `Theme` style DiaCraft makes holds the 16 theme effect cells, so the Basic Flowchart's model, which holds Fernwood's theme and its `Theme`
+/// style, moves in every one of the four layers; the blank drawing and Basic Diagram hold no `Theme` style and keep their pins.
+///
 /// **And once more** (the owner's rulings Q-FLOWTEXT (a) and Q-FONTENTRY (1) of 2026-12-08): the font entry 3 of DiaCraft's own themes is the theme's dark colour, and five styles
 /// draw their words with it. The Basic Flowchart's four pins moved with its theme part; the pins of a blank drawing and of the Basic Diagram did not move.
+///
+/// **Both changes hold**, so the Basic Flowchart's four pins are neither change's alone; the other eight are as they were.
 #[test]
 fn earlier_template_files_still_start_their_exact_original_models() {
     let pins: [(Option<&str>, &str); 3] =
-        [(None, "062d13255b3de75e"), (Some("basic_diagram"), "35ed259ac307c896"), (Some("basic_flowchart"), "df5f3809465818a3")];
+        [(None, "062d13255b3de75e"), (Some("basic_diagram"), "35ed259ac307c896"), (Some("basic_flowchart"), "b10a334dae8c0137")];
     let fractional: [(Option<&str>, &str); 3] =
-        [(None, "f071ddd2747cb588"), (Some("basic_diagram"), "35ed259ac307c896"), (Some("basic_flowchart"), "df5f3809465818a3")];
+        [(None, "f071ddd2747cb588"), (Some("basic_diagram"), "35ed259ac307c896"), (Some("basic_flowchart"), "b10a334dae8c0137")];
     let without_text: [(Option<&str>, &str); 3] =
-        [(None, "57d3da0b4c2cbf31"), (Some("basic_diagram"), "dae6fe1d68a7dd39"), (Some("basic_flowchart"), "8fd37012c944e6bc")];
+        [(None, "57d3da0b4c2cbf31"), (Some("basic_diagram"), "dae6fe1d68a7dd39"), (Some("basic_flowchart"), "9212823fb652b14a")];
     let before: [(Option<&str>, &str); 3] =
-        [(None, "d60ea187d92bb3b5"), (Some("basic_diagram"), "86c97b0377bff463"), (Some("basic_flowchart"), "a8627be919e87d56")];
+        [(None, "d60ea187d92bb3b5"), (Some("basic_diagram"), "86c97b0377bff463"), (Some("basic_flowchart"), "2c7a19144f2e0590")];
     let mut seen: Vec<(Option<&str>, String)> = Vec::new();
     let mut earlier: Vec<(Option<&str>, String)> = Vec::new();
     let mut dropscale: Vec<(Option<&str>, String)> = Vec::new();

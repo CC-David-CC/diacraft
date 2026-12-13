@@ -31,6 +31,7 @@ use diacraft_doc::{
 };
 use diacraft_opc::xml::{El, Node};
 use diacraft_sheetxml::price::{arc_str, raw_attr_bytes};
+use diacraft_sort::SharedSort as _;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::Offset;
@@ -125,7 +126,7 @@ pub(crate) fn written(comments: &Comments) -> Vec<(&Comment, u32, Option<u32>)> 
             (&**c, page, shape)
         })
         .collect();
-    out.sort_by_key(|(c, _, _)| c.id);
+    out.shared_sort_by_key(|(c, _, _)| c.id);
     out
 }
 

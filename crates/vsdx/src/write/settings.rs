@@ -15,6 +15,7 @@
 use diacraft_doc::SnapWords;
 use diacraft_doc::{is_other_namespace, namespace_attribute};
 use diacraft_opc::xml::{self, El, Node, SpanKind, XmlLimits};
+use diacraft_sort::SharedSort as _;
 
 use super::build::element;
 use super::{R, WriteError};
@@ -238,7 +239,7 @@ pub(super) fn patch_bytes(bytes: &[u8], before: &Before, sc: &Scope, words: &Sna
         return None;
     }
     // From the last to the first, so that the offsets of the others hold.
-    edits.sort_by_key(|x| std::cmp::Reverse(x.0));
+    edits.shared_sort_by_key(|x| std::cmp::Reverse(x.0));
     let mut out = bytes.to_vec();
     for (start, end, text) in edits {
         out.splice(start..end, text.bytes());

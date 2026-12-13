@@ -22,7 +22,8 @@ pub struct TextBoxInfo {
     pub height: f64,
 }
 
-/// Adds a text box centred at (`x`, `y`) on a page, `width` by `height` (all in drawing units), holding `text` (empty for none). Its `ID` is
+/// Adds a text box centred at (`x`, `y`) on a page, `width` by `height` (all in drawing units), holding `text` (empty for none), with its words
+/// running down it when `vertical`. Its `ID` is
 /// above `above` as well as above every `ID` on the page: the session's high-water mark (`Session::id_floor`), so that an `ID` that was a
 /// shape's is never a new shape's. A size that is not more than 0, a place or size past [`super::MAX_COORD`], text a shape cannot hold and a full
 /// page are refused, and the document is as it was.
@@ -33,6 +34,7 @@ pub fn add_text_box_above(
     (width, height): (f64, f64),
     text: &str,
     above: u32,
+    vertical: bool,
 ) -> Result<TextBoxInfo, Problem> {
     let (x, y) = (checked("x", x)?, checked("y", y)?);
     let (width, height) = (checked("width", width)?, checked("height", height)?);
@@ -46,7 +48,7 @@ pub fn add_text_box_above(
         return Err(Problem::failed(format!("a page holds at most {MAX_SHAPES_PER_PAGE} shapes")));
     }
     let id = highest.max(above).checked_add(1).ok_or_else(|| Problem::failed("no shape ids are left on the page"))?;
-    let shape = text_box_shape(id, (x, y), (width, height), text);
+    let shape = text_box_shape(id, (x, y), (width, height), text, vertical);
     page_mut(doc, page).ok_or_else(|| Problem::failed("the page went away"))?.push_shape(Arc::new(shape));
     Ok(TextBoxInfo { id, width, height })
 }

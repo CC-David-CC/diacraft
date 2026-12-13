@@ -328,7 +328,7 @@ fn more_shapes_files_every_built_in_stencil_by_category_checks_the_open_ones_and
     // A gallery whose masters are all hidden (the legend parts) is offered nowhere.
     let mut all: Vec<&str> = diacraft_engine::stencil::stencils().iter().filter(|s| s.offered()).map(|s| s.name).collect();
     // The bundled stencils are listed as built in.
-    all.extend(diacraft_engine::stencil::bundled::BUNDLED.iter().map(|row| row.title));
+    all.extend(diacraft_engine::stencil::bundled_rows::rows().iter().map(|row| row.title));
     all.sort_unstable();
     // Two titles stand in two folders each (Common Icons and Web and Media Icons, Software and Wireframe); a row is found by its title.
     all.dedup();
@@ -352,7 +352,8 @@ fn more_shapes_files_every_built_in_stencil_by_category_checks_the_open_ones_and
     assert_eq!(engine_open(&mut w), ["flowchart", "cross-functional", "arrows"], "the engine opened it, after the others");
     assert_eq!(w.state().window_state()["stencil"], "arrows", "and the window shows it");
     assert!(w.state().element("shapes.tile.Right Arrow").is_some(), "its masters are in the window");
-    open_category(&mut w, "Flowchart");
+    // The menu stays open after the choice, and checks the stencil at once.
+    assert!(w.state().element("shapes.submenuOf.Flowchart").is_some(), "the Flowchart submenu stays open");
     let mut checked = drawn_names(&w, "shapes.open.");
     checked.sort();
     assert_eq!(checked, ["Arrow Shapes", "Basic Flowchart", "Cross-Functional Flowchart Shapes"]);
@@ -388,12 +389,11 @@ fn check_stencil_toggling(w: &mut Window) {
     assert_eq!(engine_open(w), ["cross-functional", "arrows"], "the checked entry closes the stencil");
     assert_eq!(w.state().window_state()["stencil"], "arrows", "the active stencil stays on view");
     assert!(w.state().element("shapes.stencil.Basic Flowchart").is_none());
-    open_category(w, "Flowchart");
+    // The submenu stays open, its check marks changed at once.
     assert_eq!(checked_names(w), ["Arrow Shapes", "Cross-Functional Flowchart Shapes"], "the closed stencil has no check mark");
     click_on(w, "shapes.more.Basic Flowchart");
     assert_eq!(w.state().window_state()["stencil"], "flowchart");
     assert!(w.state().element("shapes.tile.Start/End").is_some());
-    open_category(w, "Flowchart");
     assert_eq!(checked_names(w), ["Arrow Shapes", "Basic Flowchart", "Cross-Functional Flowchart Shapes"]);
     close_menus(w);
 
@@ -407,14 +407,13 @@ fn check_stencil_toggling(w: &mut Window) {
     assert!(w.state().element("shapes.stencil.Arrow Shapes").is_none());
     assert!(w.state().element("shapes.tile.Right Arrow").is_none());
     assert_eq!(shape_ids(w), placed, "the placed arrow stays on the page");
-    open_category(w, "Flowchart");
     assert_eq!(checked_names(w), ["Basic Flowchart", "Cross-Functional Flowchart Shapes"]);
     click_on(w, "shapes.more.Arrow Shapes");
     assert_eq!(engine_open(w), ["cross-functional", "flowchart", "arrows"]);
     assert_eq!(w.state().window_state()["stencil"], "arrows");
     assert!(w.state().element("shapes.tile.Right Arrow").is_some());
-    open_category(w, "Flowchart");
     assert_eq!(checked_names(w), ["Arrow Shapes", "Basic Flowchart", "Cross-Functional Flowchart Shapes"]);
+    close_menus(w);
 }
 
 /// More Shapes, then the submenu of `category`.

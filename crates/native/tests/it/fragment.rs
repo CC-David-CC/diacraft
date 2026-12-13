@@ -7,8 +7,8 @@ use diacraft_doc::{
     Cell, CellAddr, Connect, Document, ForeignData, Master, Media, Page, Part, PartRole, RawAttrs, Shape, ShapeList, ShapeType, Theme, Value,
 };
 use diacraft_native::fragment::{
-    self, Entry, FIRST_VERSION, Fragment, FragmentError, HEADER_BYTES, Lifted, MAC_NAME, MAGIC, MAX_BYTES, MAX_SHAPES, MAX_SOURCE_CHARS, MIME_NAME,
-    MasterIdentity, VERSION, WINDOWS_NAME,
+    self, Entry, Fragment, FragmentError, HEADER_BYTES, Lifted, MAC_NAME, MAGIC, MAX_BYTES, MAX_SHAPES, MAX_SOURCE_CHARS, MIME_NAME, MasterIdentity,
+    VERSION, WINDOWS_NAME,
 };
 use proptest::prelude::*;
 
@@ -104,7 +104,7 @@ fn resum(mut bytes: Vec<u8>) -> Vec<u8> {
 #[test]
 fn the_format_has_its_own_names_on_every_system_and_a_version() {
     assert_eq!((WINDOWS_NAME, MAC_NAME, MIME_NAME), ("DiaCraft Shapes", "app.diacraft.shapes", "application/x-diacraft-shapes"));
-    assert_eq!((VERSION, FIRST_VERSION), (2, 1), "version 2 names the drawing the shapes came from, and version 1 is still read");
+    assert_eq!(VERSION, 2, "version 2 names the drawing the shapes came from");
     assert_eq!(&MAGIC, b"DCSHAPES");
 }
 
@@ -387,12 +387,6 @@ fn field(length: u32, bytes: &[u8]) -> Vec<u8> {
     [&length.to_le_bytes()[..], bytes].concat()
 }
 
-/// The sample as a build before the bump wrote it: version 1, whose meta block ends with the masters.
-fn version_one() -> Vec<u8> {
-    let (meta, package) = split(&encoded());
-    build(1, &meta[..meta.len() - 4], &package)
-}
-
 fn named(path: &str) -> Fragment {
     Fragment { source: Some(path.to_owned()), ..sample() }
 }
@@ -424,7 +418,6 @@ fn the_web_page_s_copy_names_no_file_and_is_the_same_shapes() {
     assert_eq!(back.document.pages, decode(&bytes).unwrap().document.pages);
     assert_eq!(web, encoded(), "the same bytes as the same shapes that named no file");
     assert_eq!(fragment::without_source(&encoded()).unwrap(), encoded(), "one that names none is given as it is");
-    assert_eq!(fragment::without_source(&version_one()).unwrap(), version_one());
     let marker = fragment::marker(3);
     assert_eq!(fragment::without_source(&marker).unwrap(), marker);
     let mut padded = bytes.clone();
@@ -432,22 +425,19 @@ fn the_web_page_s_copy_names_no_file_and_is_the_same_shapes() {
     assert_eq!(fragment::without_source(&padded).unwrap(), web, "only the fragment, not what follows it");
 }
 
-/// A version-1 fragment, as 0.2.6 builds before the bump wrote it, reads as the same shapes naming no file; so does version 2 with a path length of 0.
+/// The owner's ruling of 2026-12-05: a version-1 fragment, which only builds of 0.2.6 before its release wrote, is refused as one this build does not
+/// know, by a paste, by the read of the source and by the web page's copy alike. A source of length 0 is no source.
 #[test]
-fn version_one_is_still_read_and_names_no_file() {
-    let one = version_one();
-    assert_eq!(u16::from_le_bytes([one[8], one[9]]), 1);
-    let read = decode(&one).unwrap();
-    assert_eq!(read.source, None);
-    assert_eq!(read.document.pages, sample().document.pages);
-    assert_eq!(read.entries, sample().entries);
-    assert_eq!(fragment::source_of(&one).unwrap(), None);
+fn version_one_is_refused() {
+    let (meta, package) = split(&encoded());
+    // As those builds wrote it: the meta block ends with the masters, with no source field.
+    let one = build(1, &meta[..meta.len() - 4], &package);
+    assert!(matches!(decode(&one), Err(FragmentError::Unknown("its version"))));
+    assert!(matches!(fragment::source_of(&one), Err(FragmentError::Unknown("its version"))));
+    assert!(matches!(fragment::without_source(&one), Err(FragmentError::Unknown("its version"))));
     let zero = with_source_field(&field(0, b""));
     assert_eq!(zero, encoded());
     assert_eq!(decode(&zero).unwrap().source, None);
-    // Version 1 holds no source: four bytes more at its end are more than it says.
-    let (meta, package) = split(&encoded());
-    assert!(matches!(decode(&build(1, &meta, &package)), Err(FragmentError::Unknown(_))));
 }
 
 /// A fragment whose header says version 3 is refused in words that a newer DiaCraft copied it.

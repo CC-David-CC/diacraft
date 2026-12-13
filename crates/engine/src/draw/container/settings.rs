@@ -7,20 +7,17 @@
 //! Margins menu marks, and the automatic refit that expands as needed does not add it to such a frame (`fit.rs` `plan_one`), or a lane that goes would grow the frame at the right and below.
 //!
 //! **The margin of a cross-functional frame and of its lanes** (census) is the reference's
-//! cell: the frame's `User.visMargins`, which the Margins menu marks, and a lane's `User.msvSDContainerMargin` ([`super::lists::margin_cell`]). DiaCraft's own row is read only where the
-//! part holds no such cell. So a drawing saved before keeps working: 0.2.5 wrote both cells at every frame and lane, at 7.5 mm, and the lanes' own rows at the same length, so its lanes keep
-//! their margin and its frame marks the lanes' 7.5 mm, where its own row held 0, which nothing used. A margin a person set on a lane of such a drawing with the Container Format tab's Margins
-//! went to the lane's own row alone, and gives way to the 7.5 mm its cell holds. Every other container reads DiaCraft's own row, as before.
+//! cell alone: the frame's `User.visMargins`, which the Margins menu marks, and a lane's `User.msvSDContainerMargin` ([`super::lists::margin_cell`]). A part that holds no such cell has the
+//! default margin. Every other container reads DiaCraft's own row, `User.DiaCraftContainerMargin`.
 //!
 //! **The title bar of a cross-functional frame** (DiaCraft's reading of R260 "The frame's heading height", census) is as thick as its
 //! `User.visHeadingHeight`: 0.5 in on a new US frame, 10 mm on a metric one, a file's own value on an opened one. The layout grows the frame outside its lists by it
-//! And a style puts the bar on at that thickness. A pool and every other container keep their strip: `User.DiaCraftContainerBand`, else 0.3 in. A frame saved before has
-//! no style and so no bar (the frame is the box of its lists) until a style is put on, which draws the 10 mm its cell holds; a styled frame saved by a build between and this one
-//! keeps its 0.3 in bar as it was saved until its structure is laid out again or restyled, which draws its cell's 10 mm.
+//! And a style puts the bar on at that thickness. A pool and every other container keep their strip: `User.DiaCraftContainerBand`, else 0.3 in. A frame with no style
+//! has no bar (the frame is the box of its lists) until a style is put on.
 
 use diacraft_doc::{Cell, CellAddr, Document, RowKey, Value};
 
-use super::lists::{MarginCell, margin_cell};
+use super::lists::{MarginCell, margin_cell, own_role};
 use super::page::{Page, Rect};
 use crate::draw::{Problem, shape_mut};
 use crate::stencil::container::designs::{self, Design, UNIT_INCHES};
@@ -98,7 +95,7 @@ pub(super) fn no_ribbon(page: &Page<'_>, id: u32) -> Result<bool, Problem> {
 pub(super) struct Settings {
     pub resize: Resize,
     pub margin: f64,
-    /// Whether the margin is the container's own: a cell it holds ([`chosen_margin`]'s reference or own row), and not the default every container has.
+    /// Whether the margin is the container's own: a cell it holds ([`chosen_margin`]'s), and not the default every container has.
     pub margin_held: bool,
     pub locked: bool,
     pub heading: Side,
@@ -121,7 +118,7 @@ impl Settings {
     pub(super) fn read(page: &Page<'_>, id: u32) -> Result<Settings, Problem> {
         page.work.charge(8)?;
         let sheet = page.sheet(id);
-        // A row that holds no number (a text, no value) is none: a margin the reference's cell holds as words gives way to the part's own.
+        // A row that holds no number (a text, no value) is none.
         let number = |name: &str| sheet.as_ref().and_then(|s| page.reader.worked().number_at(page.reader.resolver(), s, &row(name)));
         let text = sheet.as_ref().and_then(|s| {
             let found = page.reader.resolver().resolve(s, &row(STYLE_ROW))?;
@@ -130,22 +127,27 @@ impl Settings {
         let older = text.as_deref().and_then(find_style);
         let design = text.as_deref().and_then(designs::find);
         let style = older.map(|s| s.id).or_else(|| design.map(|d| d.id)).map(str::to_owned);
-        // A cross-functional part's margin is the reference's cell, when it holds one, and a frame's title bar is as thick as its heading height; the role
-        // is asked only of a shape that holds such a cell.
+        // A cross-functional part's margin is the reference's cell and no other, and a frame's title bar is as thick as its heading height. The part is
+        // asked of a shape that holds such a cell, and of one whose own margin row a swimlane's role row stands beside; a file's cells are not searched for any other container's.
         let (frame_cell, lane_cell, heading_cell) = (number(FRAME_MARGIN_ROW), number(LANE_MARGIN_ROW), number(FRAME_HEADING_ROW));
-        let part = if frame_cell.is_some() || lane_cell.is_some() || heading_cell.is_some() { margin_cell(page, id)? } else { None };
-        let reference = match part {
-            Some(MarginCell::Frame) => frame_cell,
-            Some(MarginCell::Lane) => lane_cell,
-            None => None,
+        let own_margin = number(MARGIN_ROW);
+        let part = if frame_cell.is_some() || lane_cell.is_some() || heading_cell.is_some() || (own_margin.is_some() && own_role(page, id)?.is_some())
+        {
+            margin_cell(page, id)?
+        } else {
+            None
+        };
+        let held = match part {
+            Some(MarginCell::Frame) => frame_cell.filter(|m| m.is_finite()),
+            Some(MarginCell::Lane) => lane_cell.filter(|m| m.is_finite()),
+            None => own_margin,
         };
         let heading_height = if part == Some(MarginCell::Frame) { heading_cell } else { None };
         let strip = |b: &f64| b.is_finite() && *b > 0.0;
-        let own_margin = number(MARGIN_ROW);
         Ok(Settings {
             resize: number(RESIZE_ROW).map_or(Resize::Expand, Resize::from_number),
-            margin: chosen_margin(reference, own_margin, DEFAULT_MARGIN_INCHES * page.k),
-            margin_held: reference.is_some_and(f64::is_finite) || own_margin.is_some(),
+            margin: chosen_margin(held, DEFAULT_MARGIN_INCHES * page.k),
+            margin_held: held.is_some(),
             locked: locked_by(number),
             heading: number(HEADING_ROW).map_or(Side::Top, Side::from_number),
             // A cross-functional frame's heading height, else the strip a shape holds of its own, else the usual one.
@@ -189,10 +191,9 @@ pub(super) fn lock_cells(on: bool) -> [(&'static str, Cell); 2] {
     [(REFERENCE_LOCK_ROW, number_cell(n).with_unit("BOOL")), (LOCK_ROW, number_cell(n))]
 }
 
-/// The margin a container has: the reference's cell `reference` when it holds a finite number, else DiaCraft's own row `own`, else `default`; never negative, and 0 for a
-/// number that is no finite one.
-pub(super) fn chosen_margin(reference: Option<f64>, own: Option<f64>, default: f64) -> f64 {
-    match reference.filter(|m| m.is_finite()).or(own).unwrap_or(default) {
+/// The margin a container has: `held`, the number its margin cell holds, else `default`; never negative, and 0 for a number that is no finite one.
+pub(super) fn chosen_margin(held: Option<f64>, default: f64) -> f64 {
+    match held.unwrap_or(default) {
         m if m.is_finite() => m.max(0.0),
         _ => 0.0,
     }

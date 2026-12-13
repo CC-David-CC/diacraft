@@ -12,6 +12,12 @@
 //! * Pencil and Freeform read the whole stroke: every place the pointer went through in the frame, at least two screen points from the one before it, at most
 //!   [`MOST_POINTS`] of them. The tolerance of the fit is [`TOLERANCE_POINTS`] screen points, and the Freeform's smoothing is the window's setting (`window.freeformSmoothing`).
 //!
+//! **The ends of a line are glued as it is drawn**: with every tool but the Rectangle and the Ellipse, a press or a release on a
+//! connection point puts that end on the point, lights it, and names it to `shape.draw` as `begin` or `end`. An end comes to a point as a connector's does (`land_end`: not with Glue off),
+//! and only to a point: away from every point the drag is as without this. **With Alt held every pull is off, and an end is glued only where it is on a point** (within the reach that hits a
+//! line, `point_under`): near a point and not on it, the end stays where the pointer put it. An end that Shift holds is not glued, nor is an end of a stroke that goes on from a
+//! path, closes or has two or more segments.
+//!
 //! **A path goes on** ("drawing the next segment from that vertex joins them"): with Line, Arc, Freeform or Pencil on and **one shape selected whose open path the engine can
 //! carry on** (`pen::continuable`), a press within reach of its end vertex goes on from it, and a stroke let go within reach of its first vertex closes it and it takes the fill. A
 //! new shape is selected when it is drawn, so the next stroke from its end joins it. The two ends of such a path are marked while one of these tools is on.
@@ -22,7 +28,8 @@ use egui::{Painter, Pos2, Shape, Stroke};
 use serde_json::{Value, json};
 
 use super::geom::{self, P};
-use super::gesture::{Gesture, Mode};
+use super::gesture::{Gesture, Landing, Mode, Target};
+use super::snapping::Mark;
 use super::{Cx, HANDLE_REACH, Tool, inch};
 use crate::app::DiacraftApp;
 use crate::theme::Tokens;
@@ -61,6 +68,19 @@ fn reads_the_stroke(tool: PenTool) -> bool {
     matches!(tool, PenTool::Freeform | PenTool::Pencil)
 }
 
+/// Whether the tool draws a shape whose ends may be glued as it is drawn: every one but the two that draw closed shapes.
+fn glues(tool: PenTool) -> bool {
+    !matches!(tool, PenTool::Rectangle | PenTool::Ellipse)
+}
+
+/// The place of the connection point an end has come to, if it has come to one.
+fn point_of(end: Option<Target>) -> Option<P> {
+    match end {
+        Some(Target::Point { at, .. }) => Some(at),
+        _ => None,
+    }
+}
+
 /// Adds `p` to the stroke when it is at least `gap` from the last point (the pointer is not at the last place twice).
 fn push_point(stroke: &mut Vec<P>, p: P, gap: f64) {
     if stroke.len() < MOST_POINTS && stroke.last().is_none_or(|last| geom::distance(*last, p) >= gap) {
@@ -68,11 +88,12 @@ fn push_point(stroke: &mut Vec<P>, p: P, gap: f64) {
     }
 }
 
-/// What a drag will send: the points, the settings and whether the stroke closes the path.
+/// What a drag will send: the points, the settings, whether the stroke closes the path, and the connection points the begin and the end are glued to.
 struct Plan {
     points: Vec<P>,
     settings: Settings,
     close: bool,
+    glue: [Option<Target>; 2],
 }
 
 impl DiacraftApp {
@@ -94,7 +115,7 @@ impl DiacraftApp {
     }
 
     /// The one selected shape a stroke with `tool` goes on from when it is pressed at `p`: its path is open and the press is on its end vertex.
-    fn onto_at(&self, cx: &Cx, p: P, tool: PenTool) -> Option<Onto> {
+    pub(super) fn onto_at(&self, cx: &Cx, p: P, tool: PenTool) -> Option<Onto> {
         if !tool.goes_on() || self.ui.edit.selection_page != Some(cx.page) {
             return None;
         }
@@ -131,8 +152,50 @@ impl DiacraftApp {
         }
     }
 
-    /// What the drag in progress will send, from the stroke, the landing, the keys and the zoom.
-    fn plan_of(&self, cx: &Cx, g: &Gesture) -> Option<Plan> {
+    /// Where the drag `g` with a drawing tool lands. The Rectangle, Ellipse, Line and Arc tools read two places: the start where the engine's snap puts one (the vertex a path goes
+    /// on from is not moved), and the end too unless Shift holds it to a square, a circle or a step of 45 degrees, which the grid would undo. For every tool that draws a line, an
+    /// end that comes to a connection point goes onto it instead, and is kept as the glue the release may ask for.
+    pub(super) fn land_draw(&mut self, cx: &Cx, g: &Gesture, (tool, stroke, onto): (PenTool, &[P], Option<Onto>), out: &mut Landing) {
+        let start = stroke.first().copied().unwrap_or(g.origin);
+        let mut marks = Vec::new();
+        if glues(tool) && onto.is_none() {
+            out.start = self.land_on_point(cx, start, g.alt, &mut marks);
+            if !g.shift {
+                out.end = self.land_on_point(cx, g.now, g.alt, &mut marks);
+            }
+        }
+        if !reads_the_stroke(tool) {
+            let first = match point_of(out.start) {
+                Some(at) => at,
+                None if onto.is_some() => start,
+                None => self.land_place(cx, start, g.alt, &[], &mut marks),
+            };
+            let second = match point_of(out.end) {
+                Some(at) => at,
+                None if g.shift => g.now,
+                None => self.land_place(cx, g.now, g.alt, &[], &mut marks),
+            };
+            out.corners = Some((first, second));
+        }
+        out.marks = marks;
+        out.snap = false;
+    }
+
+    /// The connection point the place `p` comes to, if it comes to one, as a connector's end does (`land_end`: none with Glue off, none while the page is not ready to snap, and with
+    /// Alt held only one the place is on). `marks` takes what the snap shows for it.
+    fn land_on_point(&mut self, cx: &Cx, p: P, alt: bool, marks: &mut Vec<Mark>) -> Option<Target> {
+        let mut found = Vec::new();
+        match self.land_end(cx, Target::Free(p), &[], alt, &mut found, &mut true) {
+            point @ Target::Point { .. } => {
+                marks.append(&mut found);
+                Some(point)
+            }
+            _ => None,
+        }
+    }
+
+    /// What the drag in progress will send, from the stroke, the landing, the keys and the zoom; `release` when the button has come up.
+    fn plan_of(&self, cx: &Cx, g: &Gesture, release: bool) -> Option<Plan> {
         let Mode::Draw { tool, stroke, onto } = &g.mode else { return None };
         let reach = cx.reach(HANDLE_REACH);
         let points: Vec<P> = if reads_the_stroke(*tool) {
@@ -151,13 +214,30 @@ impl DiacraftApp {
         };
         let tolerance = (TOLERANCE_POINTS / cx.view.scale()).clamp(0.002, 0.5);
         let settings = Settings { shift: g.shift, tolerance, smoothing: self.ui.freeform_smoothing };
-        Some(Plan { points, settings, close })
+        let mut plan = Plan { points, settings, close, glue: [None, None] };
+        let landed = [g.landing.start, g.landing.end];
+        // A stroke too long to fit at every frame is asked whether it is a line only when the button comes up.
+        let asked = release || !reads_the_stroke(*tool) || plan.points.len() <= PREVIEW_FIT_POINTS;
+        if onto.is_none() && !close && landed.iter().any(Option::is_some) && asked {
+            let mut tied = plan.points.clone();
+            if let (Some(at), Some(first)) = (point_of(landed[0]), tied.first_mut()) {
+                *first = at;
+            }
+            if let (Some(at), Some(last)) = (point_of(landed[1]), tied.last_mut()) {
+                *last = at;
+            }
+            // Only a line has ends to glue: a stroke of two or more segments is drawn as the pointer made it.
+            if pen::draws_a_line(*tool, &tied, &plan.settings) {
+                (plan.points, plan.glue) = (tied, landed);
+            }
+        }
+        Some(plan)
     }
 
     /// The button came up on a drawing tool's press: one `shape.draw`, and the shape it drew is selected. A press and release that did not move draws nothing.
     pub(super) fn finish_draw(&mut self, cx: &Cx, gesture: &Gesture) {
         let Mode::Draw { tool, onto, .. } = &gesture.mode else { return };
-        let Some(plan) = self.plan_of(cx, gesture) else { return };
+        let Some(plan) = self.plan_of(cx, gesture, true) else { return };
         let points: Vec<Value> = plan.points.iter().map(|p| json!([inch(p.0), inch(p.1)])).collect();
         let mut params = json!({
             "page": cx.page,
@@ -174,6 +254,11 @@ impl DiacraftApp {
             if plan.close {
                 map.insert("close".to_owned(), json!(true));
             }
+            for (key, end) in ["begin", "end"].into_iter().zip(plan.glue) {
+                if let Some(end) = end {
+                    map.insert(key.to_owned(), end.param());
+                }
+            }
         }
         if let Some(answer) = self.run_edit("shape.draw", &params)
             && let Some(id) = answer.get("id").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok())
@@ -183,13 +268,15 @@ impl DiacraftApp {
         }
     }
 
-    /// The window state's `drawing`: the tool and the stroke while a drag with a drawing tool is on (`null` otherwise). For tests and agents.
+    /// The window state's `drawing`: the tool, the stroke and the ends a release would glue while a drag with a drawing tool is on (`null` otherwise). For tests and agents.
     pub(crate) fn drawing_state(&self) -> Value {
         let Some(g) = self.ui.edit.gesture.as_ref().filter(|g| g.active) else { return Value::Null };
         let Mode::Draw { tool, stroke, onto } = &g.mode else { return Value::Null };
         let cx = self.ui.page.and_then(|page| self.cx_of(page));
-        let closing = cx.and_then(|cx| self.plan_of(&cx, g)).is_some_and(|plan| plan.close);
-        json!({"tool": tool.name(), "points": stroke.len(), "continuing": onto.map(|o| o.id), "closing": closing})
+        let plan = cx.and_then(|cx| self.plan_of(&cx, g, false));
+        let closing = plan.as_ref().is_some_and(|plan| plan.close);
+        let [begin, end] = plan.map_or([None, None], |plan| plan.glue).map(|end| end.map_or(Value::Null, Target::param));
+        json!({"tool": tool.name(), "points": stroke.len(), "continuing": onto.map(|o| o.id), "closing": closing, "glued": {"begin": begin, "end": end}})
     }
 
     /// Paints what the drag with a drawing tool would make: the outline the engine says (filled lightly when it closes), the snap's marks, and the vertex it is carried on from.
@@ -198,7 +285,7 @@ impl DiacraftApp {
             return;
         }
         let Mode::Draw { tool, stroke, onto } = &gesture.mode else { return };
-        let Some(plan) = self.plan_of(cx, gesture) else { return };
+        let Some(plan) = self.plan_of(cx, gesture, false) else { return };
         // The engine's outline; a stroke too long to fit at every frame is shown as the pointer made it.
         let outline =
             if reads_the_stroke(*tool) && plan.points.len() > PREVIEW_FIT_POINTS { None } else { pen::outline(*tool, &plan.points, &plan.settings) };
@@ -214,6 +301,9 @@ impl DiacraftApp {
             painter.add(Shape::line(line, Stroke::new(1.75, t.edit_line)));
         }
         super::paint::paint_marks(painter, t, cx, &gesture.landing.marks);
+        for at in plan.glue.into_iter().filter_map(point_of) {
+            super::paint::paint_lit_point(painter, t, cx.screen_at(at));
+        }
         if let Some(onto) = onto {
             self.paint_vertices(painter, t, cx, onto.vertices, plan.close);
         }

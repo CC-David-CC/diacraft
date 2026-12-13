@@ -10,7 +10,7 @@ use super::org::POSITIONS_READ;
 use super::org_family;
 use crate::Session;
 use crate::draw::shape_corners;
-use crate::stencil::family_business_org::Look;
+use crate::stencil::hooks::Look;
 
 fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|e| panic!("{command} {params}: {e}"))

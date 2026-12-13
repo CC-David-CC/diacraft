@@ -12,16 +12,24 @@ workspace = true
 
 [features]
 # A built-in catalogue of thousands of synthetic masters and the counts of the catalogue's work (`stencil::synthetic`, `stencil::work`), for the tests that hold a cost to a count. Never
-# part of the app.
-test-support = []
+# part of the app. The synthetic catalogue is built on the tables of every stencil, so it turns `stencil-tables` on.
+test-support = ["stencil-tables"]
+# The tables of the built-in stencils outside the basic set (Basic Shapes, Basic Flowchart Shapes and the line ends), the code that builds masters from them and the pre-built stencil
+# files made from them (`stencil::files`; of the stencils-on-demand design). The generator `apps/diacraft-stencil-gen`, this crate's own tests and (through `test-support` and
+# their dev-dependencies) the tests of the other crates turn it on; **no shipped program does**: its masters come from the stencil files. A build with it behaves as one without it, but for
+# the last digit of a sine or a `hypot` in a master it builds, which is the same on every machine (`stencil/maths.rs`).
+stencil-tables = ["dep:libm", "diacraft-calc/portable-maths"]
 
 # The bounded copy proofs replace formatting of refusal messages, after the real budget check.
 [package.metadata.kani.flags]
 unstable = ["stubbing"]
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-calc = { workspace = true }
 diacraft-geom = { workspace = true }
+# The in-app help (`cmd/help.rs`): the help tree and its ranking, for the `help.*` queries agents use.
+diacraft-help = { workspace = true }
 # Re-Layout Page: the placement of a diagram's shapes by its connectors, as a graph layout (`draw/relayout`).
 diacraft-layout = { workspace = true }
 # The kept routing scene (`draw/route_scene.rs`): the obstacles and the wires of a page are held as the router's `Obstacles` and `Wires`, within its `Work` budget.
@@ -48,6 +56,7 @@ diacraft-native = { workspace = true }
 diacraft-sheetxml = { workspace = true }
 # draw.io files: `file.open` reads one by its bytes and opens it as a new drawing (`drawiofile`). Layer 3, a file format, as `odg` and `native` are.
 diacraft-mxfile = { workspace = true }
+diacraft-scenejson = { workspace = true }
 # Data another program put on the system clipboard (`external/`): a metafile is read whole before it is pasted and a device-independent bitmap
 # decoded by the metafile reader; a TIFF is decoded and both are kept as PNG; HTML's embedded picture is a base64 `data:` address.
 diacraft-metafile = { workspace = true }
@@ -77,6 +86,28 @@ web-time = { workspace = true }
 # The central directory of a package that a read refused for memory was made of, to know how much of it is XML (`cmd/file.rs`, `judged_alone`); the limits a part's tree is held to
 # (`nativefile`: what a pass that fingerprints the model holds); and, in the tests, the archive writer the `.odg` and `.diacraft` tests build their packages with.
 diacraft-container = { workspace = true }
+# The stencil index: `build.rs` deflates it and the engine inflates it once (`stencil/index.rs`).
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+# A stencil file read from a folder must be the one the index names, by its SHA-256, before it is parsed (`stencil/store.rs`).
+sha2 = { version = "0.11.2", default-features = false }
+# The maths of the stencil files, with the same digits on every machine (`stencil/maths.rs`): only with the feature `stencil-tables`.
+libm = { workspace = true, optional = true }
+# The system's regional formats, in which the date and time fields of a printed header and footer are written (`print.rs`; owner's ruling of 2026-12-12): CLDR's
+# short date, full date and time with seconds for the region the system names, on every target.
+craft-i18n = { workspace = true }
+
+[build-dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+
+# The computer's time zone, which the date and time fields of a printed header and footer are told in (`print.rs`; owner's ruling of 2026-12-12: local time). On the desktop
+# the same features as `diacraft-prefs` asks for, so nothing new is built: `tz-system` asks the system which zone it is in, `tzdb-zoneinfo` reads its rules from the system's
+# zone files, and `tzdb-bundle-platform` gives Windows, which has none, jiff's own copy of the time zone database (`jiff-tzdb`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+
+# In the browser the zone is the browser's: its offset from UTC at the moment of the print, from JavaScript's `Date`, so the web build carries no zone database.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 
 # `O_NONBLOCK`, so that a path swapped for a pipe between the check and the open does not block the reader (`file.rs`).
 [target.'cfg(unix)'.dependencies]
@@ -87,8 +118,9 @@ libc = { workspace = true }
 same-file = { workspace = true }
 
 [dev-dependencies]
-# This crate's own tests read the synthetic catalogue and its counts, so they turn its `test-support` feature on, whichever package is tested.
-diacraft-engine = { workspace = true, features = ["test-support"] }
+# This crate's own tests read the synthetic catalogue and its counts and make the stencil files, so they turn its `test-support` and `stencil-tables` features on, whichever package is
+# tested.
+diacraft-engine = { workspace = true, features = ["test-support", "stencil-tables"] }
 # The counts of the work the model and the recalculation do (`work` in each), which the tests of what a command costs read: a count does not move
 # with the load on the machine, as a time does.
 diacraft-calc = { workspace = true, features = ["test-support"] }

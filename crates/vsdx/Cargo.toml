@@ -15,6 +15,7 @@ workspace = true
 test-support = []
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-color = { workspace = true }
 diacraft-container = { workspace = true }
 diacraft-doc = { workspace = true }

@@ -162,7 +162,7 @@ impl Editor<'_, '_> {
         })
     }
 
-    fn kids_of(&self, shape: &ScanShape) -> &[Kid] {
+    pub(super) fn kids_of(&self, shape: &ScanShape) -> &[Kid] {
         self.kids.get(shape.kids.0 as usize..shape.kids.1 as usize).unwrap_or_default()
     }
 
@@ -198,12 +198,13 @@ impl Editor<'_, '_> {
         let Some((open, scope)) = found else { return Ok(Vec::new()) };
         let mut tag = super::attrs::TagEdit::untracked(self.bytes, open, scope, self.work)?;
         let mut held: Vec<(&'static str, Option<(usize, String)>)> = Vec::new();
-        for local in ["mirror-horizontal", "mirror-vertical", "text-rotate-angle", "extrusion", "text-path"] {
+        for local in ["mirror-horizontal", "mirror-vertical", "text-rotate-angle", "text-path"] {
             let found = tag.find(&mut self.scopes, Ns::Draw, local, self.work).map(|at| (at, tag.text(at)));
             held.push((local, found));
         }
         let of = |local: &str| held.iter().find(|(l, _)| *l == local).and_then(|(_, f)| f.as_ref());
-        let object = ["extrusion", "text-path"].iter().any(|l| of(l).and_then(|(_, v)| crate::read::units::boolean(v)).unwrap_or(false));
+        // A fontwork is the one object the reader reads no text from: an extrusion's text turn is written as any custom shape's.
+        let object = of("text-path").and_then(|(_, v)| crate::read::units::boolean(v)).unwrap_or(false);
         // A turn of the text is written only for a change of the flips (the bullet on flips): a change of the text's own turn rides in DiaCraft's data.
         let text_turn = match (object, flip.changed()) {
             (false, true) => Some(flip.text_turn.ok_or(WriteError::Unsupported("a position, size or turn cell that is not a number"))?),
@@ -373,6 +374,10 @@ impl Editor<'_, '_> {
         if file_turn != 0.0 {
             text.push_str(&pfx.attr(Ns::Draw, "text-rotate-angle", &file_turn.to_string()));
             wrote.push((Ns::Draw, "text-rotate-angle"));
+        }
+        // The extrusion its effect cells make.
+        if let Some(made) = crate::extrusion::Extrusion::of(&change.shown, None) {
+            super::extrude::new_attributes(&made, &pfx, &mut text, &mut wrote);
         }
         text.push_str("/>");
         self.work.charge_copy(text.len(), self.limits)?;

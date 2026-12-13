@@ -11,14 +11,16 @@
 #   NAME      what goes in the file name and the manifest: the release's version (0.2.2), or a label for a test build. Letters, digits, `.`, `_` and `-` only. A tag (v0.2.2) is
 #             named as its version, as the downloads are. The manifest says that version, or the workspace's when NAME is a label that is no version.
 #   OUT_DIR   where the bundle is written; created when it is not there.
-#   BIN_DIR   a folder holding the release binary `diacraft-cli` (with `.exe` on Windows). Only that program is bundled.
+#   BIN_DIR   a folder holding the release binary `diacraft-cli` (with `.exe` on Windows), and `stencils/` beside it, the stencil files of the build (`cargo xtask stencils` writes
+#             them there). Only that program and those files are bundled; the script stops when the folder is not there or holds files that are not the build's (packaging/stencils.sh).
 #
 # Writes OUT_DIR/diacraft-mcp-NAME-SYSTEM-CPU.mcpb and prints its path as the last line. The name is the downloads' with `mcp` after `diacraft` (the registry wants "mcp" in
 # the address of a bundle), and the CPU is written as the downloads write it (common.sh, `file_arch`): Linux x86_64 or aarch64, Windows x64 or arm64, macOS arm64 or x86_64. The
 # CPU is read from the program's own header, never from the machine the script runs on.
 #
 # What is in a bundle (a test holds the list): `manifest.json` (packaging/mcp/manifest.json with the version, the system, the program and the repository filled in), `icon.png`,
-# `server/diacraft-cli` (`.exe` on Windows), and the five licence files that every download holds.
+# `server/diacraft-cli` (`.exe` on Windows), `server/stencils/`, the stencil files of the build beside the program, where it reads them, and the five
+# licence files that every download holds.
 #
 # Environment (all optional):
 #   MACOS_SIGN_IDENTITY  a Developer ID Application identity to sign the macOS program with, hardened runtime and timestamp. Without it the program is signed ad hoc, which is what an
@@ -96,6 +98,7 @@ mkdir -p "$dir/server"
 
 cp "$cli" "$dir/server/$program"
 chmod 755 "$dir/server/$program"
+add_stencils "$bin/stencils" "$dir/server/stencils"
 if [ "$platform" = macos ]; then
     # Signing: ad hoc unless an identity is given (the program of the macOS download is signed the same way, `package.sh`).
     identity=${MACOS_SIGN_IDENTITY:--}

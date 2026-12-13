@@ -94,6 +94,8 @@ pub(super) struct Opened<T: Prefs> {
     pub rule: String,
     pub read_only: Option<String>,
     pub locale: Option<String>,
+    /// `config.toml` (or an older file of the program's, which craft-settings imports) was there.
+    pub stored: bool,
 }
 
 /// The files beside `config.toml`: a folder when the profile has one, else memory.
@@ -120,12 +122,13 @@ pub(super) fn open<T: Prefs>(options: OpenOptions) -> Opened<T> {
     if let Some(reset) = super::text::recover_sections(store.get(), &load.section_errors, "config.toml", &mut notes) {
         store.set(reset);
     }
+    let stored = !matches!(load.source, craft_settings::Source::Defaults);
     let read_only = load.read_only.as_ref().map(ReadOnlyReason::to_string);
     let files: DirOrMemory = match store.dir() {
         Some(dir) => std::sync::Arc::new(DirFiles { root: dir.join(PROOFING_DIR) }),
         None => std::sync::Arc::new(super::host::MemoryHost::default()),
     };
-    Opened { dir: store.dir().map(Path::to_path_buf), rule: load.rule, store, files, notes, read_only, locale: locale.read() }
+    Opened { dir: store.dir().map(Path::to_path_buf), rule: load.rule, store, files, notes, read_only, locale: locale.read(), stored }
 }
 
 /// What looking at `config.toml` before it opens found.

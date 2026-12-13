@@ -12,8 +12,12 @@
 //! be selected, searched and copied and looks as laid out on any machine. A run in a face that may not be embedded, or raised marks, are
 //! outlines, counted as `TextAsOutlines`. A made-up bold or slant stays text, with the renderer's stroke and lean. [`TextMode::AsOutlines`] writes every letter as outlines.
 //!
-//! **Not in the file:** the grid, rulers, guides and selection, and shapes of a layer that is hidden. **Approximated, and
-//! said:** a blurred shadow is drawn hard-edged (PDF has no blur; `ShadowApproximate`).
+//! **Effects**: a blurred shadow, a glow, soft edges, a reflection and an inner shadow are drawn. A blur (PDF has none) is a soft
+//! mask made from a picture of it at 300 dots to the inch of paper, cut to where it reaches; the shape, its text and an effect with no blur
+//! stay vector, a reflection's fade being a soft mask of an axial shading. What the walk's bounds leave out or narrow is said, as in every
+//! output (`ShadowApproximate`, `Glow`, `SoftEdges`, `Reflection`, `ShadowInner`).
+//!
+//! **Not in the file:** the grid, rulers, guides and selection, and shapes of a layer that is hidden.
 //!
 //! **Hostile input.** A drawing is as hostile as the file it came from. The walk bounds the shapes, rows, glyphs and time (the export's
 //! limits, `diacraft_render::export::export_limits`); a path is checked against the coordinates a PDF may hold before it is written, a path

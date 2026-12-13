@@ -10,17 +10,19 @@ use diacraft_fonts::{Cover, FontDb};
 
 use crate::only;
 
-const CHECK: char = '\u{2714}';
-const CROSS: char = '\u{2718}';
+/// A check mark and a cross that a colour emoji face holds and no bundled face has (the DejaVu Sans every build carries draws the
+/// heavy check mark and the heavy ballot X, U+2714 and U+2718, which public issue 20 named and these tests used before).
+const CHECK: char = '\u{2705}';
+const CROSS: char = '\u{274C}';
 
 /// A face whose two marks are pictures with blank outlines, as a colour emoji face's are.
 fn pictures() -> SynthFont {
-    SynthFont::new("Picture Marks").chars("ab", 500).pictures("\u{2714}\u{2718}", 800)
+    SynthFont::new("Picture Marks").chars("ab", 500).pictures("\u{2705}\u{274C}", 800)
 }
 
 /// A face with an outline for the check mark and nothing for the cross.
 fn outlines() -> SynthFont {
-    SynthFont::new("Outline Marks").chars("\u{2714}", 700)
+    SynthFont::new("Outline Marks").chars("\u{2705}", 700)
 }
 
 fn family(db: &FontDb, c: char) -> Option<String> {
@@ -54,7 +56,7 @@ fn a_face_with_no_outline_tables_at_all_is_passed_over_too() {
 #[test]
 fn a_face_with_outlines_and_pictures_is_used_where_it_has_the_outline() {
     // The check mark has an outline and a picture in this face: it has outlines, and it is the first face, so it is the one used.
-    let both = SynthFont::new("Both Kinds").outlined_pictures("\u{2714}", 800).pictures("\u{2718}", 800);
+    let both = SynthFont::new("Both Kinds").outlined_pictures("\u{2705}", 800).pictures("\u{274C}", 800);
     let db = only(&[both, outlines()]);
     assert_eq!(family(&db, CHECK).as_deref(), Some("Both Kinds"));
     assert!(db.covering(&[CROSS]).is_none(), "its cross is a picture only");
@@ -62,7 +64,7 @@ fn a_face_with_outlines_and_pictures_is_used_where_it_has_the_outline() {
 
 #[test]
 fn a_cluster_needs_an_outline_for_every_letter() {
-    let db = only(&[pictures(), SynthFont::new("Outline A And Check").chars("a\u{2714}", 600)]);
+    let db = only(&[pictures(), SynthFont::new("Outline A And Check").chars("a\u{2705}", 600)]);
     assert_eq!(db.covering(&['a', CHECK]).map(|f| f.family().to_owned()).as_deref(), Some("Outline A And Check"));
     assert_eq!(db.covering(&['a']).map(|f| f.family().to_owned()).as_deref(), Some("Picture Marks"), "its letters have outlines");
 }
@@ -122,12 +124,12 @@ fn a_picture_face_read_from_a_folder_is_passed_over_as_one_added_from_memory_is(
 
 /// A face shaped as the Mac's colour emoji face is: the check mark is a picture whose outline is two points, and the cross is not in it.
 fn point_pictures() -> SynthFont {
-    SynthFont::new("Point Marks").chars("ab", 500).point_pictures("\u{2714}", 800)
+    SynthFont::new("Point Marks").chars("ab", 500).point_pictures("\u{2705}", 800)
 }
 
 /// A face with outlines for both marks, as a monospaced face on that Mac has.
 fn both_outlines() -> SynthFont {
-    SynthFont::new("Outline Both").chars("\u{2714}\u{2718}", 600)
+    SynthFont::new("Outline Both").chars("\u{2705}\u{274C}", 600)
 }
 
 #[test]
@@ -140,7 +142,7 @@ fn a_picture_whose_outline_is_points_with_no_area_is_passed_over_for_one_with_a_
 
 #[test]
 fn a_mark_only_a_face_of_point_outlines_has_is_one_no_face_draws() {
-    let db = only(&[point_pictures(), SynthFont::new("Outline Cross").chars("\u{2718}", 600)]);
+    let db = only(&[point_pictures(), SynthFont::new("Outline Cross").chars("\u{274C}", 600)]);
     assert!(matches!(db.covering_checked(&[CHECK]), Cover::Missing), "the points draw nothing, so no face draws the check mark");
 }
 

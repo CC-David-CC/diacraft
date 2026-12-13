@@ -323,18 +323,19 @@ fn stencil_search(text: &str, walked: bool) -> Held {
     (w, held)
 }
 
-/// Layer Properties: the name of a new layer.
+/// New Layer, from Layer Properties: the name of a new layer.
 fn layer_name(text: &str, walked: bool) -> Held {
     let mut w = drawing([1280.0, 900.0], true);
     crate::support::run_command(&mut w, "window.layerProperties", json!({}));
     crate::support::press(&mut w, "layers.new");
+    w.rest();
     let held = typed_into(
         "a layer's name",
         &mut w,
         text,
         (walked, false),
         |w| {
-            crate::support::press(w, "layers.add");
+            crate::support::press(w, "new_layer.ok");
             w.rest();
         },
         |w| w.state().layer_properties_names().last().cloned().unwrap_or_default(),

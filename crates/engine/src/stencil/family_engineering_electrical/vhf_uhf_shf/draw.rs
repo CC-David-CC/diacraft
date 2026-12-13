@@ -3,6 +3,7 @@
 
 use super::super::kit::{Cv, P, polar};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 /// The square on the line between points 0 and 1, its leads; gives its corners.
 fn square(c: &mut Cv) -> (f64, f64, f64, f64) {
@@ -202,7 +203,7 @@ fn ported(c: &mut Cv) -> (P, f64) {
     c.circle(o.0, o.1, r);
     for k in 0..c.ee.facts.points.len() {
         let p = c.pt(k);
-        let d = (p.0 - o.0).hypot(p.1 - o.1);
+        let d = (p.0 - o.0).same_hypot(p.1 - o.1);
         if d > r + 1e-6 {
             c.line(&[p, (o.0 + (p.0 - o.0) / d * r, o.1 + (p.1 - o.1) / d * r)]);
         }

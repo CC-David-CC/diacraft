@@ -1,23 +1,28 @@
-//! The 24 page background designs of collection A, in the order of the two boards (twelve a board, read across and then down). Each is DiaCraft's own design, drawn here as shapes from the
-//! proportions its recipe states: a share of the page's width or height, or logical units on the 400 by 300 page. **Nothing is traced from a picture.**
-//! `docs/design/decorative-sets/0.2.6/page-decoration-implementation.md` names, for each design, the board and the place it was drawn from.
+//! The page background designs: the 24 of collection A, in the order of the two boards (twelve a board, read across and then down), and then the Sketch Paper, which no board shows.
+//! Each is DiaCraft's own design, drawn here as shapes from the proportions its recipe states: a share of the page's width or height, or logical units on the 400 by 300 page. **Nothing is
+//! traced from a picture.** `docs/design/decorative-sets/0.2.6/page-decoration-implementation.md` names, for each board design, the board and the place it was drawn from.
 
-use std::f64::consts::{FRAC_PI_3, PI};
+use std::f64::consts::{FRAC_PI_3, PI, TAU};
+
+use diacraft_doc::splitmix64;
 
 use super::kit::{
     ZERO, across, arc_curves, area, boxed, disc, down, edged, high, p, page, polygon, polyline, rectangle, solid, stroke, strokes, units, wide,
 };
-use super::shape::{Fill, Frame, Ink, Len, Line, Path, Piece, Seg, at};
+use super::shape::{Fill, Frame, Ink, Len, Line, Path, Piece, Seg, at, past};
 use super::{Design, Ground};
 
-use Ink::{Black, Mist, Ochre, Paper, Rust, Teal};
+use Ink::{Black, Fibre, Mist, Ochre, Paper, Rust, Teal};
+
+/// The id of the Sketch Paper design: a warm off-white sheet with faint fibres and fine specks.
+pub const SKETCH_PAPER: &str = "sketch-paper";
 
 /// A design of the background family with a plain paper ground.
 const fn plain(id: &'static str, name: &'static str, inks: &'static [Ink], draw: fn() -> Vec<Piece>) -> Design {
     Design { id, name, inks, ground: Ground::Paper, draw, title: None }
 }
 
-pub(super) static BACKGROUNDS: [Design; 24] = [
+pub(super) static BACKGROUNDS: [Design; 25] = [
     plain("brackish-lintel", "Brackish Lintel", &[Paper, Teal, Rust, Mist, Ochre], brackish_lintel),
     plain("inkwell-bank", "Inkwell Bank", &[Paper, Teal, Black, Mist, Ochre], inkwell_bank),
     plain("shallow-sound", "Shallow Sound", &[Paper, Mist, Teal], shallow_sound),
@@ -58,6 +63,7 @@ pub(super) static BACKGROUNDS: [Design; 24] = [
     plain("firth-fan", "Firth Fan", &[Paper, Mist, Teal], firth_fan),
     plain("pebble-slope", "Pebble Slope", &[Paper, Mist], pebble_slope),
     plain("tidal-fold", "Tidal Fold", &[Paper, Teal, Rust, Mist], tidal_fold),
+    plain(SKETCH_PAPER, "Sketch Paper", &[Paper, Fibre], sketch_paper),
 ];
 
 fn nothing() -> Vec<Piece> {
@@ -344,4 +350,62 @@ fn tidal_fold() -> Vec<Piece> {
     let teal = polygon(&[p(0.0, 0.0), p((0.72 - 0.391) / 0.609, 0.0), p(1.0, 0.27 / 0.517), p(1.0, 1.0)]);
     let rust = polygon(&[p(0.0, 0.0), p((0.79 - 0.68) / 0.32, 0.0), p(1.0, 0.132 / 0.301), p(1.0, 1.0)]);
     vec![solid(boxed(wide(0.391), ZERO, wide(0.609), high(0.517)), Teal, teal), solid(boxed(wide(0.68), ZERO, wide(0.32), high(0.301)), Rust, rust)]
+}
+
+/// The fibres and the specks of the paper, and the number that seeds their places, so that every page and every save draws the same paper.
+const FIBRES: u32 = 140;
+const SPECKS: u32 = 160;
+const PAPER_SEED: u64 = 0x5045_4e43;
+
+/// A share from 0 to 1 of the quantity `channel` of the mark `index`: `splitmix64` of the design's seed, the mark and the channel.
+fn scatter(index: u32, channel: u8) -> f64 {
+    let key = (PAPER_SEED << 32) | (u64::from(index) << 8) | u64::from(channel);
+    // The top 53 bits: every one is a double that is exact, and the quotient stands in 0 to 1.
+    (splitmix64(key) >> 11) as f64 / (1_u64 << 53) as f64
+}
+
+/// `value` to `places` decimal places: the file's numbers stay short, and a difference in the last bit of a sine on another machine changes no cell.
+fn rounded_to(value: f64, places: i32) -> f64 {
+    let scale = 10_f64.powi(places);
+    (value * scale).round() / scale
+}
+
+/// The share of the page that keeps a mark of the paper at least `margin` of the page's side from its edges.
+fn within(share: f64, margin: f64) -> f64 {
+    rounded_to(margin + (1.0 - 2.0 * margin) * share, 4)
+}
+
+/// The paper's fibres and specks, one shape each; the ground under them is the design's own.
+fn sketch_paper() -> Vec<Piece> {
+    vec![paper_fibres(), paper_specks()]
+}
+
+/// 140 short curves at every angle, each from a point to a point 3 to 9 units away with a bow of up to a fifth of its length, in one `Geometry` section.
+fn paper_fibres() -> Piece {
+    let segments = (0..FIBRES)
+        .flat_map(|n| {
+            // The ends of a fibre are at most 4.5 units from its centre, which is 0.015 of a side at most (a unit is a 300th of the height at most): a margin of 0.02 holds them on the page.
+            let (x, y) = (within(scatter(n, 0), 0.02), within(scatter(n, 1), 0.02));
+            let length = 3.0 + 6.0 * scatter(n, 2);
+            let angle = TAU * scatter(n, 3);
+            let bow = rounded_to((2.0 * scatter(n, 4) - 1.0) * length / 5.0, 3);
+            let (dx, dy) = (rounded_to(angle.cos() * length / 2.0, 3), rounded_to(angle.sin() * length / 2.0, 3));
+            [Seg::Move(past(x, -dx), past(y, -dy)), Seg::Bow { to: (past(x, dx), past(y, dy)), bow }]
+        })
+        .collect();
+    let path = Path { segments, filled: false, stroked: true };
+    Piece { frame: page(), paths: vec![path], fill: None, line: Some(Line { ink: Fibre, width: 0.35, transparency: 0.4 }) }
+}
+
+/// 160 dots of a radius of 0.25 to 0.6 units. Each is the one row of its own `Geometry` section, as an `Ellipse` row must be.
+fn paper_specks() -> Piece {
+    let paths = (0..SPECKS)
+        .map(|n| {
+            let mark = FIBRES + n;
+            let (x, y) = (within(scatter(mark, 0), 0.005), within(scatter(mark, 1), 0.005));
+            let radius = rounded_to(0.25 + 0.35 * scatter(mark, 2), 3);
+            Path { segments: vec![Seg::Speck { x: at(x), y: at(y), radius }], filled: true, stroked: false }
+        })
+        .collect();
+    Piece { frame: page(), paths, fill: Some(Fill::Tinted { ink: Fibre, transparency: 0.25 }), line: None }
 }

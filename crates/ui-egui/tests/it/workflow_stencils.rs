@@ -84,7 +84,7 @@ fn a_search_finds_a_master_and_a_drag_drops_a_pictogram_group_and_a_workflow_box
     key(&mut w, Key::Enter, Modifiers::NONE);
     assert!(tile_names(&w).iter().any(|n| n == "Customer Segment"), "{:?}", tile_names(&w));
     drag_tile_to(&mut w, "Customer Segment", 3.0, 5.0);
-    hit(&mut w, "shapes.filter.clear");
+    hit(&mut w, "shapes.search.button");
     hit(&mut w, "shapes.filter");
     type_text(&mut w, "assign a task");
     key(&mut w, Key::Enter, Modifiers::NONE);

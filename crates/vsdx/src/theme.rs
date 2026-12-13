@@ -43,6 +43,8 @@ pub struct ThemeRead {
     pub unread: usize,
     /// Lists cut at their cap (`diacraft_doc::MAX_THEME_ENTRIES` and its kin).
     pub capped: usize,
+    /// Names of the 3-D effects (a bevel, a material, a camera, a light) that DrawingML's schema does not list, kept as the text they are.
+    pub unknown_names: usize,
 }
 
 /// The theme part `part` with these `bytes`: what the reader took from them, for a caller that has no package (a test, a tool).
@@ -59,8 +61,13 @@ pub fn read_theme_part_reported(part: &str, bytes: &[u8]) -> ThemeRead {
 /// The theme part `part` with these `bytes`.
 pub(crate) fn read_theme(part: &str, bytes: &[u8], limits: &XmlLimits) -> ThemeRead {
     let mut theme = Theme { part: Arc::from(part), bytes: Arc::from(bytes), ..Theme::default() };
-    let done =
-        |theme: Theme, problem: Option<&'static str>, tally: &Tally| ThemeRead { theme, problem, unread: tally.unread(), capped: tally.capped() };
+    let done = |theme: Theme, problem: Option<&'static str>, tally: &Tally| ThemeRead {
+        theme,
+        problem,
+        unread: tally.unread(),
+        capped: tally.capped(),
+        unknown_names: tally.unknown_names(),
+    };
     let tally = Tally::default();
     let root = match crate::work::parse(bytes, limits) {
         Ok(root) => root,

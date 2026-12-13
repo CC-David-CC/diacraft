@@ -55,6 +55,8 @@ pub enum Action {
     Oracle(OracleArgs),
     /// One page of a drawing as a picture, a vector file or a PDF.
     Export(ExportArgs),
+    /// A shape report of a drawing written as a CSV file, or the list of the reports.
+    Report(ReportArgs),
     /// A drawing from one type to another: a Save As of the engine for a drawing type, `export` for a picture type.
     Convert(ConvertArgs),
     /// Open a file, optionally move one shape, save it, and report what the save changed.
@@ -65,6 +67,25 @@ pub enum Action {
     Completions(CompletionsArgs),
     /// A manual page, or the names of the pages.
     Man(ManArgs),
+}
+
+/// What `report` was asked: the drawing, and either the list of the reports or one report to write as a CSV file.
+#[derive(Debug, PartialEq)]
+pub struct ReportArgs {
+    /// The drawing to read; `None` when `--list` was given no file, which listing does not need.
+    pub file: Option<String>,
+    /// `--list`: print the reports and run none. Goes alone.
+    pub list: bool,
+    /// `--report ID`: the report to run, by its id or its name.
+    pub report: Option<String>,
+    /// `--out PATH`: the file to write; its name ends in `.csv`.
+    pub out: Option<String>,
+    /// `--all-pages`: every page that is not a background page, with a Page column.
+    pub all_pages: bool,
+    /// `--page N`: the page's number, from 1, as `export` counts it; `None` is the first page that is not a background page.
+    pub page: Option<usize>,
+    /// `--separator WORD`: `comma`, `semicolon` or `tab`, in lower case; `None` is a comma.
+    pub separator: Option<String>,
 }
 
 /// What `convert` was asked: the file, where to write, and what that is.
@@ -100,6 +121,10 @@ pub struct CompareArgs {
     /// `--content`: the content check (the design's section 4.3) on two files of one format, a VSDX package or an OpenDocument drawing, and not the part-by-part comparison of two OpenDocument
     /// drawings.
     pub content: bool,
+    /// `--changes`: the changes between two drawings of any type, the older first and the newer second (`drawing.compare`).
+    pub changes: bool,
+    /// `--results FILE.csv` (with `--changes`): the file the listed changes are also written to as CSV.
+    pub results: Option<String>,
 }
 
 /// What `roundtrip` was asked.
@@ -170,6 +195,8 @@ pub enum Format {
     Png,
     Svg,
     Pdf,
+    /// A web page: every page of the drawing (or the one `--page` names) as inline SVG in one file. `convert` does not write it.
+    Html,
 }
 
 impl Format {
@@ -180,6 +207,7 @@ impl Format {
             "png" => Some(Format::Png),
             "svg" => Some(Format::Svg),
             "pdf" => Some(Format::Pdf),
+            "html" | "htm" => Some(Format::Html),
             _ => None,
         }
     }
@@ -189,6 +217,7 @@ impl Format {
             Format::Png => "png",
             Format::Svg => "svg",
             Format::Pdf => "pdf",
+            Format::Html => "html",
         }
     }
 }
@@ -310,6 +339,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
         "run" => run(sub, &mut fonts).map(Action::Run),
         "oracle" => oracle(sub).map(Action::Oracle),
         "export" => export(sub, &mut fonts).map(Action::Export),
+        "report" => report(sub).map(Action::Report),
         "convert" => convert(sub, &mut fonts).map(Action::Convert),
         "roundtrip" => roundtrip(sub, &mut fonts).map(Action::Roundtrip),
         "compare" => compare(sub).map(Action::Compare),
@@ -475,7 +505,16 @@ fn export(sub: &ArgMatches, fonts: &mut FontChoice) -> Result<ExportArgs, String
     let file = single_file(sub, "`export` takes one drawing: a second file was given")?;
     let file = file.ok_or_else(|| "nothing to export: give the drawing's file".to_owned())?;
     let out = one(sub, "out")?.ok_or_else(|| "nowhere to write: give --out PATH".to_owned())?;
-    let format = Format::of(&out).ok_or_else(|| "--out must end in .png, .svg or .pdf: that says what to write".to_owned())?;
+    let format = Format::of(&out).ok_or_else(|| "--out must end in .png, .svg, .pdf or .html: that says what to write".to_owned())?;
+    if format == Format::Html {
+        // A web page is made of SVG pictures on white paper: the choices of a raster or a see-through picture are not its.
+        if dpi.is_some() {
+            return Err("--dpi is for a PNG: the pictures of a web page are SVG, in CSS pixels".to_owned());
+        }
+        if transparent {
+            return Err("--transparent is for a picture: a web page is drawn on white paper".to_owned());
+        }
+    }
     if dpi.is_some() && format != Format::Png {
         return Err("--dpi is for a PNG: an SVG is in CSS pixels and a PDF in points".to_owned());
     }
@@ -483,6 +522,50 @@ fn export(sub: &ArgMatches, fonts: &mut FontChoice) -> Result<ExportArgs, String
         return Err("--text is for an SVG or a PDF: a PNG has only pixels".to_owned());
     }
     Ok(ExportArgs { file, page, out, format, dpi, outlines: text.as_deref() == Some("outlines"), transparent })
+}
+
+/// The value of `--separator`: `comma`, `semicolon` or `tab`, in any letter case, as the word in lower case.
+fn separator_value(value: &str) -> Result<String, String> {
+    let word = value.trim().to_ascii_lowercase();
+    if matches!(word.as_str(), "comma" | "semicolon" | "tab") {
+        Ok(word)
+    } else {
+        Err("--separator must be `comma`, `semicolon` or `tab`".to_owned())
+    }
+}
+
+/// Whether `out` names a file that ends in `.csv`, in any letter case.
+fn is_csv_name(out: &str) -> bool {
+    std::path::Path::new(out).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+}
+
+fn report(sub: &ArgMatches) -> Result<ReportArgs, String> {
+    let list = flag(sub, "list")?;
+    let all_pages = flag(sub, "all-pages")?;
+    let page = one(sub, "page")?.map(|value| page_value(&value)).transpose()?;
+    let separator = one(sub, "separator")?.map(|value| separator_value(&value)).transpose()?;
+    let (report, out) = (one(sub, "report")?, one(sub, "out")?);
+    let file = single_file(sub, "`report` takes one drawing: a second file was given")?;
+    if list {
+        if report.is_some() || out.is_some() || all_pages || page.is_some() || separator.is_some() {
+            return Err("--list goes alone: it lists the reports and runs none".to_owned());
+        }
+        return Ok(ReportArgs { file, list, report, out, all_pages, page, separator });
+    }
+    let file = file.ok_or_else(|| "nothing to report on: give the drawing's file".to_owned())?;
+    if report.is_none() {
+        return Err("no report to run: give --report ID (--list names the reports)".to_owned());
+    }
+    let Some(path) = out.as_deref() else {
+        return Err("nowhere to write: give --out PATH, a file that ends in .csv".to_owned());
+    };
+    if !is_csv_name(path) {
+        return Err("--out must end in .csv: a report is written as CSV, and no other type".to_owned());
+    }
+    if all_pages && page.is_some() {
+        return Err("--all-pages and --page both say what to read: give one".to_owned());
+    }
+    Ok(ReportArgs { file: Some(file), list, report, out, all_pages, page, separator })
 }
 
 /// The one file a command was given, if it was given one, and the refusal `second` if it was given more.
@@ -506,7 +589,8 @@ fn convert(sub: &ArgMatches, fonts: &mut FontChoice) -> Result<ConvertArgs, Stri
     let out = one(sub, "out")?.ok_or_else(|| "nowhere to write: give --out PATH".to_owned())?;
     // The type is the extension of `--out`: a picture is `export`'s, with its options; a drawing type is the engine's Save As, which has none of them.
     // A name ending in `.drawio.svg` or `.drawio.png` is a diagram inside that picture: a drawing type, and not the picture.
-    if let Some(format) = Format::of(&out).filter(|_| crate::convert::drawing_type(&out).is_none()) {
+    // A web page is `export`'s: a page of a drawing is not a drawing type, and `convert` writes drawing types and pictures of one page.
+    if let Some(format) = Format::of(&out).filter(|format| *format != Format::Html && crate::convert::drawing_type(&out).is_none()) {
         if dpi.is_some() && format != Format::Png {
             return Err("--dpi is for a PNG: an SVG is in CSS pixels and a PDF in points".to_owned());
         }
@@ -591,9 +675,22 @@ fn roundtrip(sub: &ArgMatches, fonts: &mut FontChoice) -> Result<RoundtripArgs, 
 
 fn compare(sub: &ArgMatches) -> Result<CompareArgs, String> {
     let content = flag(sub, "content")?;
+    let changes = flag(sub, "changes")?;
+    if content && changes {
+        return Err("give --content or --changes, not both".to_owned());
+    }
+    let results = one(sub, "results")?;
+    if let Some(path) = &results {
+        if !changes {
+            return Err("--results goes with --changes: it writes the changes between two drawings".to_owned());
+        }
+        if !path.to_ascii_lowercase().ends_with(".csv") {
+            return Err("--results must name a file that ends in .csv".to_owned());
+        }
+    }
     let files = many(sub, "file")?;
     match <[String; 2]>::try_from(files) {
-        Ok([first, second]) => Ok(CompareArgs { first, second, content }),
+        Ok([first, second]) => Ok(CompareArgs { first, second, content, changes, results }),
         Err(files) => Err(format!("`compare` takes two files, and {} were given", files.len())),
     }
 }

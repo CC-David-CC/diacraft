@@ -279,6 +279,31 @@ fn v33_one_bold_run_is_a_plain_label_with_the_cells_format() {
     assert_eq!(read(&back, page, made, &in_row("Character", RowKey::Ix(0), "Font")).as_deref(), Some("Arial"));
 }
 
+/// A run whose `Font` is 0, or empty, names no face and is drawn in the default face (Calibri, which
+/// Carlito stands in for). The draw.io file says the face, as draw.io would otherwise use Helvetica, which is wider, and the label would wrap.
+#[test]
+fn a_run_whose_font_is_0_or_empty_is_written_in_the_default_face() {
+    for font in ["0", ""] {
+        let (mut s, id) = with_text("Hello");
+        write(&mut s, id, &[(in_row("Character", RowKey::Ix(0), "Font"), text_cell(font))]);
+        let (xml, _) = save(s.document().unwrap());
+        assert_eq!(key(&xml, id, "fontFamily").as_deref(), Some("Calibri"), "{font:?}: {}", style(&xml, id));
+        let copy = copy_diagram(s.document().unwrap(), 1, &[id]).unwrap();
+        assert_eq!(key_of(&copy.xml, "2", "fontFamily").as_deref(), Some("Calibri"), "{font:?}: {}", style_of(&copy.xml, "2"));
+    }
+}
+
+/// A run that names a face keeps writing it, in the file and in a copy.
+#[test]
+fn a_run_with_a_face_of_its_own_keeps_it() {
+    let (mut s, id) = with_text("Hello");
+    format(&mut s, id, json!({"font": "Arial"}));
+    let (xml, _) = save(s.document().unwrap());
+    assert_eq!(key(&xml, id, "fontFamily").as_deref(), Some("Arial"), "{}", style(&xml, id));
+    let copy = copy_diagram(s.document().unwrap(), 1, &[id]).unwrap();
+    assert_eq!(key_of(&copy.xml, "2", "fontFamily").as_deref(), Some("Arial"), "{}", style_of(&copy.xml, "2"));
+}
+
 #[test]
 fn v33_the_four_places_a_block_can_be_outside_and_a_block_anywhere_else() {
     for (cells, keys) in [

@@ -27,6 +27,7 @@ use diacraft_doc::{
     Cell, CellAddr, CellEdit, Document, FormulaSlot, MAX_SHAPES_PER_PAGE, Owner, Resolver, RowKey, SectionKey, Shape, ShapeRef, ShapeType, Sheet,
     SheetRef, Value,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::read::Reader;
 use super::route::P;
@@ -525,7 +526,7 @@ pub(crate) fn follow_of(doc: &Document, page: u32, shape: &Shape) -> Result<Vec<
 /// The shapes of `found` (each with its place), the outermost only, in document order: a shape inside another of them is reached from it. A shape's members follow it directly in document order, so the last
 /// shape kept is the only one that can hold the next.
 fn outermost_of(mut found: Vec<(u32, ShapeRef)>) -> Vec<(u32, ShapeRef)> {
-    found.sort_by(|a, b| a.1.path.cmp(&b.1.path));
+    found.shared_sort_by(|a, b| a.1.path.cmp(&b.1.path));
     let mut kept: Vec<(u32, ShapeRef)> = Vec::with_capacity(found.len());
     for (id, at) in found {
         if kept.last().is_some_and(|(_, last)| at.path.len() > last.path.len() && at.path.starts_with(&last.path)) {
@@ -781,7 +782,7 @@ pub(crate) fn with_callouts(doc: &Document, page: u32, shapes: Vec<(u32, ShapeRe
         }
         wanted = next;
     }
-    out.sort_by(|a, b| a.1.path.cmp(&b.1.path));
+    out.shared_sort_by(|a, b| a.1.path.cmp(&b.1.path));
     Ok(out)
 }
 

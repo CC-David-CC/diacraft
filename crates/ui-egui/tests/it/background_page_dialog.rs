@@ -197,22 +197,72 @@ fn a_name_changed_in_the_draft_is_the_new_pages_name() {
     assert_eq!(pages(&w).len(), 2, "nothing is made");
 }
 
-/// Type Foreground in the draft makes a page that is not a background; the name the dialog gave follows the Type until the person types one.
+/// Type Foreground in the draft makes a page that is not a background; the name the dialog offered when it opened stays, whatever the Type is switched to
+/// (owner ruling 2026-12-12, census part 60 addendum 1), and so does a name the person typed.
 #[test]
 fn foreground_in_the_draft_adds_a_page_that_is_not_a_background() {
     let mut w = opened();
     press(&mut w, "pagesetup.type.foreground");
     assert_eq!(draft(&w)["type"], "foreground");
-    assert_eq!(draft(&w)["name"], "Page-2", "the name the dialog gave follows the Type");
+    assert_eq!(draft(&w)["name"], "Background-1", "the name the dialog offered stays when the Type is switched");
+    assert_eq!(w.get_by_role_and_label(egui::accesskit::Role::TextInput, "Page name").value().as_deref(), Some("Background-1"));
     press(&mut w, "pagesetup.type.background");
-    assert_eq!(draft(&w)["name"], "Background-1");
+    assert_eq!(draft(&w)["type"], "background");
+    assert_eq!(draft(&w)["name"], "Background-1", "and when it is switched back");
     type_name(&mut w, "Notes");
     press(&mut w, "pagesetup.type.foreground");
     assert_eq!(draft(&w)["name"], "Notes", "a typed name stays");
     press(&mut w, "pagesetup.ok");
     w.rest();
     assert_eq!(pages(&w), [(1, "Page-1".to_owned(), false, None), (2, "Notes".to_owned(), false, None)]);
-    assert_eq!(w.state().session().history().unwrap().next_undo_label(), Some("Add page"));
+    assert_eq!(w.state().session().history().unwrap().next_undo_label(), Some("New Page"));
+}
+
+/// OK with the Type switched and no name typed adds the page under the name the dialog offered: Background-1 as a page that is not a background.
+#[test]
+fn ok_with_the_type_switched_keeps_the_offered_name() {
+    let mut w = opened();
+    press(&mut w, "pagesetup.type.foreground");
+    press(&mut w, "pagesetup.ok");
+    w.rest();
+    assert_eq!(pages(&w), [(1, "Page-1".to_owned(), false, None), (2, "Background-1".to_owned(), false, None)]);
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A dialog for a new foreground page (`window.pageSetup` with `new` `foreground`; no menu item opens it) offers `Page-N`, the page's own default name, and the name stays when
+/// the Type is switched to Background; OK adds a background page of that name in one undo step.
+#[test]
+fn a_new_foreground_pages_name_stays_when_the_type_is_switched_to_background() {
+    let mut w = drawing_window([1280.0, 900.0]);
+    run_command(&mut w, "window.pageSetup", json!({"tab": "Page Properties", "new": "foreground"}));
+    assert_eq!(draft(&w)["new"], "foreground");
+    assert_eq!(draft(&w)["type"], "foreground");
+    assert_eq!(draft(&w)["name"], "Page-2", "the name a new page is given");
+    assert_eq!(pages(&w), [(1, "Page-1".to_owned(), false, None)], "no page is made while the dialog is open");
+    press(&mut w, "pagesetup.type.background");
+    assert_eq!(draft(&w)["type"], "background");
+    assert_eq!(draft(&w)["name"], "Page-2", "the name the dialog offered stays when the Type is switched");
+    assert_eq!(w.get_by_role_and_label(egui::accesskit::Role::TextInput, "Page name").value().as_deref(), Some("Page-2"));
+    press(&mut w, "pagesetup.type.foreground");
+    assert_eq!(draft(&w)["name"], "Page-2", "and when it is switched back");
+    press(&mut w, "pagesetup.type.background");
+    let steps = undo_steps(&w);
+    press(&mut w, "pagesetup.ok");
+    w.rest();
+    assert_eq!(w.state().window_state()["pageSetup"], Value::Null, "OK closes the dialog");
+    assert_eq!(pages(&w), [(2, "Page-2".to_owned(), true, None), (1, "Page-1".to_owned(), false, None)], "a background page named Page-2");
+    assert_eq!(undo_steps(&w), steps + 1, "one undo step");
+    assert_eq!(w.state().session().history().unwrap().next_undo_label(), Some("Add background page"));
+    // The next dialog for a new foreground page offers the next number, and a page made from it with the Type as offered is a page that is not a background.
+    run_command(&mut w, "window.pageSetup", json!({"tab": "Page Properties", "new": "foreground"}));
+    assert_eq!(draft(&w)["name"], "Page-3");
+    press(&mut w, "pagesetup.ok");
+    w.rest();
+    assert_eq!(pages(&w), [(2, "Page-2".to_owned(), true, None), (1, "Page-1".to_owned(), false, None), (3, "Page-3".to_owned(), false, None)]);
+    run_command(&mut w, "edit.undo", json!({}));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(pages(&w), [(1, "Page-1".to_owned(), false, None)], "one undo for each page");
+    assert_eq!(w.state().ui_panics(), 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------- what stays as it was
@@ -283,5 +333,37 @@ fn ok_gives_the_new_page_the_setup_the_dialog_showed() {
         assert_eq!(made[key], shown[key], "{key}: {made} against {shown}");
     }
     assert_eq!(made["paper"]["orientation"], shown["paper"]["orientation"], "{made}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Pictures of the dialog for a new page, written to the folder `BGNAME_SHOTS` names: the Background Page... dialog with Foreground chosen (it keeps Background-1), and the
+/// dialog for a new foreground page with Background chosen (it keeps Page-2). Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the new page's name to BGNAME_SHOTS, for a person to look at"]
+fn a_look_at_the_name_of_a_new_page_when_the_type_is_switched() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("BGNAME_SHOTS").expect("BGNAME_SHOTS names the folder to write to"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let textures = Textures::default();
+    let app = diacraft_ui_egui::DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None)
+        .with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+    let mut w = crate::support::fast_window_with(app, [1280.0, 900.0], textures.clone());
+    w.rest();
+    let shot = |w: &Window, name: &str| save_png(&dir.join(format!("{name}.png")), paint(w, &textures));
+    run_command(&mut w, "window.pageSetup", json!({"tab": "Page Properties", "new": "background"}));
+    w.rest();
+    shot(&w, "background-page-offered");
+    press(&mut w, "pagesetup.type.foreground");
+    w.rest();
+    shot(&w, "background-page-type-foreground-name-kept");
+    assert_eq!(draft(&w)["name"], "Background-1");
+    run_command(&mut w, "window.pageSetup", json!({"close": true}));
+    run_command(&mut w, "window.pageSetup", json!({"tab": "Page Properties", "new": "foreground"}));
+    w.rest();
+    shot(&w, "foreground-page-offered");
+    press(&mut w, "pagesetup.type.background");
+    w.rest();
+    shot(&w, "foreground-page-type-background-name-kept");
+    assert_eq!(draft(&w)["name"], "Page-2");
     assert_eq!(w.state().ui_panics(), 0);
 }

@@ -124,6 +124,10 @@ fn brackets_appear_where_the_ranks_need_them_and_not_elsewhere() {
         ("(3 in)^x", "3 IN ^ x"),
         ("(3 IN^2)^2", "3 IN^2 ^ 2"),
         ("2 cm^1.5", "2 CM ^ 1.5"),
+        ("3 IN^1.", "3 IN ^ 1"),
+        ("3 IN^1e2", "3 IN ^ 100"),
+        ("3 DATE^2", "3 DATE^2"),
+        ("3 IN^-2E+2", "3 IN ^ -200"),
         ("2^3 in", "2 ^ 3 IN"),
         // Brackets around an operand that needs none are dropped.
         ("((1))", "1"),

@@ -12,11 +12,13 @@
 use diacraft_doc::{Document, Shape};
 
 use super::meta::{Catalog, Sizes, Units};
+use super::{Folder, MasterSpec, StencilSpec, family_flowchart, family_general};
+#[cfg(feature = "stencil-tables")]
 use super::{
-    Folder, MasterSpec, StencilSpec, family_business_org, family_business_process, family_business_visual, family_cloud, family_drawing_aids,
-    family_engineering_electrical, family_engineering_process, family_extras, family_flowchart, family_galleries, family_garden, family_general,
-    family_icons, family_infographics, family_kubernetes, family_maps_building, family_maps_services, family_maps_site, family_network,
-    family_residential, family_schedule, family_software_icons, family_software_notation, family_software_systems, family_wireframe, family_workflow,
+    family_business_org, family_business_process, family_business_visual, family_cloud, family_drawing_aids, family_engineering_electrical,
+    family_engineering_process, family_extras, family_galleries, family_garden, family_icons, family_infographics, family_kubernetes,
+    family_maps_building, family_maps_services, family_maps_site, family_network, family_residential, family_schedule, family_software_icons,
+    family_software_notation, family_software_systems, family_wireframe, family_workflow,
 };
 use crate::draw::Problem;
 
@@ -100,7 +102,13 @@ impl Family {
     };
 }
 
-/// Every family, in the order their stencils are listed. **A new family** is a module of its own that exports `FAMILY`, its `mod` line in `stencil.rs` and its entry here.
+/// Every family a program without the tables has: what the basic set needs of two.
+#[cfg(not(feature = "stencil-tables"))]
+pub(super) static FAMILIES: &[&Family] = &[&family_flowchart::FAMILY, &family_general::FAMILY];
+
+/// Every family, in the order their stencils are listed. **A new family** is a module of its own that exports `FAMILY`, its `mod` line in `stencil.rs` and its entry here, both under
+/// the feature `stencil-tables`.
+#[cfg(feature = "stencil-tables")]
 pub(super) static FAMILIES: &[&Family] = &[
     &family_flowchart::FAMILY,
     &family_workflow::FAMILY,

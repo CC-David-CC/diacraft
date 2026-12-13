@@ -1,7 +1,8 @@
 //! `cargo xtask version [set X.Y.Z[-pre]]`: the workspace version, the single source of truth.
 //!
 //! The version lives in `[workspace.package] version` in the root `Cargo.toml`; every crate
-//! inherits it with `version.workspace = true`, and the packaging scripts read it from here.
+//! inherits it with `version.workspace = true`, and the packaging scripts read it from here. Each pre-built stencil file names the version that wrote it, so `set` writes the stencil index
+//! again (`cargo xtask stencils`), which holds each file's name.
 
 use std::path::Path;
 
@@ -94,6 +95,39 @@ fn find_line(manifest: &str) -> Result<(usize, &str), String> {
     Err("no `version = \"…\"` in [workspace.package] of the root Cargo.toml".into())
 }
 
+/// Refreshes the workspace members' entries in Cargo.lock (no dependency upgrades).
+fn refresh_lock() -> Result<(), String> {
+    let mut c = crate::cargo();
+    c.args(["update", "--workspace", "--offline"]);
+    if crate::run(c, "cargo update --workspace --offline").is_err() {
+        let mut c = crate::cargo();
+        c.args(["update", "--workspace"]);
+        crate::run(c, "cargo update --workspace")?;
+    }
+    Ok(())
+}
+
+/// Sets the version of the manifest `text` in the folder `root` to `new`, then refreshes the lock file (`lock`) and writes the stencil index again (`index`), in that order: the generator is
+/// built with the new version.
+fn set(
+    root: &Path,
+    text: &str,
+    new: &str,
+    lock: impl FnOnce() -> Result<(), String>,
+    index: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let updated = replace(text, new)?;
+    // Write atomically: a half-written root manifest breaks every build in the workspace. The temporary file sits next to the manifest (same filesystem; `*~` is git-ignored).
+    let path = root.join("Cargo.toml");
+    let tmp = root.join("Cargo.toml~");
+    std::fs::write(&tmp, updated).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("replace {}: {e}", path.display()))?;
+    lock()?;
+    index().map_err(|e| {
+        format!("the version is set to {new}, but the stencil index was not written: {e}\nRun `cargo xtask stencils` and commit crates/engine/stencil-index.")
+    })
+}
+
 pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let path = root.join("Cargo.toml");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -104,23 +138,43 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
         }
         ["set", new] => {
             let old = read(&text)?;
-            let updated = replace(&text, new)?;
-            // Write atomically: a half-written root manifest breaks every build in the workspace. The
-            // temporary file sits next to the manifest (same filesystem; `*~` is git-ignored).
-            let tmp = root.join("Cargo.toml~");
-            std::fs::write(&tmp, updated).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-            std::fs::rename(&tmp, &path).map_err(|e| format!("replace {}: {e}", path.display()))?;
-            // Refresh the workspace members' entries in Cargo.lock (no dependency upgrades).
-            let mut c = crate::cargo();
-            c.args(["update", "--workspace", "--offline"]);
-            if crate::run(c, "cargo update --workspace --offline").is_err() {
-                let mut c = crate::cargo();
-                c.args(["update", "--workspace"]);
-                crate::run(c, "cargo update --workspace")?;
-            }
+            set(root, &text, new, refresh_lock, || crate::stencils::run(&[]))?;
             println!("version: {old} -> {new}");
             Ok(())
         }
         _ => Err("usage: cargo xtask version [set X.Y.Z[-pre]]".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::cell::RefCell;
+
+    use super::*;
+
+    const MANIFEST: &str = "[workspace.package]\nversion = \"0.1.0\"\n";
+
+    #[test]
+    fn setting_the_version_writes_the_manifest_then_the_lock_then_the_stencil_index() {
+        let root = std::env::temp_dir().join(format!("xtask-version-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Cargo.toml"), MANIFEST).unwrap();
+        let done = RefCell::new(Vec::new());
+        let manifest = || read(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
+        let step = |word: &'static str| {
+            done.borrow_mut().push(format!("{word} at {}", manifest()));
+            Ok(())
+        };
+        set(&root, MANIFEST, "0.2.0", || step("lock"), || step("index")).unwrap();
+        assert_eq!(*done.borrow(), ["lock at 0.2.0", "index at 0.2.0"]);
+        let why = set(&root, MANIFEST, "0.3.0", || Ok(()), || Err("the generator did not build".into())).unwrap_err();
+        assert!(why.contains("the generator did not build") && why.contains("cargo xtask stencils") && why.contains("0.3.0"), "{why}");
+        done.borrow_mut().clear();
+        assert!(set(&root, MANIFEST, "0.4.0", || Err("no lock".into()), || step("index")).is_err());
+        assert!(set(&root, MANIFEST, "nonsense", || step("lock"), || step("index")).is_err());
+        assert!(done.borrow().is_empty(), "nothing follows a step that fails: {:?}", done.borrow());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

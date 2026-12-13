@@ -14,6 +14,7 @@
 
 use super::group_master::MemberFrame;
 use super::{Co, Flag, OwnedPath, Point, Seg, TextBox, fh, fk, fr, fw, mix, pt};
+use crate::stencil::maths::SameMaths;
 
 /// The four middles of the sides of a box, top first and then anticlockwise.
 pub(super) const SIDES: [Point; 4] = [pt(0.5, 1.0, 0.0, 1.0), pt(0.0, 0.5, -1.0, 0.0), pt(0.5, 0.0, 0.0, -1.0), pt(1.0, 0.5, 1.0, 0.0)];
@@ -79,7 +80,7 @@ pub(crate) fn ring_point(k: usize, n: usize) -> (f64, f64) {
     }
     let turn = (k % n) as f64 / n as f64;
     let angle = std::f64::consts::FRAC_PI_2 + turn * std::f64::consts::TAU;
-    ((0.5 + 0.5 * angle.cos()).clamp(0.0, 1.0), (0.5 + 0.5 * angle.sin()).clamp(0.0, 1.0))
+    ((0.5 + 0.5 * angle.same_cos()).clamp(0.0, 1.0), (0.5 + 0.5 * angle.same_sin()).clamp(0.0, 1.0))
 }
 
 /// The points of a lifeline's stem for `n` steps (at most [`MAX_STEMS`]): at each step a pair on the stem's line, down the middle, one that leaves to the left and one to the right, at

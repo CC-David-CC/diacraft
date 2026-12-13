@@ -215,8 +215,8 @@ fn a_target_is_told_only_greys_in_black_and_white_and_the_same_things_as_in_colo
     assert_eq!(grey.pictures[0], expected, "each pixel its luma, alpha kept");
     // Nothing is left out for it: as many things are told, in the same kinds.
     assert_eq!((grey.paints.len(), grey.texts.len()), (colour.paints.len(), colour.texts.len()));
-    // A target that is told greys draws no blur: the shadow is drawn sharp, and said to be.
-    assert!(skipped.iter().any(|s| s.kind == SkipKind::ShadowApproximate), "{skipped:?}");
+    // This one draws no masked layer, and told greys it draws no blur: the shadow is drawn sharp, and said to be.
+    assert!(skipped.iter().any(|s| s.kind == SkipKind::BlurFlattened), "{skipped:?}");
     assert_eq!(grey.open, 0, "every clip is closed");
     assert_eq!(renderer.print_color(), PrintColor::Grayscale, "the renderer's setting is the caller's");
 }

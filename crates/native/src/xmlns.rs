@@ -42,14 +42,13 @@ impl<'a> Declarations<'a> {
 }
 
 /// Whether the element `el`, whose own declarations are `own` and whose parent's are `parent`, is in DiaCraft's namespace: its prefix (or the default namespace
-/// when it has none) is bound by the nearest declaration to the namespace every writer writes or to the one that builds made before the id moved to `diacraft.app` wrote
-/// (`diacraft_doc::is_diacraft_urn`, APPID). The reserved prefix `xml` is bound to no namespace of ours.
+/// when it has none) is bound by the nearest declaration to `diacraft_doc::DIACRAFT_URN`. The reserved prefix `xml` is bound to no namespace of ours.
 pub(crate) fn is_ours(el: &El, own: &Declarations<'_>, parent: Option<&Declarations<'_>>) -> bool {
     let prefix = el.prefix();
     if prefix == "xml" || prefix == "xmlns" {
         return false;
     }
-    own.lookup(prefix).or_else(|| parent.and_then(|p| p.lookup(prefix))).is_some_and(diacraft_doc::is_diacraft_urn)
+    own.lookup(prefix).or_else(|| parent.and_then(|p| p.lookup(prefix))) == Some(diacraft_doc::DIACRAFT_URN)
 }
 
 /// The value of the attribute `name` of `el`, which is in no namespace: an attribute with a prefix is another attribute, and a declaration is none.

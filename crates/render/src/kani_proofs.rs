@@ -2,7 +2,17 @@
 //! (`par::band_threads`), the room the threads of a frame hold (`Parallel::room`), the steps of the evaluator each share of a walk is given (`share::steps_for_each`), and the
 //! judge of what the shares spent (`share::within`); and, the frame's budget of work: `share::within` with the work counted, the tally of what the
 //! shares spent (`share::Tally::add`), the meter a frame charges its work to (`frame::WorkMeter`, what `Frame::charge`, `work_left` and `add_work` count) and the work of a decode
-//! (`picture::decode_work`). Run with `cargo xtask kani` (`docs/development.md`, Proofs).
+//! (`picture::decode_work`); and, the seed of a sketch and its random shares (`sketch::seed_key`, `seed_for`, `share`).
+//! Run with `cargo xtask kani` (`docs/development.md`, Proofs).
+//!
+//! **Harnesses beside their private functions**, each in its file's own `kani_proofs` module: the copy of a run's text (`text::take_run_prefix`, in `text/kani_proofs.rs`); since
+//! The reader of a BMP's headers (`bmp.rs`) and the bevel type a cell's number is drawn as (`bevel::bevel_type`); and, in `bevel.rs` too, the colour
+//! of a lit face (`Shading::colour`), the veil over a picture on it (`veil`) and the light on a face, its share, its gloss and a normal that is no number (`Shading::light`);
+//! and, in `print/header_footer/kani_proofs.rs`, the strip a printed header or footer takes from the paper (`reserved`) and the cap of a position's
+//! text once its fields are filled (`fill_within`, which `expand_within` collects into a string).
+//!
+//! **Not proved:** that two shapes of one seed get different seeds (`seed_for` keeps the top 32 bits of a 64-bit mix, so two keys may share them, rarely, as
+//! says; that the 64-bit mix tells keys apart is `splitmix64` being a bijection, whose proof is an equivalence of two chains of multipliers, the second-circuit trap).
 //!
 //! **Not proved here:** `split_rows`, the bands of rows a frame is cut into (the walk goes on until the rows run out, and the solver must show from the division that sizes a band that it
 //! ends within the count of threads: past 300 s for every height and a count of 0 to 4, and for a fixed count of 2 and of 3 too); `threads_from` (it is `diacraft_container::par::from_setting`, proved in that crate); `Parallel::usable_threads` (it reads the process's limits from `/proc`,
@@ -332,4 +342,42 @@ fn a_header_that_says_more_pixels_than_a_picture_decodes_to_costs_its_bytes_only
         assert!(got == 1);
     }
     kani::cover!(got > 1, "a header whose pixels cost more than its bytes");
+}
+
+// ----: the seed of a sketch (the owner's ruling (a)) ----
+
+/// `sketch::seed_key` and `seed_for` (Seed) for **every** seed a cell holds and **every** shape `ID`: the key gives back the seed above and the `ID` below, each
+/// whole, so the shape's `ID` is in every seed whoever holds the cell; two pairs share a key exactly when they are the same pair (two shapes of one seed, or of one `ID`,
+/// never mix one key); and the seed is made with no overflow and no panic.
+#[kani::proof]
+fn a_sketch_seed_is_mixed_from_the_cells_seed_and_the_shapes_id_each_whole() {
+    use crate::sketch::{seed_for, seed_key};
+    let (cell, id): (u16, u32) = (kani::any(), kani::any());
+    let key = seed_key(cell, id);
+    assert!(key >> 32 == u64::from(cell));
+    assert!(key & 0xFFFF_FFFF == u64::from(id));
+    let (other_cell, other_id): (u16, u32) = (kani::any(), kani::any());
+    assert!((seed_key(other_cell, other_id) == key) == ((other_cell == cell) & (other_id == id)));
+    let _ = seed_for(cell, id);
+    kani::cover!((cell == u16::MAX) & (id == u32::MAX), "the largest seed and ID");
+    kani::cover!((cell == other_cell) & (id != other_id), "two shapes of one seed");
+    kani::cover!((cell != other_cell) & (id == other_id), "one shape's two seeds");
+}
+
+/// `sketch::share` (Random shares) for **every** seed, segment and point, on both channels: a share from -1 up to but not including 1, never a NaN, and a whole
+/// number of 2^-52, as the 53 bits it is made from give it exactly.
+#[kani::proof]
+fn a_random_share_of_a_sketch_is_from_minus_one_up_to_one() {
+    use crate::sketch::{Channel, share};
+    let (seed, segment, point): (u32, u64, u64) = (kani::any(), kani::any(), kani::any());
+    let stroke = share(seed, Channel::Stroke, segment, point);
+    let fill = share(seed, Channel::Fill, segment, point);
+    for s in [stroke, fill] {
+        assert!((-1.0..1.0).contains(&s));
+        let steps = (s + 1.0) * (1_u64 << 52) as f64;
+        assert!(steps == steps.trunc());
+    }
+    // Covers name inputs: one that asks a share near an end asks the solver to undo the mix.
+    kani::cover!((segment == u64::MAX) & (point == u64::MAX), "the largest segment and point: the key wraps");
+    kani::cover!(seed == u32::MAX, "the largest seed");
 }

@@ -383,6 +383,40 @@ fn duplicating_and_cutting_and_pasting_the_target_take_the_callout_too() {
     check_session(&s).unwrap();
 }
 
+/// What `callout.list` says of shape `id` of page `page`.
+fn list_on(s: &mut Session, page: u32, id: u32) -> Json {
+    run(s, "callout.list", json!({"id": id, "page": page}))
+}
+
+fn pasted_ids(said: &Json) -> Vec<u32> {
+    said["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect()
+}
+
+#[test]
+fn a_move_to_another_page_takes_the_callout_tied_to_the_shape_and_a_copy_leaves_each_page_its_own() {
+    let mut s = blank_session();
+    let t = drop_shape(&mut s, "rectangle", 3.0, 3.0);
+    let c = callout_for(&mut s, t);
+    let other = run(&mut s, "page.add", json!({"name": "Other"}))["id"].as_u64().unwrap() as u32;
+    let before = snapshot(&s);
+    // A copy: the shape and its callout, tied to each other on the new page, and the originals keep their tie.
+    let copied = pasted_ids(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": other, "ids": [t], "copy": true})));
+    assert_eq!(copied.len(), 2, "the shape and its callout");
+    assert_eq!(list_on(&mut s, other, copied[0])["callouts"], json!([copied[1]]));
+    assert_eq!(list_on(&mut s, other, copied[1])["target"], json!(copied[0]));
+    assert_eq!(list_on(&mut s, 1, t)["callouts"], json!([c]), "the original keeps its callout");
+    assert_eq!(list_on(&mut s, 1, c)["target"], json!(t));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(snapshot(&s).document, before.document, "one undo step");
+    // A move: both leave the page, tied on the other one.
+    let moved = pasted_ids(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": other, "ids": [t]})));
+    assert_eq!(moved.len(), 2, "the shape and its callout");
+    assert!(doc(&s).page(1).unwrap().shapes.is_empty(), "both left the page");
+    assert_eq!(list_on(&mut s, other, moved[0])["callouts"], json!([moved[1]]));
+    assert_eq!(list_on(&mut s, other, moved[1])["target"], json!(moved[0]));
+    check_session(&s).unwrap();
+}
+
 #[test]
 fn a_callout_copied_alone_is_tied_to_nothing_and_the_original_keeps_its_tie() {
     let mut s = blank_session();

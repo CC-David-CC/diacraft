@@ -113,7 +113,10 @@ fn run(doc: &Document, ctx: &mut EvalCtx, sheet: &SheetRef, at: Option<&CellAddr
             }
         }
     }
-    let raw = ev.eval(expr, &env);
+    let raw = match at.and_then(|a| crate::fn_color::custom_scheme_value(a, expr)) {
+        Some(custom) => custom,
+        None => ev.eval(expr, &env),
+    };
     let value = match at.and_then(|a| ev.res.resolve(sheet, a).map(|res| (res, a))) {
         Some((res, a)) => clipping_path_result(ev.fit_to_cell(raw, &res, a), a),
         None => raw,

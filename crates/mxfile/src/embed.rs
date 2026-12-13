@@ -383,7 +383,8 @@ fn png_text(bytes: &[u8], reading: &mut Reading<'_>) -> Result<String, DrawioErr
     let mut at = SIGNATURE;
     for n in 0..reading.limits.max_png_chunks {
         let header = bytes.get(at..).and_then(|rest| rest.first_chunk::<8>()).ok_or_else(none)?;
-        let [a, b, c, d, kind @ ..] = *header;
+        let [a, b, c, d, e, f, g, h] = *header;
+        let kind = [e, f, g, h];
         // The header is walked, and nothing of the data until its length has been checked against the bytes left.
         reading.charge(Unit::ImageBytes, 12)?;
         let (data, end, next) = chunk_bounds(bytes.len(), at, u32::from_be_bytes([a, b, c, d])).ok_or_else(none)?;
@@ -525,3 +526,6 @@ fn wrap_png(file: &str, png: &[u8], limits: &FileLimits) -> Result<Vec<u8>, File
 fn held(size: usize, limits: &FileLimits) -> Result<(), FileWriteError> {
     if size > limits.max_file_bytes { Err(FileWriteError::FileTooLarge { cap: limits.max_file_bytes }) } else { Ok(()) }
 }
+
+#[cfg(kani)]
+mod kani_k7;

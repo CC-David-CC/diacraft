@@ -9,6 +9,12 @@ use crate::{Bundle, Parts, from_parts};
 
 include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
 
+/// The topics embedded at build time, as their files have them: the file's name and its text (none in the browser build). What a host packs into one file
+/// (`catalog::pack`) from what it was built with.
+pub fn embedded_topics() -> &'static [(&'static str, &'static str)] {
+    TOPICS
+}
+
 /// The help tree embedded at build time, read once.
 pub fn embedded() -> &'static Bundle {
     static BUNDLE: OnceLock<Bundle> = OnceLock::new();

@@ -155,9 +155,9 @@ fn write_page(doc: &mut Document, page: u32, writes: Vec<(SheetRef, CellWrite)>)
     if writes.is_empty() {
         return Ok(());
     }
-    let cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
+    let changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
     doc.write_batch(writes)?;
-    settle_cells(doc, page, cells)
+    settle_cells(doc, page, changed)
 }
 
 /// Gives the symbols of a renamed circuit the new name, unless another breaker keeps the old one. `was` is the survey of the drawing as the edit found it.

@@ -141,7 +141,41 @@ fn odg_styles_fill_solid_colour_and_opacity() {
     assert_eq!(text(cell(s, "FillPattern")), "1");
     assert_eq!(text(cell(s, "FillForegnd")), "#FFCC00");
     close(num(cell(s, "FillForegndTrans")), 0.4);
-    close(num(cell(s, "FillBkgndTrans")), 0.4);
+    // A solid fill has no ground to give the share to (the owner's ruling (a)): the cell stays the style's own.
+    assert!(cell(s, "FillBkgndTrans").is_none(), "a solid fill gets no FillBkgndTrans");
+}
+
+/// R13 (the owner's ruling (a)): one `draw:opacity` is the share of the marks, and the ground's too only where the fill draws a ground (a hatch over its colour); a solid, an empty and a
+/// gradient fill get `FillForegndTrans` alone.
+#[test]
+fn odg_styles_opacity_reaches_the_grounds_cell_only_where_the_fill_draws_a_ground() {
+    let read = |props: &str| Drawing::a4().auto(&graphic("gr1", None, props)).page(&rect("gr1", "")).read().0;
+    // A hatch over its ground: both cells, as before.
+    let doc = read(r##"draw:fill="hatch" draw:fill-hatch-name="H" draw:fill-hatch-solid="true" draw:fill-color="#ffcc00" draw:opacity="50%""##);
+    let s = only(&doc);
+    close(num(cell(s, "FillForegndTrans")), 0.5);
+    close(num(cell(s, "FillBkgndTrans")), 0.5);
+    // The other fills: the marks' cell alone.
+    for (what, props) in [
+        ("solid", r##"draw:fill="solid" draw:fill-color="#ffcc00" draw:opacity="50%""##),
+        ("empty", r##"draw:fill="none" draw:opacity="50%""##),
+        ("a hatch with no ground", r##"draw:fill="hatch" draw:fill-hatch-name="H" draw:fill-hatch-solid="false" draw:opacity="50%""##),
+        ("no fill kind stated", r##"draw:opacity="50%""##),
+    ] {
+        let doc = read(props);
+        let s = only(&doc);
+        close(num(cell(s, "FillForegndTrans")), 0.5);
+        assert!(cell(s, "FillBkgndTrans").is_none(), "{what}: no FillBkgndTrans");
+    }
+    // The fill the style inherits counts as the shape's: a hatch over its ground in the parent, the opacity in the shape's own style.
+    let (doc, _) = Drawing::a4()
+        .common(&graphic("Ht", None, r##"draw:fill="hatch" draw:fill-hatch-name="H" draw:fill-hatch-solid="true" draw:fill-color="#ffcc00""##))
+        .auto(&graphic("gr1", Some("Ht"), r##"draw:opacity="25%""##))
+        .page(&rect("gr1", ""))
+        .read();
+    let s = only(&doc);
+    close(num(cell(s, "FillForegndTrans")), 0.75);
+    close(num(cell(s, "FillBkgndTrans")), 0.75);
 }
 
 #[test]

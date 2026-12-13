@@ -7,6 +7,7 @@ use super::super::family_general::figure::{Facts, Path, Pen};
 use super::kit::{self, Fr, WHOLE, arc, dashed, oval, poly, rect, run, strokes};
 use super::{Extra, arms, ldap, rack};
 use crate::stencil::MasterSpec;
+use crate::stencil::maths::SameMaths;
 use crate::stencil::meta::Units;
 use crate::stencil::network::glyphs;
 
@@ -253,7 +254,7 @@ fn gear(p: &mut Pen, f: Fr) {
     for k in 0..8 {
         let a = f64::from(k) * std::f64::consts::TAU / 8.0;
         for (da, r) in [(-0.2, 0.32), (-0.12, 0.45), (0.12, 0.45), (0.2, 0.32)] {
-            points.push((0.5 + r * (a + da).cos(), 0.5 + r * (a + da).sin()));
+            points.push((0.5 + r * (a + da).same_cos(), 0.5 + r * (a + da).same_sin()));
         }
     }
     p.path(poly(f, &points).open());

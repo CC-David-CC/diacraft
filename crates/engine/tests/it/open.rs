@@ -52,6 +52,37 @@ fn open_err(s: &mut Session, path: &str) -> EngineError {
     s.execute("file.open", &json!({ "path": path })).unwrap_err()
 }
 
+/// The first eight bytes of a compound (OLE) file, and zeros after them: enough for the package reader to know what the file is, and no part of a drawing.
+fn old_binary() -> Vec<u8> {
+    let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    bytes.resize(512, 0);
+    bytes
+}
+
+/// The legacy refusal rule: a compound file is refused in DiaCraft's own words, named by the file's extension, and the whole sentence
+/// reaches the caller: no part of it is cut at the 64 characters a client's text is held to, and the reader's class word stays in brackets for scripts.
+#[test]
+fn an_old_binary_file_is_refused_in_words_that_name_it_and_are_not_cut() {
+    let dir = Dir::new();
+    let cases = [
+        ("plan.vsd", "this is a drawing in an older binary format (.vsd), which DiaCraft cannot open yet (ole_with_package_extension)"),
+        ("plan.vss", "this is a stencil in an older binary format (.vss), which DiaCraft cannot open yet (ole_with_package_extension)"),
+        ("plan.vst", "this is a template in an older binary format (.vst), which DiaCraft cannot open yet (ole_with_package_extension)"),
+        ("plan.vsdx", "this file is in an older binary format or is an encrypted package, which DiaCraft cannot open (ole_with_package_extension)"),
+    ];
+    let mut s = blank_session();
+    let before = snapshot(&s);
+    for (name, want) in cases {
+        let path = dir.write(name, &old_binary());
+        let e = open_err(&mut s, &path);
+        let EngineError::CannotOpen { problem, msg, .. } = &e else { panic!("{name}: {e:?}") };
+        assert_eq!(*problem, OpenProblem::NotAPackage, "{name}");
+        assert_eq!(msg, want, "{name}");
+        assert!(!msg.contains('…'), "{name}: the refusal was cut: {msg}");
+        assert_eq!(snapshot(&s), before, "{name}: a failed open changed the session");
+    }
+}
+
 #[test]
 fn opening_a_file_makes_it_the_document_with_a_fresh_history() {
     let dir = Dir::new();

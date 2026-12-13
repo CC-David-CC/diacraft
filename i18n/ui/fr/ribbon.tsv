@@ -1,0 +1,19 @@
+@id	TabFile	Fichier
+@id	TabHome	Accueil
+@id	TabInsert	Insertion
+@id	TabDrawInk	Dessin
+@id	TabDesign	Conception
+@id	TabData	Données
+@id	TabProcess	Processus
+@id	TabReviewWord	Révision
+@id	TabView	Affichage
+@id	TabDeveloper	Développement
+@id	TabOrgChart	Organigramme
+@id	HelpTab	Aide
+@id	TabCrossFunctionalFlowchart	Diagramme de flux interfonctionnel
+@id	TabFormat	Format du conteneur
+@id	TabShapeSheetDesign	Conception ShapeSheet
+@id	ribbon.more-tabs	Autres onglets
+@id	ribbon.expand	Développer le ruban
+@id	ribbon.comments	Commentaires
+@id	ribbon.share	Partager

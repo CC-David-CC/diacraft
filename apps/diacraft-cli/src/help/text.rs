@@ -29,7 +29,7 @@ pub const PAGE: &[Entry] = &[
     para("mcp.note1", 6, "With neither --headless nor --connect, it looks for the app at 127.0.0.1:7997 once and uses it if DiaCraft answers there;\n\
         if nothing does, or another program does, it runs headless. It never drives another program. With a root flag and the app\n\
         answering, it stops (exit status 1) rather than use an app it cannot keep to the roots: give --headless."),
-    para("mcp.note2", 6, "The other commands (run, export, convert, roundtrip, oracle, compare) read and write the paths you type, and have no roots."),
+    para("mcp.note2", 6, "The other commands (run, export, report, convert, roundtrip, oracle, compare) read and write the paths you type, and have no roots."),
     blank(),
     synopsis("diacraft-cli run [--cmd ID [--params JSON] | --commands FILE|-]... [--bundled-fonts]"),
     para("run.about", 6, "Runs commands one after another in a new headless session, printing a JSON line per command:\n\
@@ -65,18 +65,36 @@ pub const PAGE: &[Entry] = &[
     blank(),
     synopsis("diacraft-cli export FILE --out PATH [--page N] [--dpi N] [--text text|outlines] [--transparent] [--bundled-fonts]"),
     para("export.about", 6, "Writes one page of the drawing FILE as a picture, a vector file or a PDF, by the extension of PATH: .png, .svg or .pdf. Prints one\n\
-        JSON line: where it wrote, the page, the size, and what was left out or drawn by a stand-in, as the window counts it."),
+        JSON line: where it wrote, the page, the size, and what was left out or drawn by a stand-in, as the window counts it.\n\
+        A PATH ending in .html or .htm writes a web page instead: every page that is not a background (or the one --page names) as\n\
+        inline SVG in one file, a list of links to the pages, a closed Shape data table under each page, working links, no script and\n\
+        nothing fetched. Its JSON line holds the pages, the links written and refused, and what was left out."),
     row("export.out", 8, "--out PATH", 24, "where to write (replaced if it is there; never the drawing itself). Written whole or not at all."),
-    row("export.page", 8, "--page N", 24, "the page's number, from 1: the pages that are not backgrounds in the file's order, then the background pages (the default is 1)"),
-    row("export.dpi", 8, "--dpi N", 24, "the pixels to the inch of a PNG (96 by default, at most 2400)"),
-    row("export.text", 8, "--text MODE", 24, "in an SVG or a PDF, text (the default: letters as text where the font allows, else outlines) or outlines"),
-    row("export.transparent", 8, "--transparent", 24, "no white paper under the drawing (a PDF is then written without the white rectangle)"),
+    row("export.page", 8, "--page N", 24, "the page's number, from 1: the pages that are not backgrounds in the file's order, then the background pages (the default is 1; a web page takes every page when this is left out)"),
+    row("export.dpi", 8, "--dpi N", 24, "the pixels to the inch of a PNG (96 by default, at most 2400; not for a web page)"),
+    row("export.text", 8, "--text MODE", 24, "in an SVG, a PDF or a web page, text (the default: letters as text where the font allows, else outlines) or outlines"),
+    row("export.transparent", 8, "--transparent", 24, "no white paper under the drawing (a PDF is then written without the white rectangle; not for a web page)"),
     row("export.bundled-fonts", 8, "--bundled-fonts", 24, "the bundled faces alone (see Fonts below)"),
-    para("export.note1", 6, "The file is opened and the page drawn as the window draws it; the grid, rulers and guides are not in the picture."),
+    para("export.note1", 6, "The file is opened and the page drawn as the window draws it; the grid, rulers and guides are not in the picture. A supported scene JSON file opens as a new drawing; its import notes appear in the imported field."),
+    blank(),
+    synopsis("diacraft-cli report FILE --list"),
+    synopsis("diacraft-cli report FILE --report ID --out PATH [--all-pages | --page N] [--separator comma|semicolon|tab]"),
+    para("report.about", 6, "Runs one of the shape reports on the drawing FILE and writes its rows as a CSV file: UTF-8 with a byte order mark, a heading line, CR LF line ends,\n\
+        and a double quote round a field that holds the separator, a quote or a line break. A field that a spreadsheet would run as a formula (it begins\n\
+        with =, +, -, @ or a tab, and is no plain number) gets a quote before it. Prints one JSON line: the report, the file, its size, the pages and shapes\n\
+        read, the rows written and notes. With --list it prints the reports, their columns and the limits instead, and writes nothing."),
+    row("report.list", 8, "--list", 24, "print the reports (id, name, description and columns of each) and the limits, and run none. It goes alone"),
+    row("report.report", 8, "--report ID", 24, "the report to run: its id as --list gives it (inventory, asset-report, door-schedule...) or its name"),
+    row("report.out", 8, "--out PATH", 24, "the file to write: its name ends in .csv, in any case. Replaced if it is there (never the drawing itself). Written whole or not at all"),
+    row("report.all-pages", 8, "--all-pages", 24, "read every page that is not a background page, in order, with a Page column first (the default is one page)"),
+    row("report.page", 8, "--page N", 24, "read page N, counted as export counts the pages (the default is 1)"),
+    row("report.separator", 8, "--separator WORD", 24, "comma (the default), semicolon or tab"),
+    para("report.note1", 6, "A report that matches no shape writes no file and says so in the line (message), with the exit status 0. A cell is plain text of at most 32,767\n\
+        characters; a file holds at most 100,000 records and 64 MiB, and the line's notes say which limit stopped it."),
     blank(),
     synopsis("diacraft-cli convert FILE --out PATH [--drop-macros] [--drop-objects] [--compressed] [--page N] [--dpi N] [--text text|outlines] [--transparent] [--bundled-fonts]"),
     para("convert.about", 6, "Converts the drawing, stencil or template FILE to another type, by the extension of PATH (in any case), and prints one JSON line: {in, out,\n\
-        format, bytes, ...}: in is the type FILE is (told by its bytes), format the type written.\n\
+        format, bytes, ...}: in is the type FILE is (told by its bytes), format the type written. A supported scene JSON input reports excalidraw and keeps its import notes in imported.\n\
         The types written are DiaCraft's own .diacraft, .diacraft-stencil and .diacraft-template,\n\
         the Visio types .vsdx, .vsdm, .vssx, .vssm, .vstx and .vstm, the OpenDocument drawing .odg and template .otg, and the pictures .png, .svg and\n\
         .pdf, and the diagram file .drawio (also called .dio). Any other extension is a mistake in the command line (exit status 2, nothing written).\n\
@@ -107,7 +125,8 @@ pub const PAGE: &[Entry] = &[
     para("roundtrip.about", 6, "Opens the drawing, stencil or template FILE (a template as the file itself), optionally moves the first shape of the first page that has\n\
         one, saves it to PATH (the type is PATH's extension), and prints one JSON line of what the save changed: the SHA-256 of FILE, its variant,\n\
         the parts of the two packages (how many are the same bytes; which differ, are new or are gone; whether the content types and the\n\
-        relationships say the same), whether the file read back equals the file read, and with --move the shapes and cells that differ. No\n\
+        relationships say the same; and expected, the time of the save, which every save to PATH writes), whether the file read back equals\n\
+        the file read, and with --move the shapes and cells that differ. No\n\
         formula, no value, no text and no name a person made up. A file that does not open is a report with the class of the refusal, and the\n\
         exit status is 0. An OpenDocument drawing (.odg, .otg) is, until its reader exists, copied entry by entry to PATH (which keeps its\n\
         extension) and the line says whether every part is the same (parts_identical) and which elements differ, by path (element_diff).\n\
@@ -121,8 +140,9 @@ pub const PAGE: &[Entry] = &[
         .diacraft-stencil, a template as .diacraft-template) in a scratch folder that is removed at the end, opened again in a new session, and saved to\n\
         PATH in the format FILE came in (PATH must end in a VSDX type for a VSDX package, or in .odg for an OpenDocument drawing). It prints one JSON\n\
         line: {via, format, input: {sha256, bytes}, opened, edit, diacraft: {bytes}, output: {sha256, bytes}, content: {compared, same, count,\n\
-        differences}, model: {same}}. content is the content check of the design's section 4.3 on FILE and PATH, the first 200 differences by part,\n\
-        path and kind, and the exact count; model says whether the file read back equals the drawing that was saved as .diacraft. A leg the engine\n\
+        differences, expected}, model: {same}}. content is the content check of the design's section 4.3 on FILE and PATH, the first 200 differences by\n\
+        part, path and kind, and the exact count; expected is the time of the last save, which every Save As writes and which same, count and\n\
+        differences leave out; model says whether the file read back equals the drawing that was saved as .diacraft. A leg the engine\n\
         refuses is a report with refusal: {leg, error, words} and the exit status 0, content has compared false and same null, and nothing says same.\n\
         The file's content is never in the line: no formula, value, text or name a person made up."),
     row("roundtrip.via", 8, "--via diacraft", 23, "the trip through .diacraft (the only value)"),
@@ -132,6 +152,7 @@ pub const PAGE: &[Entry] = &[
     blank(),
     synopsis("diacraft-cli compare FIRST SECOND"),
     synopsis("diacraft-cli compare --content FIRST SECOND"),
+    synopsis("diacraft-cli compare --changes OLDER NEWER [--results FILE.csv]"),
     para("compare.about", 6, "Compares two OpenDocument drawings (.odg, .otg) and prints one JSON line: each file's SHA-256 and what its package holds, and what\n\
         differs between them, part by part (parts_identical) and element by element (element_diff), with the rules of roundtrip's line. A file\n\
         that does not open is a report with the class of the refusal, and the exit status is 0. A flat drawing (.fodg) is read, and has no\n\
@@ -140,7 +161,14 @@ pub const PAGE: &[Entry] = &[
         or two OpenDocument drawings (a flat one is compared with a package once it is split the way the reader splits it). The line is {format,\n\
         first: {sha256, bytes}, second: {sha256, bytes}, content: {compared, same, count, differences}}. Two files of different formats are refused\n\
         in words (exit status 1), and so is a .diacraft file, which has no content check of its own. A file that does not open is a report with the\n\
-        class of the refusal and the exit status 0."),
+        class of the refusal and the exit status 0.\n\
+        With --changes the two files are drawings of any type that open (OLDER, then NEWER) and the line is the answer of the drawing.compare query with NEWER\n\
+        as the drawing on view: {this, other, this_is, same, total, counts, items, cut, notes}, each item a change in a page, a shape or the drawing, with its\n\
+        words and the values it was and is. Unlike the forms above, that line carries the files' own texts and values. Exit status 0 when both files open,\n\
+        whether or not they differ, 1 when a file cannot be read, 2 for a mistake in the line.\n\
+        With --results FILE.csv (only with --changes, and the name must end in .csv) the listed changes are also written to that file as CSV, UTF-8 with a byte order mark and\n\
+        the header Page,Shape ID,Shape name,Shape text,Kind,Item,Was,Now, one record per item in the order of the line, Was the older file's value and Now the newer one's. The file\n\
+        is written whole or not at all, and never through a link; a name that cannot be written is status 1."),
     blank(),
     synopsis("diacraft-cli completions SHELL [--program diacraft|diacraft-cli]"),
     para("completions.about", 6, "Prints the completion script of a shell on standard output, and nothing else: SHELL is bash, zsh, fish, powershell or elvish. The script completes\n\

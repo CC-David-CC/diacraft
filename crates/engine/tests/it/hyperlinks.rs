@@ -245,6 +245,37 @@ fn a_sub_address_after_a_slash_names_a_shape_of_that_page_by_its_name_or_its_num
     assert!(words.contains("No such page"), "{words}");
 }
 
+/// R24 (b): the follow carries the row's `ExtraInfo`, which the window reads for a link of this drawing.
+#[test]
+fn a_follow_says_the_rows_extra_info() {
+    let mut s = blank_session();
+    run(&mut s, "page.add", json!({"name": "Second"}));
+    let id = drop_shape(&mut s, "rectangle", 3.0, 3.0);
+    run(&mut s, "hyperlink.set", json!({"id": id, "links": [{"sub_address": "Second", "extra_info": "zoom=150"}]}));
+    assert_eq!(run(&mut s, "hyperlink.follow", json!({"id": id}))["extra_info"], "zoom=150");
+    run(&mut s, "hyperlink.set", json!({"id": id, "links": [{"name": "Row_1", "extra_info": ""}]}));
+    assert_eq!(run(&mut s, "hyperlink.follow", json!({"id": id}))["extra_info"], "");
+}
+
+/// R24 (a): a shape's name that its page does not hold is written as typed, and the follow then shows the page and says so.
+#[test]
+fn a_follow_to_a_shape_the_page_does_not_hold_shows_the_page_and_says_so() {
+    let mut s = blank_session();
+    let second = run(&mut s, "page.add", json!({"name": "Second"}))["id"].as_u64().unwrap();
+    let id = drop_shape(&mut s, "rectangle", 3.0, 3.0);
+    run(&mut s, "hyperlink.set", json!({"id": id, "links": [{"sub_address": "Second/Nobody"}]}));
+    let go = run(&mut s, "hyperlink.follow", json!({"id": id}));
+    assert_eq!((go["kind"].as_str(), go["target_page"].as_u64()), (Some("page"), Some(second)), "{go}");
+    assert!(go.get("target_shape").is_none_or(Json::is_null), "{go}");
+    let note = go["note"].as_str().unwrap_or_default();
+    assert!(note.contains("no shape") && note.contains("Nobody") && note.contains("Second"), "{go}");
+    assert_eq!(links_of(&mut s, id)[0]["kind"], "missing", "the list still says the link finds no shape");
+    // A page that is not there is still refused.
+    run(&mut s, "hyperlink.set", json!({"id": id, "links": [{"name": "Row_1", "sub_address": "Third/Nobody"}]}));
+    let words = refused(&mut s, "hyperlink.follow", json!({"id": id}));
+    assert!(words.contains("Third"), "{words}");
+}
+
 #[test]
 fn a_web_or_mail_address_is_followed_as_the_address_and_nothing_else_is() {
     let mut s = blank_session();
@@ -735,4 +766,38 @@ fn a_list_says_each_links_place_in_the_shortcut_menu_and_what_the_menu_calls_it(
     raw_link(&mut s, id, &format!("https://example.org/{}", "n".repeat(200)), "");
     let label = menu(&mut s)[0].1.clone();
     assert!(label.chars().count() <= 61 && label.starts_with("https://example.org/n"), "{label}");
+}
+
+// ----: the program's own feedback address -----------------------------------------------------------------------------------------------------------
+
+/// The address of a feedback page is the one address a line break may be in: its body has a heading for the person's words. A link of a drawing may not, and neither may
+/// any other address, or any other control character in that one.
+#[test]
+fn only_the_programs_own_feedback_address_may_hold_line_breaks() {
+    use diacraft_engine::draw::links::check_opening;
+    const NEW: &str = "https://github.com/intergrado/diacraft/issues/new?body=";
+    let own = diacraft_help::url::feedback_url("DiaCraft 1.0, Linux, English\n\n### What happened\n\n");
+    assert!(own.starts_with(NEW) && own.contains("%0A"), "{own}");
+    assert_eq!(check_opening(&own), Ok(()));
+    for rest in ["a%0Db", "a%00b", "a%09b", "a%E2%80%AEb", "a%E2%80%A8b", "a%0Ab&title=x", "a%0Ab#x", "a%0Ab c", "%0A%FF", "a%0Ab%"] {
+        let url = format!("{NEW}{rest}");
+        assert!(check_opening(&url).is_err(), "{url}");
+    }
+    let long = format!("{NEW}%0A{}", "a".repeat(1_500));
+    assert!(check_opening(&long).is_err(), "longer than any the program writes");
+    for url in [
+        "https://github.com/intergrado/other/issues/new?body=a%0Ab",
+        "https://github.com.evil.example/intergrado/diacraft/issues/new?body=a%0Ab",
+        "https://evil.example/intergrado/diacraft/issues/new?body=a%0Ab",
+        "http://github.com/intergrado/diacraft/issues/new?body=a%0Ab",
+        "https://github.com/intergrado/diacraft/issues/new?title=a%0Ab",
+        "https://example.org/a%0Ab",
+    ] {
+        assert!(check_opening(url).is_err(), "{url}");
+    }
+    // A drawing's own link to that address with a line break is still not followed: only the window's own feedback hands one over.
+    let mut s = blank_session();
+    let id = drop_shape(&mut s, "rectangle", 3.0, 3.0);
+    let words = followed(&mut s, id, &own, "").expect_err("a drawing's link");
+    assert!(words.contains("not followed"), "{words}");
 }

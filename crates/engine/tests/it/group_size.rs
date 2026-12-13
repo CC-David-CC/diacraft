@@ -524,8 +524,11 @@ fn a_file_that_holds_these_cells_is_untouched_by_an_unrelated_edit_and_reads_bac
     }
     // Saved, read back, saved again: the same.
     let path = dir.path("out.vsdx");
+    // Every Save As writes its time: the two saves compared below read one pinned clock.
+    s.pin_clock(Some(crate::native_common::PINNED));
     run(&mut s, "file.save_as", json!({"path": path}));
     let mut t = Session::isolated();
+    t.pin_clock(Some(crate::native_common::PINNED));
     run(&mut t, "file.open", json!({"path": path}));
     for (k, id) in [21, 22].into_iter().enumerate() {
         assert_eq!(cells_dump(doc(&t), id), was[k], "member {id} as saved");
@@ -613,7 +616,7 @@ fn a_group_instance_made_a_member_follows_its_group_and_its_own_members_follow_i
 fn the_group_command_still_refuses_what_it_refused() {
     let mut s = four();
     let before = doc(&s).clone();
-    assert!(s.execute("shape.group", &json!({"ids": [1]})).is_err());
+    assert!(s.execute("shape.group", &json!({"ids": [99]})).is_err());
     assert!(s.execute("shape.group", &json!({"ids": [1, 99]})).is_err());
     assert_eq!(doc(&s), &before);
 }

@@ -7,6 +7,7 @@
 
 mod allocator;
 mod check_before;
+mod compare_changes;
 mod convert;
 mod drawio;
 mod export;
@@ -16,12 +17,12 @@ mod odg_flat;
 mod odg_note;
 mod odg_render;
 mod odg_save;
-mod old_namespace;
 mod oracle;
 mod page_numbers;
 mod prefs;
 #[cfg(unix)]
 mod pty;
+mod report;
 mod roundtrip;
 mod roundtrip_diacraft;
 mod roundtrip_odg;
@@ -117,3 +118,22 @@ pub fn text(bytes: &[u8]) -> String {
 pub fn s(path: &Path) -> &str {
     path.to_str().unwrap()
 }
+
+/// The content a check reports for a file that went through a Save As, which writes the save time, edited or not: the one difference allowed is that
+/// time, `modified` of a VSDX package's `docProps/core.xml` or `dc:date` of an OpenDocument `meta.xml`. A package that had no `meta.xml` gets one, with its row of
+/// the manifest. (No difference at all where two saves fell in one second.)
+pub fn assert_same_but_for_the_save_time(content: &Value) {
+    assert_eq!(content["compared"], true, "{content}");
+    let differences = content["differences"].as_array().unwrap_or_else(|| panic!("no differences list: {content}"));
+    assert_eq!(content["count"].as_u64(), Some(differences.len() as u64), "{content}");
+    let new_meta = differences.iter().any(|d| d["part"] == "meta.xml" && d["path"] == "");
+    assert!(differences.len() <= if new_meta { 2 } else { 1 }, "more than the time of the save: {content}");
+    for difference in differences {
+        let (part, path) = (difference["part"].as_str().unwrap_or(""), difference["path"].as_str().unwrap_or(""));
+        let time = (part == "/docProps/core.xml" && path.contains("/modified["))
+            || (part == "meta.xml" && (new_meta || path.contains("/date[")))
+            || (new_meta && part == "META-INF/manifest.xml");
+        assert!(time, "a difference besides the time of the save: {content}");
+    }
+}
+mod scenejson;

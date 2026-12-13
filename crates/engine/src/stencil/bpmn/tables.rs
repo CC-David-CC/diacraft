@@ -4,7 +4,15 @@
 use crate::draw::actions::{Behaviour, Literal, Local};
 use crate::stencil::family_flowchart::Extra;
 use crate::stencil::meta::{ActionRow, Catalog, Points, Size, Sizes, UserRow, UserValue};
+pub(in crate::stencil) use crate::stencil::pool_data::DATA_POOL;
 use crate::stencil::{FieldDef, FieldKind, Point, fh, fw, pc};
+
+/// The menu of an activity (Task, Sub-Process, Call Activity) follows its `BpmnActivityType`. Its rows that a Task has and a Sub-Process has not are left off while it is a collapsed
+/// sub-process, and the other way round while it is not.
+const COLLAPSED: &str = "STRSAME(Prop.BpmnActivityType,\"Sub-Process\")";
+const NOT_COLLAPSED: &str = "NOT(STRSAME(Prop.BpmnActivityType,\"Sub-Process\"))";
+/// The Activity Type item that says Task is ticked while the row says so.
+const IS_TASK: &str = "STRSAME(Prop.BpmnActivityType,\"Task\")";
 
 /// Task (bpmn.task): the drop size in inches (M5).
 pub(in crate::stencil) const SIZE_TASK: (f64, f64) = (1.0, 0.75);
@@ -59,34 +67,45 @@ static ACTIONS_TASK: [ActionRow; 28] = [
     ActionRow::new("StandardLoop", "Standard").does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Standard") }),
     ActionRow::new("ParallelLoop", "Parallel Multi-Instance")
         .does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Parallel MultiInstance") }),
-    ActionRow::new("TriggerResult", "Task Type"),
-    ActionRow::new("NoTaskType", "None").does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("None") }),
-    ActionRow::new("Service", "Service").does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Service") }),
-    ActionRow::new("Receive", "Receive").does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Receive") }),
-    ActionRow::new("Send", "Send").does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Send") }),
-    ActionRow::new("User", "User").does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("User") }),
-    ActionRow::new("Script", "Script").does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Script") }),
-    ActionRow::new("AdHoc", "Ad-Hoc").hidden().does(Behaviour::Toggle { cell: Local::Prop("BpmnAdHoc") }),
+    ActionRow::new("TriggerResult", "Task Type").hidden_when(COLLAPSED),
+    ActionRow::new("NoTaskType", "None")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("None") }),
+    ActionRow::new("Service", "Service")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Service") }),
+    ActionRow::new("Receive", "Receive")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Receive") }),
+    ActionRow::new("Send", "Send").hidden_when(COLLAPSED).does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Send") }),
+    ActionRow::new("User", "User").hidden_when(COLLAPSED).does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("User") }),
+    ActionRow::new("Script", "Script")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Script") }),
+    ActionRow::new("AdHoc", "Ad-Hoc").hidden_when(NOT_COLLAPSED).does(Behaviour::Toggle { cell: Local::Prop("BpmnAdHoc") }),
     ActionRow::new("Compensation", "Compensation").does(Behaviour::Toggle { cell: Local::Prop("BpmnIsForCompensation") }),
-    ActionRow::new("Transaction", "Transaction").hidden().does(Behaviour::Toggle { cell: Local::Prop("BpmnIsATransaction") }),
+    ActionRow::new("Transaction", "Transaction").hidden_when(NOT_COLLAPSED).does(Behaviour::Toggle { cell: Local::Prop("BpmnIsATransaction") }),
     ActionRow::new("Collapsed", "Collapsed").hidden(),
     ActionRow::new("ActivityType", "Activity Type"),
-    ActionRow::new("Task", "Task").does(Behaviour::Choose { cell: Local::Prop("BpmnActivityType"), value: Literal::Text("Task") }),
-    ActionRow::new("CollapsedSubProcess", "Collapsed Sub-Process")
-        .does(Behaviour::Choose { cell: Local::Prop("BpmnActivityType"), value: Literal::Text("Sub-Process") }),
+    ActionRow::new("Task", "Task").does(Behaviour::Run(crate::stencil::hooks::bpmn::ACTIVITY_TASK)),
+    ActionRow::new("CollapsedSubProcess", "Collapsed Sub-Process").does(Behaviour::Run(crate::stencil::hooks::bpmn::ACTIVITY_SUB_PROCESS)),
     ActionRow::new("InstantiatingReceive", "Instantiating Receive")
+        .hidden_when(COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Instantiating Receive") }),
-    ActionRow::new("Manual", "Manual").does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Manual") }),
+    ActionRow::new("Manual", "Manual")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Manual") }),
     ActionRow::new("BusinessRule", "Business Rule")
+        .hidden_when(COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Business Rule") }),
     ActionRow::new("SequentialLoop", "Sequential Multi-Instance")
         .does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Sequential MultiInstance") }),
-    ActionRow::new("Boundary", "Boundary").hidden(),
+    ActionRow::new("Boundary", "Boundary").hidden_when(NOT_COLLAPSED),
     ActionRow::new("BoundaryDefault", "Default")
-        .hidden()
+        .hidden_when(NOT_COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Default") }),
     ActionRow::new("BoundaryEvent", "Event")
-        .hidden()
+        .hidden_when(NOT_COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Event") }),
     ActionRow::new("BoundaryCall", "Call").does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Call") }),
 ];
@@ -156,9 +175,10 @@ static ACTIONS_GATEWAY: [ActionRow; 11] = [
     ActionRow::new("ResizeWithText", "Resize with Text").hidden(),
     ActionRow::new("SetDefaultSize", "Set to Default Size").hidden().does(Behaviour::RestoreDefaultSize),
     ActionRow::new("Type", "Gateway Type"),
-    ActionRow::new("ExclusiveData", "Exclusive Data").does(Behaviour::Run(super::EXCLUSIVE_DATA)),
-    ActionRow::new("ExclusiveDataWithMarker", "Exclusive Data (with Marker)").does(Behaviour::Run(super::EXCLUSIVE_DATA_MARKER)),
-    ActionRow::new("ExclusiveEvent", "Exclusive Event").does(Behaviour::Run(super::EXCLUSIVE_EVENT)),
+    ActionRow::new("ExclusiveData", "Exclusive Data").does(Behaviour::Run(crate::stencil::hooks::bpmn::EXCLUSIVE_DATA)),
+    ActionRow::new("ExclusiveDataWithMarker", "Exclusive Data (with Marker)")
+        .does(Behaviour::Run(crate::stencil::hooks::bpmn::EXCLUSIVE_DATA_MARKER)),
+    ActionRow::new("ExclusiveEvent", "Exclusive Event").does(Behaviour::Run(crate::stencil::hooks::bpmn::EXCLUSIVE_EVENT)),
     ActionRow::new("Inclusive", "Inclusive").does(Behaviour::Choose { cell: Local::Prop("BpmnGatewayType"), value: Literal::Text("Inclusive") }),
     ActionRow::new("Parallel", "Parallel").does(Behaviour::Choose { cell: Local::Prop("BpmnGatewayType"), value: Literal::Text("Parallel") }),
     ActionRow::new("Complex", "Complex").does(Behaviour::Choose { cell: Local::Prop("BpmnGatewayType"), value: Literal::Text("Complex") }),
@@ -640,33 +660,46 @@ static ACTIONS_SUB_PROCESS: [ActionRow; 28] = [
     ActionRow::new("StandardLoop", "Standard").does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Standard") }),
     ActionRow::new("ParallelLoop", "Parallel Multi-Instance")
         .does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Parallel MultiInstance") }),
-    ActionRow::new("TriggerResult", "Task Type").hidden(),
-    ActionRow::new("NoTaskType", "None").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("None") }),
-    ActionRow::new("Service", "Service").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Service") }),
-    ActionRow::new("Receive", "Receive").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Receive") }),
-    ActionRow::new("Send", "Send").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Send") }),
-    ActionRow::new("User", "User").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("User") }),
-    ActionRow::new("Script", "Script").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Script") }),
-    ActionRow::new("AdHoc", "Ad-Hoc").does(Behaviour::Toggle { cell: Local::Prop("BpmnAdHoc") }),
+    ActionRow::new("TriggerResult", "Task Type").hidden_when(COLLAPSED),
+    ActionRow::new("NoTaskType", "None")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("None") }),
+    ActionRow::new("Service", "Service")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Service") }),
+    ActionRow::new("Receive", "Receive")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Receive") }),
+    ActionRow::new("Send", "Send").hidden_when(COLLAPSED).does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Send") }),
+    ActionRow::new("User", "User").hidden_when(COLLAPSED).does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("User") }),
+    ActionRow::new("Script", "Script")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Script") }),
+    ActionRow::new("AdHoc", "Ad-Hoc").hidden_when(NOT_COLLAPSED).does(Behaviour::Toggle { cell: Local::Prop("BpmnAdHoc") }),
     ActionRow::new("Compensation", "Compensation").does(Behaviour::Toggle { cell: Local::Prop("BpmnIsForCompensation") }),
-    ActionRow::new("Transaction", "Transaction").does(Behaviour::Toggle { cell: Local::Prop("BpmnIsATransaction") }),
+    ActionRow::new("Transaction", "Transaction").hidden_when(NOT_COLLAPSED).does(Behaviour::Toggle { cell: Local::Prop("BpmnIsATransaction") }),
     ActionRow::new("Collapsed", "Collapsed").checked().hidden(),
     ActionRow::new("ActivityType", "Activity Type"),
-    ActionRow::new("Task", "Task").does(Behaviour::Choose { cell: Local::Prop("BpmnActivityType"), value: Literal::Text("Task") }),
-    ActionRow::new("CollapsedSubProcess", "Collapsed Sub-Process")
-        .does(Behaviour::Choose { cell: Local::Prop("BpmnActivityType"), value: Literal::Text("Sub-Process") }),
+    ActionRow::new("Task", "Task").does(Behaviour::Run(crate::stencil::hooks::bpmn::ACTIVITY_TASK)),
+    ActionRow::new("CollapsedSubProcess", "Collapsed Sub-Process").does(Behaviour::Run(crate::stencil::hooks::bpmn::ACTIVITY_SUB_PROCESS)),
     ActionRow::new("InstantiatingReceive", "Instantiating Receive")
-        .hidden()
+        .hidden_when(COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Instantiating Receive") }),
-    ActionRow::new("Manual", "Manual").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Manual") }),
+    ActionRow::new("Manual", "Manual")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Manual") }),
     ActionRow::new("BusinessRule", "Business Rule")
-        .hidden()
+        .hidden_when(COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Business Rule") }),
     ActionRow::new("SequentialLoop", "Sequential Multi-Instance")
         .does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Sequential MultiInstance") }),
-    ActionRow::new("Boundary", "Boundary"),
-    ActionRow::new("BoundaryDefault", "Default").does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Default") }),
-    ActionRow::new("BoundaryEvent", "Event").does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Event") }),
+    ActionRow::new("Boundary", "Boundary").hidden_when(NOT_COLLAPSED),
+    ActionRow::new("BoundaryDefault", "Default")
+        .hidden_when(NOT_COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Default") }),
+    ActionRow::new("BoundaryEvent", "Event")
+        .hidden_when(NOT_COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Event") }),
     ActionRow::new("BoundaryCall", "Call").does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Call") }),
 ];
 static USER_SUB_PROCESS: [UserRow; 12] = [
@@ -1087,34 +1120,6 @@ static CATALOG_TEXT_ANNOTATION: Catalog = Catalog {
 };
 /// Pool (bpmn.pool): the drop size in inches (M5).
 pub(in crate::stencil) const SIZE_POOL: (f64, f64) = (7.2677, 1.25);
-pub(in crate::stencil) static DATA_POOL: [FieldDef; 14] = [
-    FieldDef {
-        row: "BpmnElementType",
-        label: "ElementType",
-        kind: FieldKind::FixedList("Sub-Process;Event;Gateway;Process Diagram;Pool;Lane;Artifact;Connecting Object"),
-        value: "Lane",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnId", label: "Id", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnCategories", label: "Categories", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnDocumentation", label: "Documentation", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnName", label: "Name", kind: FieldKind::String, value: "Function", prompt: "" },
-    FieldDef {
-        row: "BpmnPoolElementType",
-        label: "ElementType",
-        kind: FieldKind::FixedList("Sub-Process;Event;Gateway;Process Diagram;Pool;Lane;Artifact;Connecting Object"),
-        value: "Pool",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnPoolId", label: "Id", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnPoolCategories", label: "Categories", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnPoolDocumentation", label: "Documentation", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnPoolName", label: "Name", kind: FieldKind::String, value: "Title", prompt: "" },
-    FieldDef { row: "BPMNPoolLanes", label: "Lanes", kind: FieldKind::Number, value: "1", prompt: "" },
-    FieldDef { row: "BPMNPoolBoundaryVisible", label: "BoundaryVisible", kind: FieldKind::Boolean, value: "0", prompt: "" },
-    FieldDef { row: "BPMNPoolMainPool", label: "MainPool", kind: FieldKind::Boolean, value: "0", prompt: "" },
-    FieldDef { row: "BpmnMultiInstance", label: "Multi-Instance", kind: FieldKind::Boolean, value: "0", prompt: "" },
-];
 static ACTIONS_POOL: [ActionRow; 1] = [ActionRow::new("Row_1", "Multi-Instance").does(Behaviour::Toggle { cell: Local::Prop("BpmnMultiInstance") })];
 static USER_POOL: [UserRow; 23] = [
     UserRow { name: "msvShapeCategories", value: UserValue::Text("Swimlane;Lane;DoNotContain") },
@@ -1392,33 +1397,46 @@ static ACTIONS_CALL_ACTIVITY: [ActionRow; 28] = [
     ActionRow::new("StandardLoop", "Standard").does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Standard") }),
     ActionRow::new("ParallelLoop", "Parallel Multi-Instance")
         .does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Parallel MultiInstance") }),
-    ActionRow::new("TriggerResult", "Task Type").hidden(),
-    ActionRow::new("NoTaskType", "None").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("None") }),
-    ActionRow::new("Service", "Service").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Service") }),
-    ActionRow::new("Receive", "Receive").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Receive") }),
-    ActionRow::new("Send", "Send").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Send") }),
-    ActionRow::new("User", "User").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("User") }),
-    ActionRow::new("Script", "Script").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Script") }),
-    ActionRow::new("AdHoc", "Ad-Hoc").does(Behaviour::Toggle { cell: Local::Prop("BpmnAdHoc") }),
+    ActionRow::new("TriggerResult", "Task Type").hidden_when(COLLAPSED),
+    ActionRow::new("NoTaskType", "None")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("None") }),
+    ActionRow::new("Service", "Service")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Service") }),
+    ActionRow::new("Receive", "Receive")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Receive") }),
+    ActionRow::new("Send", "Send").hidden_when(COLLAPSED).does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Send") }),
+    ActionRow::new("User", "User").hidden_when(COLLAPSED).does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("User") }),
+    ActionRow::new("Script", "Script")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Script") }),
+    ActionRow::new("AdHoc", "Ad-Hoc").hidden_when(NOT_COLLAPSED).does(Behaviour::Toggle { cell: Local::Prop("BpmnAdHoc") }),
     ActionRow::new("Compensation", "Compensation").does(Behaviour::Toggle { cell: Local::Prop("BpmnIsForCompensation") }),
-    ActionRow::new("Transaction", "Transaction").does(Behaviour::Toggle { cell: Local::Prop("BpmnIsATransaction") }),
+    ActionRow::new("Transaction", "Transaction").hidden_when(NOT_COLLAPSED).does(Behaviour::Toggle { cell: Local::Prop("BpmnIsATransaction") }),
     ActionRow::new("Collapsed", "Collapsed").checked().hidden(),
     ActionRow::new("ActivityType", "Activity Type"),
-    ActionRow::new("Task", "Task").does(Behaviour::Choose { cell: Local::Prop("BpmnActivityType"), value: Literal::Text("Task") }),
-    ActionRow::new("CollapsedSubProcess", "Collapsed Sub-Process")
-        .does(Behaviour::Choose { cell: Local::Prop("BpmnActivityType"), value: Literal::Text("Sub-Process") }),
+    ActionRow::new("Task", "Task").does(Behaviour::Run(crate::stencil::hooks::bpmn::ACTIVITY_TASK)),
+    ActionRow::new("CollapsedSubProcess", "Collapsed Sub-Process").does(Behaviour::Run(crate::stencil::hooks::bpmn::ACTIVITY_SUB_PROCESS)),
     ActionRow::new("InstantiatingReceive", "Instantiating Receive")
-        .hidden()
+        .hidden_when(COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Instantiating Receive") }),
-    ActionRow::new("Manual", "Manual").hidden().does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Manual") }),
+    ActionRow::new("Manual", "Manual")
+        .hidden_when(COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Manual") }),
     ActionRow::new("BusinessRule", "Business Rule")
-        .hidden()
+        .hidden_when(COLLAPSED)
         .does(Behaviour::Choose { cell: Local::Prop("BpmnTaskType"), value: Literal::Text("Business Rule") }),
     ActionRow::new("SequentialLoop", "Sequential Multi-Instance")
         .does(Behaviour::Choose { cell: Local::Prop("BpmnLoopType"), value: Literal::Text("Sequential MultiInstance") }),
-    ActionRow::new("Boundary", "Boundary"),
-    ActionRow::new("BoundaryDefault", "Default").does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Default") }),
-    ActionRow::new("BoundaryEvent", "Event").does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Event") }),
+    ActionRow::new("Boundary", "Boundary").hidden_when(NOT_COLLAPSED),
+    ActionRow::new("BoundaryDefault", "Default")
+        .hidden_when(NOT_COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Default") }),
+    ActionRow::new("BoundaryEvent", "Event")
+        .hidden_when(NOT_COLLAPSED)
+        .does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Event") }),
     ActionRow::new("BoundaryCall", "Call").does(Behaviour::Choose { cell: Local::Prop("BpmnBoundaryType"), value: Literal::Text("Call") }),
 ];
 static USER_CALL_ACTIVITY: [UserRow; 12] = [
@@ -1587,149 +1605,6 @@ static CATALOG_DATA_ASSOCIATION: Catalog = Catalog {
     unknown: &["the US file's size and cells", "what each control handle's drag does"],
     ..Catalog::NONE
 };
-pub(in crate::stencil) static DATA_POOL_FRAME: [FieldDef; 40] = [
-    FieldDef {
-        row: "BpmnElementType",
-        label: "ElementType",
-        kind: FieldKind::FixedList("Sub-Process;Event;Gateway;Process Diagram;Pool;Lane;Artifact;Connecting Object"),
-        value: "Pool",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnId", label: "Id", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnCategories", label: "Categories", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnDocumentation", label: "Documentation", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnName", label: "Name", kind: FieldKind::String, value: "Title", prompt: "" },
-    FieldDef { row: "BpmnProcessRef", label: "ProcessRef", kind: FieldKind::FixedList("Shown;Hidden"), value: "Hidden", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Name", label: "Name", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef {
-        row: "BpmnProcessRef_ProcessType",
-        label: "ProcessType",
-        kind: FieldKind::FixedList("None;Private;Abstract;Collaboration"),
-        value: "",
-        prompt: "",
-    },
-    FieldDef {
-        row: "BpmnProcessRef_Status",
-        label: "Status",
-        kind: FieldKind::FixedList("None;Ready;Active;Cancelled;Aborting;Aborted;Completing;Completed"),
-        value: "",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnProcessRef_Assignments", label: "Assignments", kind: FieldKind::FixedList("Shown;Hidden"), value: "Shown", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Assignments_To", label: "To", kind: FieldKind::FixedList("Shown;Hidden"), value: "Shown", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Assignments_To_Name", label: "Name", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Assignments_To_Type", label: "Type", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Assignments_To_Value", label: "Value", kind: FieldKind::FixedList("Shown;Hidden"), value: "Shown", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Assignments_To_Value_ExpressionBody", label: "ExpressionBody", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef {
-        row: "BpmnProcessRef_Assignments_To_Value_ExpressionLanguage",
-        label: "ExpressionLanguage",
-        kind: FieldKind::String,
-        value: "",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnProcessRef_Assignments_To_Correlation", label: "Correlation", kind: FieldKind::Boolean, value: "0", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Assignments_From", label: "From", kind: FieldKind::FixedList("Shown;Hidden"), value: "Shown", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Assignments_From_ExpressionBody", label: "ExpressionBody", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef {
-        row: "BpmnProcessRef_Assignments_From_ExpressionLanguage",
-        label: "ExpressionLanguage",
-        kind: FieldKind::String,
-        value: "",
-        prompt: "",
-    },
-    FieldDef {
-        row: "BpmnProcessRef_Assignments_AssignTime",
-        label: "AssignTime",
-        kind: FieldKind::FixedList("Start;End"),
-        value: "Start",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnProcessRef_Performers", label: "Performers", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Properties", label: "Properties", kind: FieldKind::FixedList("Shown;Hidden"), value: "Shown", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Properties_Name", label: "Name", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Properties_Type", label: "Type", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Properties_Value", label: "Value", kind: FieldKind::FixedList("Shown;Hidden"), value: "Shown", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_Properties_Value_ExpressionBody", label: "ExpressionBody", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef {
-        row: "BpmnProcessRef_Properties_Value_ExpressionLanguage",
-        label: "ExpressionLanguage",
-        kind: FieldKind::String,
-        value: "",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnProcessRef_Properties_Correlation", label: "Correlation", kind: FieldKind::Boolean, value: "0", prompt: "" },
-    FieldDef { row: "BpmnProcessRef_AdHoc", label: "AdHoc", kind: FieldKind::Boolean, value: "0", prompt: "" },
-    FieldDef { row: "BpmnAdHocOrdering", label: "AdHocOrdering", kind: FieldKind::FixedList("Sequential;Parallel"), value: "Parallel", prompt: "" },
-    FieldDef {
-        row: "BpmnAdHocCompletionCondition",
-        label: "AdHocCompletionCondition",
-        kind: FieldKind::FixedList("Shown;Hidden"),
-        value: "Shown",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnAdHocCompletionCondition_ExpressionBody", label: "ExpressionBody", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnAdHocCompletionCondition_ExpressionLanguage", label: "ExpressionLanguage", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BpmnParticipantRef", label: "ParticipantRef", kind: FieldKind::FixedList("Shown;Hidden"), value: "Hidden", prompt: "" },
-    FieldDef {
-        row: "BpmnParticipantRef_ParticipantType",
-        label: "ParticipantType",
-        kind: FieldKind::FixedList("Role;Entity"),
-        value: "Role",
-        prompt: "",
-    },
-    FieldDef { row: "BpmnParticipantRef_RoleRef", label: "RoleRef", kind: FieldKind::String, value: "", prompt: "" },
-    FieldDef { row: "BPMNLanes", label: "Lanes", kind: FieldKind::Number, value: "", prompt: "" },
-    FieldDef { row: "BPMNBoundaryVisible", label: "BoundaryVisible", kind: FieldKind::Boolean, value: "0", prompt: "" },
-    FieldDef { row: "BPMNMainPool", label: "MainPool", kind: FieldKind::Boolean, value: "0", prompt: "" },
-];
-pub(in crate::stencil) static HIDDEN_POOL_FRAME: [&str; 34] = [
-    "BpmnId",
-    "BpmnName",
-    "BpmnProcessRef_Name",
-    "BpmnProcessRef_ProcessType",
-    "BpmnProcessRef_Status",
-    "BpmnProcessRef_Assignments",
-    "BpmnProcessRef_Assignments_To",
-    "BpmnProcessRef_Assignments_To_Name",
-    "BpmnProcessRef_Assignments_To_Type",
-    "BpmnProcessRef_Assignments_To_Value",
-    "BpmnProcessRef_Assignments_To_Value_ExpressionBody",
-    "BpmnProcessRef_Assignments_To_Value_ExpressionLanguage",
-    "BpmnProcessRef_Assignments_To_Correlation",
-    "BpmnProcessRef_Assignments_From",
-    "BpmnProcessRef_Assignments_From_ExpressionBody",
-    "BpmnProcessRef_Assignments_From_ExpressionLanguage",
-    "BpmnProcessRef_Assignments_AssignTime",
-    "BpmnProcessRef_Performers",
-    "BpmnProcessRef_Properties",
-    "BpmnProcessRef_Properties_Name",
-    "BpmnProcessRef_Properties_Type",
-    "BpmnProcessRef_Properties_Value",
-    "BpmnProcessRef_Properties_Value_ExpressionBody",
-    "BpmnProcessRef_Properties_Value_ExpressionLanguage",
-    "BpmnProcessRef_Properties_Correlation",
-    "BpmnProcessRef_AdHoc",
-    "BpmnAdHocOrdering",
-    "BpmnAdHocCompletionCondition",
-    "BpmnAdHocCompletionCondition_ExpressionBody",
-    "BpmnAdHocCompletionCondition_ExpressionLanguage",
-    "BpmnParticipantRef_ParticipantType",
-    "BpmnParticipantRef_RoleRef",
-    "BPMNLanes",
-    "BPMNBoundaryVisible",
-];
-pub(in crate::stencil) static HIDDEN_POOL: [&str; 9] = [
-    "BpmnElementType",
-    "BpmnId",
-    "BpmnCategories",
-    "BpmnDocumentation",
-    "BpmnName",
-    "BpmnPoolId",
-    "BpmnPoolName",
-    "BPMNPoolLanes",
-    "BPMNPoolBoundaryVisible",
-];
 pub(in crate::stencil) static CATALOGS: [((u16, u16), &Catalog); 19] = [
     ((15, 20), &CATALOG_TASK),
     ((15, 21), &CATALOG_GATEWAY),
@@ -1777,7 +1652,7 @@ pub(in crate::stencil) static EXTRAS: [Extra; 19] = [
             "BoundaryDefault",
             "BoundaryEvent",
         ],
-        begins: &["ResizeWithText", "Loop", "TriggerResult", "AdHoc", "Compensation", "Collapsed", "ActivityType", "Boundary", "BoundaryCall"],
+        begins: &["ResizeWithText", "Loop", "TriggerResult", "AdHoc", "Compensation", "Collapsed", "ActivityType", "Boundary"],
         hidden_data: &[
             "BpmnId",
             "BpmnName",
@@ -1791,7 +1666,15 @@ pub(in crate::stencil) static EXTRAS: [Extra; 19] = [
             "BpmnAdHoc",
             "BpmnAdHocOrdering",
         ],
-        checks: &[("AdHoc", "Prop.BpmnAdHoc"), ("Compensation", "Prop.BpmnIsForCompensation"), ("Transaction", "Prop.BpmnIsATransaction")],
+        checks: &[
+            ("AdHoc", "Prop.BpmnAdHoc"),
+            ("Compensation", "Prop.BpmnIsForCompensation"),
+            ("Transaction", "Prop.BpmnIsATransaction"),
+            ("Task", IS_TASK),
+            ("CollapsedSubProcess", COLLAPSED),
+        ],
+        flyout_when: &[("BoundaryCall", COLLAPSED)],
+        begins_when: &[("BoundaryCall", NOT_COLLAPSED)],
         ..Extra::NONE
     },
     Extra {
@@ -1967,7 +1850,6 @@ pub(in crate::stencil) static EXTRAS: [Extra; 19] = [
             "SequentialLoop",
             "BoundaryDefault",
             "BoundaryEvent",
-            "BoundaryCall",
         ],
         begins: &["ResizeWithText", "Loop", "TriggerResult", "AdHoc", "Compensation", "Collapsed", "ActivityType", "Boundary"],
         hidden_data: &[
@@ -1982,7 +1864,15 @@ pub(in crate::stencil) static EXTRAS: [Extra; 19] = [
             "BpmnElementType",
             "BpmnAdHocOrdering",
         ],
-        checks: &[("AdHoc", "Prop.BpmnAdHoc"), ("Compensation", "Prop.BpmnIsForCompensation"), ("Transaction", "Prop.BpmnIsATransaction")],
+        checks: &[
+            ("AdHoc", "Prop.BpmnAdHoc"),
+            ("Compensation", "Prop.BpmnIsForCompensation"),
+            ("Transaction", "Prop.BpmnIsATransaction"),
+            ("Task", IS_TASK),
+            ("CollapsedSubProcess", COLLAPSED),
+        ],
+        flyout_when: &[("BoundaryCall", COLLAPSED)],
+        begins_when: &[("BoundaryCall", NOT_COLLAPSED)],
         ..Extra::NONE
     },
     Extra {
@@ -2050,7 +1940,6 @@ pub(in crate::stencil) static EXTRAS: [Extra; 19] = [
             "SequentialLoop",
             "BoundaryDefault",
             "BoundaryEvent",
-            "BoundaryCall",
         ],
         begins: &["ResizeWithText", "Loop", "TriggerResult", "AdHoc", "Compensation", "Collapsed", "ActivityType", "Boundary"],
         hidden_data: &[
@@ -2065,7 +1954,15 @@ pub(in crate::stencil) static EXTRAS: [Extra; 19] = [
             "BpmnElementType",
             "BpmnAdHocOrdering",
         ],
-        checks: &[("AdHoc", "Prop.BpmnAdHoc"), ("Compensation", "Prop.BpmnIsForCompensation"), ("Transaction", "Prop.BpmnIsATransaction")],
+        checks: &[
+            ("AdHoc", "Prop.BpmnAdHoc"),
+            ("Compensation", "Prop.BpmnIsForCompensation"),
+            ("Transaction", "Prop.BpmnIsATransaction"),
+            ("Task", IS_TASK),
+            ("CollapsedSubProcess", COLLAPSED),
+        ],
+        flyout_when: &[("BoundaryCall", COLLAPSED)],
+        begins_when: &[("BoundaryCall", NOT_COLLAPSED)],
         ..Extra::NONE
     },
     Extra {

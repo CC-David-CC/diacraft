@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use diacraft_clipboard::{Format, Item, Written};
-use diacraft_engine::Session;
 use diacraft_engine::doc::{Document, Owner, TextPart};
 use diacraft_engine::draw::shape_frame;
+use diacraft_engine::{EngineError, Session};
 use diacraft_testkit::build::{DocBuilder, MasterBuilder, PageBuilder, ShapeBuilder};
 use diacraft_ui_egui::clipboard::labels_of;
 use diacraft_ui_egui::render_worker::bundled_drawer;
@@ -18,7 +18,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use serde_json::json;
 
 use crate::editing::{
-    click_at, click_with, drag_with, edit_window, edit_window_with, frame_of, hold, key, legacy_drop, shape_ids, three_shapes, type_text,
+    at, click_at, click_with, drag_with, edit_window, edit_window_with, frame_of, hold, key, legacy_drop, shape_ids, three_shapes, type_text,
 };
 use crate::support::{Rest, Window, button, click, fast_window, move_to, press, run_command};
 
@@ -111,7 +111,7 @@ fn the_clipboard_group_follows_the_selection_and_the_clipboard() {
     let ids = three_shapes(&mut w);
     assert!(enabled(&w, "ribbon.Home.Cut") && enabled(&w, "ribbon.Home.Copy"), "a shape is selected");
     assert!(!enabled(&w, "ribbon.Home.PasteMenu.main"), "the clipboard is empty: Paste does nothing");
-    assert!(enabled(&w, "ribbon.Home.PasteMenu.menu"), "but its menu holds Paste Duplicate, which needs only a selection");
+    assert!(enabled(&w, "ribbon.Home.PasteMenu.menu"), "but its menu holds Duplicate, which needs only a selection");
     assert!(enabled(&w, "ribbon.Home.FormatPainter"), "Format Painter has a shape to copy the formatting of");
     let revision = w.state().session().revision();
     press(&mut w, "ribbon.Home.Copy");
@@ -182,7 +182,7 @@ fn cut_from_the_ribbon_removes_the_shape_and_undo_and_paste_bring_it_back() {
     assert!(w.state().session().clipboard().is_some_and(|c| !c.is_empty()), "the clipboard is kept through undo");
 }
 
-/// Paste Duplicate, in the Paste menu, duplicates the selection with no clipboard: the copy is selected and a page step right and down.
+/// Duplicate, in the Paste menu, duplicates the selection with no clipboard: the copy is selected and a page step right and down.
 #[test]
 fn paste_duplicate_in_the_menu_duplicates_the_selection() {
     let (mut w, ids) = three();
@@ -257,12 +257,7 @@ fn the_events_a_desktop_sends_for_copy_cut_and_paste_run_the_commands() {
 #[test]
 fn group_and_ungroup_from_the_keys_and_the_menu() {
     let (mut w, ids) = three();
-    assert!(
-        !enabled(&w, "ribbon.Home.ObjectsGroupMenu") || {
-            // One shape selected: the menu may be open to Ungroup's quiet row only if some item applies, and none does.
-            false
-        }
-    );
+    assert!(enabled(&w, "ribbon.Home.ObjectsGroupMenu"), "one rectangle can be grouped, so the menu opens");
     click_with(&mut w, (7.0, 6.0), Modifiers::SHIFT);
     assert_eq!(w.state().selection(), &ids[..2]);
     key(&mut w, Key::G, CTRL_SHIFT);
@@ -273,12 +268,12 @@ fn group_and_ungroup_from_the_keys_and_the_menu() {
     let group = w.state().selection()[0];
     assert!(after.contains(&group) && !ids.contains(&group), "a new shape");
     let before = w.state().session().revision();
-    // The menu: Ungroup applies, Group does not (one shape selected), and the rest wait.
+    // The menu: Ungroup applies, Group does not (the one shape selected is a group), and the rest wait.
     hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
     assert!(enabled(&w, "menu.ObjectsUngroup"));
     assert!(!enabled(&w, "menu.ObjectsGroup"), "a group alone is not grouped again");
     for quiet in ["menu.ObjectsAddToGroup", "menu.ObjectsRemoveFromGroup", "menu.ObjectsConvertToGroup"] {
-        assert!(!enabled(&w, quiet), "{quiet} waits for its command");
+        assert!(!enabled(&w, quiet), "{quiet} does not apply to a group selected alone");
     }
     hit(&mut w, "menu.ObjectsUngroup");
     assert_eq!(shape_ids(&w).len(), 3, "the group is taken apart");
@@ -301,15 +296,163 @@ fn group_and_ungroup_from_the_keys_and_the_menu() {
     assert_eq!(w.state().ui_panics(), 0);
 }
 
-/// A window command that cannot run says why: Group wants two shapes in one list, Ungroup a group.
+/// A window command that cannot run says why: Group wants a shape, and no group alone (a member alone is grouped); Ungroup wants a group.
 #[test]
 fn group_and_ungroup_say_why_they_cannot_run() {
-    let (w, _) = three();
-    assert_eq!(w.state().command_enabled("arrange.group"), Err("select two shapes or more to group".to_owned()));
+    let (mut w, ids) = three();
+    assert_eq!(w.state().command_enabled("arrange.group"), Ok(()), "one rectangle can be grouped");
     assert_eq!(w.state().command_enabled("arrange.ungroup"), Err("no shape selected is a group".to_owned()));
     assert!(w.state().command_enabled("clipboard.copy").is_ok());
     assert_eq!(w.state().command_enabled("clipboard.paste"), Err("the clipboard is empty".to_owned()));
     assert!(w.state().command_enabled("clipboard.duplicate").is_ok());
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert_eq!(w.state().command_enabled("arrange.group"), Err("nothing is selected".to_owned()));
+    // The Rectangle and the Diamond in a group: the group alone is refused; one member of it alone is not, and neither is the group with the Ellipse.
+    w.state_mut().select(&ids[..2]);
+    w.rest();
+    key(&mut w, Key::G, CTRL_SHIFT);
+    let group = w.state().selection()[0];
+    let by_itself = "a group is not grouped by itself: select another shape with it";
+    assert_eq!(w.state().command_enabled("arrange.group"), Err(by_itself.to_owned()));
+    w.state_mut().select(&ids[..1]);
+    w.rest();
+    assert_eq!(w.state().command_enabled("arrange.group"), Ok(()), "a member is grouped alone");
+    w.state_mut().select(&[group, ids[2]]);
+    w.rest();
+    assert_eq!(w.state().command_enabled("arrange.group"), Ok(()));
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The members of the group `group` of the page on view.
+fn members_of(w: &Window, group: u32) -> Vec<u32> {
+    let doc = w.state().session().document().unwrap();
+    let place = doc.find_shape(Owner::Page(page_id(w)), group).unwrap();
+    doc.shape(&place).unwrap().children.iter().map(|s| s.id).collect()
+}
+
+/// Group renders live for one member of a group subselected; a click takes it out into a new group that holds it, just above the old one, and selects it, in one step.
+#[test]
+fn group_on_one_member_from_the_menu_makes_a_new_group_of_it_and_selects_it() {
+    let (mut w, ids) = three();
+    w.state_mut().select(&ids[..2]);
+    w.rest();
+    key(&mut w, Key::G, CTRL_SHIFT);
+    let old = w.state().selection()[0];
+    let steps = undo_len(&w);
+    w.state_mut().select(&ids[..1]);
+    w.rest();
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    assert!(enabled(&w, "menu.ObjectsGroup"), "one member selected");
+    hit(&mut w, "menu.ObjectsGroup");
+    let shapes = shape_ids(&w);
+    assert_eq!(shapes.len(), 3, "the old group, the new group and the ellipse");
+    let new = w.state().selection().to_vec();
+    assert_eq!(new.len(), 1, "the new group is selected");
+    assert!(shapes.contains(&new[0]) && new[0] != old && !ids.contains(&new[0]), "a new shape");
+    assert_eq!(members_of(&w, new[0]), [ids[0]]);
+    assert_eq!(members_of(&w, old), [ids[1]]);
+    assert_eq!(undo_len(&w), steps + 1);
+    assert_eq!(w.state().session().history().unwrap().next_undo_label(), Some("Group"));
+    undo(&mut w);
+    assert_eq!(members_of(&w, old), [ids[0], ids[1]]);
+    assert_eq!(shape_ids(&w).len(), 2);
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+// ---- a group of one -------------------------------------------------------------------------------------------------------------------------
+
+fn undo_len(w: &Window) -> usize {
+    w.state().session().history().map_or(0, |h| h.undo_len())
+}
+
+/// The shape `inside` of `ids` was made a group of one: the page holds three shapes still, the new group is selected and holds `inside` alone, and it took one undo step.
+fn assert_grouped_alone(w: &Window, ids: &[u32], inside: u32, steps_before: usize, how: &str) {
+    let after = shape_ids(w);
+    assert_eq!(after.len(), 3, "{how}: the rectangle is inside the group, and the other two shapes are beside it");
+    assert!(!after.contains(&inside), "{how}");
+    let selected = w.state().selection();
+    assert_eq!(selected.len(), 1, "{how}: the group is selected");
+    let group = selected[0];
+    assert!(after.contains(&group) && !ids.contains(&group), "{how}: a new shape");
+    let doc = w.state().session().document().unwrap();
+    let place = doc.find_shape(Owner::Page(page_id(w)), group).unwrap();
+    let members: Vec<u32> = doc.shape(&place).unwrap().children.iter().map(|s| s.id).collect();
+    assert_eq!(members, [inside], "{how}: the group holds the rectangle");
+    assert_eq!(undo_len(w), steps_before + 1, "{how}: one undo step");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label()), Some("Group shapes"), "{how}");
+}
+
+/// Group renders live for one rectangle. The Home tab's Group menu groups it.
+#[test]
+fn group_is_live_for_one_rectangle_and_the_ribbon_makes_a_group_that_holds_it() {
+    let (mut w, ids) = three();
+    let steps = undo_len(&w);
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    assert!(enabled(&w, "menu.ObjectsGroup"), "one rectangle selected");
+    assert!(!enabled(&w, "menu.ObjectsUngroup"), "and it is no group");
+    hit(&mut w, "menu.ObjectsGroup");
+    assert_grouped_alone(&w, &ids, ids[0], steps, "the ribbon");
+    undo(&mut w);
+    assert_eq!(shape_ids(&w), ids, "one undo gives the rectangle back");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The right-click menu's Group submenu groups one rectangle too.
+#[test]
+fn the_shape_menu_groups_one_rectangle() {
+    let (mut w, ids) = three();
+    let steps = undo_len(&w);
+    let on_shape = at(&w, 3.0, 6.0);
+    right_click(&mut w, on_shape);
+    hit(&mut w, "menu.CanvasGroupMenu");
+    assert!(enabled(&w, "menu.ObjectsGroup"));
+    hit(&mut w, "menu.ObjectsGroup");
+    assert_grouped_alone(&w, &ids, ids[0], steps, "the shape menu");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Pictures of Group for one rectangle, written to the folder `GROUP_SHOTS` names: the Group menu of the Home tab with one rectangle selected, the group it makes, and the
+/// right-click menu's Group list. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of Group for one rectangle to GROUP_SHOTS, for a person to look at"]
+fn a_look_at_grouping_one_rectangle() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("GROUP_SHOTS").expect("GROUP_SHOTS names the folder to write to"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let textures = Textures::default();
+    let app = DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None).with_inline_pictures(bundled_drawer());
+    let mut w = crate::support::fast_window_with(app, [1280.0, 900.0], textures.clone());
+    w.rest();
+    run_command(&mut w, "view.zoom", json!({"percent": 100}));
+    three_shapes(&mut w);
+    click_at(&mut w, 3.0, 6.0);
+    let shot = |w: &Window, name: &str| save_png(&dir.join(format!("{name}.png")), paint(w, &textures));
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    shot(&w, "menu-one-rectangle");
+    hit(&mut w, "menu.ObjectsGroup");
+    shot(&w, "after-group");
+    undo(&mut w);
+    click_at(&mut w, 3.0, 6.0);
+    let on_shape = at(&w, 3.0, 6.0);
+    right_click(&mut w, on_shape);
+    hit(&mut w, "menu.CanvasGroupMenu");
+    shot(&w, "shape-menu-one-rectangle");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Both of the reference's keys group one rectangle ("Ctrl+G or Ctrl+Shift+G").
+#[test]
+fn ctrl_g_and_ctrl_shift_g_group_one_rectangle() {
+    for (name, modifiers) in [("Ctrl+Shift+G", CTRL_SHIFT), ("Ctrl+G", CTRL)] {
+        let (mut w, ids) = three();
+        let steps = undo_len(&w);
+        key(&mut w, Key::G, modifiers);
+        assert_grouped_alone(&w, &ids, ids[0], steps, name);
+        // The key again does nothing: a group alone is not grouped.
+        key(&mut w, Key::G, modifiers);
+        assert_eq!(undo_len(&w), steps + 1, "{name}: no second step");
+        assert_eq!(w.state().ui_panics(), 0);
+    }
 }
 
 // ---- Ctrl-drag ----------------------------------------------------------------------------------------------------------------------------------
@@ -403,8 +546,8 @@ fn a_ctrl_click_still_toggles_and_a_ctrl_drag_copies_the_whole_selection() {
 
 // ---- keys that belong to a text ----------------------------------------------------------------------------------------------------------------------
 
-/// With the shape's text box open the clipboard keys, Ctrl+D and Ctrl+Shift+G are the box's: Ctrl+C and the copy event copy its text and not the
-/// shape, and nothing runs on the drawing.
+/// With the shape's text box open the clipboard keys, Ctrl+G and Ctrl+Shift+G are the box's: Ctrl+C and the copy event copy its text and not the shape,
+/// and nothing runs on the drawing. (Ctrl+D is the exception: it ends the edit and duplicates the shape, `paste_duplicate.rs`.)
 #[test]
 fn the_clipboard_keys_leave_a_text_box_its_own_keys() {
     let (mut w, ids) = three();
@@ -416,7 +559,7 @@ fn the_clipboard_keys_leave_a_text_box_its_own_keys() {
         (Key::C, CTRL),
         (Key::X, CTRL),
         (Key::V, CTRL),
-        (Key::D, CTRL),
+        (Key::G, CTRL),
         (Key::G, CTRL_SHIFT),
         (Key::U, CTRL_SHIFT),
         (Key::B, CTRL_SHIFT),
@@ -433,11 +576,74 @@ fn the_clipboard_keys_leave_a_text_box_its_own_keys() {
     assert_eq!(w.state().session().revision(), revision, "nothing ran on the drawing");
     assert_eq!(shape_ids(&w), ids);
     assert!(w.state().window_state()["editingText"].as_bool().unwrap(), "the box is open");
-    // The ribbon says why: Copy, Cut and Paste are quiet while the box is open.
+    // The ribbon says why: the box holds a caret and no selected characters (the cut and the paste above), so Copy and Cut are quiet (`label_copy.rs` has the
+    // selection's case).
     for name in ["Cut", "Copy"] {
         assert!(!enabled(&w, &format!("ribbon.Home.{name}")), "{name}");
     }
-    assert_eq!(w.state().command_enabled("clipboard.copy"), Err("a text box is open: its text is copied and cut by its own keys".to_owned()));
+    assert_eq!(w.state().command_enabled("clipboard.copy"), Err("no text is selected in the open text box".to_owned()));
+}
+
+/// With a text box open, a caret and no selected characters in it, a program's Cut is refused in words: the box stays open, the shape and its
+/// text stay, and neither the session's clipboard nor the system's takes anything.
+#[test]
+fn a_programs_cut_with_only_a_caret_in_the_text_box_is_refused() {
+    let (mut w, ids) = three();
+    let page = page_id(&w);
+    run_command(&mut w, "shape.set_text", json!({"id": ids[0], "text": "typed words", "page": page}));
+    run_command(&mut w, "window.editText", json!({"id": ids[0]}));
+    key(&mut w, Key::End, Modifiers::NONE);
+    assert_eq!(w.state().edited_text_selection(), Some((11, 11)), "a caret and no selected characters");
+    let refused = w.state_mut().execute("clipboard.cut", &json!({})).unwrap_err();
+    assert_eq!(refused, EngineError::BadParams { cmd: "clipboard.cut".to_owned(), msg: "no text is selected in the open text box".to_owned() });
+    w.rest();
+    assert!(w.state().window_state()["editingText"].as_bool().unwrap(), "the box is still open");
+    assert_eq!(shape_ids(&w), ids, "the shape was not cut");
+    assert_eq!(w.state().selection(), &ids[..1], "the selection is unchanged");
+    assert_eq!(labels_of(w.state().session().document().unwrap(), page, &[ids[0]]), "typed words");
+    assert!(w.state().session().clipboard().is_none(), "nothing was cut");
+    assert!(system_copies(&w).is_empty(), "nothing went to the system clipboard");
+}
+
+/// The same for Copy: a program's Copy with a caret and no selected characters in the open box is refused in words, and nothing is copied.
+#[test]
+fn a_programs_copy_with_only_a_caret_in_the_text_box_is_refused() {
+    let (mut w, ids) = three();
+    let page = page_id(&w);
+    run_command(&mut w, "shape.set_text", json!({"id": ids[0], "text": "typed words", "page": page}));
+    run_command(&mut w, "window.editText", json!({"id": ids[0]}));
+    key(&mut w, Key::End, Modifiers::NONE);
+    assert_eq!(w.state().edited_text_selection(), Some((11, 11)), "a caret and no selected characters");
+    let refused = w.state_mut().execute("clipboard.copy", &json!({})).unwrap_err();
+    assert_eq!(refused, EngineError::BadParams { cmd: "clipboard.copy".to_owned(), msg: "no text is selected in the open text box".to_owned() });
+    w.rest();
+    assert!(w.state().window_state()["editingText"].as_bool().unwrap(), "the box is still open");
+    assert_eq!(shape_ids(&w), ids, "the shape is unchanged");
+    assert_eq!(w.state().selection(), &ids[..1], "the selection is unchanged");
+    assert_eq!(labels_of(w.state().session().document().unwrap(), page, &[ids[0]]), "typed words");
+    assert!(w.state().session().clipboard().is_none(), "nothing was copied");
+    assert!(system_copies(&w).is_empty(), "nothing went to the system clipboard");
+}
+
+/// With characters selected in the open box, a program's Cut still cuts only those characters, and the box stays open.
+#[test]
+fn a_programs_cut_of_characters_in_the_text_box_cuts_only_them() {
+    let (mut w, ids) = three();
+    let page = page_id(&w);
+    run_command(&mut w, "shape.set_text", json!({"id": ids[0], "text": "abc", "page": page}));
+    run_command(&mut w, "window.editText", json!({"id": ids[0]}));
+    key(&mut w, Key::Home, Modifiers::NONE);
+    key(&mut w, Key::ArrowRight, Modifiers::NONE);
+    key(&mut w, Key::ArrowRight, Modifiers::SHIFT);
+    assert_eq!(w.state().edited_text_selection(), Some((1, 2)), "the second character is selected");
+    w.state_mut().execute("clipboard.cut", &json!({})).unwrap();
+    w.rest();
+    assert!(w.state().window_state()["editingText"].as_bool().unwrap(), "the box is still open");
+    assert_eq!(w.state().edited_text(), Some("ac"), "only the selected character went");
+    assert_eq!(shape_ids(&w), ids, "the shape stays");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(!w.state().window_state()["editingText"].as_bool().unwrap());
+    assert_eq!(labels_of(w.state().session().document().unwrap(), page, &[ids[0]]), "ac", "the cut is what the shape keeps");
 }
 
 /// A text field that is not the shape's box keeps its keys as well: with the Font list's box focused, Ctrl+C, Ctrl+D and the copy event leave the drawing alone.
@@ -732,17 +938,20 @@ fn a_copy_of_shapes_with_no_text_puts_the_shapes_and_no_text() {
     assert!(held.items[0].0.contains(&shapes_format().unwrap()) && !held.items[0].0.contains(&Format::Text), "{:?}", held.items[0].0);
 }
 
-/// With the shape's text box open, a copy is the box's own text through egui, which the host's clipboard has no part in.
+/// With the shape's text box open, a copy is the box's own characters and never the shape: the host's clipboard gets them as rich and plain text ( `label_copy.rs`),
+/// and egui is asked for nothing.
 #[test]
-fn a_text_box_copies_through_egui_and_not_through_the_hosts_clipboard() {
+fn a_text_box_copies_its_own_characters_and_never_the_shape() {
     let (mut w, handed) = hosted(false);
     select_shapes(&mut w, &[2]);
     key(&mut w, Key::F2, Modifiers::NONE);
     type_text(&mut w, "typed");
     key(&mut w, Key::A, CTRL);
-    let copies = copied_by(&mut w, Event::Copy);
-    assert!(copies.len() == 1 && copies[0].contains("typed"), "{copies:?}");
-    assert!(handed_texts(&handed).is_empty());
+    assert!(copied_by(&mut w, Event::Copy).is_empty());
+    let texts = handed_texts(&handed);
+    assert!(texts.len() == 1 && texts[0].contains("typed"), "{texts:?}");
+    let formats = handed.lock().unwrap().items[0].0.clone();
+    assert!(formats.len() == 2 && formats[1] == Format::Text && !formats.contains(&shapes_format().unwrap()), "{formats:?}");
 }
 
 /// A closing window lets the host's clipboard go, so that the desktop can hand over what it holds before the program ends; it is not left to the end of the process.
@@ -831,7 +1040,7 @@ fn the_context_menu_pastes_at_the_click() {
         assert!(w.state().element(&format!("menu.Canvas{name}")).is_some(), "{name} is in the menu");
     }
     assert!(enabled(&w, "menu.CanvasPaste") && enabled(&w, "menu.CanvasCopy") && enabled(&w, "menu.CanvasDuplicate"));
-    assert!(!enabled(&w, "menu.CanvasGroupMenu"), "one shape that is no group: neither Group nor Ungroup applies");
+    assert!(enabled(&w, "menu.CanvasGroupMenu"), "one shape can be grouped, so the Group menu applies");
     // Close it, and right click on bare page: Paste there.
     key(&mut w, Key::Escape, Modifiers::NONE);
     let bare = crate::editing::at(&w, 8.5, 2.5);

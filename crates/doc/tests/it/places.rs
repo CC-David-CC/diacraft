@@ -9,8 +9,9 @@
 use std::sync::Arc;
 
 use diacraft_doc::{
-    Cell, CellAddr, CellEdit, CellName, Cells, Counted, DocError, Document, Kept, Owner, Passthrough, Placed, RawNode, Row, RowKey, Rows, Section,
-    SectionKey, Shape, ShapeRef, Sheet, SheetRef, Value, WriteOrigin, cell_names, cells_changed, owner_places_after, owner_places_after_where,
+    Cell, CellAddr, CellEdit, CellName, CellPlace, Cells, Counted, DocError, Document, Kept, Owner, Passthrough, Placed, RawNode, Row, RowKey, Rows,
+    Section, SectionKey, Shape, ShapeRef, Sheet, SheetRef, Value, WriteOrigin, cell_names, cells_changed, owner_places_after,
+    owner_places_after_where,
 };
 use diacraft_testkit::build::{DocBuilder, PageBuilder, ShapeBuilder, StyleBuilder};
 
@@ -311,7 +312,7 @@ fn the_cells_a_section_and_a_row_put_in_by_name_move_the_nodes_among_their_cells
 fn the_cells_put_in_and_taken_out_among_the_cells_of_an_element_move_the_nodes_by_the_places_in_the_two_lists() {
     let moved = |afters: &[u32], before: &[&str], now: &[&str]| -> Vec<u32> {
         let mut held = nodes(afters);
-        cells_changed(&mut held, &names_of(before), &cells_of(now));
+        cells_changed(&mut held, &names_of(before), &cells_of(now), CellPlace::Row(""));
         places(&held)
     };
     // `B` and `D` stay, `A` and `C` are put in: the nodes follow the cells they followed.
@@ -321,10 +322,10 @@ fn the_cells_put_in_and_taken_out_among_the_cells_of_an_element_move_the_nodes_b
     assert_eq!(moved(&[0, 1, 2], &["A", "B"], &["A", "B"]), [0, 1, 2]);
     // No node, no names asked for.
     let mut none = Passthrough::new();
-    cells_changed(&mut none, &[], &cells_of(&["A"]));
+    cells_changed(&mut none, &[], &cells_of(&["A"]), CellPlace::Row(""));
     assert!(none.is_empty());
-    assert!(cell_names(&none, &cells_of(&["A", "B"])).is_empty());
-    assert_eq!(cell_names(&nodes(&[0]), &cells_of(&["A", "B"])).len(), 2);
+    assert!(cell_names(&none, &cells_of(&["A", "B"]), CellPlace::Row("")).is_empty());
+    assert_eq!(cell_names(&nodes(&[0]), &cells_of(&["A", "B"]), CellPlace::Row("")).len(), 2);
 }
 
 // ----------------------------------------------------------------------------------------------------------------------- a shape and a style

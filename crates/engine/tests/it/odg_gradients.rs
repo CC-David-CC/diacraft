@@ -358,6 +358,241 @@ fn the_gradients_cells_come_back_from_a_diacraft_file_and_a_vsdx_file_as_they_we
     }
 }
 
+/// A 3 by 1 inch box at (2, 2) cm from the page's top left: the box of the vectors.
+const BOX: (f64, f64, f64, f64) = (2.0, 2.0, 7.62, 2.54);
+
+/// The colour at the share (`u`, `v`) of [`BOX`] from its top left.
+fn in_box(picture: &Picture, u: f64, v: f64) -> [u8; 3] {
+    let (x, y, w, h) = BOX;
+    picture.at((x + w * u, y + h * v))
+}
+
+/// The colour `t` of the way from red to blue.
+fn red_to_blue(t: f64) -> [u8; 3] {
+    [(255.0 * (1.0 - t)).round() as u8, 0, (255.0 * t).round() as u8]
+}
+
+/// Whether the colour just inside the middle of the top edge of [`BOX`] is `t` of the way from red to blue (`v` 0.02 is 0.48 above the middle).
+fn assert_near_top(doc: &Document, t: f64, what: &str) {
+    let got = in_box(&drawn(doc), 0.5, 0.02);
+    assert!(difference(got, red_to_blue(t)) < 4.0, "{what}: {got:?} at the middle of the top edge, expected t {t}");
+}
+
+/// A drawing of one [`BOX`] filled with a `draw:gradient` of `definition` named `name`, by the shape's own automatic style, or by a common style it
+/// takes it from.
+fn one_box(definition: &str, name: &str, from_a_common_style: bool) -> Drawing {
+    let fill = format!(r#"<style:graphic-properties draw:stroke="none" draw:fill="gradient" draw:fill-gradient-name="{name}"/>"#);
+    let mut d = Drawing::new().common(definition);
+    if from_a_common_style {
+        d = d.common(&format!(r#"<style:style style:name="Shaded" style:family="graphic">{fill}</style:style>"#));
+        d.auto.push_str(r#"<style:style style:name="f0" style:family="graphic" style:parent-style-name="Shaded"/>"#);
+    } else {
+        d.auto.push_str(&format!(r#"<style:style style:name="f0" style:family="graphic">{fill}</style:style>"#));
+    }
+    d.page(&crate::odg_build::rect_on("f0", "s0", BOX, ""))
+}
+
+/// Another program's linear gradient from red to blue at `draw:angle` 45 (the cell's 45 degrees).
+fn diagonal() -> String {
+    gradient("Diagonal", r#"draw:style="linear" draw:angle="45deg""#, "")
+}
+
+/// The one shape of the first page, its page.
+fn only_shape(s: &Session) -> (u32, u32) {
+    let page = s.document().unwrap().pages.get(0).unwrap();
+    (page.shapes.iter().next().unwrap().id, page.id)
+}
+
+/// The owner's ruling (a): another program's linear gradient keeps LibreOffice's bands, square to the angle,
+/// while its cells are as read: on the 3 by 1 box at 45 degrees, t 0.375 at the middle of the top edge and 0.125 at the left edge's. Setting the angle
+/// brings it to the unit box: t 0.25 at the middle of the top edge at 30 degrees.
+#[test]
+fn r36_another_program_s_diagonal_gradient_keeps_square_bands_until_its_cells_change() {
+    for from_a_common_style in [false, true] {
+        let what = format!("common style {from_a_common_style}");
+        let dir = Dir::new();
+        let mut s = open_bytes_in(&dir, "diagonal.odg", &one_box(&diagonal(), "Diagonal", from_a_common_style).bytes());
+        let picture = drawn(s.document().unwrap());
+        assert!(difference(in_box(&picture, 0.5, 0.02), red_to_blue(0.38)) < 4.0, "{what}: {:?}", in_box(&picture, 0.5, 0.02));
+        assert!(difference(in_box(&picture, 0.01, 0.5), red_to_blue(0.1325)) < 4.0, "{what}: {:?}", in_box(&picture, 0.01, 0.5));
+        let (id, page) = only_shape(&s);
+        run(&mut s, "sheet.set_cell", json!({"id": id, "page": page, "cell": "FillGradientAngle", "formula": "30 deg"}));
+        // 0.48 above the middle at 30 degrees: t = 0.5 - 0.48 sin 30 = 0.26.
+        assert_near_top(s.document().unwrap(), 0.26, &format!("{what}, after an edit"));
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(drawn(s.document().unwrap()).rgb, picture.rgb, "{what}: undone, the file's look is back");
+    }
+}
+
+/// An axial gradient is held the same way: its first colour on the line through the middle that crosses the edges square to the angle.
+#[test]
+fn r36_another_program_s_axial_gradient_keeps_square_bands() {
+    let axial = gradient("Axial", r#"draw:style="axial" draw:angle="45deg""#, "");
+    let dir = Dir::new();
+    let s = open_bytes_in(&dir, "axial.odg", &one_box(&axial, "Axial", false).bytes());
+    let picture = drawn(s.document().unwrap());
+    // The axis crosses the bottom edge 1.0 inch and the top edge 2.0 inches from the left of the 3 inch box; the corners at the ends hold the end colour.
+    for (u, v) in [(1.0 / 3.0, 0.97), (2.0 / 3.0, 0.03)] {
+        assert!(difference(in_box(&picture, u, v), red_to_blue(0.0)) < 12.0, "on the axis at ({u}, {v}): {:?}", in_box(&picture, u, v));
+    }
+    for (u, v) in [(0.005, 0.02), (0.995, 0.98)] {
+        assert!(difference(in_box(&picture, u, v), red_to_blue(1.0)) < 6.0, "the corner at ({u}, {v}): {:?}", in_box(&picture, u, v));
+    }
+}
+
+/// Saved as a `.diacraft` or a VSDX file, the cells and the file's value beside them are as read, so DiaCraft keeps drawing the gradient as it was.
+#[test]
+fn r36_the_look_of_another_program_s_gradient_stays_through_a_save_as() {
+    let dir = Dir::new();
+    let mut s = open_bytes_in(&dir, "diagonal.odg", &one_box(&diagonal(), "Diagonal", false).bytes());
+    let read = drawn(s.document().unwrap()).rgb;
+    for target in ["diagonal.diacraft", "diagonal.vsdx"] {
+        let path = dir.path(target);
+        run(&mut s, "file.save_as", json!({ "path": path }));
+        let mut back = Session::isolated();
+        run(&mut back, "file.open", json!({ "path": path }));
+        let after = drawn(back.document().unwrap()).rgb;
+        let worst = read.iter().zip(&after).map(|(a, b)| difference(*a, *b)).fold(0.0, f64::max);
+        assert!(worst < 2.0, "{target}: the pictures differ by up to {worst:.1} of 255");
+    }
+}
+
+/// A new drawing with a rectangle for each of `sizes` (inches), filled red to blue at 45 degrees.
+fn diacraft_boxes(sizes: &[(f64, f64)]) -> Session {
+    let mut s = crate::blank_session();
+    let page = s.document().unwrap().pages.get(0).unwrap().id;
+    for (k, (w, h)) in sizes.iter().enumerate() {
+        let (x, y) = (3.0, 6.0 - 2.0 * k as f64);
+        let id = run(&mut s, "shape.drop", json!({"master": "rectangle", "page": page, "x": x, "y": y}))["id"].as_u64().unwrap();
+        run(&mut s, "shape.resize", json!({"id": id, "page": page, "x": x, "y": y, "width": w, "height": h}));
+        run(
+            &mut s,
+            "shape.gradient",
+            json!({"ids": [id], "page": page, "direction": 0, "angle": 45,
+                "stops": [{"position": 0, "color": "#FF0000"}, {"position": 1, "color": "#0000FF"}]}),
+        );
+    }
+    s
+}
+
+/// The text of a part of the package at `path`.
+fn part_of(path: &str, name: &str) -> String {
+    let bytes = std::fs::read(path).unwrap();
+    let package = diacraft_odg::package::Package::read(&bytes, &diacraft_odg::Limits::default()).unwrap();
+    String::from_utf8_lossy(package.part(name).unwrap()).into_owned()
+}
+
+/// The names of the gradients the content's automatic styles name, in order.
+fn named_by_styles(path: &str) -> Vec<String> {
+    part_of(path, "content.xml")
+        .split("draw:fill-gradient-name=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// The 3 by 1 and the square box's definitions of the vectors.
+const WIDE: &str = "DiaCraft_20_gradient_20_0_20_184_20_ff0000p146_20_0000ffp854";
+const SQUARE: &str = "DiaCraft_20_gradient_20_0_20_450_20_ff0000p146_20_0000ffp854";
+
+/// The file DiaCraft writes for a 3 by 1 box reads back as the same cells, drawn as before in the unit box; and with
+/// DiaCraft's data lost, the definition read as a stand-in is drawn by the page metric, which makes the same picture.
+#[test]
+fn fx_box_1_the_file_reads_back_as_drawn_with_diacraft_s_data_and_without_it() {
+    let mut s = diacraft_boxes(&[(3.0, 1.0)]);
+    let want = drawn(s.document().unwrap()).rgb;
+    let dir = Dir::new();
+    let path = dir.path("wide.odg");
+    run(&mut s, "file.save_as", json!({ "path": path }));
+    assert_eq!(named_by_styles(&path), [WIDE]);
+    let mut back = Session::isolated();
+    run(&mut back, "file.open", json!({ "path": path }));
+    let got = drawn(back.document().unwrap()).rgb;
+    let worst = want.iter().zip(&got).map(|(a, b)| difference(*a, *b)).fold(0.0, f64::max);
+    assert!(worst < 2.0, "read back with the data: the pictures differ by up to {worst:.1} of 255");
+    // The data lost: the definition as written, on another program's drawing.
+    let styles = part_of(&path, "styles.xml");
+    let start = styles.find(&format!("<draw:gradient xmlns:loext=\"{LOEXT}\" draw:name=\"{WIDE}\"")).expect("the definition");
+    let definition = &styles[start..start + styles[start..].find("</draw:gradient>").unwrap() + "</draw:gradient>".len()];
+    let lost = open_bytes_in(&dir, "lost.odg", &one_box(definition, WIDE, false).bytes());
+    let picture = drawn(lost.document().unwrap());
+    for (u, v, t) in [(0.5, 0.02, 0.164), (0.01, 0.5, 0.1535), (0.5, 0.5, 0.5), (0.005, 0.02, 0.0)] {
+        assert!(difference(in_box(&picture, u, v), red_to_blue(t)) < 4.0, "data lost at ({u}, {v}): {:?}, t {t}", in_box(&picture, u, v));
+    }
+}
+
+/// A box that changes: a resize that gives another name writes it and takes the old definition out, one that keeps the name
+/// writes nothing for the fill, and a style two shapes name is cloned for the one resized.
+#[test]
+fn fx_box_1_a_resize_renames_the_definition_only_when_its_proportions_change() {
+    let dir = Dir::new();
+    let path = dir.path("resized.odg");
+    run(&mut diacraft_boxes(&[(3.0, 1.0)]), "file.save_as", json!({ "path": path }));
+    let resize = |path: &str, to: (f64, f64), which: usize| {
+        let mut s = Session::isolated();
+        run(&mut s, "file.open", json!({ "path": path }));
+        let page = s.document().unwrap().pages.get(0).unwrap();
+        let (page, id) = (page.id, page.shapes.iter().nth(which).unwrap().id);
+        run(&mut s, "shape.resize", json!({"id": id, "page": page, "x": 3.0, "y": 6.0 - 2.0 * which as f64, "width": to.0, "height": to.1}));
+        run(&mut s, "file.save", json!({}));
+        drawn(s.document().unwrap()).rgb
+    };
+    let same_as_read = |path: &str, want: &[[u8; 3]]| {
+        let mut back = Session::isolated();
+        run(&mut back, "file.open", json!({ "path": path }));
+        let got = drawn(back.document().unwrap()).rgb;
+        let worst = want.iter().zip(&got).map(|(a, b)| difference(*a, *b)).fold(0.0, f64::max);
+        assert!(worst < 2.0, "read back after the resize: up to {worst:.1} of 255");
+    };
+    // The same proportions keep the name.
+    let before = (part_of(&path, "styles.xml"), named_by_styles(&path));
+    let picture = resize(&path, (6.0, 2.0), 0);
+    assert_eq!((part_of(&path, "styles.xml"), named_by_styles(&path)), before, "a 6 by 2 box names the 3 by 1 box's definition");
+    same_as_read(&path, &picture);
+    // A square names the square box's definition, and the wide one goes.
+    let picture = resize(&path, (3.0, 3.0), 0);
+    assert_eq!(named_by_styles(&path), [SQUARE]);
+    let styles = part_of(&path, "styles.xml");
+    assert!(styles.contains(SQUARE) && !styles.contains(WIDE), "{styles}");
+    same_as_read(&path, &picture);
+    // Two rectangles of one size, one of them resized: only its style names the other definition.
+    let two = dir.path("two.odg");
+    run(&mut diacraft_boxes(&[(3.0, 1.0), (3.0, 1.0)]), "file.save_as", json!({ "path": two }));
+    let picture = resize(&two, (1.0, 1.0), 1);
+    let mut names = named_by_styles(&two);
+    names.sort();
+    assert_eq!(names, [WIDE, SQUARE]);
+    same_as_read(&two, &picture);
+}
+
+/// DiaCraft's own gradient at an angle on a box that is not square, saved as an `.odg` and read again, is drawn as it was: in the unit box (the exact
+/// cells ride in DiaCraft's data, and a gradient of DiaCraft's own is never drawn as another program's).
+#[test]
+fn diacraft_s_own_diagonal_gradient_reads_back_from_an_odg_with_the_same_look() {
+    let dir = Dir::new();
+    let mut s = crate::blank_session();
+    let page = s.document().unwrap().pages.get(0).unwrap().id;
+    let id = run(&mut s, "shape.drop", json!({"master": "rectangle", "page": page, "x": 4.0, "y": 4.0}))["id"].as_u64().unwrap();
+    run(&mut s, "shape.resize", json!({"id": id, "page": page, "x": 4.0, "y": 4.0, "width": 3.0, "height": 1.0}));
+    for angle in [45, 60, 135] {
+        run(
+            &mut s,
+            "shape.gradient",
+            json!({"ids": [id], "page": page, "direction": 0, "angle": angle,
+                "stops": [{"position": 0, "color": "#FF0000"}, {"position": 0.3, "color": "#00A040"}, {"position": 1, "color": "#0000FF"}]}),
+        );
+        let want = drawn(s.document().unwrap());
+        let path = dir.path(&format!("own-{angle}.odg"));
+        run(&mut s, "file.save_as", json!({ "path": path }));
+        let mut back = Session::isolated();
+        run(&mut back, "file.open", json!({ "path": path }));
+        let got = drawn(back.document().unwrap());
+        assert_eq!((want.width, want.height), (got.width, got.height));
+        let worst = want.rgb.iter().zip(&got.rgb).map(|(a, b)| difference(*a, *b)).fold(0.0, f64::max);
+        assert!(worst < 2.0, "{angle} degrees: the pictures differ by up to {worst:.1} of 255");
+    }
+}
+
 /// **LibreOffice 26.8.2.2 draws the matrix**, by hand: `ODG_FX_F1_DIR=<an empty folder> cargo test -p diacraft-engine --test it -- --ignored lo_draws_the_matrix --nocapture`. The
 /// drawing is written to the folder, LibreOffice converts a copy of it to PNG with a profile of its own in the folder (only a missing picture is a failure), and the colours at
 /// [`places`] are printed as the table [`LIBREOFFICE`] holds, with each shape's difference from DiaCraft's picture of the same file.

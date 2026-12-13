@@ -398,8 +398,6 @@ fn belt_session(frame: Pose) -> (diacraft_engine::Session, Belt) {
         fields.rows.push(Arc::new(row));
         Arc::make_mut(&mut own_name.sheet).sections.push(Arc::new(fields));
         own_name.text = Some(field_text(0, 0, "Name"));
-        // The name is edited only through its data (owner ruling Q39-A (a), delta 3: the `name` member holds `LockTextEdit`, as the masters do).
-        Arc::make_mut(&mut own_name.sheet).cells.insert(CellName::new("LockTextEdit"), Cell::constant(Value::from_text("1")));
         let mut own_band = locked(part(ids.band, ShapeType::Group, "look", band_pose), band);
         own_band.children = ShapeList::from_vec(vec![Arc::new(own_name)]);
         let mut own_frame = frame_member(part(ids.frame, ShapeType::Shape, "frame", frame), framed);
@@ -933,53 +931,39 @@ fn a_look_at_a_group_position() {
     let _ = std::fs::remove_dir_all(&face_dir);
 }
 
-/// Owner ruling Q39-A (a): a position's name is edited only through its data. With the `name` member selected (three clicks: the position, the band, the name), F2, typing,
-/// a double click and the Text tool open no text box, and the status bar gives the lock's words (`LockTextEdit`, the rule for every shape); the name keeps
-/// its field. With the position selected, F2 still opens the group's own words, the title.
+/// Owner ruling Q48 (a), 2026-12-07: a position's name opens for typing in every family. With the `name` member of a dropped Position selected,
+/// F2 and typing open its text box on the member, and the name keeps its field; the position's own words, the title, open too.
 #[test]
-fn the_selected_name_member_takes_no_typing_f2_double_click_or_text_tool_and_the_status_bar_says_it_is_locked() {
-    let (mut w, ids) = window_on(FRAME);
-    for n in 0..3 {
-        if n > 0 {
-            pause(&mut w);
-        }
-        click_at(&mut w, ON_BAND.0, ON_BAND.1);
-    }
-    assert_eq!(w.state().selection(), [ids.name], "three clicks select the name member");
+fn the_selected_name_member_opens_its_text_editor_and_keeps_the_name_field() {
+    let mut w = edit_window([1400.0, 900.0]);
+    let group = id_of(&drop_at(&mut w, "orgchart.position", 4.0, 5.0));
+    let name = {
+        let doc = w.state().session().document().unwrap();
+        let at = doc.find_shape(Owner::Page(1), group).unwrap();
+        diacraft_engine::draw::relayout::org_group::parts(doc, &at).name().expect("the name member").id
+    };
     let editing = |w: &Window| w.state().window_state()["editingText"].as_bool().unwrap();
-    let says_locked = |w: &Window| w.state().notice().is_some_and(|n| n.contains("locked"));
-    let field_kept = |w: &Window| shape_of(w, ids.name).text.as_ref().is_some_and(|t| t.parts.iter().any(|p| matches!(p, TextPart::Fld { .. })));
+    let field_kept = |w: &Window| shape_of(w, name).text.as_ref().is_some_and(|t| t.parts.iter().any(|p| matches!(p, TextPart::Fld { .. })));
+    select(&mut w, &[name]);
+    w.rest();
     // F2.
     key(&mut w, Key::F2, Modifiers::NONE);
-    assert!(!editing(&w), "F2 opens no box on the locked name");
-    assert!(says_locked(&w), "and the status bar says why: {:?}", w.state().notice());
-    // Typing.
-    run_command(&mut w, "window.tab", json!({"tab": "Org Chart"}));
-    type_text(&mut w, "x");
-    assert!(!editing(&w), "typing opens no box");
-    assert!(says_locked(&w), "{:?}", w.state().notice());
-    // A double click.
-    run_command(&mut w, "window.tab", json!({"tab": "Org Chart"}));
-    pause(&mut w);
-    click_at(&mut w, ON_BAND.0, ON_BAND.1);
-    click_at(&mut w, ON_BAND.0, ON_BAND.1);
-    assert!(!editing(&w), "a double click opens no box");
-    assert!(says_locked(&w), "and the status bar says why: {:?}", w.state().notice());
-    assert_eq!(w.state().selection(), [ids.name]);
-    // The Text tool's click on the name selected.
-    run_command(&mut w, "window.tab", json!({"tab": "Org Chart"}));
-    pause(&mut w);
-    run_command(&mut w, "tool.text", json!({}));
-    click_at(&mut w, ON_BAND.0, ON_BAND.1);
-    assert!(!editing(&w), "the Text tool opens no box on the locked name");
-    assert!(says_locked(&w), "{:?}", w.state().notice());
+    assert!(editing(&w), "F2 opens the name member's text box");
+    assert_eq!(w.state().edited_text_shape(), Some(name), "the box is the name member's own words");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(!editing(&w));
     assert!(field_kept(&w), "the name keeps its field");
+    // Typing.
+    type_text(&mut w, "R");
+    assert!(editing(&w), "typing opens the name member's box");
+    assert_eq!(w.state().edited_text_shape(), Some(name));
+    key(&mut w, Key::Escape, Modifiers::NONE);
     // The position selected: F2 opens its own words, the title.
-    select(&mut w, &[ids.group]);
+    select(&mut w, &[group]);
     w.rest();
     key(&mut w, Key::F2, Modifiers::NONE);
     assert!(editing(&w), "F2 on the position opens the title");
-    assert_eq!(w.state().edited_text_shape(), Some(ids.group), "the box is the group's own words, the title (a field, shown as such)");
+    assert_eq!(w.state().edited_text_shape(), Some(group), "the box is the group's own words");
     key(&mut w, Key::Escape, Modifiers::NONE);
     assert_eq!(w.state().ui_panics(), 0);
 }

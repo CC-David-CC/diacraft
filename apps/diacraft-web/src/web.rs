@@ -45,6 +45,8 @@ async fn run(canvas: HtmlCanvasElement) {
                     std::sync::Arc::new(crate::web_files::WebFiles),
                     std::sync::Arc::new(crate::web_assets::WebAssets),
                     std::sync::Arc::new(page_host),
+                    // The stencil files, fetched from `stencils/` beside the app when a stencil is opened or a command needs one.
+                    std::sync::Arc::new(crate::web_stencils::WebStencils),
                 )
                 .with_system_clipboard(Box::new(clipboard));
                 // The person's settings are the page's `localStorage`, within a budget of 1 MiB.

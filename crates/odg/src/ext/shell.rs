@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use diacraft_doc::{Ext, ForeignData, Kept, Shape, ShapeType, Sheet, Text};
+use diacraft_doc::{Ext, ForeignData, Kept, Shape, ShapeList, ShapeType, Sheet, Text, places_as_new};
 
 /// The shell that carries markup of a shape's element: a shape that holds nothing but it, in the `.odg` side of its slot (`Tier2::markup`).
 pub(crate) fn markup_shell(markup: &Kept) -> Shape {
@@ -55,7 +55,8 @@ fn sheet_shell(sheet: &Sheet) -> Option<Sheet> {
     if sheet.raw.is_empty() && sheet.passthrough.is_empty() && !rides(&sheet.ext) {
         return None;
     }
-    Some(Sheet { raw: sheet.raw.clone(), passthrough: sheet.passthrough.clone(), ext: carried(&sheet.ext), ..Sheet::default() })
+    // The reader gives the sheet back with no order of its cells, so the elements stand where such a sheet writes them (`places_as_new`).
+    Some(Sheet { raw: sheet.raw.clone(), passthrough: places_as_new(&sheet.passthrough, &sheet.cells), ext: carried(&sheet.ext), ..Sheet::default() })
 }
 
 /// The shell of a shape: its attributes and elements, `Data1` to `Data3`, the deleted flag, the kind when it is not `expected` (the kind the reader gives the element the shape is written as),
@@ -86,12 +87,37 @@ pub(crate) fn shape_shell(shape: &Shape, expected: &ShapeType) -> Option<Shape> 
         data2: shape.data2.clone(),
         data3: shape.data3.clone(),
         raw: shape.raw.clone(),
-        passthrough: shape.passthrough.clone(),
+        passthrough: places_as_new(&shape.passthrough, &shape.sheet.cells),
         sheet: Arc::new(sheet.unwrap_or_default()),
         text,
         ext: carried(&shape.ext),
         ..Shape::default()
     })
+}
+
+/// [`shape_shell`] for a shape written as one element whose members are all deleted-member markers (item 2): the shell holds the markers as its members, in
+/// their order, and is made whatever else the shape holds. A marker's picture bytes are not in it (a style holds no picture, as the shell of foreign data holds none).
+pub(crate) fn shape_shell_with(shape: &Shape, expected: &ShapeType, markers: &[crate::delmarkers::Marker]) -> Option<Shape> {
+    let shell = shape_shell(shape, expected);
+    if markers.is_empty() {
+        return shell;
+    }
+    let mut shell = shell.unwrap_or_else(|| Shape { id: shape.id, kind: expected.clone(), ..Shape::default() });
+    shell.children = ShapeList::from_vec(markers.iter().map(|m| without_pictures(&m.shape)).collect());
+    Some(shell)
+}
+
+/// A marker with no picture bytes, which the codec of one style's attribute has no place for.
+fn without_pictures(marker: &Arc<Shape>) -> Arc<Shape> {
+    if marker.foreign.as_ref().is_none_or(|f| f.picture.is_none()) && marker.children.is_empty() {
+        return Arc::clone(marker);
+    }
+    let mut copy = Shape::clone(marker);
+    if let Some(foreign) = copy.foreign.as_mut() {
+        Arc::make_mut(foreign).picture = None;
+    }
+    copy.children = ShapeList::from_vec(copy.children.iter().map(without_pictures).collect());
+    Arc::new(copy)
 }
 
 /// Puts a shape's shell over the shape the reader made and its sheet (`sheet` is the sheet the reader gave it, which the caller puts back in the shape).
@@ -206,7 +232,7 @@ pub(crate) fn style_shell(style: &diacraft_doc::Style) -> Option<diacraft_doc::S
         id: style.id,
         name: style.name.clone(),
         raw: style.raw.clone(),
-        passthrough: style.passthrough.clone(),
+        passthrough: places_as_new(&style.passthrough, &style.sheet.cells),
         ext: carried(&style.ext),
         sheet: Arc::new(sheet.unwrap_or_default()),
         ..diacraft_doc::Style::default()

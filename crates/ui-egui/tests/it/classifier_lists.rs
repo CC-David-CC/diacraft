@@ -803,3 +803,91 @@ fn a_member_pasted_after_a_click_on_empty_paper_goes_to_the_click_and_stays_free
     let (x, y, width, height) = frame_of(&w, pasted);
     assert!((x + width / 2.0 - AWAY.0).abs() < 0.02 && (y + height / 2.0 - (AWAY.1 - 2.0)).abs() < 0.02, "at the click: {x} {y} {width} {height}");
 }
+
+// ---- Crow's Foot's entities -------------------------------------------------------------------------------------------
+
+/// The window of [`list_window`] with the Crow's Foot stencil on view.
+fn entity_window() -> Window {
+    let mut w = list_window();
+    run_command(&mut w, "stencil.open", json!({"id": "crows-foot"}));
+    run_command(&mut w, "window.stencil", json!({"stencil": "crows-foot"}));
+    w
+}
+
+/// The 0.2.6 video session's window finding: Attribute tiles dragged onto an entity lay on top of it and its list stayed empty. Now the tile over the entity shows the insertion bar where it
+/// would join, the release puts it there, and the entity grows by a list item's height.
+#[test]
+fn an_attribute_tile_dropped_on_an_entity_joins_its_list_and_the_entity_grows() {
+    for master in ["crows-foot.entity", "crows-foot.entity-with-attributes"] {
+        let mut w = entity_window();
+        let entity = drop_by_command(&mut w, master, CLASS);
+        let before = items(&mut w, entity);
+        assert_eq!(master_names(&w, &before), ["Primary Key Attribute", "Primary Key Separator", "Attribute", "Attribute"], "{master}");
+        let b = bounds(&w, entity);
+        // Over the lower half of the last attribute: the new one goes after it.
+        let last = bounds(&w, before[3]);
+        let target = (middle(&w, entity).0, last.1 + 1.0 * MM);
+        let to = hold_tile(&mut w, "Attribute", target);
+        let found = bars(&w);
+        assert_eq!(found.len(), 1, "{master}: {found:?}");
+        assert_eq!((found[0].list, found[0].at), (entity, 4), "{master}: {found:?}");
+        assert_painted(&w, &found[0]);
+        release(&mut w, to);
+        let now = items(&mut w, entity);
+        assert_eq!(now.len(), 5, "{master}: {now:?}");
+        assert_eq!(now[..4], before[..], "{master}");
+        assert_eq!(master_names(&w, &now[4..]), ["Attribute"], "{master}");
+        let grown = bounds(&w, entity);
+        assert!(near(grown.3, b.3) && near(grown.3 - grown.1, b.3 - b.1 + 9.88 * MM), "{master}: {b:?} became {grown:?}");
+        let added = bounds(&w, now[4]);
+        assert!(
+            near(added.0, grown.0) && near(added.2, grown.2) && near(added.1, grown.1),
+            "{master}: the new attribute is the list's last row: {added:?} in {grown:?}"
+        );
+        assert_eq!(w.state().ui_panics(), 0);
+    }
+}
+
+/// Pictures of a Crow's Foot entity, written to the folder `CROWSFOOT_DUMP` names: as dropped, with an Attribute tile dropped on it, and with nine lines typed into an attribute and into
+/// its name. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of Crow's Foot entities to CROWSFOOT_DUMP, for a person to look at"]
+fn a_look_at_crows_foot_entities() {
+    use crate::stencils::{Textures, paint, save_png};
+    const NINE: &str = "id: Integer\nname: Text\nemail: Text\nstreet: Text\ncity: Text\ncountry: Text\nphone: Text\njoined: Date\nstatus: Text";
+    let dir = std::path::PathBuf::from(std::env::var_os("CROWSFOOT_DUMP").expect("CROWSFOOT_DUMP names the folder to write to"));
+    let textures = Textures::default();
+    let mut session = diacraft_engine::Session::new();
+    session.execute("file.new", &json!({"template": "crows_foot"})).unwrap();
+    let app = diacraft_ui_egui::DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+    let mut w: Window = egui_kittest::Harness::builder()
+        .with_size([1400.0, 900.0])
+        .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 60.0)
+        .renderer(textures.clone())
+        .build_eframe(|_| app.with_clock(diacraft_ui_egui::clock::Clock::manual()));
+    w.rest();
+    run_command(&mut w, "snap.set", json!({"snap": false}));
+    run_command(&mut w, "window.stencil", json!({"stencil": "crows-foot"}));
+    run_command(&mut w, "view.zoom", json!({"percent": 100}));
+    let entity = drop_by_command(&mut w, "crows-foot.entity", (2.5, 7.0));
+    let wide = drop_by_command(&mut w, "crows-foot.entity-with-attributes", (6.0, 7.0));
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    w.rest();
+    save_png(&dir.join("1-dropped.png"), paint(&w, &textures));
+    let last = items(&mut w, entity)[3];
+    let target = (middle(&w, entity).0, bounds(&w, last).1 + 1.0 * MM);
+    let to = hold_tile(&mut w, "Attribute", target);
+    save_png(&dir.join("2-tile-over-entity.png"), paint(&w, &textures));
+    release(&mut w, to);
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    w.rest();
+    save_png(&dir.join("3-attribute-joined.png"), paint(&w, &textures));
+    let attribute = items(&mut w, wide)[2];
+    execute(&mut w, "shape.set_text", json!({"page": 1, "id": attribute, "text": NINE}));
+    execute(&mut w, "shape.set_text", json!({"page": 1, "id": entity, "text": "Customer\nwith a name\nof three lines"}));
+    run_command(&mut w, "edit.select", json!({"ids": []}));
+    w.rest();
+    save_png(&dir.join("4-typed.png"), paint(&w, &textures));
+    assert_eq!(w.state().ui_panics(), 0);
+}

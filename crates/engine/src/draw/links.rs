@@ -25,6 +25,7 @@
 //! [`MAX_TEXT_CHARS`] characters when it is read.
 
 use diacraft_doc::{CellAddr, CellEdit, Document, Owner, Resolver, Row, RowKey, SectionKey, ShapeList, ShapeRef, SheetRef, Value};
+use diacraft_sort::SharedSort as _;
 
 use super::worked::{RowView, Worked};
 use super::{Problem, require_shape, shape_mut, write_cells};
@@ -129,7 +130,11 @@ pub fn read_links(doc: &Document, page: u32, id: u32) -> Result<Vec<Link>, Probl
 }
 
 fn read_links_at(doc: &Document, at: &ShapeRef) -> Result<Vec<Link>, Problem> {
-    let res = Resolver::new(doc);
+    read_links_with(doc, &Resolver::new(doc), at)
+}
+
+/// [`read_links`] for the shape at `at`, read through `res`: a caller that reads the links of every shape of a page (the web page export) makes one resolver and keeps what it builds.
+pub(crate) fn read_links_with(doc: &Document, res: &Resolver<'_>, at: &ShapeRef) -> Result<Vec<Link>, Problem> {
     let rows = match res.effective_rows_within(&SheetRef::Shape(at.clone()), &key(), MAX_ROWS) {
         None => return Ok(Vec::new()),
         Some(Err(n)) => return Err(too_many(n)),
@@ -347,7 +352,7 @@ pub fn set_links(doc: &mut Document, page: u32, id: u32, specs: &[LinkSpec]) -> 
             row.del = true;
         }
     }
-    let cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(s, a, _)| (s.clone(), a.clone())).collect();
+    let changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(s, a, _)| (s.clone(), a.clone())).collect();
     write_cells(doc, writes)?;
     // A section left with no row is no section.
     if let Some(shape) = shape_mut(doc, page, &at.path)
@@ -355,7 +360,7 @@ pub fn set_links(doc: &mut Document, page: u32, id: u32, specs: &[LinkSpec]) -> 
     {
         shape.counted_sheet().retain_sections(|s| s.name.as_str() != "Hyperlink");
     }
-    super::settle::settle_cells(doc, page, cells)?;
+    super::settle::settle_cells(doc, page, changed)?;
     Ok(SetOutcome { changed: true })
 }
 
@@ -456,9 +461,9 @@ pub fn add_links(doc: &mut Document, page: u32, ids: &[u32], specs: &[LinkSpec])
         gain_writes(gain, specs, takes_default, &mut writes);
         outcome.added = outcome.added.saturating_add(gain.names.len());
     }
-    let cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(s, a, _)| (s.clone(), a.clone())).collect();
+    let changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(s, a, _)| (s.clone(), a.clone())).collect();
     write_cells(doc, writes)?;
-    super::settle::settle_cells(doc, page, cells)?;
+    super::settle::settle_cells(doc, page, changed)?;
     Ok(outcome)
 }
 
@@ -798,7 +803,7 @@ fn shape_named(doc: &Document, page: u32, text: &str) -> Option<u32> {
         if seen > diacraft_doc::MAX_SHAPES_PER_PAGE {
             return None;
         }
-        if shape.name.as_deref() == Some(text) || shape.name_u.as_deref() == Some(text) {
+        if !shape.del && (shape.name.as_deref() == Some(text) || shape.name_u.as_deref() == Some(text)) {
             return Some(shape.id);
         }
         if stack.len() < diacraft_doc::MAX_SHAPE_DEPTH {
@@ -808,31 +813,49 @@ fn shape_named(doc: &Document, page: u32, text: &str) -> Option<u32> {
     None
 }
 
+/// What the sub-address of a link of this drawing finds.
+enum InDrawing {
+    /// The page, or the shape of a page, that it names.
+    Found(Target),
+    /// A page, and after a slash a shape's name that the page does not hold; `why` says so in words.
+    NoShape { page: u32, why: String },
+}
+
 /// Where a link of this drawing goes: the page its sub-address names, or the shape of a page it names after a slash.
 fn in_drawing(doc: &Document, sub_address: &str) -> Result<Target, Problem> {
+    match look_in_drawing(doc, sub_address)? {
+        InDrawing::Found(target) => Ok(target),
+        InDrawing::NoShape { why, .. } => Err(Problem::failed(why)),
+    }
+}
+
+/// [`in_drawing`], with a shape that is not on its page told apart from a page that is not in the drawing.
+fn look_in_drawing(doc: &Document, sub_address: &str) -> Result<InDrawing, Problem> {
     let text = sub_address.trim();
     if text.chars().any(is_hidden) {
         return Err(Problem::failed("the link's sub-address holds control characters or invisible marks, and is not followed"));
     }
     let page_named = |name: &str| doc.pages.iter().find(|p| &*p.name == name).map(|p| p.id);
     if let Some(page) = page_named(text) {
-        return Ok(Target::Page { page });
+        return Ok(InDrawing::Found(Target::Page { page }));
     }
     // Every slash may be the one that ends the page's name, so the shape is the text after it; a page's name may hold a slash itself.
     for (at, _) in text.match_indices('/').take(64) {
         let (left, right) = (text.get(..at).unwrap_or(""), text.get(at + 1..).unwrap_or(""));
         if let Some(page) = page_named(left) {
-            return match shape_named(doc, page, right) {
-                Some(shape) => Ok(Target::Shape { page, shape }),
-                None => Err(Problem::failed(format!("page {} has no shape {}", crate::error::shown(left), crate::error::shown(right)))),
-            };
+            return Ok(match shape_named(doc, page, right) {
+                Some(shape) => InDrawing::Found(Target::Shape { page, shape }),
+                None => InDrawing::NoShape { page, why: format!("page {} has no shape {}", crate::error::shown(left), crate::error::shown(right)) },
+            });
         }
     }
     Err(Problem::failed(format!("this drawing has no page named {}", crate::error::shown(text))))
 }
 
 /// The window's last check before an address is handed to the system: `url` is an address of [`OPEN_SCHEMES`] written exactly as a follow writes one, of at most
-/// [`MAX_OPEN_BYTES`] bytes, with no backslash and no line break or invisible mark. → why not, in words.
+/// [`MAX_OPEN_BYTES`] bytes, with no backslash and no line break or invisible mark. **One address of the program's own may hold line breaks** as escapes: the new-issue page of
+/// DiaCraft's public repository with its body, which has a heading for the person's words (`diacraft_help::url::feedback_body_of`). A drawing's link is not that address: a follow refuses its
+/// line break before it comes here. → why not, in words.
 pub fn check_opening(url: &str) -> Result<(), String> {
     if url.len() > MAX_OPEN_BYTES {
         return Err(format!("the address is longer than {MAX_OPEN_BYTES} bytes"));
@@ -840,14 +863,31 @@ pub fn check_opening(url: &str) -> Result<(), String> {
     if url.contains('\\') {
         return Err("the address holds a backslash".to_owned());
     }
-    if url.chars().any(|c| is_hidden(c) || matches!(c, '\u{2028}' | '\u{2029}')) {
-        return Err("the address holds a control character, a line break or an invisible mark".to_owned());
+    let hidden = |c: char| is_hidden(c) || matches!(c, '\u{2028}' | '\u{2029}');
+    let said = || "the address holds a control character, a line break or an invisible mark".to_owned();
+    if url.chars().any(hidden) {
+        return Err(said());
+    }
+    if let Some(body) = diacraft_help::url::feedback_body_of(url) {
+        return if body.chars().any(|c| c != '\n' && hidden(c)) { Err(said()) } else { Ok(()) };
     }
     match follow_address(url, "") {
         Ok(Target::Web { url: written } | Target::Mail { url: written }) if written == url => Ok(()),
         Ok(_) => Err("the address is not written as a follow writes one".to_owned()),
         Err(problem) => Err(problem.message),
     }
+}
+
+/// Where a click on `link` goes: [`resolve`], but a shape's name that its page does not hold shows the page, and the words that come with it say so ((a)).
+/// A listing and an export ask [`resolve`] and [`kind_of`], which find nothing for such a link.
+pub fn follow(doc: &Document, link: &Link) -> Result<(Target, Option<String>), Problem> {
+    if link.cut || !link.address.trim().is_empty() || link.sub_address.trim().is_empty() {
+        return resolve(doc, link).map(|target| (target, None));
+    }
+    Ok(match look_in_drawing(doc, &link.sub_address)? {
+        InDrawing::Found(target) => (target, None),
+        InDrawing::NoShape { page, why } => (Target::Page { page }, Some(format!("{why}, so the page is shown"))),
+    })
 }
 
 /// Where `link` goes. The links of this drawing are found in `doc`.
@@ -891,7 +931,7 @@ pub fn menu_order(links: &[Link]) -> Vec<usize> {
     let key = |link: &Link| link.sort_key.trim().parse::<f64>().ok().filter(|k| k.is_finite() && *k != 0.0).unwrap_or(0.0);
     let mut listed: Vec<(f64, usize)> = links.iter().enumerate().filter(|(_, link)| !link.invisible).map(|(at, link)| (key(link), at)).collect();
     // A stable sort: links of one key stay in row order.
-    listed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    listed.shared_sort_by(|a, b| a.0.total_cmp(&b.0));
     listed.into_iter().map(|(_, at)| at).collect()
 }
 

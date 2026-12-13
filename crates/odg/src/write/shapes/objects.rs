@@ -151,10 +151,12 @@ impl Editor<'_, '_> {
         let toggled = (now.0 != read.pose.flips.0, now.1 != read.pose.flips.1);
         // The style as a plain shape's is (the file's name while the cells are as they were, else a style of its own with the properties no cell reads), and the prediction of what the reader
         // rebuilds of it.
-        let (_, mut ops, mut style_names) = super::native_style_as(sheet, &[], true, true);
+        let look = crate::write::shadow::shown(&self.resolver, &n.at, sheet);
+        let (_, mut ops, mut style_names) = super::native_style_as(&look, &[], true, true);
         crate::write::held::graphic_ops_said(&n.shape, &mut ops, &mut style_names);
         let ops = self.in_cell_units(ops, sheet);
-        let display = crate::write::fx::display_of(sheet, &ops);
+        let mut display = crate::write::fx::display_of(sheet, &ops);
+        crate::write::shadow::unsay(sheet, &look, &ops, &mut style_names, &mut display);
         let layer_row = read.layer.as_deref().and_then(|name| diff.layers.row_named(name));
         let doc = self.doc;
         let styles = doc.ext.get().map(|data| data.odf.styles.as_slice()).unwrap_or_default();

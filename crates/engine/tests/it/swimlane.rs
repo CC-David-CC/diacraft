@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use diacraft_doc::{CellAddr, Document, Owner, Resolver, RowKey, SheetRef};
+use diacraft_doc::{Cell, CellAddr, Document, Owner, Resolver, RowKey, SheetRef, Value};
 use diacraft_engine::Session;
 use serde_json::{Value as Json, json};
 
@@ -1231,32 +1231,38 @@ fn without_user_row(s: &mut Session, id: u32, name: &str) {
     .unwrap();
 }
 
+/// Gives the shape `id` of page 1 the `User` row of DiaCraft's own margin, `inches`.
+fn with_own_margin_row(s: &mut Session, id: u32, inches: f64) {
+    s.edit("Test edit", |doc| {
+        let at = SheetRef::Shape(doc.find_shape(Owner::Page(1), id).unwrap());
+        let addr = CellAddr::in_row("User", None, RowKey::name("DiaCraftContainerMargin"), "Value");
+        let cell = Cell::constant(Value::from_number(inches).unwrap()).with_unit("IN");
+        doc.counted_mut(&at).unwrap().set_cell(&addr, cell).unwrap();
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
-fn a_structure_saved_before_reads_its_reference_cells_and_its_own_rows_where_it_holds_none() {
-    // A drawing saved by 0.2.5 holds the frame's User.visMargins and the lanes' User.msvSDContainerMargin at 7.5 mm, and the frame's own row of DiaCraft at 0: the
-    // reference cells are read, so the frame marks the lanes' 7.5 mm.
+fn a_cross_functional_frame_and_its_lanes_read_and_write_the_reference_cell_alone() {
+    // `User.DiaCraftContainerMargin` is no margin of a frame or a lane: only a build before 0.2.7 wrote it there, and no compatibility is owed to one before 1.0.0.
     let (mut s, frame, lanes) = margin_structure("us");
-    let mm = 7.5 / 25.4;
-    for (id, cell, formula) in [(frame, "User.DiaCraftContainerMargin.Value", "0".to_owned()), (frame, "User.visMargins.Value", format!("{mm}"))] {
-        run(&mut s, "sheet.set_cell", json!({"id": id, "cell": cell, "formula": formula}));
+    for id in [frame, lanes[0]] {
+        assert_eq!(user_text(doc(&s), id, "DiaCraftContainerMargin"), "", "shape {id}: a new part holds no row of DiaCraft's own");
     }
-    for lane in &lanes {
-        run(&mut s, "sheet.set_cell", json!({"id": lane, "cell": "User.msvSDContainerMargin.Value", "formula": format!("{mm}")}));
-        run(&mut s, "sheet.set_cell", json!({"id": lane, "cell": "User.DiaCraftContainerMargin.Value", "formula": format!("{mm}")}));
-    }
-    assert_margin_cells(&mut s, (frame, &lanes), mm, "0.2.5's cells");
-    // A frame and a lane that hold no reference cell (a drawing of another kind) read DiaCraft's own row.
     without_user_row(&mut s, frame, "visMargins");
     without_user_row(&mut s, lanes[0], "msvSDContainerMargin");
-    run(&mut s, "sheet.set_cell", json!({"id": frame, "cell": "User.DiaCraftContainerMargin.Value", "formula": "0.375"}));
-    assert!((info(&mut s, &[frame])[0]["margin"].as_f64().unwrap() - 0.375).abs() < 1e-9);
-    assert!((info(&mut s, &[lanes[0]])[0]["margin"].as_f64().unwrap() - mm).abs() < 1e-9);
-    // Margins writes the reference cells back.
-    run(&mut s, "container.margin", json!({"ids": [frame], "margin": 0.5}));
-    assert_margin_cells(&mut s, (frame, &lanes), 0.5, "written back");
-    for id in [frame, lanes[0], lanes[1]] {
-        assert!((user_number(doc(&s), id, "DiaCraftContainerMargin") - 0.5).abs() < 1e-9, "shape {id}: DiaCraft's own row follows");
+    for id in [frame, lanes[0]] {
+        with_own_margin_row(&mut s, id, 0.375);
+        let margin = info(&mut s, &[id])[0]["margin"].as_f64().unwrap();
+        assert!((margin - 0.25).abs() < 1e-9, "shape {id}: the default, not the row's {margin}");
     }
+    run(&mut s, "container.margin", json!({"ids": [frame], "margin": 0.5}));
+    assert_margin_cells(&mut s, (frame, &lanes), 0.5, "written");
+    for id in [frame, lanes[0]] {
+        assert!((user_number(doc(&s), id, "DiaCraftContainerMargin") - 0.375).abs() < 1e-9, "shape {id}: the row is left alone");
+    }
+    assert_eq!(user_text(doc(&s), lanes[1], "DiaCraftContainerMargin"), "", "and none is made");
     check_session(&s).unwrap();
 }
 

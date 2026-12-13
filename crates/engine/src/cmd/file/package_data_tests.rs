@@ -77,14 +77,18 @@ fn a_diacraft_made_after_an_odg_save_carries_the_package_data_of_the_file_writte
     let odg = dir.join("a.odg");
     std::fs::write(&odg, drawing()).unwrap();
     let mut s = Session::new();
+    // Every save records its time: one pinned clock, so that the two saves below write one time.
+    s.pin_clock(Some(1_900_000_000));
     s.execute("file.open", &json!({ "path": odg.to_str().unwrap() })).unwrap();
-    let as_read = PackageData::of(s.document().unwrap());
+    let mut read = s.document().unwrap().clone();
+    let as_read = PackageData::of(&read);
     s.execute("shape.drop", &json!({ "master": "rectangle", "page": 0, "x": 4.0, "y": 4.0 })).unwrap();
     s.execute("file.save", &json!({})).unwrap();
     let on_disk = data_of_odg(&std::fs::read(&odg).unwrap());
     assert_ne!(on_disk, as_read, "the save wrote a generator and a thumbnail of its own");
-    // The model the session holds is the drawing as it was read: it does not hold the file's package data now.
-    assert_eq!(PackageData::of(s.document().unwrap()), as_read);
+    // The model the session holds is the drawing as it was read, but for the time of the save: it does not hold the file's package data now.
+    std::sync::Arc::make_mut(&mut read.props).modified = s.document().unwrap().props.modified.clone();
+    assert_eq!(PackageData::of(s.document().unwrap()), PackageData::of(&read));
     // Save As `.diacraft`, through the function the lift routes to.
     let first = dir.join("one.diacraft");
     save_native(&mut s, "file.save_as", &first, first.clone(), NativeKind::Drawing).unwrap();
@@ -98,6 +102,7 @@ fn an_undo_does_not_bring_the_old_package_data_back() {
     let odg = dir.join("a.odg");
     std::fs::write(&odg, drawing()).unwrap();
     let mut s = Session::new();
+    s.pin_clock(Some(1_900_000_000));
     s.execute("file.open", &json!({ "path": odg.to_str().unwrap() })).unwrap();
     s.execute("shape.drop", &json!({ "master": "rectangle", "page": 0, "x": 4.0, "y": 4.0 })).unwrap();
     s.execute("file.save", &json!({})).unwrap();
@@ -117,10 +122,14 @@ fn a_drawing_not_saved_since_it_was_opened_carries_the_package_data_it_was_read_
     std::fs::write(&odg, drawing()).unwrap();
     let mut s = Session::new();
     s.execute("file.open", &json!({ "path": odg.to_str().unwrap() })).unwrap();
-    let as_read = PackageData::of(s.document().unwrap());
+    let mut read = s.document().unwrap().clone();
     let out = dir.join("one.diacraft");
     save_native(&mut s, "file.save_as", &out, out.clone(), NativeKind::Drawing).unwrap();
-    assert_eq!(data_of_diacraft(&out), as_read);
+    // A Save As records its time, the one thing that is not as it was read.
+    let time = s.document().unwrap().props.modified.clone();
+    assert_ne!(time, read.props.modified);
+    std::sync::Arc::make_mut(&mut read.props).modified = time;
+    assert_eq!(data_of_diacraft(&out), PackageData::of(&read));
 }
 
 /// A save that cannot read the file it stands on again says so in words and writes nothing: a file that does not read, and a room that is not there. A drawing that stands on no

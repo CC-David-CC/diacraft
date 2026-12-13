@@ -7,7 +7,7 @@ use diacraft_doc::{CellAddr, CellEdit, Owner, SheetRef, Value, WriteOrigin};
 use diacraft_engine::draw::shown_text_view;
 use diacraft_ui_egui::DiacraftApp;
 use diacraft_ui_egui::render_worker::bundled_drawer;
-use diacraft_ui_egui::ribbon::spec::{CANVAS_MENU, LANE_MENU};
+use diacraft_ui_egui::ribbon::spec::{CANVAS_MENU, LANE_MENU, PHASE_MENU};
 use egui::{Event, Key, Modifiers, Pos2};
 use serde_json::json;
 
@@ -76,7 +76,7 @@ fn locked_rectangle() -> (Window, u32) {
 /// Both menus hold Edit Text right after Add Comment ("... Add Comment, Edit Text, Data ..."), running `window.editText`.
 #[test]
 fn the_shape_and_lane_menus_hold_edit_text_after_add_comment() {
-    for (name, menu) in [("CANVAS_MENU", CANVAS_MENU), ("LANE_MENU", LANE_MENU)] {
+    for (name, menu) in [("CANVAS_MENU", CANVAS_MENU), ("LANE_MENU", LANE_MENU), ("PHASE_MENU", PHASE_MENU)] {
         let at = menu.iter().position(|c| c.id == "CanvasAddComment").unwrap_or_else(|| panic!("{name} has no Add Comment"));
         let row = menu.get(at + 1).unwrap_or_else(|| panic!("{name} ends at Add Comment"));
         assert_eq!((row.id, row.label, row.command), ("CanvasEditText", "Edit Text", Some("window.editText")), "{name}");

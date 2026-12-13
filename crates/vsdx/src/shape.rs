@@ -11,7 +11,6 @@
 //! resolver treats the shape as unlinked. In a master part neither is read (a master step is one level), so a master cannot name a master,
 //! and no cycle of masters can be made: the attributes are kept in `raw`.
 
-use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use diacraft_doc::{Connect, Connects, ForeignData, Kept, Media, RawAttrs, RawNode, Shape, ShapeList, ShapeType, Sheet, Text, TextPart};
@@ -35,10 +34,12 @@ pub(crate) struct PartState<'a> {
     pub is_master: bool,
     /// The part's relationships, for the pictures its shapes name.
     pub rels: &'a RelMap,
-    /// Shapes read from this part so far, nested ones counted.
+    /// `Shape` elements read from this part so far, nested ones counted, deleted-member markers with them: what the caps bound.
     pub shapes: usize,
-    /// The shape `ID`s met in this part so far, with whether the shape was deleted, for the warning about an `ID` used twice.
-    pub ids: std::collections::HashMap<u32, bool>,
+    /// How many of those are deleted-member markers, which are no shapes and are left out of what the report counts.
+    pub markers: usize,
+    /// The shape `ID`s met in this part so far, for the warning about an `ID` used twice.
+    pub ids: std::collections::HashSet<u32>,
     /// The `Id`s of the part's relationships that a picture was loaded through and whose rows say no more than the picture's fields do (`held.rs`): the first
     /// row of each is the picture's, and is not held.
     pub derived: Derived,
@@ -158,20 +159,17 @@ impl Reader<'_> {
         }
         if !has_id {
             self.notes.warn("shape_without_id", || format!("a shape in {} has no ID and is read as ID 0", ps.name.escape_debug()));
-        } else if id_is_a_number {
+        } else if id_is_a_number && !shape.del && !ps.ids.insert(shape.id) {
             // (`ID="007"` is the number 7 with its text kept, and 7 again is a repeat; `ID="x"` is no number, was warned of, and is not tracked.)
             // An `ID` used twice in a part: a reference to it finds the first shape, in document order (a shape before its children, a
-            // shape before its next sibling), and the later one is read and kept all the same. 487 of the sample files' 495 are between shapes one of
-            // which is deleted (`Del="1"`), which the other class says.
-            match ps.ids.entry(shape.id) {
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(shape.del);
-                }
-                Entry::Occupied(first) => {
-                    let class = if *first.get() || shape.del { "duplicate_shape_id_deleted" } else { "duplicate_shape_id" };
-                    self.notes.warn(class, || format!("two shapes in {} have ID {}; a reference finds the first", ps.name.escape_debug(), shape.id));
-                }
-            }
+            // shape before its next sibling), and the later one is read and kept all the same. A deleted-member marker is no shape and takes no part
+            // Files give every one of them the `ID` 4294967295.
+            self.notes
+                .warn("duplicate_shape_id", || format!("two shapes in {} have ID {}; a reference finds the first", ps.name.escape_debug(), shape.id));
+        }
+        if shape.del {
+            ps.markers += 1;
+            self.markers += 1;
         }
         self.check_links(ps, &shape, &sheet);
 
@@ -254,7 +252,7 @@ impl Reader<'_> {
         {
             self.check_master_shape(ps, ms, master_scope);
         }
-        self.note_sheet(&sheet);
+        self.note_sheet(&mut sheet, &tally)?;
         shape.sheet = self.share_sheet(sheet, &tally);
         Ok(shape)
     }

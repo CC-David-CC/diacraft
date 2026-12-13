@@ -179,6 +179,8 @@ impl PageIndex {
         {
             return Some(Arc::clone(&entry.facts));
         }
+        #[cfg(test)]
+        SHAPES_READ.with(|read| read.set(read.get().saturating_add(chunk.len())));
         let mut facts = Facts {
             lowest: u32::MAX,
             highest: 0,
@@ -198,9 +200,12 @@ impl PageIndex {
         let first = at.saturating_mul(CHUNK);
         for place in first..first.saturating_add(chunk.len()) {
             let Some(shape) = list.get(place) else { break };
-            facts.lowest = facts.lowest.min(shape.id);
-            facts.highest = facts.highest.max(shape.id);
-            facts.count = facts.count.saturating_add(1);
+            // A deleted-member marker is no shape: its `ID` keeps none from a new shape, and it is not counted.
+            if !shape.del {
+                facts.lowest = facts.lowest.min(shape.id);
+                facts.highest = facts.highest.max(shape.id);
+                facts.count = facts.count.saturating_add(1);
+            }
             let typed = declares_a_structure(&shape.sheet);
             facts.typed_inside |= typed;
             facts.ties_or_type |= typed || shape.sheet.cell("Relationships").is_some();
@@ -275,7 +280,7 @@ impl PageIndex {
             for place in first..first.saturating_add(CHUNK) {
                 let Some(shape) = list.get(place) else { break };
                 let step = u32::try_from(place).ok()?;
-                if shape.id == id {
+                if shape.id == id && !shape.del {
                     return Some(vec![step]);
                 }
                 if depth < MAX_SHAPE_DEPTH
@@ -371,6 +376,12 @@ impl KeptPageIndex {
     pub(crate) fn clear(&self) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = PageIndex::kept();
     }
+}
+
+// How many shapes the index has read on this thread, for the tests that hold a command to reading a page once and not once for each shape of it.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SHAPES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 thread_local! {

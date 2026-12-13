@@ -221,6 +221,23 @@ fn stencil_lengths(stencil: &StencilSpec, k: f64, blank: bool) -> Lengths {
 
 // ---- the sweep: the lengths on paper ----------------------------------------------------------------------------------------------------
 
+/// Whether the cell `name` of `id` is of a text block that is as wide as its words: words keep their size on paper, so within the range they take more of the drawing's
+/// units, and a measure's label is another number on a page of another scale. The sweeps hold every other length of these masters.
+fn follows_its_words(id: &str, name: &str) -> bool {
+    const WORDED: [&str; 8] = [
+        "dimensioning-engineering.aligned-uneven",
+        "dimensioning-engineering.aligned-out-uneven",
+        "drawing-tools.horizontal-measure",
+        "drawing-tools.vertical-measure",
+        "ee-telecom.switching-stage",
+        "ee-transmission-paths-classic.3-line-bus-elbow",
+        // An actor's name hangs under the figure as wide as its words (M6, M6).
+        "uml-communication.actor",
+        "uml-usecase.actor",
+    ];
+    matches!(name, "TxtWidth" | "TxtLocPinX") && WORDED.contains(&id)
+}
+
 /// **The ruling, one stencil.** Every master of the stencil, dropped at 1:20, 1:100 and 20:1, has each of its lengths as long on paper as it is at 1:1: the frame, the text block, each row
 /// of each section of geometry and of connection points, the margin of a container, in the shape and in every member. The test names each master that fails, with its first lengths that differ.
 fn sweep_on_paper(stencil: &str) {
@@ -254,7 +271,7 @@ fn sweep_on_paper(stencil: &str) {
             // its master gives it (connection points along the line) are held here all the same, and its path at 1:20 and 1:100.
             let routed = (k < 1.0 && find_master(id).is_some_and(|spec| spec.is_connector() && !spec.is_fixed_1d())) || notation_route(id);
             for (name, n) in want {
-                if routed && name.starts_with("Geometry") {
+                if routed && name.starts_with("Geometry") || follows_its_words(id, name) {
                     continue;
                 }
                 if let Some(one) = at_one.get(name)
@@ -288,8 +305,34 @@ fn notation_route(id: &str) -> bool {
         "entity-relationship.",
         "data-flow.",
     ];
-    STENCILS.iter().any(|p| id.starts_with(p)) && find_master(id).is_some_and(|spec| spec.is_connector() && !spec.is_fixed_1d())
+    (STENCILS.iter().any(|p| id.starts_with(p)) || SQUARE.contains(&id))
+        && find_master(id).is_some_and(|spec| spec.is_connector() && !spec.is_fixed_1d())
 }
+
+/// The Dynamic connectors that drop as far down as across (26 mm each way, or 25.4 mm): between such ends neither leg is the longer, and which the router takes first differs with the page's
+/// scale, as for the others of [`notation_route`].
+const SQUARE: [&str; 20] = [
+    "computers-3d.dynamic-connector",
+    "computers.dynamic-connector",
+    "detailed-network-3d.dynamic-connector",
+    "network-3d.dynamic-connector",
+    "network-locations-3d.dynamic-connector",
+    "network-symbols-3d.dynamic-connector",
+    "network.dynamic-connector",
+    "orgchart-raised.dynamic-connector",
+    "orgchart-round.dynamic-connector",
+    "orgchart-shaded.dynamic-connector",
+    "orgchart-side-bar.dynamic-connector",
+    "orgchart-spacious.dynamic-connector",
+    "orgchart-split.dynamic-connector",
+    "orgchart-stack.dynamic-connector",
+    "orgchart-tab.dynamic-connector",
+    "orgchart-underline.dynamic-connector",
+    "orgchart.dynamic-connector",
+    "rack-servers-3d.dynamic-connector",
+    "servers-3d.dynamic-connector",
+    "timeline.dynamic-connector",
+];
 
 /// **Within the range nothing changes**, one stencil: a drop at 1:2, 1:4, 1:8, 2:1 or 8:1 keeps the master's lengths in drawing units, which are the ones it has at 1:1.
 fn sweep_within_range(stencil: &str) {
@@ -306,8 +349,19 @@ fn sweep_within_range(stencil: &str) {
                 continue;
             }
             // A classifier is as tall as its items, and a Member as tall as its words need on this page: its height follows the page's scale within the range
-            // (`stencil::uml_class::tests` holds the sum).
-            if matches!(id, "uml-class.class" | "uml-class.interface" | "uml-class.enumeration") {
+            // (`stencil::uml_class::tests` holds the sum). Crow's Foot's entities are lists too (Entity with Keys drops an Entity), and an attribute as tall as its words need (
+            // `tests/it/crows_foot_lists.rs`).
+            if matches!(
+                id,
+                "uml-class.class"
+                    | "uml-class.interface"
+                    | "uml-class.enumeration"
+                    | "crows-foot.entity"
+                    | "crows-foot.entity-with-attributes"
+                    | "crows-foot.entity-with-keys"
+                    | "crows-foot.attribute"
+                    | "crows-foot.primary-key-attribute"
+            ) {
                 continue;
             }
             let (Some(want), Some(got)) = (base.get(id), scaled.get(id)) else {
@@ -320,7 +374,7 @@ fn sweep_within_range(stencil: &str) {
             };
             let wrong: Vec<String> = got
                 .iter()
-                .filter(|(name, _)| !(notation_route(id) && name.starts_with("Geometry")))
+                .filter(|(name, _)| !(notation_route(id) && name.starts_with("Geometry") || follows_its_words(id, name)))
                 .filter(|(name, n)| want.get(*name).is_some_and(|one| !near(**n, *one)))
                 .map(|(name, n)| format!("{name}: {n}"))
                 .collect();

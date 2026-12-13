@@ -35,7 +35,7 @@
 //! assert!(matches!(parsed.topic.doc.blocks.get(1), Some(Block::Para(t)) if matches!(t.spans.first(), Some(Span::Text(_)))));
 //! ```
 //!
-//! The crate depends on `unicode-normalization` and nothing else, names no app, and has no TOML, no serde and no logging: the host decides what to do with the problems a read
+//! The crate depends on `icu_normalizer` and `icu_properties` and nothing else, names no app, and has no TOML, no serde and no logging: the host decides what to do with the problems a read
 //! reports (a checker fails on any; the app skips the row or topic and logs).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -48,6 +48,8 @@ pub mod fold;
 pub mod header;
 pub mod host;
 pub mod index;
+#[cfg(kani)]
+mod kani_proofs;
 pub mod md;
 pub mod nav;
 pub mod rank;
@@ -60,7 +62,7 @@ mod embedded;
 mod inline;
 
 pub use bundle::{Bundle, Parts, from_parts};
-pub use embedded::embedded;
+pub use embedded::{embedded, embedded_topics};
 pub use header::{Header, KeyLines, SiteFields};
 pub use md::{Block, CodeLang, Doc, Item, List, Parsed, Span, Target, Text, Topic, parse};
 

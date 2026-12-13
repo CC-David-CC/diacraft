@@ -381,8 +381,11 @@ fn the_report_masters_list_the_class_and_an_empty_page_gives_a_message() {
 fn a_valve_dropped_on_a_pipeline_splits_it_and_undo_restores_the_one_pipeline() {
     let mut s = drawing("metric");
     let pipe = dropped(&run(&mut s, "shape.drop", json!({"master": "pe-pipelines.major-pipeline", "page": 1, "x": 4.0, "y": 4.0})));
+    // A pipeline drops between ends that are not level, and routes as any connector; made straight, it runs at 45 degrees down.
+    run(&mut s, "connector.style", json!({"style": "straight", "ids": [pipe]}));
     let end = |s: &Session, cell: &str| held(s, pipe, &CellAddr::direct(cell)).unwrap();
     let direction = (end(&s, "EndY") - end(&s, "BeginY")).atan2(end(&s, "EndX") - end(&s, "BeginX"));
+    assert!((direction + std::f64::consts::FRAC_PI_4).abs() < 1e-6, "{direction}");
     let before = s.document().unwrap().clone();
     let steps = s.history().map_or(0, |h| h.undo_len());
     let answer = run(&mut s, "shape.drop", json!({"master": "pe-valves-fittings.gate-valve", "page": 1, "x": 4.0, "y": 4.0}));
@@ -458,15 +461,18 @@ fn a_valve_in_the_corner_of_an_elbowed_pipeline_splits_nothing() {
     assert!(answer.get("split").is_none(), "an elbow is not a straight pipeline: {answer}");
 }
 
-/// Each pipeline master, straight as it drops, is split by a valve dropped on its middle.
+/// Each pipeline master, made straight, is split by a valve dropped on its middle, which turns to it.
 #[test]
 fn each_pipeline_master_is_split_by_a_valve_dropped_on_it() {
     for variant in ["major-pipeline", "major-pipeline-r", "major-pipeline-l", "minor-pipeline", "minor-pipeline-r", "minor-pipeline-l"] {
         let mut s = drawing("metric");
         let master = format!("pe-pipelines.{variant}");
         let pipe = dropped(&run(&mut s, "shape.drop", json!({"master": master, "page": 1, "x": 4.0, "y": 4.0})));
+        run(&mut s, "connector.style", json!({"style": "straight", "ids": [pipe]}));
         let answer = run(&mut s, "shape.drop", json!({"master": "pe-valves-fittings.gate-valve", "page": 1, "x": 4.0, "y": 4.0}));
         assert_eq!(answer["split"]["cut"], pipe, "{variant}: {answer}");
+        let angle = held(&s, dropped(&answer), &CellAddr::direct("Angle")).unwrap();
+        assert!((angle + std::f64::consts::FRAC_PI_4).abs() < 1e-6, "{variant}: the valve turned to the pipeline: {angle}");
     }
 }
 

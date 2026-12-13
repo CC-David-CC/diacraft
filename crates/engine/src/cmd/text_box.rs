@@ -9,12 +9,13 @@ use diacraft_doc::Document;
 use serde_json::{Value, json};
 
 use super::arrange::degrees;
-use super::params::{optional_number, optional_whole, page_for, required_number, units_per_inch};
+use super::params::{optional_bool, optional_number, optional_whole, page_for, required_number, units_per_inch};
 use super::{CommandSpec, has_document, optional_text, required_u32};
 use crate::Session;
 use crate::draw::{self, Turn};
 use crate::error::{Result, bad, failed};
-use crate::stencil::{TEXT_BOX_HEIGHT, TEXT_BOX_WIDTH};
+use crate::stencil::text_box_size;
+use crate::undo_label;
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -26,9 +27,10 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "page: whole number, the id of the page; \
              x: number, where the box's centre goes, in inches from the page's left edge; \
              y: number, where the box's centre goes, in inches from the page's bottom edge; \
-             width: number, optional, more than 0, the box's width in inches (default 1); \
-             height: number, optional, more than 0, the box's height in inches (default 0.25); \
-             text: text, optional, what the box says (default nothing)",
+             width: number, optional, more than 0, the box's width in inches (default 1, or 0.3194 for a vertical box); \
+             height: number, optional, more than 0, the box's height in inches (default 0.25, or 2.1111 for a vertical box); \
+             text: text, optional, what the box says (default nothing); \
+             vertical: boolean, optional, true for a vertical text box, whose words run down it (`TextDirection` 1, default false)",
             has_document,
             add_box
         ),
@@ -97,18 +99,21 @@ fn add_box(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "text.box";
     let page = required_u32(p, "page", ID)?;
     let (x, y) = (required_number(p, "x", ID)?, required_number(p, "y", ID)?);
-    let width = optional_number(p, "width", ID)?.unwrap_or(TEXT_BOX_WIDTH);
-    let height = optional_number(p, "height", ID)?.unwrap_or(TEXT_BOX_HEIGHT);
+    let vertical = optional_bool(p, "vertical", ID)?.unwrap_or(false);
+    let own = text_box_size(vertical);
+    let width = optional_number(p, "width", ID)?.unwrap_or(own.0);
+    let height = optional_number(p, "height", ID)?.unwrap_or(own.1);
     let text = optional_text(p, "text", ID)?.unwrap_or("");
     // The `ID` is above every one the session has given on the page and the file it saved from holds (`Session::id_floor`).
     let above = s.id_floor(page);
     let k = scale(s, page);
-    let info = s.edit("Add text box", |doc| {
-        let info =
-            draw::add_text_box_above(doc, page, (x * k, y * k), (width * k, height * k), text, above).map_err(|problem| problem.into_engine(ID))?;
-        // A page that has a theme gives it to the box (`theme/apply.rs`): the text takes the theme's colour and face, and the box keeps
+    let follow = s.apply_theme_to_new_shapes();
+    let info = s.edit(undo_label::SET_TEXT, |doc| {
+        let info = draw::add_text_box_above(doc, page, (x * k, y * k), (width * k, height * k), text, above, vertical)
+            .map_err(|problem| problem.into_engine(ID))?;
+        // A page that has a theme gives it to the box (`theme/apply.rs`) unless Apply Theme to New Shapes is off: the text takes the theme's colour and face, and the box keeps
         // the no fill and no line it is made with.
-        crate::theme::follow_page_theme(doc, page, info.id).map_err(|problem| problem.into_engine(ID))?;
+        crate::theme::new_shapes(doc, page, &[info.id], follow).map_err(|problem| problem.into_engine(ID))?;
         crate::draw::layers::join_active(doc, page, info.id).map_err(|problem| problem.into_engine(ID))?;
         // A page with Auto Size on grows to take the box in (`draw/page_fit.rs`), in the same undo step, as a dropped shape's does.
         draw::fit_page(doc, page, &[info.id]).map_err(|problem| problem.into_engine(ID))?;
@@ -120,20 +125,22 @@ fn add_box(s: &mut Session, p: &Value) -> Result<Value> {
 
 impl Session {
     /// A copy of the drawing holding the box `text.box` would make for the same words, and the box's `ID`: what the window's editor of a box not yet made draws while the words
-    /// are typed. The place and the size are in paper inches, a size not given being `text.box`'s own. **Nothing in the session changes.** `None` when there is no drawing, or the
-    /// box cannot be made.
+    /// are typed. The place and the size are in paper inches, a size not given being `text.box`'s own, and `vertical` as `text.box` takes it. **Nothing in the session changes.**
+    /// `None` when there is no drawing, or the box cannot be made.
     pub fn preview_text_box(
         &self,
         page: u32,
         (x, y): (f64, f64),
         (width, height): (Option<f64>, Option<f64>),
         text: &str,
+        vertical: bool,
     ) -> Option<(Document, u32)> {
         let mut doc = self.document()?.clone();
         let k = units_per_inch(&doc, page);
-        let size = (width.unwrap_or(TEXT_BOX_WIDTH) * k, height.unwrap_or(TEXT_BOX_HEIGHT) * k);
-        let info = draw::add_text_box_above(&mut doc, page, (x * k, y * k), size, text, self.id_floor(page)).ok()?;
-        crate::theme::follow_page_theme(&mut doc, page, info.id).ok()?;
+        let own = text_box_size(vertical);
+        let size = (width.unwrap_or(own.0) * k, height.unwrap_or(own.1) * k);
+        let info = draw::add_text_box_above(&mut doc, page, (x * k, y * k), size, text, self.id_floor(page), vertical).ok()?;
+        crate::theme::new_shapes(&mut doc, page, &[info.id], self.apply_theme_to_new_shapes()).ok()?;
         crate::draw::layers::join_active(&mut doc, page, info.id).ok()?;
         Some((doc, info.id))
     }

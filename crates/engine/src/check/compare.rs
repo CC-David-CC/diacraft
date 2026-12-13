@@ -18,6 +18,7 @@ use diacraft_doc::{
     Cell, CellAddr, DefFamily, Definition, Document, ForeignData, Format, MAX_SHAPE_DEPTH, Master, Owner, Page, PartRole, Resolver, Row, RowKey,
     Section, Shape, ShapeList, ShapeRef, ShapeType, Sheet, SheetRef, Style, Text, TextPart, ValueKind,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::cells::{self, Same, class_of, is_default, is_drawn_default, kind_of, own_formula, same_formula};
 use super::class::{ALL, Class};
@@ -181,7 +182,7 @@ impl<'d> Named<'d> {
 /// The plain `text:span`s of a paragraph that hold values of their style no cell says, by where they begin.
 fn plain_runs_that_hold_values(runs: &[diacraft_doc::OdfRun]) -> Vec<&diacraft_doc::OdfRun> {
     let mut held: Vec<&diacraft_doc::OdfRun> = runs.iter().filter(|r| r.element.is_none() && r.from < r.to && !r.style.held.is_empty()).collect();
-    held.sort_by_key(|r| r.from);
+    held.shared_sort_by_key(|r| r.from);
     held
 }
 
@@ -309,6 +310,8 @@ pub(crate) struct Compare<'d> {
     splice: Option<Splice<'d>>,
     /// Whether the file is an `.odg` the model writer made ([`Compare::for_odg_model`]).
     odg_model: bool,
+    /// What the shapes show of the effect cells they do not hold, now and as the drawing was read or saved ([`Compare::with_shown`]).
+    shown: (diacraft_odg::ShownEffects, diacraft_odg::ShownEffects),
     /// Whether the shape in hand is one a save into the file rewrote ([`Compare::rewritten`]).
     rewritten_here: bool,
     /// The `Character`, `Paragraph` and `Tabs` rows the text of the shape in hand names, as (the section's first letter, `IX`), for a splice: a row nothing names is no content.
@@ -615,6 +618,7 @@ impl<'d> Compare<'d> {
             unlabelled_here: false,
             splice: None,
             odg_model: false,
+            shown: Default::default(),
             rewritten_here: false,
             named_rows: None,
             muted: 0,
@@ -665,6 +669,13 @@ impl<'d> Compare<'d> {
     /// a difference of a cell is counted as ever.
     pub(crate) fn for_odg_model(mut self) -> Compare<'d> {
         self.odg_model = true;
+        self
+    }
+
+    /// This comparison knowing what the shapes show of the effect cells that they do not hold: the writer makes their extrusion from that, so what the drawing kept of an earlier one
+    /// is not asked for.
+    pub(crate) fn with_shown(mut self, (now, before): super::Shown<'_>) -> Compare<'d> {
+        self.shown = (Arc::clone(now), Arc::clone(before));
         self
     }
 
@@ -734,8 +745,10 @@ impl<'d> Compare<'d> {
     /// Whether the shape is one a save into the file has rewritten (**only for a splice**): the drawing held it otherwise when the file was last read or saved, or an earlier save found it so. A shape the
     /// drawing did not hold then is new, and is compared whole.
     fn rewritten(&mut self, shape: &Shape, page: Option<u32>, inside: bool) -> bool {
+        // A theme that changed changes what a shape shows and none of its cells, and the save wrote its extrusion again.
+        let shows_other = page.is_some_and(|page| self.shown.0.get(&(page, shape.id)) != self.shown.1.get(&(page, shape.id)));
         let Some(splice) = self.splice.as_mut() else { return false };
-        let said = inside || page.is_some_and(|page| splice.said.unwritten.contains(&(page, shape.id)));
+        let said = inside || shows_other || page.is_some_and(|page| splice.said.unwritten.contains(&(page, shape.id)));
         let changed = said
             || splice
                 .unedited
@@ -1755,6 +1768,12 @@ impl<'d> Compare<'d> {
         if !self.attrs_kept(&before.raw, &after.raw) || !self.nodes_kept(&before.passthrough, &after.passthrough) {
             self.count(Class::KeptData, 1, || "what the shape kept beside its cells (attributes and elements)".to_owned());
         }
+        // A shape that shows a bevel or a turn it does not hold has its extrusion written from what it shows.
+        let (shown_now, shown_was) = match at.0.owner {
+            Owner::Page(page) => (self.shown.0.get(&(page, before.id)).map(Arc::clone), self.shown.1.get(&(page, before.id)).map(Arc::clone)),
+            _ => (None, None),
+        };
+        let shows_other = shown_now.is_some() || shown_was.is_some();
         if let Some(wanted) = before.ext.get() {
             let found = after.ext.get();
             let have: &[diacraft_doc::Held] = found.map_or(&[], |f| f.odf.held.as_slice());
@@ -1767,6 +1786,16 @@ impl<'d> Compare<'d> {
                 if outline_back && self.meter.charge(asked.len()) {
                     let wanted = |h: &&diacraft_doc::Held| !kept::spells_the_cells(h) && !diacraft_odg::write::is_stale_path(h, &before.sheet);
                     asked = std::borrow::Cow::Owned(asked.iter().filter(wanted).cloned().collect());
+                }
+                // An extrusion whose cells changed since the read is written from them: what the reader recorded of the old one is not asked for. So is one the writer of the model makes again
+                // though no cell changed (an inherited bevel the shape takes no more).
+                let remade = self.odg_model && diacraft_odg::write::remakes_extrusion(before, shown_now.as_deref(), shown_was.as_deref());
+                let old = |h: &diacraft_doc::Held| {
+                    diacraft_odg::write::is_stale_extrusion(h, &before.sheet)
+                        || (shows_other || remade) && diacraft_odg::write::is_extrusion_record(h)
+                };
+                if self.meter.charge(asked.len()) && asked.iter().any(old) {
+                    asked = std::borrow::Cow::Owned(asked.iter().filter(|h| !old(h)).cloned().collect());
                 }
                 kept::held_lost_with_outline(&asked, have, &self.meter, || {
                     let Some(found) = found else { return false };
@@ -1795,6 +1824,11 @@ impl<'d> Compare<'d> {
             if text_block_back {
                 wanted_kept = kept::without_flip_attributes(&wanted_kept, &self.meter);
                 kept = found_kept.insert(kept::without_flip_attributes(kept, &self.meter));
+            }
+            if shows_other || self.odg_model && diacraft_odg::write::remakes_extrusion(before, shown_now.as_deref(), shown_was.as_deref()) {
+                wanted_kept = kept::without_extrusion_attributes(&wanted_kept, &self.meter);
+                let found = kept::without_extrusion_attributes(kept, &self.meter);
+                kept = found_kept.insert(found);
             }
             if !rewritten && !self.kept_kept(&wanted_kept, kept) {
                 let class = kept_class(&wanted_kept, kept);

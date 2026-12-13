@@ -45,6 +45,14 @@ pub const MAX_CLIP_POINTS: u64 = 250_000;
 /// The most UTF-16 units of one text record, below the reader's 65,536 characters. A longer piece is split at a glyph.
 pub const MAX_TEXT_UNITS: usize = 8_192;
 
+/// The highest font a run of text is given, in logical units: the reference diagramming program's Ungroup reads no height above
+/// it, and 240 twips are 12 pt, so a run above 12 pt is written in units of a whole number of twips.
+pub const MAX_TEXT_HEIGHT: i32 = 240;
+
+/// The largest `low`, an em over [`MAX_TEXT_HEIGHT`] rounded up, from which the search for a run's twips to a unit starts: a
+/// run of more than 100 × 240 twips (1,200 pt) would start past it and is written in twips, as a run of 12 pt or less is.
+pub const MAX_LOW_TWIPS_PER_UNIT: i32 = 100;
+
 /// The longest side of one picture in the copy, in its pixels (the reader's `MAX_BITMAP_SIDE`).
 pub const MAX_PICTURE_SIDE: u32 = 16_384;
 

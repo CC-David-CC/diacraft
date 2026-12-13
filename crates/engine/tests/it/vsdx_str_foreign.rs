@@ -3,8 +3,8 @@
 //! Gave the `Value` of a `User` or `Field` row that holds a text the unit `STR` in every file DiaCraft writes. The reference recheck of 0.2.4 found that the model route did it for a
 //! drawing that came out of the package of another program: a file whose extended properties name another program (any program that is not DiaCraft), with a `User` row whose `Value` is
 //! a text and says no unit, gained `U="STR"` on the trip through `.diacraft` (the content check of the trip counted one difference and its model check turned false, and one file of the corpus was
-//! changed so). A save into the file kept the cell as it was. **The units are DiaCraft's to state in a drawing that came from no VSDX package, or from one whose extended properties name DiaCraft**
-//! (`diacraft_doc::string_unit::units_are_ours_to_state`), and in no other: the cell is the other program's.
+//! changed so). A save into the file kept the cell as it was. **A save from the model states the units only in a drawing that came from no VSDX package, or from one whose extended properties name
+//! DiaCraft** (`diacraft_doc::units_are_ours_to_state`). A save into a file adds none to a cell the file holds, whatever it names (owner, 2026-12-07).
 //!
 //! **A date field** (a `Field` row whose `Type` is 5) is typed by its `Type`, and its cached value is a date's: a text that no date can be read from, in a drawing that holds no time, stays as it was
 //! read (it was given `STR` by the same pass, where the files hold `U` `DATE` and a date), and a text a date is read from is the date with `DATE`.
@@ -155,11 +155,153 @@ fn a_package_that_names_no_program_is_another_programs_too() {
         package_with(&app("x"), 'P', 'F').pkg().without_rels_of_type("/", &format!("{}extended-properties", diacraft_testkit::package::OD)).build();
     let dir = Dir::new();
     let found = user_values(&through_diacraft(&bytes, &dir));
-    assert_eq!(found.iter().map(|(_, _, said)| said.clone()).collect::<Vec<_>>(), vec![birch('F')], "no `Application` is no DiaCraft");
+    assert_eq!(found.iter().map(|(_, _, said)| said.clone()).collect::<Vec<_>>(), vec![birch('F')], "a package with no `Application` keeps its cell");
+}
+
+// ---- another program's field rows are whole ----------------------------------------------------------------------------------------------
+
+/// The `Field` sections of the part whose name ends with `suffix`, in file order: the rows of each as the cells `(N, V, U, F)` of the row.
+fn field_sections_of(bytes: &[u8], suffix: &str) -> Vec<Vec<Vec<(String, Said)>>> {
+    fn find<'a>(el: &'a El, out: &mut Vec<&'a El>) {
+        if el.is("Section") && el.attr("N") == Some("Field") {
+            out.push(el);
+        }
+        for child in &el.children {
+            if let Node::El(child) = child {
+                find(child, out);
+            }
+        }
+    }
+    let package = diacraft_opc::Package::read(bytes, &diacraft_opc::Limits::default()).expect("a package");
+    let name = package.parts().find(|p| p.ends_with(suffix)).unwrap_or_else(|| panic!("no part ends with {suffix}")).to_owned();
+    let root = parse(package.part(&name).expect("the part")).expect("xml");
+    let mut sections = Vec::new();
+    find(&root, &mut sections);
+    sections
+        .into_iter()
+        .map(|section| {
+            section
+                .elements()
+                .filter(|row| row.is("Row"))
+                .map(|row| {
+                    row.elements()
+                        .filter(|cell| cell.is("Cell"))
+                        .map(|cell| {
+                            let get = |attr: &str| cell.attr(attr).map(str::to_owned);
+                            (get("N").unwrap_or_default(), (get("V"), get("U"), get("F")))
+                        })
+                        .collect()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The cell `name` of a row of [`field_sections_of`]: `(V, U, F)`.
+fn field_cell(row: &[(String, Said)], name: &str) -> Option<Said> {
+    row.iter().find(|(cell, _)| cell == name).map(|(_, said)| said.clone())
+}
+
+/// A package whose page has a shape that stands for a master and holds two field rows: one of its own with a value and no `Type` and no `Format`, and one that inherits its
+/// master's row. The page has a shape of no master with a field row of its own, and the master's own rows have no `Type` and no `Format` either. `application` names the
+/// program that wrote the package.
+fn package_with_fields(application: &str) -> Vec<u8> {
+    let master = r#"<Section N="Field"><Row IX="0"><Cell N="Value" V="5" F="PAGENUMBER()"/></Row><Row IX="1"><Cell N="Value" V="Ann Lee" F="Prop.Name"/></Row></Section>"#;
+    let rows = r#"<Section N="Field"><Row IX="0"><Cell N="Value" V="plan.odg" F="FILENAME()"/></Row><Row IX="1"><Cell N="Value" V="Ann Lee" F="Inh"/></Row></Section>"#;
+    let own = r#"<Section N="Field"><Row IX="0"><Cell N="Value" V="7" F="PAGECOUNT()"/></Row></Section>"#;
+    let page =
+        format!("{}{}", shape_with(11, " Type=\"Shape\" Master=\"1\"", &format!("{}{rows}", units())), shape(12, &format!("{}{own}", units())));
+    VsdxBuilder::new()
+        .app(&app(application))
+        .master(MasterSpec::new(1, "Box").shapes(&shape(5, &format!("{}{master}", units()))))
+        .page(PageSpec::new(1, "Page-1").shapes(&page))
+        .build()
+}
+
+/// The rows of the other program's package are left whole: no `Type` and no `Format` are added to a row, inheriting or not, and a `Value` keeps its text and says no unit.
+#[test]
+fn another_programs_field_rows_are_left_whole_through_a_diacraft_file() {
+    let bytes = package_with_fields("Other Writer 9");
+    let dir = Dir::new();
+    let out = through_diacraft(&bytes, &dir);
+    let page = field_sections_of(&out, "/pages/page1.xml");
+    assert_eq!(page.len(), 2, "the shape of the master and the one of no master: {page:?}");
+    let instance = &page[0];
+    assert_eq!(instance.len(), 2, "two field rows:\n{instance:?}");
+    assert_eq!(field_cell(&instance[0], "Type"), None, "no `Type` is added to the shape's own row");
+    assert_eq!(field_cell(&instance[0], "Format"), None, "no `Format` is added to the shape's own row");
+    assert_eq!(
+        field_cell(&instance[0], "Value"),
+        Some((Some("plan.odg".to_owned()), None, Some("FILENAME()".to_owned()))),
+        "the value is as it was read"
+    );
+    assert_eq!(field_cell(&instance[1], "Type"), None, "the row that inherits takes no `Type`");
+    assert_eq!(field_cell(&instance[1], "Format"), None, "the row that inherits takes no `Format`");
+    assert_eq!(
+        field_cell(&instance[1], "Value"),
+        Some((Some("Ann Lee".to_owned()), None, Some("Inh".to_owned()))),
+        "the cached value of the inheriting row is as it was read"
+    );
+    // A shape of no master: its own row stays whole as well.
+    let plain = &page[1];
+    assert_eq!(plain.len(), 1, "one field row:\n{plain:?}");
+    assert_eq!(field_cell(&plain[0], "Type"), None, "no `Type` is added to a row of a shape of no master");
+    assert_eq!(field_cell(&plain[0], "Format"), None, "no `Format` is added to a row of a shape of no master");
+    assert_eq!(field_cell(&plain[0], "Value"), Some((Some("7".to_owned()), None, Some("PAGECOUNT()".to_owned()))), "the value is as it was read");
+    // The master's own rows are left whole too.
+    let master = &field_sections_of(&out, "/masters/master1.xml")[0];
+    assert_eq!(master.len(), 2, "two field rows:\n{master:?}");
+    for (i, want) in [("5", "PAGENUMBER()"), ("Ann Lee", "Prop.Name")].into_iter().enumerate() {
+        assert_eq!(field_cell(&master[i], "Type"), None, "master row {i}");
+        assert_eq!(field_cell(&master[i], "Format"), None, "master row {i}");
+        assert_eq!(
+            field_cell(&master[i], "Value"),
+            Some((Some(want.0.to_owned()), None, Some(want.1.to_owned()))),
+            "master row {i}: the value is as it was read"
+        );
+    }
+}
+
+/// A package that names DiaCraft is DiaCraft's to complete, as it was before: the `Type`, the `Format` and the units are still given to the rows that lack them.
+#[test]
+fn a_file_that_names_diacraft_still_has_its_field_rows_completed() {
+    let bytes = package_with_fields("DiaCraft");
+    let dir = Dir::new();
+    let out = through_diacraft(&bytes, &dir);
+    let page = field_sections_of(&out, "/pages/page1.xml");
+    assert_eq!(page.len(), 2, "the shape of the master and the one of no master: {page:?}");
+    // A shape that stands for a master takes its `Type` and its `Format` from the master's row; its own cached texts say `STR`.
+    let instance = &page[0];
+    assert_eq!(instance.len(), 2, "two field rows:\n{instance:?}");
+    assert_eq!(field_cell(&instance[0], "Type"), None, "the master's row gives the `Type`");
+    assert_eq!(field_cell(&instance[0], "Format"), None, "the master's row gives the `Format`");
+    assert_eq!(
+        field_cell(&instance[0], "Value"),
+        Some((Some("plan.odg".to_owned()), Some("STR".to_owned()), Some("FILENAME()".to_owned()))),
+        "the text says `STR`"
+    );
+    assert_eq!(field_cell(&instance[1], "Type"), None, "a row that inherits takes its `Type` from the master's row");
+    assert_eq!(field_cell(&instance[1], "Format"), None, "a row that inherits takes its `Format` from the master's row");
+    assert_eq!(
+        field_cell(&instance[1], "Value"),
+        Some((Some("Ann Lee".to_owned()), Some("STR".to_owned()), Some("Inh".to_owned()))),
+        "the cached text of an instance's own row says `STR`"
+    );
+    // A shape of no master has its row completed.
+    let plain = &page[1];
+    assert_eq!(field_cell(&plain[0], "Type"), Some((Some("2".to_owned()), None, None)), "the page count is a number");
+    assert_eq!(field_cell(&plain[0], "Format"), Some((Some("esc(0)".to_owned()), Some("STR".to_owned()), None)));
+    assert_eq!(field_cell(&plain[0], "Value"), Some((Some("7".to_owned()), None, Some("PAGECOUNT()".to_owned()))), "a number says no unit");
+    let master = &field_sections_of(&out, "/masters/master1.xml")[0];
+    assert_eq!(field_cell(&master[0], "Type"), Some((Some("2".to_owned()), None, None)), "the page number is a number");
+    assert_eq!(field_cell(&master[0], "Format"), Some((Some("esc(0)".to_owned()), Some("STR".to_owned()), None)));
+    assert_eq!(field_cell(&master[1], "Type"), Some((Some("0".to_owned()), None, None)));
+    assert_eq!(field_cell(&master[1], "Format"), Some((Some("@".to_owned()), Some("STR".to_owned()), None)));
+    assert_eq!(field_cell(&master[1], "Value").map(|(_, unit, _)| unit), Some(Some("STR".to_owned())));
 }
 
 #[test]
-fn a_file_that_names_diacraft_is_given_the_unit_on_both_routes() {
+fn a_file_that_names_diacraft_is_given_the_unit_from_the_model_and_keeps_its_cells_on_a_save_into_it() {
     for where_ in ['M', 'P'] {
         for kind in ['F', 'T', 'N'] {
             let bytes = package_with(&app("DiaCraft"), where_, kind).build();
@@ -168,7 +310,7 @@ fn a_file_that_names_diacraft_is_given_the_unit_on_both_routes() {
             let (_, _, formula) = birch(kind);
             let with_unit = vec![(Some("Birch".to_owned()), Some("STR".to_owned()), formula)];
             assert_eq!(said(&through_diacraft(&bytes, &dir)), with_unit, "the model route, {where_} {kind}");
-            assert_eq!(said(&splice(&bytes, &other)), with_unit, "a save into the file, {where_} {kind}");
+            assert_eq!(said(&splice(&bytes, &other)), vec![birch(kind)], "a save into the file, {where_} {kind}");
         }
     }
 }

@@ -26,10 +26,9 @@
 //! (the index is written from its tree, which R9 allows).
 //!
 //! **The part is written with no XML declaration**, by every writer that makes or patches it (here, and `model.rs` for the model writer): the solution parts of the files the VSDX application
-//! writes have none, and it logs an invalid parameter for one that starts with a declaration. A part a build before 0.2.4 wrote, which has one, is
-//! written without it when a save writes the part again, and **by any save that writes the file again, though DiaCraft's data did not change** (`drop_old_declaration`: an edit of anything, or a
-//! Save As; a save with no edit leaves the part's bytes as they are); what else stands before the root, a byte order mark or a comment, stays. The reader takes the part with the declaration
-//! or without it. Another program's solution part is never written here.
+//! writes have none, and it logs an invalid parameter for one that starts with a declaration. A part that has one loses it when a save writes the part
+//! again; what else stands before the root, a byte order mark or a comment, stays. A save with nothing of DiaCraft's data to write leaves the part's bytes as they are. The reader takes the part
+//! with the declaration or without it. Another program's solution part is never written here.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,7 +40,7 @@ use crate::carry::{BLOB_REL_TYPE, Built, PicturePlace};
 use crate::report::Variant;
 
 use super::build::element;
-use super::parts::{Tree, VIS, declaration_span, folder_of, rel_type, relative_target, without_declaration};
+use super::parts::{Tree, VIS, folder_of, rel_type, relative_target};
 use super::{Plan, R, WriteError};
 use crate::limits::Limits;
 use crate::ns::{NS_REL, Scope, ScopeExt};
@@ -49,20 +48,19 @@ use crate::ns::{NS_REL, Scope, ScopeExt};
 const CT_SOLUTIONS: &str = "application/vnd.ms-visio.solutions+xml"; // brand-ok: a content type the format defines
 const CT_SOLUTION: &str = "application/vnd.ms-visio.solution+xml"; // brand-ok: a content type the format defines
 
-/// What the file holds for DiaCraft.
-enum Held {
+/// What the file holds of a solution: DiaCraft's, or the shape data sets'.
+pub(super) enum Held {
     /// A part the writer can use: the index and the relationship that reach it, and its name.
     Part { index: String, rel_id: String, part: String },
-    /// The file has a solutions package or a `Solution` named `DiaCraft` that the writer cannot use, and why.
-    Unusable(&'static str),
-    /// No `Solution` named `DiaCraft`; the index to put the row in when the file has a usable one, else none (it is made).
+    /// The file has a solutions package or a `Solution` of the name that the writer cannot use, and why.
+    Unusable(String),
+    /// No `Solution` of the name; the index to put the row in when the file has a usable one, else none (it is made).
     None(Option<String>),
 }
 
-/// Whether an element is the `Data` of DiaCraft: that local name, in DiaCraft's URN or in the one earlier builds wrote (APPID: the save replaces a `Data` of either, where it is,
-/// with the model's, which is written in the current one, and never adds a second beside one that is there).
+/// Whether an element is the `Data` of DiaCraft: that local name, in DiaCraft's URN. The save replaces it, where it is, with the model's.
 pub(super) fn is_data(sc: &Scope, node: &Node) -> bool {
-    matches!(node, Node::El(e) if e.name.rsplit(':').next() == Some("Data") && sc.enter(e).uri_of_element(e).as_deref().is_some_and(diacraft_doc::is_diacraft_urn))
+    matches!(node, Node::El(e) if e.name.rsplit(':').next() == Some("Data") && sc.enter(e).uri_of_element(e).as_deref() == Some(diacraft_doc::DIACRAFT_URN))
 }
 
 /// The part each shape of a page or master of `doc` shows a picture of, by the shape's place: the file's own parts, for the model it was read as.
@@ -86,7 +84,7 @@ fn picture_parts(doc: &diacraft_doc::Document) -> HashMap<PicturePlace, String> 
 }
 
 /// Whether a `SolutionXML` holds nothing: no element, comment or instruction, and no text but blanks.
-fn holds_nothing(root: &El) -> bool {
+pub(super) fn holds_nothing(root: &El) -> bool {
     root.children.iter().all(|n| matches!(n, Node::Text(t) if t.trim().is_empty()))
 }
 
@@ -125,7 +123,7 @@ impl Plan<'_> {
             return Ok(());
         }
         self.edited = true;
-        match self.held_diacraft() {
+        match self.held_solution("DiaCraft") {
             Held::Part { index, rel_id, part } => self.patch_diacraft(&index, &rel_id, &part, now),
             Held::None(index) => {
                 if doc.diacraft.is_none() && now.items.is_empty() {
@@ -135,38 +133,11 @@ impl Plan<'_> {
             }
             Held::Unusable(why) => {
                 if doc.diacraft.is_some() || !now.items.is_empty() {
-                    self.not_saved(why);
+                    self.not_saved(&why);
                 }
                 Ok(())
             }
         }
-    }
-
-    /// **A save that writes the file again takes the XML declaration out of DiaCraft's part, though DiaCraft's data did not change.** A part a build before 0.2.4 wrote starts with one, which the
-    /// VSDX application logs as an invalid parameter before it drops the part; a file of those builds would keep losing its data to it when it is edited, as it would if only a change of the
-    /// data wrote the part again. The save is one that writes the file again when something was edited (the other steps of the plan say so in `edited`, this one runs after them) or when a
-    /// type is asked for (a Save As: `WriteOptions::variant`); **a save with no edit leaves the part's bytes as they are**. **The part is DiaCraft's by what it is**: the solution named `DiaCraft`
-    /// in the index, whose part is a `SolutionXML` named `DiaCraft` that reads as XML; what else it holds is not looked at. The declaration and the line end after it are cut from the file's own
-    /// bytes, and nothing else of the part changes (the part is not written from its tree). A part that is not that is left as it is, and so is another program's solution part, which is
-    /// never opened. Nothing here fails or warns: a part this does not take the declaration from is the file's, as before.
-    pub(super) fn drop_old_declaration(&mut self) -> R<()> {
-        if self.new_file || !(self.edited || self.opts.variant.is_some()) {
-            return Ok(());
-        }
-        let Held::Part { part, .. } = self.held_diacraft() else { return Ok(()) };
-        let Some(bytes) = self.bytes_of(&part) else { return Ok(()) };
-        // The cheap look first: a part with no declaration (every part these builds write) is neither parsed nor copied.
-        if declaration_span(bytes).is_none() || bytes.len() as u64 > Limits::default().max_solution_part_bytes {
-            return Ok(());
-        }
-        let Ok(tree) = Tree::parse(&part, bytes) else { return Ok(()) };
-        if !Scope::empty().enter(&tree.root).is(&tree.root, "SolutionXML") || tree.root.attr("Name") != Some("DiaCraft") {
-            return Ok(());
-        }
-        drop(tree);
-        let out = without_declaration(bytes);
-        self.set_part(&part, out, None);
-        Ok(())
     }
 
     /// Says in a warning that the model's DiaCraft data was not written, and why.
@@ -181,37 +152,41 @@ impl Plan<'_> {
         }
     }
 
-    /// The solutions index of the file, if it has one that is there.
+    /// The solutions index of the file, if it has one that is there, or the one this save made.
     fn solutions_index(&self) -> Option<String> {
+        if let Some(made) = self.solutions_made.as_ref().filter(|made| self.alive(made)) {
+            return Some(made.clone());
+        }
         let ty = rel_type(VIS, "solutions");
         self.document_rels.iter().find(|r| r.ty == ty && !r.external).map(|r| r.target.clone()).filter(|t| self.alive(t))
     }
 
-    /// The part of the `Solution` named `DiaCraft`, through the index's relationships. Nothing here fails: a package the writer cannot read is `Unusable`.
-    fn held_diacraft(&mut self) -> Held {
+    /// The part of the `Solution` named `name`, through the index's relationships. Nothing here fails: a package the writer cannot read is `Unusable`.
+    pub(super) fn held_solution(&mut self, name: &str) -> Held {
+        let unusable = |why: &str| Held::Unusable(why.to_owned());
         let Some(index) = self.solutions_index() else { return Held::None(None) };
         let Some(bytes) = self.bytes_of(&index) else { return Held::None(None) };
-        let Ok(tree) = Tree::parse(&index, bytes) else { return Held::Unusable("the file's solutions index is not XML") };
+        let Ok(tree) = Tree::parse(&index, bytes) else { return unusable("the file's solutions index is not XML") };
         let sc = Scope::empty().enter(&tree.root);
         if !sc.is(&tree.root, "Solutions") {
-            return Held::Unusable("the file's solutions index has another root than Solutions");
+            return unusable("the file's solutions index has another root than Solutions");
         }
-        let row = tree.root.elements().find(|e| sc.enter(e).is(e, "Solution") && e.attr("Name") == Some("DiaCraft"));
+        let row = tree.root.elements().find(|e| sc.enter(e).is(e, "Solution") && e.attr("Name") == Some(name));
         let rel_id = row.and_then(|row| {
             let rsc = sc.enter(row);
             row.elements().find_map(|e| rsc.enter(e).rel_id(e)).map(str::to_owned)
         });
         // The relationships of the index must read for a row to be added to it or followed.
-        let Ok(rels) = self.rels_mut(&index) else { return Held::Unusable("the relationships of the file's solutions index do not read") };
+        let Ok(rels) = self.rels_mut(&index) else { return unusable("the relationships of the file's solutions index do not read") };
         let rows = rels.rows();
         match (row, rel_id) {
             (None, _) => Held::None(Some(index)),
-            (Some(_), None) => Held::Unusable("the file's solution named DiaCraft has no relationship"),
+            (Some(_), None) => Held::Unusable(format!("the file's solution named {name} has no relationship")),
             (Some(_), Some(rel_id)) => {
                 let part = rows.iter().find(|r| r.id == rel_id && !r.external).and_then(|r| resolve(&index, &r.target));
                 match part {
                     Some(part) if self.alive(&part) => Held::Part { index, rel_id, part },
-                    _ => Held::Unusable("the file's solution named DiaCraft leads to no part"),
+                    _ => Held::Unusable(format!("the file's solution named {name} leads to no part")),
                 }
             }
         }
@@ -299,7 +274,7 @@ impl Plan<'_> {
         let well_formed = rows
             .iter()
             .zip(&targets)
-            .all(|(r, t)| crate::carry::is_blob_rel_type(&r.ty) && !r.external && t.as_deref().is_some_and(crate::carry::is_blob_target));
+            .all(|(r, t)| r.ty == crate::carry::BLOB_REL_TYPE && !r.external && t.as_deref().is_some_and(crate::carry::is_blob_target));
         // The relationships of every other part are read to know what else names a part of DiaCraft's own. **One that does not read may name any of them**: no part is taken out then, and the
         // part is patched as it is, with no items, and the save says why.
         let mut others_unreadable = false;
@@ -370,10 +345,9 @@ impl Plan<'_> {
             (None, None) => return Ok(()),
         }
         if !wanted && holds_nothing(&tree.root) {
-            return self.remove_diacraft(index, rel_id, part);
+            return self.remove_solution(index, rel_id, part, "DiaCraft");
         }
-        // The part is written with no XML declaration, as the solution parts of the files the VSDX application writes are; one the file had with a declaration (a build before 0.2.4 wrote it so)
-        // loses it here, since the part is written again.
+        // The part is written with no XML declaration, as the solution parts of the files the VSDX application writes are; one the file had loses it here, since the part is written again.
         tree.drop_declaration();
         let out = tree.bytes(part)?;
         if out.len() as u64 > limit {
@@ -384,17 +358,16 @@ impl Plan<'_> {
         Ok(())
     }
 
-    /// Takes the part out: its relationship, its content type, its row in the index, and the index with the document's relationship to it when no row is
+    /// Takes the part of the solution named `name` out: its relationship, its content type, its row in the index, and the index with the document's relationship to it when no row is
     /// left (another writer's rows, if there are any, stay).
-    fn remove_diacraft(&mut self, index: &str, rel_id: &str, part: &str) -> R<()> {
+    pub(super) fn remove_solution(&mut self, index: &str, rel_id: &str, part: &str, name: &str) -> R<()> {
         // The part, its relationships part and its `Override` go through the writer's own removal, which edits the content types stream at those
         // rows and nowhere else.
         self.remove_items(index, &[(Some(rel_id.to_owned()), Some(part.to_owned()))])?;
         let bytes = self.bytes_of(index).ok_or(WriteError::Mismatch("the solutions index is not in the file"))?;
         let mut tree = Tree::parse(index, bytes)?;
         let sc = Scope::empty().enter(&tree.root);
-        let ours =
-            tree.root.children.iter().position(|n| matches!(n, Node::El(e) if sc.enter(e).is(e, "Solution") && e.attr("Name") == Some("DiaCraft")));
+        let ours = tree.root.children.iter().position(|n| matches!(n, Node::El(e) if sc.enter(e).is(e, "Solution") && e.attr("Name") == Some(name)));
         if let Some(at) = ours {
             tree.root.children.remove(at);
         }
@@ -430,35 +403,55 @@ impl Plan<'_> {
             return Err(WriteError::Limit("the DiaCraft data would make a part larger than DiaCraft reads"));
         }
         // The name first, so that a file whose numbers have run out gets no index with no row.
-        let dir = match &index {
-            Some(index) => folder_of(index).to_owned(),
-            None => format!("{}solutions/", folder_of(&self.document_part)),
-        };
-        let Some(part) = self.fresh_names(&dir, "solution", ".xml", 1).into_iter().next() else {
+        let Some(part) = self.solution_part_name(index.as_deref()) else {
             self.not_saved("the file has no free name for the part");
             return Ok(());
         };
-        // The index (when the file has none), the part and their types are made by the writer's own calls (`create_index`, `set_part`), which add the rows to
-        // the content types stream after the file's own rows and leave every other byte of it as it was.
-        let index = match index {
-            Some(index) => index,
-            None => self.create_index("solutions", "solutions.xml", "Solutions", CT_SOLUTIONS)?,
-        };
-        self.reserved.insert(fold(&part));
-        let rel_id = {
-            let rels = self.rels_mut(&index)?;
-            let id = rels.next_id();
-            rels.add(&id, &rel_type(VIS, "solution"), &relative_target(&index, &part));
-            id
-        };
+        let (index, rel_id) = self.link_solution(index, &part)?;
         // The parts of DiaCraft's own, with the relationships from the new part: the `Id`s are the ones the data names.
         let ids = self.add_blobs(&part, &mut built)?;
         if ids != provisional {
             return Err(WriteError::Mismatch("the relationships of the new DiaCraft part were not numbered as planned"));
         }
-        // The row, in the index as it is now.
-        let bytes = self.bytes_of(&index).ok_or(WriteError::Mismatch("the solutions index is not in the file"))?;
-        let mut tree = Tree::parse(&index, bytes)?;
+        self.add_solution_row(&index, rel_id, "DiaCraft")?;
+        // The part: `SolutionXML Name="DiaCraft"` in no namespace.
+        self.diacraft_written = true;
+        self.set_part(&part, part_bytes, Some(CT_SOLUTION));
+        Ok(())
+    }
+
+    /// The next free name of a solution part, in the folder of the index, or of the one the file would get.
+    pub(super) fn solution_part_name(&self, index: Option<&str>) -> Option<String> {
+        let dir = match index {
+            Some(index) => folder_of(index).to_owned(),
+            None => format!("{}solutions/", folder_of(&self.document_part)),
+        };
+        self.fresh_names(&dir, "solution", ".xml", 1).into_iter().next()
+    }
+
+    /// The relationship from the solutions index (made when the file has none) to the new part `part`: → the index and the relationship's `Id`.
+    pub(super) fn link_solution(&mut self, index: Option<String>, part: &str) -> R<(String, String)> {
+        // The index (when the file has none), the part and their types are made by the writer's own calls (`create_index`, `set_part`), which add the rows to
+        // the content types stream after the file's own rows and leave every other byte of it as it was.
+        let index = match index {
+            Some(index) => index,
+            None => {
+                let made = self.create_index("solutions", "solutions.xml", "Solutions", CT_SOLUTIONS)?;
+                self.solutions_made = Some(made.clone());
+                made
+            }
+        };
+        self.reserved.insert(fold(part));
+        let rels = self.rels_mut(&index)?;
+        let id = rels.next_id();
+        rels.add(&id, &rel_type(VIS, "solution"), &relative_target(&index, part));
+        Ok((index, id))
+    }
+
+    /// Adds the `Solution` row named `name`, whose relationship is `rel_id`, to the index as it is now.
+    pub(super) fn add_solution_row(&mut self, index: &str, rel_id: String, name: &str) -> R<()> {
+        let bytes = self.bytes_of(index).ok_or(WriteError::Mismatch("the solutions index is not in the file"))?;
+        let mut tree = Tree::parse(index, bytes)?;
         let sc = Scope::empty().enter(&tree.root);
         if !sc.is(&tree.root, "Solutions") {
             return Err(WriteError::Mismatch("the solutions index has another root"));
@@ -486,14 +479,11 @@ impl Plan<'_> {
         };
         let prefix = tree.root.prefix().to_owned();
         let rel = element("Rel", vec![(attr, rel_id)], Vec::new());
-        let mut row = element("Solution", vec![("Name".to_owned(), "DiaCraft".to_owned())], vec![Node::El(rel)]);
+        let mut row = element("Solution", vec![("Name".to_owned(), name.to_owned())], vec![Node::El(rel)]);
         super::build::with_prefix(&mut row, &prefix);
         tree.root.children.push(Node::El(row));
-        let out = tree.bytes(&index)?;
-        self.set_part(&index, out, None);
-        // The part: `SolutionXML Name="DiaCraft"` in no namespace.
-        self.diacraft_written = true;
-        self.set_part(&part, part_bytes, Some(CT_SOLUTION));
+        let out = tree.bytes(index)?;
+        self.set_part(index, out, None);
         Ok(())
     }
 }

@@ -26,6 +26,16 @@ pub(super) fn note(passed: &[Passed], done: &str, out: &mut Value) {
     }
 }
 
+/// Adds to the answer `out` of a delete or a cut the shapes to select after, under `selected` (`draw::protect::Deletable::select_after`). Nothing is added when there is none.
+pub(super) fn note_selected(select: &[u32], out: &mut Value) {
+    if select.is_empty() {
+        return;
+    }
+    if let Some(map) = out.as_object_mut() {
+        map.insert("selected".to_owned(), json!(select));
+    }
+}
+
 /// The refusal of the command `cmd` every shape of which a lock made it pass over, in the words of [`note`].
 pub(super) fn refuse(cmd: &str, passed: &[Passed], done: &str) -> EngineError {
     refusal(passed, done).into_engine(cmd)

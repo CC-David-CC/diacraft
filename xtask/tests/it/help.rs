@@ -318,7 +318,27 @@ fn the_scan_of_the_source_finds_what_the_window_declares() {
     assert!(tabs.contains("HelpTab") && tabs.contains("TabHome"), "{tabs:?}");
     let commands = known.commands.unwrap();
     assert!(["file.new", "view.zoomIn", "window.find", "view.fitPage"].iter().all(|c| commands.contains(*c)), "{}", commands.len());
-    assert!(known.dialogs.is_none() && known.panes.is_none() && known.backstage.is_none());
+    let dialogs = known.dialogs.unwrap();
+    assert!(
+        [
+            "snap_glue",
+            "snap_glue/general",
+            "snap_glue/advanced",
+            "page_setup/layout-and-routing",
+            "text/text-block",
+            "card_unsaved",
+            "splash",
+            "zoom"
+        ]
+        .iter()
+        .all(|d| dialogs.contains(*d)),
+        "{dialogs:?}"
+    );
+    assert!(!dialogs.contains("id"), "the definitions of `plain` and `tabbed` are no dialogs: {dialogs:?}");
+    let panes = known.panes.unwrap();
+    assert!(["size_position", "format_shape", "help", "accessibility"].iter().all(|p| panes.contains(*p)), "{panes:?}");
+    let pages: Vec<String> = known.backstage.unwrap().into_iter().collect();
+    assert_eq!(pages, ["Home", "Info", "New", "Open", "Print"]);
 }
 
 #[test]
@@ -327,6 +347,9 @@ fn the_scan_refuses_a_source_it_cannot_read_the_shape_of() {
     dir.write("crates/ui-egui/src/ribbon/spec.rs", "// no controls here\n");
     dir.write("crates/ui-egui/src/commands.rs", "// no commands here\n");
     dir.write("crates/engine/src/cmd/a.rs", "// none\n");
+    dir.write("crates/ui-egui/src/help/context.rs", "// none\n");
+    dir.write("crates/ui-egui/src/panes.rs", "// none\n");
+    dir.write("crates/ui-egui/src/state.rs", "// none\n");
     let e = Known::scan(dir.path()).unwrap_err();
     assert!(e.contains("found only 0 controls") && e.contains("xtask/src/help/check.rs"), "{e}");
 }
@@ -338,11 +361,27 @@ fn the_real_help_tree_passes_the_check() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("help: ok"), "{}", String::from_utf8_lossy(&out.stdout));
 }
 
+/// It writes nothing into a tree whose What's New is up to date. The tree is looked at first, so that this test never changes the repository.
 #[test]
-fn help_write_checks_first_and_says_it_has_nothing_to_write_yet() {
+fn help_write_on_an_up_to_date_tree_writes_nothing() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    assert_eq!(xtask::help::whatsnew::stale(root).unwrap(), None, "run `cargo xtask help --write`");
     let out = Command::new(env!("CARGO_BIN_EXE_xtask")).args(["help", "--write"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("nothing is generated"), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("is up to date"), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn help_write_checks_first_and_writes_nothing_where_the_pages_are_what_the_topics_make() {
+    let run = |word: &str| Command::new(env!("CARGO_BIN_EXE_xtask")).args(["help", word]).output().unwrap();
+    // `check` first: where a page is stale this test fails here, and writes nothing into the repository.
+    let check = run("check");
+    assert!(check.status.success(), "{}{}", String::from_utf8_lossy(&check.stdout), String::from_utf8_lossy(&check.stderr));
+    let write = run("--write");
+    assert!(write.status.success(), "{}", String::from_utf8_lossy(&write.stderr));
+    let said = String::from_utf8_lossy(&write.stdout);
+    assert!(said.contains("help: ok") && said.contains("pages, 0 written; now run `cargo xtask site --write`"), "{said}");
+    assert!(!said.contains("help: wrote"), "{said}");
 }
 
 #[test]

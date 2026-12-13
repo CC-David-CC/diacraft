@@ -307,6 +307,15 @@ impl View {
         self.fitted = false;
     }
 
+    /// Puts the page point `p`, in inches, in the middle of the drawing area: where a followed link shows the shape it names. A point that is no number changes nothing.
+    pub fn centre_on(&mut self, p: (f64, f64)) {
+        if !(p.0.is_finite() && p.1.is_finite()) {
+            return;
+        }
+        self.set_center(p);
+        self.fitted = false;
+    }
+
     /// Zooms so that the screen rectangle `r` fills as much of the drawing area `rect` as it can hold, with the page point at its middle in the
     /// middle of the area (the magnifier's drag), the zoom held to the range. A rectangle of no size or no number changes
     /// nothing; → whether the view changed.
@@ -696,5 +705,48 @@ mod tests {
         v.pan_by(Vec2::new(30.0, -12.0));
         let after = v.page_rect(area(), (11.0, 8.5));
         assert!((after.min.x - before.min.x - 30.0).abs() < 0.01 && (after.min.y - before.min.y + 12.0).abs() < 0.01);
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! Where a followed link puts the middle of the view (`View::centre_on`). Harness: `centring_on_a_point_keeps_the_middle_within_reach`.
+    use super::*;
+
+    /// `View::centre_on` from a view whose middle is **any** point within [`MAX_CENTER`] of the origin (its zoom, top and Fit flag any), to **any** point, NaN and both
+    /// infinities included: a point of numbers becomes the middle, each coordinate held to [`MAX_CENTER`], and the view is no longer Fit's; a point with a coordinate that is
+    /// no number changes nothing. The zoom and the top never change, and the middle stays a finite point within [`MAX_CENTER`].
+    #[kani::proof]
+    fn centring_on_a_point_keeps_the_middle_within_reach() {
+        let middle: (f64, f64) = (kani::any(), kani::any());
+        kani::assume((middle.0.abs() <= MAX_CENTER) & (middle.1.abs() <= MAX_CENTER));
+        let before = View { zoom: kani::any(), center: middle, fitted: kani::any(), top: kani::any() };
+        let p: (f64, f64) = (kani::any(), kani::any());
+        let mut view = before;
+        view.centre_on(p);
+        assert!(view.center.0.is_finite() & view.center.1.is_finite());
+        assert!((view.center.0.abs() <= MAX_CENTER) & (view.center.1.abs() <= MAX_CENTER));
+        assert!((view.zoom.to_bits() == before.zoom.to_bits()) & (view.top.to_bits() == before.top.to_bits()));
+        let held = |v: f64| {
+            if v > MAX_CENTER {
+                MAX_CENTER
+            } else if v < -MAX_CENTER {
+                -MAX_CENTER
+            } else {
+                v
+            }
+        };
+        if p.0.is_finite() & p.1.is_finite() {
+            assert!(view.center.0.to_bits() == held(p.0).to_bits());
+            assert!(view.center.1.to_bits() == held(p.1).to_bits());
+            assert!(!view.fitted);
+        } else {
+            assert!((view.center.0.to_bits() == middle.0.to_bits()) & (view.center.1.to_bits() == middle.1.to_bits()));
+            assert!(view.fitted == before.fitted);
+        }
+        kani::cover!(p.0.is_nan() & p.1.is_finite(), "a point with a coordinate that is no number");
+        kani::cover!(p.1 == f64::NEG_INFINITY, "a point infinitely far down");
+        kani::cover!(p.0 > MAX_CENTER, "a point past the reach");
+        kani::cover!((p.0.abs() <= MAX_CENTER) & (p.0 != 0.0) & before.fitted, "a point in reach, from a view made by Fit");
     }
 }

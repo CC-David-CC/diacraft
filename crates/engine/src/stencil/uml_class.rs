@@ -5,7 +5,7 @@
 //!
 //! **The masters the spec lists keep their ids**: Package (now Package (expanded)), Note and the seven lines (Generalization is now Inheritance, Realization Interface Realization) keep their GUIDs,
 //! ordinals 4 and 7 to 14; Member, Separator, Package (collapsed) and Composite are 16 to 19. **Class, Interface and Enumeration are lists**: groups of four locked parts
-//! ([`CLASS_PARTS`]) whose drop makes their items ([`lists`]), under the new ordinals 20 to 22, with the old ones kept among their identities.
+//! ([`CLASS_PARTS`]) whose drop makes their items (`hooks::uml_lists`), under the new ordinals 20 to 22.
 
 use std::sync::Arc;
 
@@ -16,11 +16,9 @@ use super::family_software_notation::masters;
 use super::group_master::{Factor, MemberFrame, MemberSpec};
 use super::kit::{self, GRID3};
 use super::{
-    CharRow, Co, ConnectorLook, Dress, Flag, LineEnd, MasterSpec, More, Outline, PathSpec, Route, Seg, TextBox, TextSpec, drop_factor, fh, fw,
-    number_text,
+    CharRow, Co, ConnectorLook, Dress, Flag, LineEnd, MasterSpec, More, Outline, PathSpec, Route, Seg, TextBox, TextSpec, Units, drop_factor, fh, fw,
+    meta, number_text, plain,
 };
-
-pub(crate) mod lists;
 
 /// The GUID series of this stencil's masters (design section 4.1).
 const SERIES: u16 = 9;
@@ -153,7 +151,7 @@ const WORDS_CELLS: [(&str, f64); 6] =
     [("LockDelete", 1.0), ("LockMoveX", 1.0), ("LockMoveY", 1.0), ("LockRotate", 1.0), ("TopMargin", 0.0), ("BottomMargin", 0.0)];
 /// The box's locks. Its margins at top and bottom are written by [`finish_classifier`], in points.
 const PARAMETER_LOCKS: [(&str, f64); 4] = OUTLINE_LOCKS;
-/// The box's top and bottom margins, in points: our reading. With them, `TEXTHEIGHT` of one 10 point line is the reference's box height, 5.6457 mm. The side margins stay the style's 4 points.
+/// The box's top and bottom margins, in points: measured. With them, `TEXTHEIGHT` of one 10 point line is the reference's box height, 5.6457 mm. The side margins stay the style's 4 points.
 const PARAMETER_MARGIN_PT: f64 = 2.0;
 
 // The look of the parts as measured (census answer), each depending on the theme's Embellishment. The parts hold no line weight of their own, so each reads the theme's, as the keyword line
@@ -233,12 +231,38 @@ const PART_ROWS: [&[(&str, &str, &str)]; 4] = [
 const HEADER_SHOWN_MM: f64 = 15.1368;
 const HEADER_HIDDEN_MM: f64 = 11.0785;
 
+// ---- the US Class (the US rows and (e)) -------------------------------------
+//
+// The US master of the Class differs from the metric one in these lengths, all in inches; the heights of its header's lines are the metric master's, with a least height under them, and its Members
+// are as tall as the metric ones (6.35 mm is 0.25 in). Interface and Enumeration have no US master.
+
+/// The list margin, which is also the height of the US Separator: 1/32 in.
+const US_MARGIN_IN: f64 = 0.03125;
+/// The least height of the header: 7/16 in. A header with a keyword line or a parameter box shown is taller than this.
+const US_LEAST_HEADER_IN: f64 = 0.4375;
+/// `User.WidthMin`.
+const US_WIDTH_MIN_IN: f64 = 1.0167;
+/// The template parameter box's frame: at least 0.5 x 0.125 in, and its right edge 0.125 in in from the Class's.
+const US_PARAMETER_FRAME: [(&str, &str); 3] = [
+    ("PinX", concat!("GUARD(Sheet.5!Width-Width*0.5-", scaled!("0.125"), ")")),
+    ("Width", concat!("GUARD(IF(Sheet.5!User.TemplateParm,MAX(", scaled!("0.5"), ",TEXTWIDTH(TheText)),0))")),
+    ("Height", concat!("GUARD(IF(Sheet.5!User.TemplateParm,MAX(", scaled!("0.125"), ",TEXTHEIGHT(TheText,Width)),0))")),
+];
+/// The box's `User.Rounding`.
+const US_ROUNDING: &str = scaled!("0.125");
+
 /// What a classifier and the Member add to what the family writes: the formulas that say how tall the header is and where the name stands under it, which part hides with its
 /// words, how the template parameter box grows the header, where the classifier's and the header band's local pins are, how tall a Member is and what margin it reads, and how a Separator's line and
 /// place read.
-pub(in crate::stencil) fn finish(id: &str, shape: &mut Shape) {
+pub(in crate::stencil) fn finish(id: &str, units: Units, shape: &mut Shape) {
     match id {
-        "uml-class.class" | "uml-class.interface" | "uml-class.enumeration" => finish_classifier(shape),
+        "uml-class.class" => {
+            finish_classifier(shape);
+            if units == Units::Us {
+                finish_us_class(shape);
+            }
+        }
+        "uml-class.interface" | "uml-class.enumeration" => finish_classifier(shape),
         "uml-class.member" => finish_member(shape),
         "uml-class.separator" => finish_separator(shape),
         _ => {}
@@ -248,6 +272,12 @@ pub(in crate::stencil) fn finish(id: &str, shape: &mut Shape) {
 /// Writes a cell of a master being built: the names are this module's own, so the model refuses none.
 fn write(sheet: &mut Sheet, addr: &CellAddr, formula: &str, unit: &str) {
     let written = sheet.set_cell(addr, Cell::with_formula(formula, None).with_unit(unit));
+    debug_assert!(written.is_ok(), "{written:?}");
+}
+
+/// Writes a constant of a master being built.
+fn constant(sheet: &mut Sheet, addr: &CellAddr, value: f64) {
+    let written = sheet.set_cell(addr, plain(value));
     debug_assert!(written.is_ok(), "{written:?}");
 }
 
@@ -318,8 +348,76 @@ fn finish_classifier(shape: &mut Shape) {
     }
 }
 
+/// What the US Class has in place of the metric master's lengths, over what [`finish_classifier`] wrote.
+fn finish_us_class(shape: &mut Shape) {
+    let factor = drop_factor(Factor::Shape);
+    let (shown, hidden) = (number_text(HEADER_SHOWN_MM / 25.4), number_text(HEADER_HIDDEN_MM / 25.4));
+    let least = number_text(US_LEAST_HEADER_IN);
+    let sheet = Arc::make_mut(&mut shape.sheet);
+    // The header is at least 7/16 in, and else what its lines and half the parameter box need ((e)).
+    let header = format!("MAX({least}*{factor},IF(User.StereoType,{shown},{hidden})*{factor}+User.TemplateParmHgt*0.5)");
+    write(sheet, &user("HdrHgt"), &header, "MM");
+    // The lengths follow the drop factor, as the family's other `User` lengths do.
+    for (name, inches) in [("msvSDContainerMargin", US_MARGIN_IN), ("WidthMin", US_WIDTH_MIN_IN)] {
+        write(sheet, &user(name), &format!("{}*{factor}", number_text(inches)), "IN");
+    }
+    if let Some(part) = shape.children.get_mut(3) {
+        let sheet = Arc::make_mut(&mut Arc::make_mut(part).sheet);
+        for (name, formula) in US_PARAMETER_FRAME {
+            write(sheet, &CellAddr::direct(name), formula, "IN");
+        }
+        write(sheet, &user("Rounding"), US_ROUNDING, "IN");
+    }
+    // The members' cached outlines were made at the metric size: every value is worked out again, at the US one.
+    meta::forget_values(shape);
+}
+
+/// The name's colour and the fill's transparency of a classifier are the theme's, by each cell's own property. A classifier is a group and follows no style, so it holds the numbers of the Theme
+/// style that say which theme and which of its entries it reads (the page's scheme, and the style's own entries), and `THEMEVAL()` is answered on it as on its parts, in every format: an `.odg` holds no
+/// style of a group. It draws nothing, so what it takes from the theme colours its name alone. The build calls it after it has forgotten the values it works out again: it has no theme to work these two
+/// out from, so the colour holds black, which is what the name shows with no theme, and the transparency holds the theme's marker, as a style's themed cells do, since no root style has one. A loop,
+/// an optional and an other fragment of UML Sequence are groups whose own words are their guard, the alternative fragment one whose own words are its operator, and a Node and
+/// a Node Instance groups whose own words are their name, as an Artifact, a Deployment Spec, a Component and their instances are: they ask the theme for its colour
+/// the same way.
+pub(super) fn ask_the_theme(id: &str, shape: &mut Shape) {
+    if !matches!(
+        id,
+        "uml-class.class"
+            | "uml-class.interface"
+            | "uml-class.enumeration"
+            | "uml-sequence.loop-fragment"
+            | "uml-sequence.optional-fragment"
+            | "uml-sequence.alternative-fragment"
+            | "uml-sequence.other-fragment"
+            | "uml-component.component"
+            | "uml-deployment.node"
+            | "uml-deployment.node-instance"
+            | "uml-deployment.artifact"
+            | "uml-deployment.artifact-instance"
+            | "uml-deployment.deployment-spec"
+            | "uml-deployment.deployment-spec-instance"
+            | "uml-deployment.component"
+            | "uml-deployment.component-instance"
+    ) {
+        return;
+    }
+    let sheet = Arc::make_mut(&mut shape.sheet);
+    let numbers = crate::theme::selection_numbers().map(|(name, value)| (CellAddr::direct(name), Cell::constant(Value::from_text(value))));
+    let colour = CellAddr::in_row("Character", None, RowKey::Ix(0), "Color");
+    let asked = [
+        (colour, Cell::with_formula("THEMEVAL()", Some(Value::from_text("#000000")))),
+        (CellAddr::direct("FillForegndTrans"), Cell::with_formula("THEMEVAL()", Some(Value::from_text("Themed")))),
+    ];
+    for (addr, cell) in numbers.chain(asked) {
+        let written = sheet.set_cell(&addr, cell);
+        debug_assert!(written.is_ok(), "{written:?}");
+    }
+}
+
 /// A Member is at least 6.35 mm tall on paper, and else as tall as its words need at its width. Its words start at its left edge, and its block grows with them. Its
-/// `User.ContainerMargin` is the margin of the list that holds it, and 0 on its own (census answer).
+/// `User.ContainerMargin` is the margin of the list that holds it, and 0 on its own (census answer). Its words and line contrast with the page and its fill is wholly clear; its
+/// geometry, the box of its words, draws neither a fill nor a line. It holds no `FillBkgndTrans` of its own, so the fill's background reads the style's, as the reference's Member does (census
+/// The owner's ruling (a)); an `.odg` gives its one opacity to the marks' cell alone for a solid fill, so a Save As reads back no cell the drawing lacks.
 fn finish_member(shape: &mut Shape) {
     let factor = drop_factor(Factor::Shape);
     let sheet = Arc::make_mut(&mut shape.sheet);
@@ -328,6 +426,9 @@ fn finish_member(shape: &mut Shape) {
     // The block's pin is at the left edge (M6), so its local pin is too: the block spans the shape.
     write(sheet, &CellAddr::direct("TxtLocPinX"), "0", "IN");
     write(sheet, &CellAddr::direct("TxtHeight"), "MAX(Height*0.667,TEXTHEIGHT(TheText,Width))", "IN");
+    for (name, value) in [("QuickStyleVariation", 6.0), ("FillForegndTrans", 1.0)] {
+        constant(sheet, &CellAddr::direct(name), value);
+    }
 }
 
 /// A Separator's line pattern: 23 unless the theme's Embellishment is 1, then the theme's (census answer).
@@ -336,7 +437,7 @@ const SEPARATOR_PATTERN: &str = r#"GUARD(IF(THEMEPROP("Embellishment")<>1,23,THE
 const SEPARATOR_WEIGHT: &str = r#"IF(THEMEPROP("Embellishment")=1,1.5 pt,IF(THEMEPROP("Embellishment")=3,0.75 pt,THEMEVAL()))"#;
 
 /// A Separator's line follows the theme's Embellishment, and its `User.ItemIndex` is its place in its list, counted from 1, and -1 outside any list (census answer). The index has no
-/// unit, and neither has the pattern.
+/// unit, and neither has the pattern. Its line is the theme's first line style of a 1-D shape: `QuickStyleType` 1 and the line, fill and effect matrices 1.
 fn finish_separator(shape: &mut Shape) {
     let sheet = Arc::make_mut(&mut shape.sheet);
     for (addr, formula) in [(user("ItemIndex"), "LISTORDER()"), (CellAddr::direct("LinePattern"), SEPARATOR_PATTERN)] {
@@ -344,6 +445,9 @@ fn finish_separator(shape: &mut Shape) {
         debug_assert!(written.is_ok(), "{written:?}");
     }
     write(sheet, &CellAddr::direct("LineWeight"), SEPARATOR_WEIGHT, "PT");
+    for name in ["QuickStyleType", "QuickStyleLineMatrix", "QuickStyleFillMatrix", "QuickStyleEffectsMatrix"] {
+        constant(sheet, &CellAddr::direct(name), 1.0);
+    }
 }
 
 // ---- the note -------------------------------------------------------------------------------------------------------------------------

@@ -37,6 +37,7 @@ use egui::{Align2, Color32, Context, CornerRadius, FontId, Frame, Id, Margin, Or
 use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets;
 
@@ -197,7 +198,7 @@ impl DiacraftApp {
                             let ink = Stroke::new(1.4, t.text);
                             ui.painter().line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], ink);
                             ui.painter().line_segment([c + vec2(-4.0, 4.0), c + vec2(4.0, -4.0)], ink);
-                            if resp.on_hover_text("Dismiss").clicked() {
+                            if resp.screen_tip("Dismiss").clicked() {
                                 dismissed = true;
                             }
                             self.note("save-note.dismiss", rect, true);

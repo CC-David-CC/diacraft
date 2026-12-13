@@ -274,7 +274,7 @@ pub(super) fn length_formula(formula: &str, n: f64) -> Cell {
 }
 
 /// A share as text: twelve places, the trailing zeros taken off. A share too small to show is 0.
-pub(super) fn share_text(k: f64) -> String {
+pub(crate) fn share_text(k: f64) -> String {
     let text = format!("{k:.12}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
     match trimmed {
@@ -285,7 +285,7 @@ pub(super) fn share_text(k: f64) -> String {
 
 /// A share of the box as it is written: the offset over the side, to the twelve places the text holds, so that what is within half of the last of them of 0 or of 1 is
 /// that number. A flat side (nothing to be a share of) and an offset that is no number give 0.
-pub(super) fn share_of(offset: f64, size: f64) -> f64 {
+pub(crate) fn share_of(offset: f64, size: f64) -> f64 {
     if size <= 0.0 {
         return 0.0;
     }

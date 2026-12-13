@@ -1,12 +1,14 @@
 //! The drawings of the Annotations masters (M18 of each, our own): drafting marks that keep their printed size (S-R7: a drawing aid's scale is 1:1, so that a drop beyond
 //! the range of eight of a page's scale keeps its size on paper, MAPSCALE's `annotations` row).
 
+use diacraft_doc::Cell;
+
 use super::build::Figure;
-use super::looks::{self, Leader};
+use super::looks;
 use super::spec::Extra;
 use crate::stencil::dress::FieldText;
-use crate::stencil::family_general::figure::{E, Facts, Path, f, h, mm, w};
-use crate::stencil::{MasterSpec, Units};
+use crate::stencil::family_general::figure::{Facts, Path, f, h, mm, w};
+use crate::stencil::{MasterSpec, Units, link_frame};
 
 /// Drawing scale's field: the page's scale, after the word (M18).
 pub(super) const SCALE: [FieldText; 1] = [FieldText {
@@ -76,10 +78,9 @@ const WORDS: [(&str, &str); 25] = [
 pub(super) fn draw(spec: &MasterSpec, facts: &'static Facts, _extra: &'static Extra, _units: Units, fig: &mut Figure) {
     let short = spec.id.split('.').nth(1).unwrap_or("");
     match short {
-        "callout-curved" => looks::leader(fig, Leader::Curved),
-        "callout-bent" => looks::leader(fig, Leader::Bent),
-        "callout-straight" => looks::leader(fig, Leader::Straight),
-        "circle-callout" | "reference-callout-1" | "reference-callout-2" | "oval-callout" | "box-callout" => framed_callout(short, fig),
+        // These callouts have a size rule of their own: `own_frames.rs` draws them on the frame it gives.
+        "callout-curved" | "callout-bent" | "callout-straight" | "reference-callout-2" | "oval-callout" | "box-callout" => {}
+        "circle-callout" | "reference-callout-1" => framed_callout(short, fig),
         "break-line" => {
             // A straight line with a zigzag in its middle, whose size the handle sets.
             let size = "Controls.Row_1.Y";
@@ -104,32 +105,25 @@ pub(super) fn draw(spec: &MasterSpec, facts: &'static Facts, _extra: &'static Ex
     }
 }
 
-/// A callout whose leader runs from its frame (a circle, an ellipse or a box round the begin end) to its end; the first handle sets the frame's size.
+/// A callout whose leader runs from the circle round its begin end to its end; the first handle sets the circle's size. Both drop in the box of their run (their M5 Width and Height), so their
+/// lines are laid along it.
 fn framed_callout(short: &str, fig: &mut Figure) {
     let r = "ABS(Controls.Row_1)";
-    let frame = match short {
-        "box-callout" => Path::polygon(vec![
-            (f(format!("-{r}")), f(format!("-{r}*0.6"))),
-            (f(r), f(format!("-{r}*0.6"))),
-            (f(r), f(format!("{r}*0.6"))),
-            (f(format!("-{r}")), f(format!("{r}*0.6"))),
-        ])
-        .open(),
-        "oval-callout" => Path::ellipse((w(0.0), h(0.0)), f(r), f(format!("{r}*0.6"))).open(),
-        _ => Path::ellipse((w(0.0), h(0.0)), f(r), f(r)).open(),
+    let on_run = |along: &str| {
+        let (x, y) = link_frame::on_line(along, "0");
+        (f(x), f(y))
     };
-    fig.pen.path(frame);
-    if short.starts_with("reference-callout") {
-        fig.pen.path(Path::from(f(format!("-{r}")), h(0.0)).line(f(r), h(0.0)).open());
+    fig.pen.path(Path::ellipse((w(0.0), h(0.0)), f(r), f(r)).open());
+    if short == "reference-callout-1" {
+        let ((x0, y0), (x1, y1)) = (on_run(&format!("-{r}")), on_run(r));
+        fig.pen.path(Path::from(x0, y0).line(x1, y1).open());
     }
-    let start = f(r);
-    let leader = if short == "reference-callout-2" {
-        Path::from(start, h(0.0)).line(f("Controls.Row_2"), f("Controls.Row_2.Y")).line(w(1.0), h(0.0))
-    } else {
-        Path::from(start, h(0.0)).line(w(1.0), h(0.0))
-    };
-    fig.pen.path(leader.open());
-    let _ = E::N(0.0);
+    let (x, y) = on_run(r);
+    fig.pen.path(Path::from(x, y).line(w(1.0), h(1.0)).open());
+    // The words stay along the leader: the box of an upright run has no width to hold them.
+    fig.pen.length("TxtWidth", link_frame::LONG.to_owned());
+    fig.pen.length("TxtHeight", "0".to_owned());
+    fig.pen.set("TxtAngle", Cell::with_formula("ATAN2(Height,Width)", None));
 }
 
 /// A section line, a reference plane or a benchmark: the line, and its marks at its ends drawn round them (a circle of a fixed size, an arrowhead).

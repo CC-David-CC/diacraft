@@ -1,16 +1,18 @@
-//! The `Value` of a `User` or `Field` row that holds a text says `STR` in every file a save writes, **whatever made the cell**.
+//! The `Value` of a `User` or `Field` row that holds a text **DiaCraft made** says `STR` in the VSDX file a save writes. A text a VSDX file holds with no unit stays so
+//! (owner, 2026-12-07).
 //!
-//! Gave the unit to the cells a build makes. The release gate then opened the files the CLI wrote of the demo drawings, which an earlier build made: the `User` rows of containers
-//! and swimlanes in `.diacraft` files of 0.2.3 hold their text with no unit (`V="Container" F="&quot;Container&quot;"`, `V="frame"`, `V="phase"`), and the `Field` rows of a VSDX file of 0.2.3 hold
+//! Gave the unit to the cells a build makes. The release gate then opened the files the CLI wrote of the demo drawings, whose `User` rows of containers
+//! and swimlanes held their text with no unit (`V="Container" F="&quot;Container&quot;"`, `V="frame"`, `V="phase"`), and `Field` rows of a VSDX file that held
 //! the cached text of an instance's own cell with none (`V="web-01" F="Inh"`). No `Type` cell in those rows says the value is a string, so the unit alone does, and the program that opens a file
 //! says "an element in this file contains data that is invalid or inappropriate for the expected type of data" once for each such cell.
 //!
-//! * **A Save As from a `.diacraft` file** (the model writer) gives every such cell the unit, and the drawing becomes the model the file reads as, so the next save into the file holds them.
-//! * **A save into a VSDX file DiaCraft wrote** gives its text the unit it lacks, whether or not the drawing was edited; **a file another program wrote** is kept as that program wrote it.
+//! * **A Save As from a `.diacraft` file** (the model writer) gives every such cell the unit in a drawing whose units are DiaCraft's to state (no VSDX package, or one that names DiaCraft), and the
+//!   drawing becomes the model the file reads as, so the next save into the file holds them.
+//! * **A save into a VSDX file** gives no unit to a cell the file holds without one, whoever the file names, so another program's cells are the same after every save.
 //! * **No other cell is given a unit**: a `Property` row's `Value` is typed by its `Type`, and the cells of a text kind carry none in the files of the program that opens them,
 //!   so the trip of a file of another program through the model does not change them.
 //!
-//! Every test reads **the bytes a save wrote**: the files of the earlier build are made here, by taking the units out of the bytes a save wrote (as that build wrote them).
+//! Every test reads **the bytes a save wrote**: the files with no unit are made here, by taking the units out of the bytes a save wrote.
 
 use diacraft_container::zip::{Archive, ArchiveWriter, Method};
 use diacraft_engine::Session;
@@ -80,7 +82,7 @@ fn part(bytes: &[u8], suffix: &str) -> String {
 }
 
 /// The package `bytes` (a `.diacraft` file or a VSDX one) with each XML entry given to `f` (its name and its text), the entries written in the order they had.
-fn rewritten(bytes: &[u8], f: impl Fn(&str, String) -> String) -> Vec<u8> {
+pub(crate) fn rewritten(bytes: &[u8], f: impl Fn(&str, String) -> String) -> Vec<u8> {
     let mut archive = Archive::read(bytes, &diacraft_container::Limits::default()).expect("an archive");
     let names: Vec<String> = archive.entries().iter().map(|e| e.name.clone()).collect();
     let mut writer = ArchiveWriter::new();
@@ -97,14 +99,14 @@ fn rewritten(bytes: &[u8], f: impl Fn(&str, String) -> String) -> Vec<u8> {
     writer.finish().expect("an archive")
 }
 
-/// The text of the entry `name` of the archive `bytes` (a `.diacraft` file).
-fn entry(bytes: &[u8], name: &str) -> String {
+/// The text of the entry `name` of the archive `bytes`.
+pub(crate) fn entry(bytes: &[u8], name: &str) -> String {
     let mut archive = Archive::read(bytes, &diacraft_container::Limits::default()).expect("an archive");
     let at = archive.position(name).unwrap_or_else(|| panic!("no entry {name}"));
     String::from_utf8(archive.inflate(at, &mut diacraft_container::Work::default()).expect("an entry")).expect("text")
 }
 
-/// `text` with the unit taken off the `Value` cell of every row of the sections `User` and `Field`: the text as the earlier build wrote those sections.
+/// `text` with the unit taken off the `Value` cell of every row of the sections `User` and `Field`.
 fn without_units_in_data_rows(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -141,7 +143,7 @@ fn opened(path: &str) -> Session {
     s
 }
 
-/// A page with a container round two squares, a swimlane structure and the org chart's positions that hold fields: what the demo drawings of 0.2.3 hold.
+/// A page with a container round two squares, a swimlane structure and the org chart's positions that hold fields: what the demo drawings hold.
 fn drawing() -> Session {
     let mut s = Session::isolated();
     // US units: a drawing takes the system's measurement region and the container's margin is read in inches below.
@@ -155,8 +157,8 @@ fn drawing() -> Session {
     s
 }
 
-/// The bytes of the `.diacraft` file `s` saves as, with every unit `STR` taken out of the parts of the drawing: the file as the build of 0.2.3 wrote it for the cells whose unit it did not write.
-fn earlier_build(s: &mut Session, dir: &Dir) -> Vec<u8> {
+/// The bytes of the `.diacraft` file `s` saves as, with every unit `STR` taken out of the parts of the drawing.
+fn unitless_diacraft(s: &mut Session, dir: &Dir) -> Vec<u8> {
     run(s, "file.save_as", json!({ "path": dir.path("now.diacraft") }));
     rewritten(&dir.read("now.diacraft"), |name, text| if name.ends_with(".xml") { text.replace(" U=\"STR\"", "") } else { text })
 }
@@ -164,17 +166,17 @@ fn earlier_build(s: &mut Session, dir: &Dir) -> Vec<u8> {
 // ---- a Save As from a `.diacraft` file ---------------------------------------------------------------------------------------------------
 
 #[test]
-fn a_diacraft_file_of_an_earlier_build_saves_as_a_vsdx_file_whose_text_cells_say_str() {
+fn a_diacraft_file_whose_text_cells_say_no_unit_saves_as_a_vsdx_file_whose_text_cells_say_str() {
     let dir = Dir::new();
     let mut maker = drawing();
-    let old = earlier_build(&mut maker, &dir);
+    let old = unitless_diacraft(&mut maker, &dir);
     let held = entry(&old, "pages/page1.xml");
-    assert!(held.contains("N=\"msvStructureType\"") && !held.contains("U=\"STR\""), "the control: the earlier build's file says no unit:\n{held}");
+    assert!(held.contains("N=\"msvStructureType\"") && !held.contains("U=\"STR\""), "the control: the file says no unit:\n{held}");
     let path = dir.write("old.diacraft", &old);
     let mut s = opened(&path);
     run(&mut s, "file.save_as", json!({ "path": dir.path("out.vsdx") }));
     let bytes = dir.read("out.vsdx");
-    assert_every_text_says_str("Save As of a .diacraft file of an earlier build", &bytes);
+    assert_every_text_says_str("Save As of a .diacraft file with no unit", &bytes);
     // The cells the gate named, in the page the container and the swimlanes are on.
     let page = part(&bytes, "/pages/page1.xml");
     for name in ["msvStructureType", "DiaCraftContainerStyle", "DiaCraftSwimlane"] {
@@ -182,18 +184,20 @@ fn a_diacraft_file_of_an_earlier_build_saves_as_a_vsdx_file_whose_text_cells_say
     }
     assert!(page.contains("V=\"Container\" U=\"STR\" F=\"&quot;Container&quot;\""), "{page}");
     assert!(page.contains("U=\"STR\" F=\"&quot;frame&quot;\"") || page.contains("V=\"frame\" U=\"STR\""), "{page}");
-    // No other cell is given a unit: the label of a Shape Data row of the earlier build's masters is the text kind that the files of the program that opens them hold with none.
+    // No other cell is given a unit: the label of a Shape Data row of the file's masters is the text kind that the files of the program that opens them hold with none.
     let master = part(&bytes, "/masters/master1.xml");
-    assert!(master.contains("<Cell N=\"Label\" V=\"Name\"/>"), "a text kind's cell stays as the earlier build wrote it:\n{master}");
-    // A number a row holds, and the margin with its unit, are left as they are.
-    assert!(page.contains("N=\"DiaCraftContainerMargin\"><Cell N=\"Value\" V=\"0.25\" U=\"IN\"/>"), "{page}");
+    assert!(master.contains("<Cell N=\"Label\" V=\"Name\"/>"), "a text kind's cell stays as the file had it:\n{master}");
+    // A number a row holds, and a margin with its unit, are left as they are: the container's own row, and the reference's cell of a lane.
+    for (name, value) in [("DiaCraftContainerMargin", "0.125"), ("msvSDContainerMargin", "0.25")] {
+        assert!(page.contains(&format!("N=\"{name}\"><Cell N=\"Value\" V=\"{value}\" U=\"IN\"/>")), "{name} {value}: {page}");
+    }
 }
 
 #[test]
 fn the_drawing_becomes_what_the_file_reads_as_so_the_next_save_into_it_keeps_the_units() {
     let dir = Dir::new();
     let mut maker = drawing();
-    let old = earlier_build(&mut maker, &dir);
+    let old = unitless_diacraft(&mut maker, &dir);
     let path = dir.write("old.diacraft", &old);
     let mut s = opened(&path);
     assert_eq!(structure_unit(&s), Some(None), "the control: the drawing holds the text of a container's row with no unit");
@@ -214,10 +218,10 @@ fn the_drawing_becomes_what_the_file_reads_as_so_the_next_save_into_it_keeps_the
     assert_eq!(part(&dir.read("out.vsdx"), "/pages/page1.xml"), after, "an unedited save writes what it read");
 }
 
-// ---- a save into a file an earlier build wrote ---------------------------------------------------------------------------------------------
+// ---- a save into a file whose text cells say no unit ---------------------------------------------------------------------------------------
 
-/// The VSDX file the drawing is saved as, with the unit taken off every cell of a `User` and a `Field` row: the file as 0.2.3 wrote it. It is written at `name` in `dir`.
-fn earlier_vsdx(dir: &Dir, name: &str) -> Vec<u8> {
+/// The VSDX file the drawing is saved as, with the unit taken off every cell of a `User` and a `Field` row. It is written at `name` in `dir`.
+fn unitless_vsdx(dir: &Dir, name: &str) -> Vec<u8> {
     let mut maker = drawing();
     run(&mut maker, "file.save_as", json!({ "path": dir.path("now.vsdx") }));
     let old = rewritten(&dir.read("now.vsdx"), |part, text| {
@@ -228,30 +232,24 @@ fn earlier_vsdx(dir: &Dir, name: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_save_into_a_vsdx_file_an_earlier_build_wrote_gives_its_text_cells_the_unit_they_lack() {
+fn a_text_cell_a_vsdx_file_holds_with_no_unit_is_saved_without_one() {
     let dir = Dir::new();
-    let old = earlier_vsdx(&dir, "old.vsdx");
+    let old = unitless_vsdx(&dir, "plain.vsdx");
     let found = unitless_text_cells(&old);
-    assert!(
-        found.len() >= 4,
-        "the control: the earlier build's file holds text with no unit in its user and field rows, and so says {} cells",
-        found.len()
-    );
-    // Opened and saved with no edit at all, which is what the release gate did.
-    let mut s = opened(&dir.path("old.vsdx"));
+    assert!(found.len() >= 4, "the control: the file holds text with no unit in its user and field rows, and so says {} cells", found.len());
+    let mut s = opened(&dir.path("plain.vsdx"));
     run(&mut s, "file.save", json!({}));
-    let bytes = dir.read("old.vsdx");
-    assert_every_text_says_str("an unedited save into a file of an earlier build", &bytes);
+    assert_eq!(unitless_text_cells(&dir.read("plain.vsdx")), found, "an unedited save into a file with no unit");
     // And a Save As to another file, which splices into the file the drawing has.
     let dir2 = Dir::new();
-    let mut s = opened(&dir.write("old2.vsdx", &old));
+    let mut s = opened(&dir.write("plain2.vsdx", &old));
     run(&mut s, "file.save_as", json!({ "path": dir2.path("copy.vsdx") }));
-    assert_every_text_says_str("a Save As of a file of an earlier build", &dir2.read("copy.vsdx"));
+    assert_eq!(unitless_text_cells(&dir2.read("copy.vsdx")), found, "a Save As of a file with no unit");
 }
 
 #[test]
 fn a_file_another_program_wrote_is_kept_as_that_program_wrote_it() {
-    // The cells of the earlier build's file in a package that names another program: nothing is added to a cell it wrote, with no edit.
+    // Cells with no unit in a package that names another program: nothing is added to a cell it wrote, with no edit.
     let cells = "<Cell N=\"PinX\" V=\"2\" U=\"IN\"/><Cell N=\"PinY\" V=\"2\" U=\"IN\"/><Cell N=\"Width\" V=\"1\" U=\"IN\"/><Cell N=\"Height\" V=\"1\" U=\"IN\"/>";
     let own = "<Section N=\"User\"><Row N=\"msvStructureType\"><Cell N=\"Value\" V=\"Container\" F=\"&quot;Container&quot;\"/></Row></Section>\
 <Section N=\"Field\"><Row IX=\"0\"><Cell N=\"Value\" V=\"web-01\" F=\"Inh\"/><Cell N=\"Format\" V=\"@\" U=\"STR\"/></Row></Section>";
@@ -264,4 +262,49 @@ fn a_file_another_program_wrote_is_kept_as_that_program_wrote_it() {
     run(&mut s, "file.save", json!({}));
     assert_eq!(part(&dir.read("theirs.vsdx"), "/pages/page1.xml"), before, "a file another program wrote, saved with no edit, keeps its cells");
     assert!(!unitless_text_cells(&dir.read("theirs.vsdx")).is_empty(), "the control: the cells are still the other program's");
+}
+
+// ---- another program's cells stay as they were on every save -------------------------------------------------------------------------------
+
+/// A file another program wrote, whose `User` and `Field` rows hold a text with no unit.
+fn their_file() -> Vec<u8> {
+    let cells = "<Cell N=\"PinX\" V=\"2\" U=\"IN\"/><Cell N=\"PinY\" V=\"2\" U=\"IN\"/><Cell N=\"Width\" V=\"1\" U=\"IN\"/><Cell N=\"Height\" V=\"1\" U=\"IN\"/>";
+    let own = "<Section N=\"User\"><Row N=\"msvStructureType\"><Cell N=\"Value\" V=\"Container\" F=\"&quot;Container&quot;\"/></Row></Section>\
+<Section N=\"Field\"><Row IX=\"0\"><Cell N=\"Value\" V=\"web-01\" F=\"Inh\"/><Cell N=\"Format\" V=\"@\" U=\"STR\"/></Row></Section>";
+    VsdxBuilder::new().page(PageSpec::new(1, "Page-1").shapes(&shape(1, &format!("{cells}{own}")))).build()
+}
+
+#[track_caller]
+fn assert_their_cells(what: &str, bytes: &[u8]) {
+    let page = part(bytes, "/pages/page1.xml");
+    for cell in ["<Cell N=\"Value\" V=\"Container\" F=\"&quot;Container&quot;\"/>", "<Cell N=\"Value\" V=\"web-01\" F=\"Inh\"/>"] {
+        assert!(page.contains(cell), "{what}: {cell} is gone from\n{page}");
+    }
+}
+
+#[test]
+fn another_programs_text_cells_have_no_unit_after_a_second_save_and_after_a_later_edit() {
+    let dir = Dir::new();
+    let path = dir.write("theirs.vsdx", &their_file());
+    let mut s = opened(&path);
+    run(&mut s, "file.save", json!({}));
+    assert_their_cells("after the first save", &dir.read("theirs.vsdx"));
+    run(&mut s, "file.save", json!({}));
+    assert_their_cells("after the second save", &dir.read("theirs.vsdx"));
+    let mut again = opened(&path);
+    run(&mut again, "shape.move", json!({"ids": [1], "dx": 0.5, "dy": 0.0}));
+    run(&mut again, "file.save", json!({}));
+    assert_their_cells("after an edit and a save in a new session", &dir.read("theirs.vsdx"));
+}
+
+#[test]
+fn another_programs_text_cells_have_no_unit_after_a_trip_through_a_diacraft_file() {
+    let dir = Dir::new();
+    let path = dir.write("theirs.vsdx", &their_file());
+    let mut s = opened(&path);
+    run(&mut s, "shape.move", json!({"ids": [1], "dx": 0.5, "dy": 0.0}));
+    run(&mut s, "file.save_as", json!({ "path": dir.path("between.diacraft") }));
+    let mut native = opened(&dir.path("between.diacraft"));
+    run(&mut native, "file.save_as", json!({ "path": dir.path("out.vsdx") }));
+    assert_their_cells("through a .diacraft file", &dir.read("out.vsdx"));
 }

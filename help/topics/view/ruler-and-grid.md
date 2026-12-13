@@ -3,7 +3,6 @@ id: ruler-and-grid
 title: Set the grid and the rulers
 summary: Use the Ruler & Grid dialog to set the rulers' tick marks and zero and the grid's spacing and origin, across and down.
 keywords: ruler and grid, ruler, rulers, subdivisions, tick marks, ruler zero, zero point, grid, grid spacing, minimum spacing, fixed grid, fine, normal, coarse, grid origin, units
-unlisted: yes
 site: no
 ---
 The Ruler & Grid dialog sets how the rulers and the grid of a page look. These settings belong to the page and are saved with the drawing. They never move a shape, and exported pictures show no grid and no rulers.
@@ -13,6 +12,8 @@ The Ruler & Grid dialog sets how the rulers and the grid of a page look. These s
 1. Open the View tab.
 2. Choose the small arrow at the corner of the Show group, [Ruler & Grid](ctl:RulerAndGridDialog). The dialog shows the settings of the page on view.
 3. Change what you need, then choose OK.
+
+You can also right-click a blank part of the drawing area and choose **Grid** > [Grid Settings...](ctl:CanvasGridSettings).
 
 ## The settings
 

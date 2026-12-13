@@ -41,6 +41,7 @@ mod logger;
 mod man;
 mod oracle;
 mod prefs;
+mod report;
 mod roundtrip;
 mod steps;
 mod term;
@@ -54,9 +55,10 @@ use std::sync::Arc;
 
 use args::{Action, ConvertTo, FontChoice, Mode, Source};
 use diacraft_engine::file_access::{self, AutomationRoots, READ_ENV, RootRequest, WRITE_ENV};
+use diacraft_engine::prefs::ThemesPrefs;
 use diacraft_engine::{Session, guard, measure, shown};
-use diacraft_mcp::{Backend, ConnectError, ControlClient, DEFAULT_ADDR, connect_or_headless, json_line, serve};
-use serde_json::json;
+use diacraft_mcp::{Backend, ConnectError, ControlClient, DEFAULT_ADDR, connect_or_headless, json_line, serve_with};
+use serde_json::{Value, json};
 use term::{Stream, When};
 
 /// mimalloc is the global allocator of the command line on every target but the browser's (owner 2026-11-21). Opening, saving and re-reading a large
@@ -147,15 +149,17 @@ fn main() -> ExitCode {
         }
         profile
     });
+    let mut themes = prefs::themes_of(profile.as_ref());
     // A panic is a bug. It is caught here and reported as one, so a script sees an exit status and not an abort.
     let outcome = guard::catch_panic(|| {
         start_fonts(&action, fonts);
         match action {
             Action::Commands => commands(),
-            Action::Mcp(mode) => mcp(mode, fonts, roots),
-            Action::Run(sources) => run(sources),
+            Action::Mcp(mode) => mcp(mode, fonts, roots, &mut themes),
+            Action::Run(sources) => run(sources, &mut themes),
             Action::Oracle(args) => oracle::run(args),
             Action::Export(args) => export::run(args),
+            Action::Report(args) => report::run(args),
             Action::Convert(args) => convert::run(args),
             Action::Roundtrip(args) => roundtrip::run(args),
             Action::Compare(args) => roundtrip::compare(&args),
@@ -164,7 +168,7 @@ fn main() -> ExitCode {
             Action::Version | Action::Help => Ok(()),
         }
     });
-    if let Some(note) = profile.as_mut().and_then(prefs::close) {
+    if let Some(note) = profile.as_mut().and_then(|profile| prefs::close(profile, themes)) {
         say(io::stderr(), &format!("diacraft-cli: {note}\n"));
     }
     match outcome {
@@ -237,12 +241,12 @@ fn open_backend(mode: Mode, default_addr: &str) -> Result<(Backend, Option<Conne
 
 /// `mcp`: serves standard input and output until the client closes its end. The default mode looks for the app at
 /// [`DEFAULT_ADDR`], once.
-fn mcp(mode: Mode, fonts: FontChoice, roots: Option<Arc<AutomationRoots>>) -> Result<(), Failure> {
+fn mcp(mode: Mode, fonts: FontChoice, roots: Option<Arc<AutomationRoots>>, themes: &mut ThemesPrefs) -> Result<(), Failure> {
     // The server is all agent, so the roots are in force in the whole process: a thread that is not told of them is kept to them too.
     if let Some(roots) = &roots {
         file_access::confine_process(roots.clone());
     }
-    mcp_with_roots(mode, DEFAULT_ADDR, fonts, roots, io::stdin().lock(), io::stdout().lock())
+    mcp_with_roots(mode, DEFAULT_ADDR, fonts, roots, themes, io::stdin().lock(), io::stdout().lock())
 }
 
 /// All of `mcp` on the streams given: picks the backend (the default mode looks at `default_addr`), says which on standard
@@ -253,7 +257,7 @@ fn mcp(mode: Mode, fonts: FontChoice, roots: Option<Arc<AutomationRoots>>) -> Re
 /// session, not while it is still looking for the app. (Only the tests call it, with no roots; the program calls [`mcp_with_roots`].)
 #[cfg(test)]
 fn mcp_on(mode: Mode, default_addr: &str, fonts: FontChoice, input: impl BufRead, output: impl Write) -> Result<(), Failure> {
-    mcp_with_roots(mode, default_addr, fonts, None, input, output)
+    mcp_with_roots(mode, default_addr, fonts, None, &mut ThemesPrefs::default(), input, output)
 }
 
 /// [`mcp_on`] kept to `roots`: the server loop runs with them in force on its thread, and says which they are to the person (standard error) and to the client (`initialize`).
@@ -264,10 +268,11 @@ fn mcp_with_roots(
     default_addr: &str,
     fonts: FontChoice,
     roots: Option<Arc<AutomationRoots>>,
+    themes: &mut ThemesPrefs,
     input: impl BufRead,
     output: impl Write,
 ) -> Result<(), Failure> {
-    let (backend, why) = open_backend(mode, default_addr).map_err(Failure::Message)?;
+    let (mut backend, why) = open_backend(mode, default_addr).map_err(Failure::Message)?;
     if roots.is_some() && backend.has_app() {
         return Err(Failure::Message(
             "the DiaCraft app answers, and this process cannot keep it to the folders asked for (--automation-read-root, --automation-write-root, or the variables of them): the app keeps to the \
@@ -278,12 +283,20 @@ fn mcp_with_roots(
     if !backend.has_app() {
         read_faces(fonts);
     }
+    // A session of this process works by the person's settings; one in the running app has the app's.
+    if let Backend::Headless(session) = &mut backend {
+        session.set_apply_theme_to_new_shapes(themes.apply_to_new_shapes);
+    }
     if let Some(why) = why {
         say(io::stderr(), &format!("diacraft-cli: {why}; using a headless session\n"));
     }
     file_access::confine(roots.as_ref(), || {
         say(io::stderr(), &format!("diacraft-cli: MCP server on stdio, backend: {}\n", backend.describe()));
-        match serve(input, output, backend) {
+        let served = serve_with(input, output, &mut backend);
+        if let Backend::Headless(session) = &backend {
+            themes.apply_to_new_shapes = session.apply_theme_to_new_shapes();
+        }
+        match served {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Err(Failure::Closed),
             Err(e) => Err(Failure::Message(format!("the MCP server stopped: {e}"))),
@@ -291,10 +304,17 @@ fn mcp_with_roots(
     })
 }
 
-/// `run`: every step, in a session of its own.
-fn run(sources: Vec<Source>) -> Result<(), Failure> {
+/// `run`: every step, in a session of its own, which works by the person's settings and leaves in `themes` what it holds at the end, whether a step failed or not.
+fn run(sources: Vec<Source>, themes: &mut ThemesPrefs) -> Result<(), Failure> {
     let steps = steps::collect(sources).map_err(Failure::Message)?;
     let mut session = new_session();
+    session.set_apply_theme_to_new_shapes(themes.apply_to_new_shapes);
+    let outcome = run_steps(&mut session, &steps);
+    themes.apply_to_new_shapes = session.apply_theme_to_new_shapes();
+    outcome
+}
+
+fn run_steps(session: &mut Session, steps: &[steps::Step]) -> Result<(), Failure> {
     for (n, step) in steps.iter().enumerate() {
         let result =
             session.execute(&step.command, &step.params).map_err(|e| Failure::Message(format!("step {n} ({}): {e}", shown(&step.command, 64))))?;
@@ -324,6 +344,11 @@ fn source_date_epoch() -> Option<i64> {
 /// Writes `text` and a newline to standard output.
 fn write_line(text: &str) -> Result<(), Failure> {
     write_text(&format!("{text}\n"))
+}
+
+/// Writes a command's answer to standard output as one line of JSON, which stays one line for a reader that also splits at U+2028 and U+2029 (a path may hold one).
+fn write_answer(answer: &Value) -> Result<(), Failure> {
+    write_line(&json_line(answer).map_err(|e| Failure::Message(format!("cannot encode the result: {e}")))?)
 }
 
 /// Writes `text` to standard output as it is.

@@ -331,7 +331,11 @@ fn the_formatting_of_a_themed_shape_is_what_the_picture_draws_and_follows_a_form
             "align": "left", "valign": "bottom", "bullet": 0, "ind_left": 0.0, "case": "normal", "direction": "ltr", "vertical": false,
             // A solid fill and a line that are drawn in the colours written, with no transparency, no gradient and no shadow.
             "fill_pattern": 1, "fill_transparency": 0.0, "fill_background": null, "line_transparency": 0.0, "line_cap": "round", "compound": "single",
-            "gradient": null, "line_gradient": null, "shadow": null
+            "gradient": null, "line_gradient": null, "shadow": null,
+            // Nor a sketch.
+            "sketch": null,
+            // No other effect is active, this theme's included.
+            "reflection": null, "glow": null, "soft_edges": null, "bevel": null, "rotation_3d": null
         })
     );
     // A query: nothing changed, nothing recorded.

@@ -141,7 +141,7 @@ fn with_glue_to_connection_points_off_nothing_glues_to_a_line_and_a_connector_is
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------ a line the Line tool drew
 
-/// The boxes, and a line the Line tool draws from (2, 4) to (6, 4): a two-dimensional open shape, level between the upper boxes and the lower one (its id is 4).
+/// The boxes, and a line the Line tool draws from (2, 4) to (6, 4): a one-dimensional shape, level between the upper boxes and the lower one (its id is 4).
 fn with_line(dir: &TempDir) -> (Window, u32) {
     let mut w = boxes_window(dir);
     run_command(&mut w, "shape.draw", json!({"page": 1, "tool": "line", "points": [[2.0, 4.0], [6.0, 4.0]]}));

@@ -188,3 +188,6 @@ mod tests {
         assert!(near(drop_place(&hostile, area, page, None), (5.5, 4.0)));
     }
 }
+
+#[cfg(kani)]
+mod kani_k23;

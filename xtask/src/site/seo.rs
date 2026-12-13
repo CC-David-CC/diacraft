@@ -6,7 +6,8 @@
 //!
 //! **Structured data.** A page has JSON-LD (`<script type="application/ld+json" data-generated="">`, a block of data that a browser does not run and a content security policy does not see) of the kind its
 //! place in the site gives it ([`Kind`]): the home page is a `SoftwareApplication` (the version, the release page, the licences and the share picture are the workspace's and `site.json`'s
-//! own, so they are true on every release) and a `WebSite`; a guide is a `TechArticle`, and the guides' own index (`guides/index.html`) a `CollectionPage`; any other page that is for people
+//! own, so they are true on every release) and a `WebSite`; a guide or a help topic is a `TechArticle`, and the guides' own index (`guides/index.html`) and the help home
+//! (`help/index.html`) a `CollectionPage`; any other page that is for people
 //! to read is a `WebPage`; the page for a missing address has none. A page that links a video with `<a data-video="">` (the home page's tour) has a `VideoObject` for it after
 //! those, made from what the link and the elements it names say (`html::videos`, [`video_document`]).
 //! Nothing is in them that the site does not say elsewhere: no rating, no review and no author. **No date of change** is in a page: the last commit that touched a page would be a commit
@@ -66,9 +67,9 @@ const JSON_LD_OPEN: &str = r#"<script type="application/ld+json" data-generated=
 pub(super) enum Kind {
     /// The home page.
     Home,
-    /// A guide (`guides/`).
+    /// A guide (`guides/`) or a help topic (`help/`).
     Guide,
-    /// The index of the guides (`guides/index.html`): a page that lists them.
+    /// The index of the guides (`guides/index.html`) or the help home (`help/index.html`): a page that lists them.
     Index,
     /// Any other page that is for people to read.
     Page,
@@ -82,9 +83,9 @@ pub(super) fn kind(name: &str) -> Kind {
         Kind::Home
     } else if name == "404.html" {
         Kind::NotFound
-    } else if name == "guides/index.html" {
+    } else if name == "guides/index.html" || name == "help/index.html" {
         Kind::Index
-    } else if name.starts_with("guides/") {
+    } else if name.starts_with("guides/") || name.starts_with("help/") {
         Kind::Guide
     } else {
         Kind::Page

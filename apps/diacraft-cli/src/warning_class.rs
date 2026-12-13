@@ -43,7 +43,7 @@ pub(crate) struct Told {
 type Row = (&'static [&'static str], &'static str, Words);
 
 /// Where a producer's sentences are cut by a name (`{n} parts ...`), the phrases are the fixed text between.
-const ROWS: [Row; 49] = [
+const ROWS: [Row; 50] = [
     // ---- the VSDX writer (`crates/vsdx/src/write`): its sentences may name a part, so each class is told in words of its own
     (
         &["saved as a stencil"],
@@ -65,7 +65,17 @@ const ROWS: [Row; 49] = [
     (
         &["a page or master was removed"],
         "page_or_master_removed",
-        Words::Fixed("a page or master was removed: comments, published-page lists and data recordsets that name it are not edited"),
+        Words::Fixed("a page or master was removed: comments and published-page lists that name it are not edited"),
+    ),
+    (
+        &["a data set holds a character a file cannot hold"],
+        "data_set_character_replaced",
+        Words::Fixed("a data set holds a character the file cannot hold, which was written as a space"),
+    ),
+    (
+        &["a Link Data rule that compares with"],
+        "data_link_rule_not_saved",
+        Words::Fixed("a Link Data rule that compares with a shape's name was not saved, because the file has no place for it"),
     ),
     (
         &["the file was digitally signed"],
@@ -124,7 +134,6 @@ const ROWS: [Row; 49] = [
     (&["could not be written, and the file's own is kept"], "route_not_written", Words::Own),
     (&["has no place for a connector's path"], "route_dropped_for_version", Words::Own),
     (&["meta part could not be changed"], "meta_not_updated", Words::Own),
-    (&["DiaCraft's document file in the package was of an older version"], "document_file_replaced", Words::Own),
     (&["the document holds", "that this save does not write"], "document_data_unwritten", Words::Own),
     (&["new shape", " held ", "that this save does not write"], "new_shape_unwritten", Words::Own),
     (&["has an outline that is written as a rectangle"], "outline_approximated", Words::Own),
@@ -204,13 +213,14 @@ mod tests {
     use super::*;
 
     /// The sources that give warnings: each phrase of the table is in one of them.
-    const PRODUCERS: [&str; 16] = [
+    const PRODUCERS: [&str; 17] = [
         include_str!("../../../crates/vsdx/src/write/mod.rs"),
         include_str!("../../../crates/vsdx/src/write/model.rs"),
         include_str!("../../../crates/vsdx/src/write/held.rs"),
         include_str!("../../../crates/vsdx/src/write/diacraft.rs"),
         include_str!("../../../crates/vsdx/src/write/settings.rs"),
         include_str!("../../../crates/vsdx/src/write/props.rs"),
+        include_str!("../../../crates/vsdx/src/write/data_sets.rs"),
         include_str!("../../../crates/odg/src/write/mod.rs"),
         include_str!("../../../crates/engine/src/odgfile/flatten.rs"),
         include_str!("../../../crates/engine/src/odgfile/save.rs"),
@@ -270,7 +280,6 @@ mod tests {
             SaveNote::DuplicateIds { page: 1, shapes: vec![2, 3], count: 4 },
             SaveNote::FieldWritten { page: 1, shape: 2, element: "date" },
             SaveNote::GroupFrameNotKept { page: 1, shape: 2, glued: vec![3], glued_total: 2 },
-            SaveNote::DocumentFileReplaced,
             SaveNote::DocumentDataUnwritten { definitions: 1, layers: 2, styles: 3, containers: 4 },
             SaveNote::FieldAsText { page: 1, shape: 2, fields: 3 },
             SaveNote::TextElementsNotWritten { page: 1, shape: 2, elements: 3 },
@@ -367,10 +376,9 @@ mod tests {
                 "the macro project was left out of the new file, because a drawing cannot hold one: 3 parts removed (/macros/project.bin and 2 more)",
                 "macro_project_dropped",
             ),
-            (
-                "a page or master was removed; comments, published-page lists and data recordsets that name it are not edited",
-                "page_or_master_removed",
-            ),
+            ("a page or master was removed; comments and published-page lists that name it are not edited", "page_or_master_removed"),
+            ("a data set holds a character a file cannot hold, which was written as a space", "data_set_character_replaced"),
+            ("a Link Data rule that compares with the shape's name is not saved: the file has no place for it", "data_link_rule_not_saved"),
             ("the file was digitally signed, and the signature no longer holds", "signature_no_longer_holds"),
             ("2 digital signature(s) in this file no longer match it.", "signature_no_longer_holds"),
             ("the list of page names in docProps/app.xml was not found, and is left as it was", "page_name_list_not_found"),

@@ -1,5 +1,5 @@
-//! Re-Layout Page, Auto Space, Spacing Options and page breaks: the commands behind the Design tab's Layout group, Home, Arrange, Position and View, Show, Page Breaks.
-//! The rules are in `draw/relayout/` and `docs/editing-commands.md` ("Re-Layout Page, Auto Space and page breaks").
+//! Re-Layout Page, Auto Space, Rotate Diagram, Spacing Options and page breaks: the commands behind the Design tab's Layout group, Home, Arrange, Position and
+//! View, Show, Page Breaks. The rules are in `draw/relayout/` and `docs/editing-commands.md` ("Re-Layout Page, Auto Space and page breaks", "Rotate Diagram").
 //!
 //! Every length is in **paper inches**, as in the other editing commands; the page's cells hold drawing units and the command turns them at its edge. A page is named by `page`; left
 //! out, it is the first page that holds every shape named, else the first page that is not a background. A command that names `ids` works on those shapes, and one that does not
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::params::{optional_number, optional_whole, required_ids};
 use super::{CommandSpec, has_document, optional_text};
 use crate::Session;
-use crate::draw::relayout::{self, Current, Request};
+use crate::draw::relayout::{self, Current, Request, Way};
 use crate::draw::{self, units_per_inch};
 use crate::error::{Result, bad, failed};
 use crate::stencil::number_text;
@@ -64,6 +64,23 @@ pub(super) fn specs() -> Vec<CommandSpec> {
              A call that moves nothing is no undo step, and one whose every shape is on a locked layer fails",
             has_shapes,
             autospace
+        ),
+        cmd!(
+            "shape.rotate_diagram",
+            "Rotate Diagram",
+            ["Home", "Arrange", "Position"],
+            None,
+            "how: text, rotate_right, rotate_left, flip_horizontal or flip_vertical: the places of the shapes that connectors join turn a quarter turn or are mirrored, and no shape turns, flips or changes size, \
+             and each pair of joined shapes keeps the gap between their edges; \
+             ids: array of whole numbers, optional, the shapes selected (default: every joined set of the page, each turned about the middle of the box that holds its shapes, and each one that would cover a shape that stays pushed on until it is clear of it): \
+             a shape named turns about the shape it hangs from (a connector leads from that one's begin to it), a shape not named that hangs below a turned one goes along without turning, \
+             a turned part that would cover a shape that stays goes on until it is clear of it too, and one shape named alone moves nothing; \
+             page: whole number, optional, the id of the page. \
+             A loose shape never moves, a connector whose two shapes turned about each other takes the sides that face each other (no end is glued again: an end glued to a connection point stays on the same point, and an end glued to the whole of a shape stays so), \
+             the glued connectors are routed again, and every call is one undo step, Rotate Diagram or Flip Diagram, even when nothing moves. \
+             A call that names nothing on a page whose every joined shape is on a locked layer fails",
+            has_shapes,
+            rotate_diagram
         ),
         cmd!(
             "page.spacing",
@@ -343,6 +360,38 @@ fn autospace(s: &mut Session, p: &Value) -> Result<Value> {
             "inside_groups": done.inside_groups,
         });
         Ok((out, done.changed))
+    })
+}
+
+/// Turns or mirrors the places of the joined shapes → `{page, how, shapes, moved, locked, inside_groups, followers}`. **Every call is one undo step**, Rotate Diagram or
+/// Flip Diagram, even when nothing moves, as the reference application records it (the owner's ruling of 2026-12-10).
+fn rotate_diagram(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "shape.rotate_diagram";
+    const WAYS: &str = "`how` must be rotate_right, rotate_left, flip_horizontal or flip_vertical";
+    let how = optional_text(p, "how", ID)?.ok_or_else(|| bad(ID, format!("missing `how`: {WAYS}")))?;
+    let way = match how {
+        "rotate_right" => Way::Right,
+        "rotate_left" => Way::Left,
+        "flip_horizontal" => Way::FlipHorizontal,
+        "flip_vertical" => Way::FlipVertical,
+        _ => return Err(bad(ID, WAYS)),
+    };
+    let ids = optional_ids(p, ID)?;
+    let page = target_page(s, p, ids.as_deref(), ID)?;
+    s.edit_always(if way.is_flip() { "Flip Diagram" } else { "Rotate Diagram" }, |doc| {
+        let done = relayout::rotate_diagram(doc, page, ids.as_deref(), way).map_err(|e| e.into_engine(ID))?;
+        if ids.is_none() && done.shapes == 0 && !done.locked.is_empty() {
+            return Err(layer_refusal(ID, &done.locked, "turned"));
+        }
+        Ok(json!({
+            "page": page,
+            "how": how,
+            "shapes": done.shapes,
+            "moved": done.moved,
+            "locked": done.locked,
+            "inside_groups": done.inside_groups,
+            "followers": done.followers,
+        }))
     })
 }
 

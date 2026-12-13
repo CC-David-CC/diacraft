@@ -20,7 +20,9 @@ pub mod layers;
 pub mod licenses;
 pub mod mcp;
 pub mod parity;
+pub mod previews;
 pub mod stats;
+pub mod stencils;
 pub mod version;
 
 use std::collections::HashSet;

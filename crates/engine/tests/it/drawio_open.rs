@@ -903,20 +903,74 @@ fn check_bent_label(fixed: bool) {
     check(&reopened, (5.5, 7.5), 3.66);
 }
 
+/// A label at draw.io's default place (`x` 0, no distance, no offset) is half way along the route, and stays there when the route changes: it does not go to the middle of
+/// the middle leg, which on this uneven route is somewhere else. Both the connector's own label and a label cell that is its text.
 #[test]
-fn a_default_imported_connector_label_still_centres_on_the_middle_leg_at_reroute() {
+fn a_default_imported_connector_label_stays_half_way_along_the_route_at_reroute() {
     let style = format!("{RIGHT_ANGLE}exitX=1;exitY=0.5;entryX=0.5;entryY=1;");
-    let cells = [
-        vtx("a", "", 100.0, 600.0, 100.0, 50.0),
-        vtx("b", "", 500.0, 300.0, 100.0, 50.0),
-        edge_labelled("e", &style, "a", "b", (0.0, 0.0), (0.0, 0.0)),
-    ]
-    .concat();
-    let (mut session, _dir, _) = imported("centred.drawio", &file_of(&cells));
-    run(&mut session, "shape.move", json!({"ids": [2], "dx": 2.0, "dy": 1.0}));
-    let doc = session.document().unwrap();
-    let edge = &connectors(doc)[0];
-    assert_label_point(diacraft_engine::draw::text_block_place(doc, 1, edge.id).unwrap().pin, (4.75, 4.75));
+    let own = edge_labelled("e", &style, "a", "b", (0.0, 0.0), (0.0, 0.0));
+    let child = [edge("e", &style, "a", "b", ""), label_cell("l", "e", "label", 0.0, 0.0)].concat();
+    for edge_xml in [own, child] {
+        let cells = [vtx("a", "", 100.0, 600.0, 100.0, 50.0), vtx("b", "", 500.0, 300.0, 100.0, 50.0), edge_xml].concat();
+        let (mut session, dir, _) = imported("centred.drawio", &file_of(&cells));
+        let pin = |session: &Session| {
+            let doc = session.document().unwrap();
+            diacraft_engine::draw::text_block_place(doc, 1, connectors(doc)[0].id).unwrap().pin
+        };
+        // 625 px long: half is 313 px along the first leg.
+        assert_label_point(pin(&session), (5.13, 4.75));
+        run(&mut session, "shape.move", json!({"ids": [2], "dx": 2.0, "dy": 1.0}));
+        // 925 px long: half is 463 px along.
+        assert_label_point(pin(&session), (6.63, 4.75));
+        run(&mut session, "connector.reset", json!({"ids": [3]}));
+        assert_label_point(pin(&session), (6.63, 4.75));
+        let path = dir.path("centred.diacraft");
+        run(&mut session, "file.save_as", json!({"path": path}));
+        let mut again = Session::isolated();
+        run(&mut again, "file.open", json!({"path": path}));
+        run(&mut again, "shape.move", json!({"ids": [2], "dx": -2.0, "dy": -1.0}));
+        assert_label_point(pin(&again), (5.13, 4.75));
+    }
+}
+
+/// A label a person drags is where the person put it, not where the file had it, whatever the route does then: its share of the route, its distance to the side, and what is
+/// left past an end of the route. Saved as `.drawio` and opened again, a label beside the route is there too (a `.drawio` save holds no part past an end).
+#[test]
+fn a_dragged_imported_connector_label_stays_where_it_was_put() {
+    let style = "exitX=1;exitY=0.5;entryX=0;entryY=0.5;";
+    // The default place and one the file gave, each dragged; then one dragged past the end of the route.
+    for ((x, y), drag, put, after) in [
+        ((0.0, 0.0), (0.0, 0.5), (3.5, 8.25), (4.5, 8.25)),
+        ((-0.5, 0.0), (0.0, 0.5), (2.75, 8.25), (3.25, 8.25)),
+        ((0.0, 0.0), (2.0, 0.5), (5.5, 8.25), (7.5, 8.25)),
+    ] {
+        let cells = [
+            vtx("a", "", 100.0, 300.0, 100.0, 50.0),
+            vtx("b", "", 500.0, 300.0, 100.0, 50.0),
+            edge_labelled("e", style, "a", "b", (x, y), (0.0, 0.0)),
+        ]
+        .concat();
+        let (mut session, dir, _) = imported("dragged.drawio", &file_of(&cells));
+        let pin = |session: &Session| {
+            let doc = session.document().unwrap();
+            diacraft_engine::draw::text_block_place(doc, 1, connectors(doc)[0].id).unwrap().pin
+        };
+        run(&mut session, "text.block_move", json!({"id": 3, "dx": drag.0, "dy": drag.1}));
+        assert_label_point(pin(&session), put);
+        run(&mut session, "connector.reset", json!({"ids": [3]}));
+        assert_label_point(pin(&session), put);
+        // The route grows from 300 px to 500 px.
+        run(&mut session, "shape.move", json!({"ids": [2], "dx": 2.0, "dy": 0.0}));
+        assert_label_point(pin(&session), after);
+        if after.0 < 7.0 {
+            let path = dir.path("dragged.drawio");
+            run(&mut session, "file.save_as", json!({"path": path}));
+            let mut again = Session::isolated();
+            run(&mut again, "file.open", json!({"path": path}));
+            let there = pin(&again);
+            assert!((there.0 - after.0).abs() < 0.01 && (there.1 - after.1).abs() < 0.01, "{there:?} {after:?}");
+        }
+    }
 }
 
 /// Turning a straight connector rotates its signed normal, while its x/y offset stays in the page axes.
@@ -1178,7 +1232,8 @@ fn a_warning_declared_across_two_lines_is_read_whole_and_a_refusal_is_not_a_warn
 }
 
 /// The classes the mapping specification's M-WARN lists and the ones the open itself adds, whether or not a reader of today makes them.
-const MAPPING_CLASSES: [&str; 17] = [
+const MAPPING_CLASSES: [&str; 18] = [
+    "drawio_library_shape_drawn",
     "drawio_shape_approximated",
     "drawio_style_keys_ignored",
     "drawio_page_colour_dropped",
@@ -1224,6 +1279,10 @@ fn every_class_the_reader_declares_and_every_class_of_m_warn_has_a_sentence_with
             assert!(!sentence.contains("no words for"), "{class} has a sentence of its own: {sentence}");
             let lower = sentence.to_lowercase();
             for format in ["draw.io", "drawio", "mxfile", "mxgraph", "diagrams.net", "xml"] {
+                // The one sentence the owner's ruling words with the name (Q-DL5 (a)): the shapes drawn from the libraries of the tool the file came from.
+                if class == "drawio_library_shape_drawn" && format == "draw.io" {
+                    continue;
+                }
                 assert!(!lower.contains(format), "{class}: the sentence names the format ({format}): {sentence}");
             }
             assert!(!sentence.contains("{") && !sentence.contains("}"), "{class}: every word is filled in: {sentence}");
@@ -1247,10 +1306,8 @@ fn the_sentences_are_in_the_order_of_m_warn_and_say_what_was_routed_and_what_was
     // `from_json` keeps the order it is given: the order of the sentences is the order the reader's report is made in (`from_report` sorts), so the words follow the notes.
     assert_eq!(said[0], "flow.drawio was opened as a new drawing. Save asks before it replaces flow.drawio.");
     assert!(
-        said.contains(
-            &"12 shapes from shape libraries DiaCraft does not have are shown as rectangles (aws4.resourceIcon 8, kubernetes.icon 4).".to_owned()
-        ),
-        "{said:#?}"
+        said.contains(&"12 shapes from shape libraries DiaCraft does not draw are shown as rectangles.".to_owned()),
+        "the names of a class with no library part are in the details only: {said:#?}"
     );
     assert!(said.contains(&"3 pictures named by a web address are not shown; each address is kept as the shape's link.".to_owned()), "{said:#?}");
     assert!(said.contains(&"2 labels hold mathematics, which is shown as text.".to_owned()), "{said:#?}");
@@ -1262,7 +1319,7 @@ fn the_sentences_are_in_the_order_of_m_warn_and_say_what_was_routed_and_what_was
     assert!(said.contains(&"2 right-angle connectors could not be routed by DiaCraft and keep a first guess of the route.".to_owned()), "{said:#?}");
     // One of each: the singular.
     let one = words(&imported_with(vec![note("drawio_shape_approximated", 1, &["x 1"]), note("drawio_container_expanded", 1, &[])], 1, 1));
-    assert!(one.contains(&"1 shape from shape libraries DiaCraft does not have is shown as rectangles (x 1).".to_owned()), "{one:#?}");
+    assert!(one.contains(&"1 shape from shape libraries DiaCraft does not draw is shown as rectangles.".to_owned()), "{one:#?}");
     assert!(one.contains(&"1 collapsed container is shown open.".to_owned()), "{one:#?}");
     assert!(one.contains(&"1 right-angle connector was routed by DiaCraft, so the bends may differ from the file's.".to_owned()), "{one:#?}");
     assert!(one.contains(&"1 right-angle connector could not be routed by DiaCraft and keeps a first guess of the route.".to_owned()), "{one:#?}");
@@ -1290,7 +1347,7 @@ fn the_imported_field_of_an_open_is_the_readers_report_in_the_order_of_the_sente
         (classes.iter().position(|c| *c == "drawio_shape_approximated").unwrap(), classes.iter().position(|c| *c == "drawio_jump_dropped").unwrap());
     assert!(approximated < jumps, "M-WARN's order: {classes:?}");
     let said = words(&back);
-    assert!(said.iter().any(|w| w.starts_with("1 shape from shape libraries DiaCraft does not have is shown as rectangles (")), "{said:#?}");
+    assert!(said.contains(&"1 shape from shape libraries DiaCraft does not draw is shown as rectangles: 1 of mxgraph.aws4.".to_owned()), "{said:#?}");
     // The result's warnings are the sentences of what changed, at most twenty, and say nothing the card does not.
     let warnings: Vec<String> = result["file"]["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_owned()).collect();
     assert_eq!(warnings, said[1..].to_vec());

@@ -202,7 +202,7 @@ async fn fetch(asset: Asset, entry: &Entry) -> Result<Arc<[u8]>, String> {
 }
 
 /// The SHA-256 of `bytes`, by the browser's own `crypto.subtle`. `Ok(None)` where the browser has none (a page that is not in a secure context); `Err` when it has and it fails.
-async fn digest(window: &web_sys::Window, bytes: &[u8]) -> Result<Option<[u8; 32]>, String> {
+pub(crate) async fn digest(window: &web_sys::Window, bytes: &[u8]) -> Result<Option<[u8; 32]>, String> {
     let present = |v: JsValue| if v.is_undefined() || v.is_null() { None } else { Some(v) };
     let Some(crypto) = Reflect::get(window, &JsValue::from_str("crypto")).ok().and_then(present) else { return Ok(None) };
     let Some(subtle) = Reflect::get(&crypto, &JsValue::from_str("subtle")).ok().and_then(present) else { return Ok(None) };

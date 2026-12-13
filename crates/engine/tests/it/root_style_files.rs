@@ -2,8 +2,8 @@
 //! holds none, where this program centres it, so each file a drawing is saved to as a VSDX type states what the program assumes in its root:
 //!
 //! * a **new drawing** is saved with the whole of it;
-//! * a **`.diacraft` file of an earlier build** and an **`.odg`**, saved as a VSDX type (the model writer), are given the cells whose absence a reader reads as another value than the
-//!   assumed one, and the save's check finds nothing to say of it; a save into the file after that keeps them;
+//! * a **drawing that came from no VSDX package** (a `.diacraft` file whose root is sparse, an `.odg`), saved as a VSDX type (the model writer), is given the cells whose absence a reader
+//!   reads as another value than the assumed one, and the save's check finds nothing to say of it; a save into the file after that keeps them;
 //! * a **VSDX file that is saved into itself** keeps the root it has.
 //!
 //! Every file is made by code and read back through the real reader.
@@ -34,8 +34,8 @@ fn root_of(bytes: &[u8]) -> (BTreeMap<String, String>, Option<BTreeMap<String, S
     (direct, paragraph)
 }
 
-/// The root a new drawing held before the text cells: the flags, a fill, a line, the middle, the margins and a `Character` row with a size and a colour.
-fn old_root() -> Style {
+/// A sparse root: the flags, a fill, a line, the middle, the margins and a `Character` row with a size and a colour, and no text cell beside them.
+fn sparse_root() -> Style {
     let mut sheet = Sheet::default();
     for (name, value) in [
         ("EnableLineProps", "1"),
@@ -59,10 +59,10 @@ fn old_root() -> Style {
     Style { id: 0, name: Some(Arc::from("No Style")), name_u: Some(Arc::from("No Style")), sheet: Arc::new(sheet), ..Style::default() }
 }
 
-/// The bytes of a `.diacraft` file of an earlier build: a blank drawing with the root it had.
-fn diacraft_of_an_earlier_build() -> Vec<u8> {
+/// The bytes of a `.diacraft` file with no VSDX package and a sparse root: a blank drawing given [`sparse_root`].
+fn diacraft_with_a_sparse_root() -> Vec<u8> {
     let mut doc = Document::new_blank();
-    doc.styles = SharedVec::from_vec(vec![Arc::new(old_root())]);
+    doc.styles = SharedVec::from_vec(vec![Arc::new(sparse_root())]);
     diacraft_native::write(&doc, &State::default(), None, &WriteOptions::default()).unwrap_or_else(|e| panic!("{e}")).bytes
 }
 
@@ -107,25 +107,10 @@ fn a_drawing_made_from_a_template_saved_as_a_vsdx_type_has_the_whole_paragraph_r
 }
 
 #[test]
-fn a_diacraft_file_of_an_earlier_build_made_from_a_template_saved_as_vsdx_states_what_a_reader_would_read_otherwise() {
-    // The skeleton's package data that a template drawing holds is DiaCraft's own and no file's: the drawing came from no VSDX file.
+fn a_diacraft_file_with_a_sparse_root_saved_as_vsdx_states_what_a_reader_would_read_otherwise() {
     let dir = Dir::new();
     let mut s = pinned();
-    run(&mut s, "file.new", json!({ "template": "c4_diagram" }));
-    let mut doc = s.document().expect("a drawing").clone();
-    doc.styles = SharedVec::from_vec(vec![Arc::new(old_root())]);
-    let bytes = diacraft_native::write(&doc, &State::default(), None, &WriteOptions::default()).unwrap_or_else(|e| panic!("{e}")).bytes;
-    let mut t = pinned();
-    run(&mut t, "file.open", json!({ "path": dir.write("t.diacraft", &bytes) }));
-    run(&mut t, "file.save_as", json!({ "path": dir.path("t.vsdx") }));
-    assert_states_the_reading(&dir.read("t.vsdx"));
-}
-
-#[test]
-fn a_diacraft_file_of_an_earlier_build_saved_as_vsdx_states_what_a_reader_would_read_otherwise() {
-    let dir = Dir::new();
-    let mut s = pinned();
-    run(&mut s, "file.open", json!({ "path": dir.write("a.diacraft", &diacraft_of_an_earlier_build()) }));
+    run(&mut s, "file.open", json!({ "path": dir.write("a.diacraft", &diacraft_with_a_sparse_root()) }));
     let root = s.document().and_then(|doc| doc.style(0)).expect("a root style");
     assert!(root.sheet.section(&SectionKey::new("Paragraph", None)).is_none(), "the file's root holds no Paragraph section");
     let out = run(&mut s, "file.save_as", json!({ "path": dir.path("b.vsdx") }));
@@ -147,7 +132,7 @@ fn a_diacraft_file_of_an_earlier_build_saved_as_vsdx_states_what_a_reader_would_
 fn a_save_into_the_file_a_save_as_wrote_keeps_the_cells_the_save_as_added() {
     let dir = Dir::new();
     let mut s = pinned();
-    run(&mut s, "file.open", json!({ "path": dir.write("a.diacraft", &diacraft_of_an_earlier_build()) }));
+    run(&mut s, "file.open", json!({ "path": dir.write("a.diacraft", &diacraft_with_a_sparse_root()) }));
     run(&mut s, "file.save_as", json!({ "path": dir.path("b.vsdx") }));
     assert_states_the_reading(&dir.read("b.vsdx"));
     // An edit, and a save into the file: the drawing the session holds is not the file's root (or it is: either way the file keeps what it holds).
@@ -186,12 +171,11 @@ fn document_part(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn a_vsdx_file_an_earlier_build_wrote_keeps_its_root_in_a_save_and_a_save_as_that_splice_into_it() {
-    // The file DiaCraft wrote with its own earlier root: no Paragraph section. Opened and saved with no edit, or saved under another name, its document part is the file's own bytes (a save
-    // of a file of the old namespace writes its solution part again, without a declaration, and no other part): the cells are the model writer's (a drawing that came through a `.diacraft`
-    // file), never a splice's.
+fn a_vsdx_file_with_no_paragraph_row_in_its_root_keeps_its_document_part_in_a_save_and_a_save_as_that_splice_into_it() {
+    // Opened and saved with no edit, or saved under another name, the document part is the file's own bytes: the cells are the model writer's, for a drawing with no VSDX package, never a
+    // splice's.
     let dir = Dir::new();
-    let input = diacraft_testkit::old_namespace::file(diacraft_testkit::old_namespace::DRAWING_VSDX);
+    let input = VsdxBuilder::new().page(PageSpec::new(1, "Page-1").shapes(&shape(1, r#"<Cell N="PinX" V="1"/><Cell N="PinY" V="1"/>"#))).build();
     assert!(root_of(&input).1.is_none(), "the file holds no Paragraph section");
     let mut s = pinned();
     run(&mut s, "file.open", json!({ "path": dir.write("old.vsdx", &input) }));

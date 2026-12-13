@@ -59,6 +59,11 @@ pub fn shapes_item(fragment: Option<&[u8]>, labels: &str, platform: Platform) ->
 /// alone. A copy that holds shapes or a picture offers no plain text (the item 6, the owner's ruling of 2026-11-29). The notes say what could
 /// not go in.
 pub fn copy_item(fragment: Option<&[u8]>, labels: &str, picture: Option<&ClipboardPicture>, platform: Platform) -> (Item, Vec<String>) {
+    item_of(fragment, labels, picture, platform, false)
+}
+
+/// [`copy_item`], or with `alone` the item of Copy Page as Picture: the pictures only, the SVG marked as a picture of a page (`picture.rs`).
+fn item_of(fragment: Option<&[u8]>, labels: &str, picture: Option<&ClipboardPicture>, platform: Platform, alone: bool) -> (Item, Vec<String>) {
     let mut item = Item::new();
     let mut notes = Vec::new();
     if let Some(fragment) = fragment {
@@ -84,7 +89,7 @@ pub fn copy_item(fragment: Option<&[u8]>, labels: &str, picture: Option<&Clipboa
         }
     }
     if let Some(picture) = picture {
-        super::picture::offer(&mut item, picture, labels, platform, &mut notes);
+        super::picture::offer(&mut item, picture, labels, platform, alone, &mut notes);
     }
     if fragment.is_none()
         && picture.is_none()
@@ -94,6 +99,14 @@ pub fn copy_item(fragment: Option<&[u8]>, labels: &str, picture: Option<&Clipboa
         notes.push(format!("the labels' text could not be put on the system clipboard: {why}"));
     }
     (item, notes)
+}
+
+/// The item of Copy Page as Picture: the pictures of `picture` and nothing else, the item of [`copy_item`] in its pictures-only mode. No shapes
+/// format, no web form of it and no plain text; the HTML holds the PNG alone, with no labels, and there is none when no bitmap can be made (a page past 16,384 pixels a
+/// side). **Its SVG carries the mark of a picture of a page** (`diacraft_engine::external::PAGE_PICTURE_ATTRIBUTE`), so that a paste into DiaCraft passes it over and takes the
+/// metafile or the bitmap beside it, one picture shape, and not the shapes an SVG becomes. The notes say what could not go in.
+pub fn page_picture_item(picture: &ClipboardPicture, platform: Platform) -> (Item, Vec<String>) {
+    item_of(None, "", Some(picture), platform, true)
 }
 
 /// What a read needs next.

@@ -29,3 +29,7 @@ quick-xml = "0.42.0"
 # This crate's own tests cut the hash of the content check, so they turn its `test-support` feature on, whichever package is tested.
 diacraft-container = { workspace = true, features = ["test-support"] }
 proptest = { workspace = true }
+
+# Kani stubbing (`#[kani::stub]`): the proofs of the directory's end records stub `std::fmt::format`, whose words never feed a refusal.
+[package.metadata.kani.flags]
+unstable = ["stubbing"]

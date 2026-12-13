@@ -285,11 +285,11 @@ impl Writes {
 }
 
 /// Works out again what reads `cells`, or says why that cannot be done.
-pub(crate) fn recalculate(doc: &mut Document, page: u32, cells: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
-    if cells.is_empty() {
+pub(crate) fn recalculate(doc: &mut Document, page: u32, changed: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
+    if changed.is_empty() {
         return Ok(());
     }
-    super::settle::commit(doc, page, &Changes { cells, ..Changes::default() })
+    super::settle::commit(doc, page, &Changes { cells: changed, ..Changes::default() })
 }
 
 /// After a drop beyond the range wrote `names` on the top-level shape `id`: works out again what reads them, and, for a two-dimensional shape, puts the pin where the new box has

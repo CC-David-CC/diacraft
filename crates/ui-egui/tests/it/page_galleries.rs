@@ -80,7 +80,7 @@ fn is_current(w: &Window, name: &str) -> bool {
 
 /// The galleries and their last design.
 const GALLERIES: [(&str, &str, &str); 2] =
-    [("BackgroundsGallery", "background", "tidal-fold"), ("BordersAndTitlesGallery", "border", "paper-anchorage")];
+    [("BackgroundsGallery", "background", "sketch-paper"), ("BordersAndTitlesGallery", "border", "paper-anchorage")];
 
 #[test]
 fn each_gallery_shows_the_current_choice_of_the_page_none_a_design_and_none_again_after_an_undo() {

@@ -13,7 +13,8 @@ use super::Reader;
 use super::names::{Names, Ns};
 use crate::error::OdgError;
 use crate::ext::fingerprint::{
-    Outline, OutlineFp, OutlineKind, cell_fp, format_fp, name_fp, other_marker_fp, outline_parts, picture_fp, plain_format_fp, plain_of, text_fp,
+    Outline, OutlineFp, OutlineKind, cell_fp, format_fp, is_shadow_cell, name_fp, other_marker_fp, outline_parts, picture_fp, plain_format_fp,
+    plain_of, shadow_fp, text_fp,
 };
 use crate::ext::tier3::{Natives, Needs};
 
@@ -56,7 +57,14 @@ pub(super) fn natives<'t>(
     for name in &needs.cells {
         r.take_items(1)?;
         // A line end whose marker is not DiaCraft's own holds the stand-in 4, as DiaCraft's own number 4 does: they are told apart by the marker.
-        let fp = if other_ends.contains(&name.as_str()) { other_marker_fp(name) } else { cell_fp(name, sheet.cells.get(name.as_str())) };
+        let fp = if other_ends.contains(&name.as_str()) {
+            other_marker_fp(name)
+        } else if is_shadow_cell(name) {
+            // The shadow's items are judged by the shadow the markup says, not each by one attribute.
+            shadow_fp(name, sheet)
+        } else {
+            cell_fp(name, sheet.cells.get(name.as_str()))
+        };
         out.cells.insert(name.clone(), fp);
     }
     Ok(out)

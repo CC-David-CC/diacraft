@@ -282,8 +282,8 @@ impl<'p> Reader<'p> {
             }
         })?;
         let mut held = self.xml.note(&root);
-        if root.is("coreProperties") {
-            held = held.saturating_add(crate::props::title_scratch(&root));
+        if root.is("coreProperties") || root.is("Properties") {
+            held = held.saturating_add(crate::props::field_scratch(&root));
         }
         self.take_exact(held).map_err(|_| Unparsed::Memory)?;
         Ok((root, held))
@@ -401,16 +401,13 @@ impl<'p> Reader<'p> {
         let key = root.local();
         let core = key == "coreProperties";
         let title = if core { crate::props::core_title(root) } else { None };
+        let owned: Vec<usize> = read.iter().filter_map(|field| crate::props::owned_field(root, field).map(|(index, _)| index)).collect();
         let canonical: &[&str] = if core { &crate::props::CORE_ORDER } else { &crate::props::APP_ORDER };
         let mut rest = std::mem::take(&mut self.held.props_rest);
         let outcome = (|| {
             for (index, node) in root.children.iter().enumerate() {
                 match node {
-                    Node::El(child)
-                        if read.contains(&child.local())
-                            && !seen.contains(&child.local())
-                            && (!child.is("title") || title.is_some_and(|(i, _)| i == index)) =>
-                    {
+                    Node::El(child) if read.contains(&child.local()) && !seen.contains(&child.local()) && owned.contains(&index) => {
                         seen.push(child.local());
                         typed += 1;
                         self.hold_field(&mut rest, key, child)?;

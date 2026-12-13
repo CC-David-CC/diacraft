@@ -207,6 +207,8 @@ keys! {
     GradientColor = "gradientColor" => Ty::Colour,
     /// `labelBackgroundColor` (S-R22).
     LabelBackgroundColor = "labelBackgroundColor" => Ty::Colour,
+    /// `labelBorderColor`: the line round a label's text; a connector's label cell that has one is a box.
+    LabelBorderColor = "labelBorderColor" => Ty::Colour,
     /// `swimlaneFillColor`: the body of a swimlane.
     SwimlaneFillColor = "swimlaneFillColor" => Ty::Colour,
     // ---- Words.

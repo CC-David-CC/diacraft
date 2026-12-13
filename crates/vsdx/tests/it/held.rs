@@ -99,13 +99,13 @@ pub(crate) fn everything_package() -> Vec<u8> {
         // Comments, data connections and recordsets, validation and extensions.
         .part("/visio/comments.xml", "application/vnd.ms-visio.comments+xml", "<Comments xmlns=\"urn:c\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId91", &format!("{VIS}comments"), "comments.xml")
-        .part("/visio/data/connections.xml", "application/vnd.ms-visio.connections+xml", "<DataConnections/>") // brand-ok: a content type the format defines
+        .part("/visio/data/connections.xml", "application/vnd.ms-visio.connections+xml", "<DataConnections xmlns=\"urn:d\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId92", &format!("{VIS}connections"), "data/connections.xml")
-        .part("/visio/data/recordsets.xml", "application/vnd.ms-visio.recordsets+xml", "<DataRecordSets/>") // brand-ok: a content type the format defines
+        .part("/visio/data/recordsets.xml", "application/vnd.ms-visio.recordsets+xml", "<DataRecordSets xmlns=\"urn:d\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId93", &format!("{VIS}recordsets"), "data/recordsets.xml")
         .part("/visio/data/recordset1.xml", "application/vnd.ms-visio.recordset+xml", "<rowset/>") // brand-ok: a content type the format defines
         .rel("/visio/data/recordsets.xml", "rId1", &format!("{VIS}recordset"), "recordset1.xml")
-        .part("/visio/validation.xml", "application/vnd.ms-visio.validation+xml", "<Validation/>") // brand-ok: a content type the format defines
+        .part("/visio/validation.xml", "application/vnd.ms-visio.validation+xml", "<Validation xmlns=\"urn:v\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId94", &format!("{VIS}validation"), "validation.xml")
         .part("/visio/extensions.xml", "application/vnd.ms-visio.extensions+xml", "<Extensions/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId95", &format!("{VIS}extensions"), "extensions.xml")
@@ -672,9 +672,10 @@ fn a_style_without_an_id_a_page_without_an_id_and_a_master_shortcut_are_held_in_
 
 // ------------------------------------------------------------------------------------------------------- what a save does with it
 
-/// The length and the CRC-32 of the bytes an unedited splice save of [`everything_package`] writes, as the save wrote them before the reader held anything
-/// The pinned figures are of the last commit before it. The one part it rewrites is `docProps/app.xml`, which names DiaCraft as the writer.
-const UNEDITED_SAVE: (usize, u32) = (9203, 2449210538);
+/// The length and the CRC-32 of the bytes an unedited splice save of [`everything_package`] writes. The one part it rewrites is `docProps/app.xml`, which
+/// names DiaCraft as the writer. The figures were first those of the save before the reader held anything. They moved by 28 bytes when the two
+/// data set lists of the fixture were given a namespace that is not the format's, so that the reader still holds them as bytes (FEAT.LINKDATA.VSDX).
+const UNEDITED_SAVE: (usize, u32) = (9245, 171738540);
 
 #[test]
 fn an_unedited_splice_save_is_byte_identical_as_before() {

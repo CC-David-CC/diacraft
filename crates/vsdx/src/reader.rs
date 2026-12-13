@@ -54,8 +54,10 @@ pub(crate) struct Parsed {
     /// What the part's root, its `Shapes` and its `Connects` hold that the model has no field for (`PageContents` or `MasterContents`, `Shapes`, `Connects`):
     /// the page or master that names the part holds a copy of the list, in its own slot.
     pub ext: Vec<(Arc<str>, diacraft_doc::Kept)>,
-    /// Shapes in the part, nested ones counted.
+    /// `Shape` elements in the part, nested ones counted: what the caps bound, deleted-member markers with them.
     pub shape_count: usize,
+    /// How many of them are deleted-member markers, no shapes of the part.
+    pub markers: usize,
     /// The items and the cells that reading the part took from the document's budgets, for charging them again when another row names it.
     pub items: usize,
     pub cells: usize,
@@ -110,6 +112,8 @@ pub(crate) struct Reader<'p> {
     pub sheets: SheetReader,
     pub xml_bytes_left: u64,
     pub shapes_left: usize,
+    /// The deleted-member markers read so far, left out of the count of shapes the report gives.
+    pub markers: usize,
     pub media: MediaCache,
     /// The `ID`s of the document's styles, once they are read (for the links that name none).
     pub style_ids: HashSet<u32>,
@@ -155,6 +159,7 @@ impl<'p> Reader<'p> {
             sheets: SheetReader::new(Caps::sheets(limits)).with_bytes(pool).with_sharing(),
             xml_bytes_left: limits.max_xml_bytes,
             shapes_left: caps.shapes,
+            markers: 0,
             media: MediaCache::default(),
             style_ids: HashSet::new(),
             master_index: HashMap::new(),

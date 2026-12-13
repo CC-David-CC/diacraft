@@ -15,6 +15,7 @@ use egui::{Context, CornerRadius, Id, Key, Modifiers, RichText, Sense, Stroke, S
 use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::insert_links::{heading, list_row};
 use crate::theme::{self, Tokens, size};
 
@@ -179,7 +180,7 @@ impl DiacraftApp {
                                     );
                                     painter.text(rect.center(), egui::Align2::CENTER_CENTER, c, egui::FontId::monospace(size::LABEL + 3.0), t.text);
                                     seen.push((format!("symbol.char.{:04X}", c as u32), rect, true));
-                                    resp.clone().on_hover_text(format!("U+{:04X}", c as u32));
+                                    resp.clone().screen_tip(format!("U+{:04X}", c as u32));
                                     if resp.clicked() {
                                         dialog.selected = Some(c);
                                         dialog.error = None;
@@ -209,6 +210,7 @@ impl DiacraftApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "symbol", None);
                 for (label, key, is_insert) in [("Insert", "symbol.insert", true), ("Close", "symbol.close", false)] {
                     let enabled = !is_insert || dialog.selected.is_some();
                     let b =

@@ -24,15 +24,17 @@
 //! on a page whose rulers are metric and in inches on any other (the census's metric drawing showed 0 mm and 15 mm); the spacing, the margins and an
 //! exact line height in points; a scale, a transparency, a line spacing and a bullet size in percent. Any unit may be typed.
 
-use diacraft_engine::doc::lang;
 use diacraft_engine::formatting::{BulletSize, LineSpacing, MAX_TAB_STOPS, Position, Rgb, TabAlign, TabSlots, TabStop, TextSettings, text_settings};
 use diacraft_engine::undo_label;
+use diacraft_sort::SharedSort as _;
 use diacraft_units::Unit;
 use egui::{Context, Id, Key, Modifiers, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::{Map, Value, json};
 
 use crate::app::DiacraftApp;
 use crate::format::{MAX_LOOKED_AT, Mix, Pressed};
+use crate::help::ScreenTips as _;
+use crate::language_list::{LanguageBox, language_box};
 use crate::measure::{length_text, number_text, parse_length};
 use crate::ribbon::pickers::palette_colours;
 use crate::ribbon::spec::Press;
@@ -58,9 +60,6 @@ const BULLETS: [(u8, &str); 8] = [
     (6, "Arrow bullet"),
     (7, "Check mark bullet"),
 ];
-/// The most languages the Language list shows at once: more than the 349 tags a person may pick (`lang::known`), so the whole list scrolls; the box above it
-/// narrows it.
-const MAX_LANGUAGES_SHOWN: usize = 400;
 /// The most characters a box of the dialog takes.
 const BOX_CHARS: usize = 64;
 
@@ -349,16 +348,13 @@ impl DiacraftApp {
             let read = text_settings(doc, page, &ids, at).map_err(|problem| problem.into_engine("window.textDialog"))?;
             fill_start(&mut start, &read);
         }
-        let mut languages: Vec<(String, String)> =
-            lang::known().iter().filter_map(|tag| lang::parse(tag).ok()).map(|tag| (tag.to_string(), lang::english_name(&tag))).collect();
-        languages.sort_by(|a, b| a.1.cmp(&b.1));
         self.ui.text_dialog = Some(TextDialog {
             tab,
             start,
             draft: Draft::default(),
             filter: String::new(),
             language_filter: String::new(),
-            languages,
+            languages: crate::language_list::languages(),
             unit,
             stops: TabsBox { position: String::new(), align: TabAlign::Left, selected: None, position_changed: false },
             error: None,
@@ -489,6 +485,7 @@ impl DiacraftApp {
                 ui.add_space(4.0);
             }
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "text", Some(dialog.tab.name()));
                 for (label, key, primary) in [("OK", "textdialog.ok", true), ("Cancel", "textdialog.cancel", false)] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));
@@ -1052,53 +1049,11 @@ fn font_tab(ui: &mut Ui, t: &Tokens, d: &mut TextDialog, fonts: Option<&[String]
 /// The Language list: the language's English name in the box; the list opens with a box that narrows it by a name or a tag.
 fn language_list(ui: &mut Ui, d: &mut TextDialog, seen: &mut Vec<(String, egui::Rect, bool)>) {
     let now = d.draft.language.clone().or_else(|| d.start.language.clone());
-    let shown = match now.as_deref() {
-        Some("") => "(no language)".to_owned(),
-        Some(tag) => d.languages.iter().find(|(t, _)| t == tag).map_or_else(|| tag.to_owned(), |(_, name)| name.clone()),
-        None => String::new(),
-    };
-    let button =
-        ui.add(egui::Button::new(RichText::new(format!("{shown} \u{25be}")).font(theme::font(size::LABEL))).min_size(vec2(190.0, 20.0)).truncate());
-    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Language"));
-    seen.push(("textdialog.language".to_owned(), button.rect, true));
-    let opened = button.clicked();
-    egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        ui.set_min_width(240.0);
-        let r = ui
-            .add(egui::TextEdit::singleline(&mut d.language_filter).desired_width(230.0).hint_text("Find a language").font(theme::font(size::LABEL)));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find a language"));
-        seen.push(("textdialog.language.filter".to_owned(), r.rect, true));
-        if opened {
-            r.request_focus();
-        }
-        let needle = d.language_filter.trim().to_lowercase();
-        let mut chosen = None;
-        egui::ScrollArea::vertical().id_salt("text_dialog_languages").max_height(220.0).show(ui, |ui| {
-            let matching = d
-                .languages
-                .iter()
-                .filter(|(tag, name)| needle.is_empty() || name.to_lowercase().contains(&needle) || tag.to_lowercase().contains(&needle))
-                .take(MAX_LANGUAGES_SHOWN);
-            for (tag, name) in matching {
-                let r = ui.add(
-                    egui::Button::selectable(
-                        now.as_deref() == Some(tag.as_str()),
-                        RichText::new(format!("{name} ({tag})")).font(theme::font(size::LABEL)),
-                    )
-                    .min_size(vec2(230.0, 18.0)),
-                );
-                seen.push((format!("textdialog.language.item.{tag}"), r.rect, true));
-                if r.clicked() {
-                    chosen = Some(tag.clone());
-                }
-            }
-        });
-        if let Some(tag) = chosen {
-            d.draft.language = Some(tag);
-            d.language_filter.clear();
-            ui.close();
-        }
-    });
+    let this =
+        LanguageBox { name: "textdialog.language", languages: &d.languages, kept: [None, None], chosen: now.as_deref(), enabled: true, width: 190.0 };
+    if let Some(tag) = language_box(ui, &this, &mut d.language_filter, seen) {
+        d.draft.language = Some(tag);
+    }
 }
 
 fn character_tab(ui: &mut Ui, t: &Tokens, d: &mut TextDialog, seen: &mut Vec<(String, egui::Rect, bool)>) {
@@ -1334,7 +1289,7 @@ fn tabs_tab(ui: &mut Ui, t: &Tokens, d: &mut TextDialog, seen: &mut Vec<(String,
                 d.stops.selected = None;
             }
         }
-        list.sort_by(|a, b| a.position.total_cmp(&b.position));
+        list.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
         list.dedup_by(|a, b| (a.position - b.position).abs() < 1.0e-9);
         if let Some(position) = moved {
             d.stops.selected = list.iter().position(|s| (s.position - position).abs() < 1.0e-9);
@@ -1387,7 +1342,7 @@ fn bullets_tab(ui: &mut Ui, t: &Tokens, d: &mut TextDialog, seen: &mut Vec<(Stri
             );
             paint_mark(painter, rect.shrink(8.0), n, t);
             seen.push((format!("textdialog.bullet.{n}"), rect, true));
-            let resp = resp.on_hover_text(label);
+            let resp = resp.screen_tip(label);
             if resp.clicked() {
                 d.draft.bullet = Some(n);
             }

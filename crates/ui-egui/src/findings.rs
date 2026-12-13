@@ -10,6 +10,7 @@
 
 use diacraft_engine::shown;
 use diacraft_render::{SkipKind, Skipped};
+use diacraft_sort::SharedSort as _;
 
 /// The most characters of a note a line holds.
 const LINE_CHARS: usize = 200;
@@ -148,6 +149,19 @@ fn describe(kind: SkipKind, n: usize) -> Option<(Group, String)> {
         }
         SkipKind::GradientApproximate => (Approximate, format!("{} drawn approximately", count(n, "gradient", "gradients"))),
         SkipKind::ShadowApproximate => (Approximate, format!("{} drawn approximately", count(n, "shadow", "shadows"))),
+        SkipKind::ShadowInner => (NotShown, format!("{} left out or drawn narrower", count(n, "inner shadow", "inner shadows"))),
+        SkipKind::BlurFlattened => (Approximate, format!("{} drawn with a hard edge", count(n, "blurred shadow", "blurred shadows"))),
+        // A glow, soft edges and a reflection are left out where the output cannot hold them or the page asks for too many, and drawn smaller where they are very large.
+        SkipKind::Glow => (NotShown, format!("{} left out or drawn smaller", count(n, "glow", "glows"))),
+        SkipKind::SoftEdges => (NotShown, format!("{} whose soft edges are left out or drawn narrower", count(n, "shape", "shapes"))),
+        SkipKind::Reflection => (NotShown, format!("{} left out or drawn narrower", count(n, "reflection", "reflections"))),
+        // A bevel is drawn; this is one that asks for a light or a material there is none of (drawn with the usual ones), one on a turn that is not
+        // drawn, or a contour that could not be made.
+        SkipKind::Bevel => (Approximate, format!("{} not drawn quite as asked", count(n, "bevel", "bevels"))),
+        // A turn is drawn, but for a perspective view, the lift from the ground and the text on the turned face.
+        SkipKind::Rotation3d => (NotShown, format!("{} not shown in full yet", count(n, "3-D turn", "3-D turns"))),
+        // A sketch is drawn; this is one too long for its shape's points, or one the page had no work left for.
+        SkipKind::Sketch => (NotShown, count(n, "shape drawn without its hand-drawn look", "shapes drawn without their hand-drawn look")),
         SkipKind::ThemeUnanswered => (Approximate, format!("{} drawn with plain colours where the file uses a theme", count(n, "shape", "shapes"))),
         SkipKind::UnsavedUnanswered => (
             Approximate,
@@ -175,8 +189,29 @@ pub fn from_render(skipped: &[Skipped]) -> Vec<Finding> {
             Some(Finding { group, text, detail })
         })
         .collect();
-    lines.sort_by_key(|f| f.group == Group::Approximate);
+    lines.shared_sort_by_key(|f| f.group == Group::Approximate);
     lines
+}
+
+/// Takes `sentence` out of the reader's notes once it is no longer true (a stencil of the drawing has been opened after all): where it is a note of its own, the note goes and
+/// `total` counts one fewer; where a note joins it to others with "; " (a drawing's list of stencils), it is taken out of that note.
+pub(crate) fn forget_sentence(warnings: &mut Vec<String>, total: &mut u64, sentence: &str) {
+    if sentence.is_empty() {
+        return;
+    }
+    let (first, later) = (format!("{sentence}; "), format!("; {sentence}"));
+    for warning in warnings.iter_mut() {
+        if warning == sentence {
+            warning.clear();
+        } else if let Some(rest) = warning.strip_prefix(&first) {
+            *warning = rest.to_owned();
+        } else if warning.contains(&later) {
+            *warning = warning.replacen(&later, "", 1);
+        }
+    }
+    let before = warnings.len();
+    warnings.retain(|warning| !warning.is_empty());
+    *total = total.saturating_sub((before - warnings.len()) as u64);
 }
 
 /// The lines for what the reader of a file said: its first notes in its words, then how many more there were.
@@ -196,6 +231,33 @@ mod tests {
 
     fn skip(kind: SkipKind, count: usize) -> Skipped {
         Skipped { kind, count, first: "shape 4: x".to_owned() }
+    }
+
+    #[test]
+    fn a_sentence_that_is_no_longer_true_leaves_the_notes_and_the_rest_stay() {
+        let gone = "the stencil `Flowers` was not opened: Flowers is not loaded yet.";
+        let other = "the stencil `Fruit` was not opened: Fruit is not loaded yet.";
+        for (note, left) in [
+            (gone.to_owned(), None),
+            (format!("{gone}; {other}"), Some(other.to_owned())),
+            (format!("{other}; {gone}"), Some(other.to_owned())),
+            (
+                format!("{other}; {gone}; 1 stencil name in the file was not opened"),
+                Some(format!("{other}; 1 stencil name in the file was not opened")),
+            ),
+            (other.to_owned(), Some(other.to_owned())),
+        ] {
+            let mut warnings = vec!["a page has no part".to_owned(), note.clone()];
+            let mut total = 5;
+            forget_sentence(&mut warnings, &mut total, gone);
+            let expected: Vec<String> = ["a page has no part".to_owned()].into_iter().chain(left.clone()).collect();
+            assert_eq!(warnings, expected, "{note}");
+            assert_eq!(total, if left.is_some() { 5 } else { 4 }, "{note}");
+        }
+        let mut warnings = vec!["a".to_owned()];
+        let mut total = 0;
+        forget_sentence(&mut warnings, &mut total, "");
+        assert_eq!((warnings.len(), total), (1, 0), "an empty sentence takes nothing");
     }
 
     #[test]
@@ -323,6 +385,14 @@ mod tests {
             SkipKind::CompoundApproximate,
             SkipKind::GradientApproximate,
             SkipKind::ShadowApproximate,
+            SkipKind::ShadowInner,
+            SkipKind::BlurFlattened,
+            SkipKind::Glow,
+            SkipKind::SoftEdges,
+            SkipKind::Reflection,
+            SkipKind::Bevel,
+            SkipKind::Rotation3d,
+            SkipKind::Sketch,
             SkipKind::ThemeUnanswered,
             SkipKind::UnsavedUnanswered,
             SkipKind::TooDeep,
@@ -337,6 +407,15 @@ mod tests {
             assert!(!text.contains("::") && !text.contains('_'), "{text:?}");
             assert!(text.chars().next().is_some_and(char::is_alphanumeric), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_sketch_that_was_not_drawn_says_the_shape_is_without_its_look() {
+        // The row is only for a sketch that is on and drawn plain.
+        let lines = from_render(&[skip(SkipKind::Sketch, 1)]);
+        assert_eq!(lines[0].text, "1 shape drawn without its hand-drawn look");
+        assert_eq!(lines[0].group, Group::NotShown);
+        assert_eq!(from_render(&[skip(SkipKind::Sketch, 3)])[0].text, "3 shapes drawn without their hand-drawn look");
     }
 
     #[test]

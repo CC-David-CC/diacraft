@@ -159,7 +159,7 @@ pub fn class_of(v: &Value) -> Option<ValueClass> {
         Value::Point(_) => ValueClass::Point,
         Value::Constructor(_) => ValueClass::Constructor,
         Value::Text(t) => ValueClass::Text { chars: t.chars().count() },
-        Value::Sheet(_) | Value::Error(_) | Value::Unsupported(_) => return None,
+        Value::Sheet(_) | Value::Set(_) | Value::Error(_) | Value::Unsupported(_) => return None,
     })
 }
 
@@ -636,7 +636,10 @@ pub(crate) fn walk_part_until(
         };
         *next += 1;
         path.push(place);
-        f(&SheetRef::Shape(ShapeRef { owner, path: path.clone() }), &shape.sheet, addressable)?;
+        // A deleted-member marker is no shape: nothing of it is worked out, and no result is written into it.
+        if !shape.del {
+            f(&SheetRef::Shape(ShapeRef { owner, path: path.clone() }), &shape.sheet, addressable)?;
+        }
         if path.len() < MAX_SHAPE_DEPTH && !shape.children.is_empty() {
             stack.push((&shape.children, 0));
         } else {

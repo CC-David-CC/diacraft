@@ -111,7 +111,7 @@ fn list_session(own: bool, locked: &[usize]) -> (diacraft_engine::Session, u32, 
 }
 
 /// Gives shape `id` of page 1 a `LockDelete` cell holding 1, made as a file holds it (as `locked_session` does).
-fn lock_delete(s: &mut diacraft_engine::Session, id: u32) {
+pub(crate) fn lock_delete(s: &mut diacraft_engine::Session, id: u32) {
     s.edit("test: a LockDelete cell", move |d| {
         let sheet = SheetRef::Shape(d.find_shape(Owner::Page(1), id).unwrap());
         d.write_cell(&sheet, &CellAddr::direct("LockDelete"), CellEdit::Value(Value::from_text("1")), WriteOrigin::Drawing).unwrap();
@@ -444,7 +444,7 @@ fn shape_count(w: &Window) -> usize {
 
 /// Observed, census F882; owner ruling, 2026-12-03; the words are ours: a flowchart's frame and its list of lanes selected, and nothing else, with an empty
 /// locked lane: the Delete key, Cut and Ctrl+X leave that lane alone on the page with nothing selected, make one undo step, and the status bar names the lane and neither the frame
-/// nor the list. Undo gives the flowchart back and selects nothing. Ctrl+X through the system clipboard does the same.
+/// nor the list. Undo gives the flowchart back with the frame and its list selected again (which replaces the vector's "selects nothing" after Undo). Ctrl+X through the system clipboard does the same.
 #[test]
 fn a_delete_or_cut_of_a_flowchart_frame_and_its_list_selected_leaves_the_locked_lane_and_selects_nothing() {
     let (s, frame, list, lanes) = flowchart_with_a_locked_lane_session();
@@ -472,7 +472,7 @@ fn a_delete_or_cut_of_a_flowchart_frame_and_its_list_selected_leaves_the_locked_
         assert!(!words.contains(&format!("{name_d} ")) && !words.contains(&format!("{name_l} ")) && !words.contains("holds"), "{route}: {words:?}");
         run_command(&mut w, "edit.undo", json!({}));
         assert!(shape_count(&w) == all && on_page(&w, frame) && on_page(&w, list) && on_page(&w, a), "{route}: Undo gives them back");
-        assert!(w.state().selection().is_empty(), "{route}: after Undo, got {:?}", w.state().selection());
+        assert_eq!(w.state().selection(), [frame, list], "{route}: after Undo");
     }
     assert_eq!(w.state().ui_panics(), 0);
 
@@ -973,6 +973,61 @@ fn flip_passes_over_a_shape_locked_against_turning_and_says_why() {
     assert!(notice(&w).contains("so it was not flipped"), "the status bar: {:?}", notice(&w));
 }
 
+/// A session with a container (from `container.add`) round a UML Class that DiaCraft made and each of its items, the items at `locked` with `LockDelete` 1.
+/// → the session, the container, the Class and its items (Member, Separator, Member).
+fn class_in_a_container_session(locked: &[usize]) -> (diacraft_engine::Session, u32, u32, Vec<u32>) {
+    let mut s = diacraft_testkit::fixtures::landscape_session();
+    let id = |v: &serde_json::Value| u32::try_from(v.as_u64().unwrap()).unwrap();
+    let class = id(&s.execute("shape.drop", &json!({"master": "uml-class.class", "page": 1, "x": 4.0, "y": 5.0})).unwrap()["id"]);
+    let items: Vec<u32> = s.execute("list.info", &json!({"id": class})).unwrap()["items"].as_array().unwrap().iter().map(id).collect();
+    let all: Vec<u32> = std::iter::once(class).chain(items.iter().copied()).collect();
+    let container = id(&s.execute("container.add", &json!({"ids": all, "heading": "Stage"})).unwrap()["id"]);
+    for at in locked {
+        lock_delete(&mut s, items[*at]);
+    }
+    (s, container, class, items)
+}
+
+/// Observed, census (a), F1007: the Delete key and Cut on a container round a classifier list with one locked item remove the container, the list and the
+/// other items, and **the locked item is then the one shape selected**; with two locked items nothing is selected. Ctrl+X through the system clipboard does the same. One Undo then
+/// gives back every shape with the container alone selected.
+#[test]
+fn a_delete_or_cut_of_a_class_in_a_container_selects_the_one_locked_item() {
+    for (locked, selects) in [(&[0][..], true), (&[0, 2][..], false)] {
+        let (s, container, class, items) = class_in_a_container_session(locked);
+        let member = items[0];
+        let then: Vec<u32> = if selects { vec![member] } else { Vec::new() };
+        let mut w = window_of(s);
+        for cut in [false, true] {
+            run_command(&mut w, "edit.select", json!({"ids": [container]}));
+            let before = steps(&w);
+            press(&mut w, cut);
+            assert!(!on_page(&w, container) && !on_page(&w, class) && on_page(&w, member), "{locked:?}, cut {cut}: {:?}", notice(&w));
+            assert_eq!(w.state().selection(), then, "{locked:?}, cut {cut}: the selection after");
+            assert_eq!(steps(&w), before + 1, "{locked:?}, cut {cut}: one undo step");
+            run_command(&mut w, "edit.undo", json!({}));
+            assert!(
+                on_page(&w, container) && on_page(&w, class) && items.iter().all(|i| on_page(&w, *i)),
+                "{locked:?}, cut {cut}: Undo gives them back"
+            );
+            assert_eq!(w.state().selection(), [container], "{locked:?}, cut {cut}: the selection after Undo");
+        }
+        assert_eq!(w.state().ui_panics(), 0);
+
+        let desk = Shared::default();
+        let (s, container, class, items) = class_in_a_container_session(locked);
+        let mut w = system_window(s, 1, &desk, false);
+        select(&mut w, &[container]);
+        send(&mut w, Event::Cut);
+        settle(&mut w);
+        assert!(!on_page(&w, container) && !on_page(&w, class) && on_page(&w, items[0]), "{locked:?}: {:?}", notice(&w));
+        assert_eq!(w.state().selection(), then, "{locked:?}: the selection after Ctrl+X");
+        run_command(&mut w, "edit.undo", json!({}));
+        assert_eq!(w.state().selection(), [container], "{locked:?}: the selection after Undo of the system clipboard's cut");
+        assert_eq!(w.state().ui_panics(), 0);
+    }
+}
+
 /// Pictures of the window after the Delete key on a shape locked against deletion beside a free one, and after a click on a shape locked against selection in a drawing
 /// that protects its shapes, before and after the Delete key on a list locked against deletion, and before and after the Delete key and Cut on a container
 /// with a locked member and on a list with a locked item, on a flowchart's frame with a locked lane and its list of lanes with none, written to the folder `PROTECT_DUMP` names, for a person to
@@ -1128,4 +1183,13 @@ fn a_look_at_the_words_of_the_protection_locks() {
     key(&mut w, Key::Delete, Modifiers::NONE);
     w.rest();
     save_png(&dir.join("27-select-all-then-delete-on-that-flowchart.png"), paint(&w, &textures));
+    // A container round a Class with one locked Member, selected and after the Delete key: the Member stays and is selected.
+    let (session, container, _, _) = class_in_a_container_session(&[0]);
+    let (mut w, textures) = window(session);
+    run_command(&mut w, "edit.select", json!({"ids": [container]}));
+    w.rest();
+    save_png(&dir.join("28-a-container-round-a-class-selected.png"), paint(&w, &textures));
+    key(&mut w, Key::Delete, Modifiers::NONE);
+    w.rest();
+    save_png(&dir.join("29-delete-of-that-container.png"), paint(&w, &textures));
 }

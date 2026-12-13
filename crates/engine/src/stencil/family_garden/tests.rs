@@ -253,6 +253,39 @@ fn a_program_drop_of_a_bed_opens_nothing() {
     assert_size(&mut s, id, (72.0, 36.0), "at its starting size");
 }
 
+// ---- no connector joins a bed -------------------------------------------------------------------------------------------------------------
+
+/// A bed has no AutoConnect arrows: `connector.autoconnect` refuses it as the shape whose arrow is taken and as the shape `to` names, in words, and a click's nearest
+/// neighbour is never a bed.
+#[test]
+fn autoconnect_takes_no_raised_bed() {
+    let mut s = garden("us");
+    let page = page(&s);
+    // The page is at 1 inch to 1 foot: the bed is 6 by 3 inches of paper, and the rectangle (past the drop's range of eight) its own size.
+    let bed = drop_master(&mut s, BED);
+    let answer = run(&mut s, "shape.drop", json!({"master": "rectangle", "page": page, "x": 9.5, "y": 4.0}));
+    let rect = u32::try_from(answer["id"].as_u64().unwrap()).unwrap();
+    let steps = s.history().unwrap().undo_len();
+    for call in [
+        json!({"from": bed, "direction": "right"}),
+        json!({"from": bed, "direction": "right", "existing": true}),
+        json!({"from": bed, "direction": "down", "master": "rectangle"}),
+        json!({"from": rect, "direction": "left", "to": bed}),
+        // A bed the arrow would make from a master is joined to nothing either.
+        json!({"from": rect, "direction": "down", "master": BED}),
+    ] {
+        let refused = s.execute("connector.autoconnect", &call).expect_err(&format!("{call}"));
+        assert!(refused.to_string().contains("Raised Bed"), "{call}: {refused}");
+    }
+    assert_eq!(s.history().unwrap().undo_len(), steps, "a refusal changes nothing");
+    let found = run(&mut s, "connector.neighbour", json!({"from": rect, "direction": "left"}));
+    assert_eq!(found["neighbour"], Value::Null, "the bed is no neighbour: {found}");
+    // A click toward the bed then makes a copy, as one toward bare page does, and joins nothing to the bed.
+    let made = run(&mut s, "connector.autoconnect", json!({"from": rect, "direction": "left", "existing": true}));
+    assert_eq!(made["created"], true, "{made}");
+    assert_ne!(made["id"], json!(bed), "{made}");
+}
+
 // ---- the tile of the key ------------------------------------------------------------------------------------------------------------------
 
 #[test]

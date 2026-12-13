@@ -22,6 +22,14 @@ fn detects_unattributed_assets() {
     assert!(!is_asset("crates/x/assets/notes.txt"));
 }
 
+/// A sample diagram's script is a drawing of the project's own, so it has a row like any asset.
+#[test]
+fn the_sample_diagrams_scripts_are_assets_that_need_a_row() {
+    assert!(is_asset("samples/order_process.jsonl"));
+    assert!(!is_asset("docs/website-pictures/org-chart.jsonl") && !is_asset("crates/engine/src/sample.rs"));
+    assert_eq!(missing(&files(&["samples/new.jsonl"]), TABLE), ["samples/new.jsonl"]);
+}
+
 /// An asset is an asset wherever it sits, by its extension.
 #[test]
 fn assets_outside_the_asset_folders_are_found_by_extension() {

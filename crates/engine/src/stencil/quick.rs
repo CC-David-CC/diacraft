@@ -18,8 +18,8 @@
 //! - **A stencil is named by its id when it is built in, and a file by its name and its place** (never by the title a file states; a `file-1` is numbered again by each session), a master by its
 //!   id, so a drawing reopened with the stencil file opened again from the same place has the group it had, and two files of one name in two folders, or a renamed copy, have groups of their
 //!   own (F2: the reference keeps them by the file's full path). The place is held as a hash of the path, never as its text ([`place_key`]). A file the engine keeps in
-//!   memory (the browser's) has no lasting place and is named by its name. A group a drawing holds by a name alone (an earlier build's) is read for a file of that name that has none of
-//!   its own. An entry for a stencil that is not open stays in the data, and one for a master that is gone is
+//!   memory (the browser's) has no lasting place and is named by its name. **The browser-to-desktop bridge**: a group a drawing holds by a name alone, as the browser build writes it, is read
+//!   for a file of that name that has none of its own, so a group set in the browser shows on the desktop for the same stencil file. An entry for a stencil that is not open stays in the data, and one for a master that is gone is
 //!   passed over when the group is read. **A file's name that the data cannot hold as it is** (a control character, or past [`MAX_KEY_BYTES`]: 64 characters of three bytes are)
 //!   **is held in a form it can** (`file_key`): each control character as U+FFFD, cut at a character boundary at the limit, so names that differ only past the cut
 //!   share a group, as two files of one name do.
@@ -143,7 +143,7 @@ fn cut_key(name: &str, most: usize) -> Cow<'_, str> {
 const PLACE_BYTES: usize = 17;
 
 /// What the data names the stencil file `name` at `path` by: its name as [`file_key`] takes it, cut to leave room, a `/` (which no file's name holds) and a hash of the path (FNV-1a, 64
-/// bits). Two files of one name in two folders are two stencils, and the drawing holds no text of a path. An earlier build reads the key as one more name and shows the stencil's own group.
+/// bits). Two files of one name in two folders are two stencils, and the drawing holds no text of a path.
 fn place_key(name: &str, path: &Path) -> String {
     let head = cut_key(name, MAX_KEY_BYTES - PLACE_BYTES);
     let hash = path
@@ -309,8 +309,8 @@ impl<'a> View<'a> {
         }
     }
 
-    /// The name alone a file with a place was kept by before files were kept by their place.
-    fn earlier_key(&self) -> Option<Cow<'_, str>> {
+    /// The name alone a file with a place is read by as well: the browser build, where a file has no place, keeps its group by that (the browser-to-desktop bridge).
+    fn name_key(&self) -> Option<Cow<'_, str>> {
         match self {
             View::File(s) if s.place().is_some() => Some(file_key(s.file_name())),
             _ => None,
@@ -383,7 +383,7 @@ impl<'a> View<'a> {
     /// master), or the default.
     pub fn group(&self, held: &Held) -> (Vec<Item>, bool) {
         let own = held.entry(self.is_builtin(), &self.key());
-        match own.or_else(|| self.earlier_key().and_then(|key| held.entry(false, &key))) {
+        match own.or_else(|| self.name_key().and_then(|key| held.entry(false, &key))) {
             Some(entry) => {
                 let mut items: Vec<Item> = Vec::with_capacity(entry.masters.len());
                 for item in entry.masters.iter().filter_map(|k| self.item(k)) {
@@ -513,16 +513,16 @@ pub fn remove(held: &mut Held, view: &View<'_>, key: &str) -> Result<bool, Probl
 }
 
 /// Gives the stencil its own group back (Reset Stencil): whether what the drawing holds changed. Where the drawing still holds a group by a file's name alone, which this file
-/// would show, an empty group of the file's own hides it, and other files of the name keep it; with no room for one more group the older one goes.
+/// would show, an empty group of the file's own hides it, and other files of the name keep it; with no room for one more group the one kept by the name goes.
 pub fn reset(held: &mut Held, view: &View<'_>) -> bool {
     let before = held.clone();
     let key = view.key();
-    if let Some(earlier) = view.earlier_key()
-        && held.entry(false, &earlier).is_some()
+    if let Some(by_name) = view.name_key()
+        && held.entry(false, &by_name).is_some()
     {
         match held.entry_mut(false, &key, Vec::new()) {
             Ok(own) => own.masters.clear(),
-            Err(_) => held.entries.retain(|e| e.builtin || (e.stencil != *earlier && e.stencil != *key)),
+            Err(_) => held.entries.retain(|e| e.builtin || (e.stencil != *by_name && e.stencil != *key)),
         }
     } else {
         held.entries.retain(|e| !(e.builtin == view.is_builtin() && e.stencil == *key));

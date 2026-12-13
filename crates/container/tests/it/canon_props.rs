@@ -30,7 +30,6 @@ const RULES: Rules = Rules {
     twinned: &[],
     free_names: &[],
     placed: &[],
-    aliases: &[],
     identified_by: &[],
     doctype_parts: &[],
 };

@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+# The Kani harness of the table of forced bends puts a numbered table in the place of the one the search builds (search/kani_k9.rs).
+[package.metadata.kani.flags]
+unstable = ["stubbing"]
+
 # Standard library only (no workspace crate, no dependency): the router knows nothing of a document, so that it can be carved into craft-libs.
 [dependencies]
 

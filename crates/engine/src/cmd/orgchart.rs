@@ -14,7 +14,7 @@ use crate::draw::relayout::{org_family, org_group, org_picture, org_style};
 use crate::draw::{self, pictures, units_per_inch};
 use crate::error::{EngineError, Result, bad, failed};
 use crate::file::{FileFormat, OpenFile};
-use crate::stencil::family_business_org::Look;
+use crate::stencil::hooks::Look;
 use crate::stencil::orgchart::families::{FAMILIES, SlotKind};
 use crate::undo_label;
 

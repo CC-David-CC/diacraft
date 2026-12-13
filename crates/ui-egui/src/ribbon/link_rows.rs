@@ -3,6 +3,7 @@
 //! `SortKey` first, then row order), each by its `menu_label` (its Description, or where it goes when it has none), and **Edit Hyperlinks...** after them. Choosing one follows that link as a
 //! Ctrl+click follows the default one, for a person's click only. The rows are `menu.Link.<row>`.
 
+use diacraft_sort::SharedSort as _;
 use egui::{Align2, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -36,7 +37,7 @@ pub(crate) fn read(app: &mut DiacraftApp, page: u32, id: u32) -> Option<Vec<Link
             Some((place, LinkRow { name, label }))
         })
         .collect();
-    listed.sort_by_key(|(place, _)| *place);
+    listed.shared_sort_by_key(|(place, _)| *place);
     Some(listed.into_iter().map(|(_, row)| row).collect())
 }
 

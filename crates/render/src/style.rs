@@ -10,7 +10,9 @@ use crate::dash_styles::{DASH_ROW, DashStyle, dash_style};
 use crate::layers::LayerColour;
 use crate::limits::MAX_GRADIENT_STOPS;
 use crate::read::Cx;
+use crate::sketch;
 use crate::skips::SkipKind;
+use crate::three_d::{self, Turn};
 
 /// The sense of a linear gradient's angle, as the sign of `sin a` in the direction of
 /// travel `(cos a, SIGN * sin a)` in the frame's own x right, y up. `-1.0` is the project rule: the angle grows **clockwise** as seen on
@@ -40,6 +42,9 @@ pub(crate) struct GradientSpec {
     pub stops: Vec<Stop>,
     /// `RotateGradientWithShape`: the gradient's frame is the shape's own.
     pub rotate_with_shape: bool,
+    /// A linear gradient whose bands are square to the angle on the page, opposite corners of the box at 0 and 1, as LibreOffice draws another
+    /// program's `draw:gradient` (`odf_gradient.rs`). Otherwise it is laid out in the box's unit square.
+    pub square_bands: bool,
 }
 
 /// What the inside of a shape paints.
@@ -88,6 +93,13 @@ pub(crate) struct LineLook {
     pub layered: bool,
 }
 
+impl LineLook {
+    /// Whether the line asks for a mark at either end; what its numbers draw, if anything, is `ends::plan`'s to say.
+    pub(crate) fn has_ends(&self) -> bool {
+        self.begin_arrow != 0 || self.end_arrow != 0
+    }
+}
+
 /// The kind of shadow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShadowKind {
@@ -113,6 +125,57 @@ pub(crate) struct ShadowLook {
     pub blur: f64,
     /// `ShapeShdwShow`.
     pub show: u8,
+}
+
+/// The largest glow drawn, 150 points, in inches.
+const MAX_GLOW: f64 = 150.0 / 72.0;
+
+/// The widest soft edges drawn, 100 points, in inches.
+const MAX_SOFT_EDGES: f64 = 100.0 / 72.0;
+
+/// The farthest a reflection is moved down and the widest it is blurred, 100 points, in inches (the range of `ReflectionDist` and `ReflectionBlur`).
+const MAX_REFLECTION: f64 = 100.0 / 72.0;
+
+/// A reflection that shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ReflectionLook {
+    /// How far below its mirror line it fades to nothing, as a share of the height of the shape's box: above 0, at most 1.
+    pub size: f64,
+    /// How far it is moved down, in paper inches.
+    pub dist: f64,
+    /// `ReflectionBlur` in paper inches: the Gaussian's deviation is this over 1.5.
+    pub blur: f64,
+    /// 1 less `ReflectionTrans`, above 0.
+    pub opacity: f64,
+}
+
+/// The effects of a shape beyond its shadow, as far as each is active.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EffectsLook {
+    /// `SketchEnabled`: while it is on, no other effect draws.
+    pub sketch: bool,
+    /// `ReflectionSize` above 0, with a transparency below 1.
+    pub reflection: Option<ReflectionLook>,
+    /// `BevelTopType` or `BevelBottomType` other than 0.
+    pub bevel: bool,
+    /// A 3-D turn: `RotationType` other than 0.
+    pub turned: bool,
+    /// What the turn draws, and what of it is left out.
+    pub turn: Turn,
+    pub glow: Option<GlowLook>,
+    /// The width of the soft edges, in paper inches.
+    pub soft_edges: Option<f64>,
+}
+
+/// A glow that shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GlowLook {
+    /// How far it reaches, in paper inches.
+    pub size: f64,
+    /// Its colour, opaque: the transparency is `opacity`.
+    pub color: Rgba,
+    /// 1 less `GlowColorTrans`, above 0.
+    pub opacity: f64,
 }
 
 /// The straight-alpha colour with `trans` (0 opaque, 1 clear) applied.
@@ -173,7 +236,9 @@ impl Looks {
             let rotate = cx.flag(at, "RotateGradientWithShape", true);
             let stops = gradient_stops(cx, at, "FillGradient");
             let stops = if stops.is_empty() { vec![Stop { pos: 0.0, color: fore }, Stop { pos: 1.0, color: back }] } else { stops };
-            return FillLook::Gradient(GradientSpec { dir: dir.clamp(0, 13) as u8, angle, stops, rotate_with_shape: rotate });
+            let dir = dir.clamp(0, 13) as u8;
+            let square_bands = dir == 0 && crate::odf_gradient::of_the_file(cx, at);
+            return FillLook::Gradient(GradientSpec { dir, angle, stops, rotate_with_shape: rotate, square_bands });
         }
         match pattern {
             1 => FillLook::Solid(fore),
@@ -220,6 +285,7 @@ impl Looks {
             angle: cx.num_or(at, "LineGradientAngle", std::f64::consts::FRAC_PI_2),
             stops: gradient_stops(cx, at, "LineGradient"),
             rotate_with_shape: true,
+            square_bands: false,
         });
         let (begin_arrow, end_arrow) = (byte(cx.num(at, "BeginArrow"), 0), byte(cx.num(at, "EndArrow"), 0));
         Some(LineLook {
@@ -240,6 +306,48 @@ impl Looks {
             dash: named_dash(cx, at, pattern),
             layered: layer.is_some(),
         })
+    }
+
+    /// The effects of the shape at `at`. A size outside its cell's range is drawn at the range's end, and the cell is kept; one that
+    /// is not a number reads as 0. The colour of a glow with none of its own is white. Effects stay as they are under a layer's
+    /// colour, as a shadow does.
+    pub(crate) fn effects(cx: &Cx<'_, '_>, at: &SheetRef) -> EffectsLook {
+        let size = |name: &str, most: f64| Some(cx.num(at, name)).filter(|n| *n > 0.0).map(|n| n.min(most));
+        let glow = size("GlowSize", MAX_GLOW).and_then(|size| {
+            let trans = cx.num(at, "GlowColorTrans").clamp(0.0, 1.0);
+            let color = cx.colour(at, "GlowColor").unwrap_or(Rgba::WHITE);
+            (trans < 1.0).then_some(GlowLook { size, color: Rgba { a: u8::MAX, ..color }, opacity: 1.0 - trans })
+        });
+        // The other cells of a reflection are read only where there is one. A number cell that is not finite reads as 0 (`Cx::num`).
+        let reflection = size("ReflectionSize", 1.0).and_then(|size| {
+            let opacity = 1.0 - cx.num(at, "ReflectionTrans").clamp(0.0, 1.0);
+            let within = |name: &str| cx.num(at, name).clamp(0.0, MAX_REFLECTION);
+            (opacity > 0.0).then(|| ReflectionLook { size, dist: within("ReflectionDist"), blur: within("ReflectionBlur"), opacity })
+        });
+        // The cells of a turn are read only where there is one.
+        let kind = cx.num(at, "RotationType");
+        let bevel = cx.num(at, "BevelTopType") != 0.0 || cx.num(at, "BevelBottomType") != 0.0;
+        EffectsLook {
+            sketch: cx.flag(at, "SketchEnabled", false),
+            reflection,
+            bevel,
+            turned: kind != 0.0,
+            turn: if kind != 0.0 || bevel { three_d::read(cx, at, kind) } else { Turn::default() },
+            glow,
+            soft_edges: size("SoftEdgesSize", MAX_SOFT_EDGES),
+        }
+    }
+
+    /// The sketch cells of the shape at `at`, clamped as a drawing uses them. Read only for a shape whose sketch is on, so that a page
+    /// with no sketch asks no theme for them.
+    pub(crate) fn sketch(cx: &Cx<'_, '_>, at: &SheetRef) -> sketch::Cells {
+        sketch::Cells::clamped(
+            cx.num_or(at, "SketchAmount", 5.0),
+            cx.num(at, "SketchLineChange"),
+            cx.num(at, "SketchFillChange"),
+            cx.num(at, "SketchLineWeight"),
+            cx.num(at, "SketchSeed"),
+        )
     }
 
     /// The shadow of the shape at `at` on the page `page`, or `None` when none shows. The page's cells stand in for the shape's five where
@@ -343,5 +451,5 @@ fn legacy_gradient(pattern: i64, fore: Rgba, back: Rgba) -> GradientSpec {
     } else {
         vec![Stop { pos: 0.0, color: fore }, Stop { pos: 1.0, color: back }]
     };
-    GradientSpec { dir, angle, stops, rotate_with_shape: true }
+    GradientSpec { dir, angle, stops, rotate_with_shape: true, square_bands: false }
 }

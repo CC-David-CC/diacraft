@@ -1,7 +1,9 @@
 //! Building documents and reading pixels.
 
+use std::time::Duration;
+
 use diacraft_doc::{Cell, CellAddr, Document, RowKey, Value};
-use diacraft_render::{Rendered, Renderer, View};
+use diacraft_render::{Clock, Limits, Rendered, Renderer, View};
 use diacraft_testkit::build::{DocBuilder, PageBuilder, ShapeBuilder};
 
 /// Pixels to the inch in every test: coarse enough to be quick, fine enough to see a 0.05 inch line.
@@ -189,6 +191,15 @@ impl Pic {
 
 fn near(a: u8, b: u8, tol: u8) -> bool {
     a.abs_diff(b) <= tol
+}
+
+/// A renderer with no limit of time, and a clock that says at each reading that every deadline has passed: what its frame leaves out is what a
+/// count leaves out, however slow or loaded the machine is. For a test of a frame's counts whose frame is near the window's limit of time.
+pub fn untimed() -> Renderer {
+    let mut renderer = Renderer::new();
+    renderer.set_limits(Limits::unlimited_time());
+    renderer.set_clock(Clock::stepping(Duration::from_secs(3_600)));
+    renderer
 }
 
 /// Draws page 1 of `doc` at [`PPI`], the whole page.

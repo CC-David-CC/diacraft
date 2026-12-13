@@ -548,7 +548,7 @@ impl Dragged {
 }
 
 /// U49, the ghost of a master that follows its text: the ghost drawn while dragging a UML class is the box its drop makes, on a page drawn at `k` to 1. A class is a
-/// group of compartments whose height follows their text: beyond the range of eight of the page's scale (100 to 1) the drop keeps the master's size on paper, 1.6 inches wide and 1.2 tall
+/// group of compartments whose height follows their text: beyond the range of eight of the page's scale (100 to 1) the drop keeps the master's size on paper, 2.5 inches wide and 1.03125 tall
 /// (the compartments' least heights follow the page's drop scale, where they were constants a drop does not scale and left the class shorter than the master); within it
 /// (1 or 2 to 1) it is the master's drawing size over `k`. The ghost, the snap box it was pulled by and the shape the release makes are one box: the ghost's corners are the made shape's,
 /// to a tenth of a point, and its middle is the release's.
@@ -565,13 +565,13 @@ fn the_ghost_of_a_class_is_the_box_its_drop_makes(k: f64) {
     // What the box is, so that the test says what it holds: the master's width over the ratio, or beyond the range its own, and beyond it the master's height too.
     let placed = dragged.placed;
     let width = placed.2 - placed.0;
-    // The Class is 65 mm wide (M5).
-    let class = 65.0 / 25.4;
+    // The window's fixture page is a US one, where the Class is 2.5 in wide.
+    let class = 2.5;
     assert!(near(width, if k > 8.0 { class } else { class / k }, 1e-9), "scale {k}: the width of the drop: {width}");
     if k > 8.0 {
-        // 26.7785 mm: the header, the margins and the items, which the reference reads as 26.78 (M5).
+        // 1.03125 in: the header, the margins and the items of the US Class.
         assert!(
-            near(placed.3 - placed.1, 26.7785 / 25.4, 1e-6),
+            near(placed.3 - placed.1, 1.03125, 1e-6),
             "scale {k}: the least heights follow the scale, so the drop is the master's height: {placed:?}"
         );
     }

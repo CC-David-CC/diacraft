@@ -459,9 +459,11 @@ fn core_fields_an_application_leaves_empty_do_not_refuse_the_save() {
     // A read of the `.odg` gives the fields back as they were: an empty one is empty, and one that was not there is not.
     let odg = diacraft_odg::read(&dir.read("b.odg"), &diacraft_odg::Limits::default()).unwrap().0;
     let (was, now) = (&*first.props, &*odg.props);
+    // The modified time is the Save As's.
+    let saved_at: Option<std::sync::Arc<str>> = Some(crate::native_common::PINNED_ISO.into());
     assert_eq!(
         (&now.subject, &now.keywords, &now.description, &now.creator, &now.created, &now.modified, &now.category),
-        (&was.subject, &was.keywords, &was.description, &was.creator, &was.created, &was.modified, &was.category)
+        (&was.subject, &was.keywords, &was.description, &was.creator, &was.created, &saved_at, &was.category)
     );
     assert_eq!(now.language, None, "a field the file did not have stays out");
     // And the way back to a VSDX file.
@@ -469,7 +471,8 @@ fn core_fields_an_application_leaves_empty_do_not_refuse_the_save() {
     // The version of the application that wrote the file is the producer's: a file written here does not say another program's.
     let mut want = (*first.props).clone();
     want.app_version = back.props.app_version.clone();
-    assert_eq!(*back.props, want, "the properties come back as the file had them");
+    want.modified = saved_at;
+    assert_eq!(*back.props, want, "the properties come back as the file had them, but for the time of the last Save As");
 }
 
 /// The `.odg` written from a VSDX drawing, saved by a session of its own.

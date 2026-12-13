@@ -216,6 +216,61 @@ fn oracle_takes_files_and_its_own_options_and_nothing_else() {
 }
 
 #[test]
+fn report_lists_the_reports_or_writes_one_as_a_csv_file() {
+    use args::ReportArgs;
+    let make = |file: Option<&str>| ReportArgs {
+        file: file.map(str::to_owned),
+        list: false,
+        report: None,
+        out: None,
+        all_pages: false,
+        page: None,
+        separator: None,
+    };
+    assert_eq!(parse(&["report", "d.vsdx", "--list"]), Ok(Action::Report(ReportArgs { list: true, ..make(Some("d.vsdx")) })));
+    assert_eq!(parse(&["report", "--list"]), Ok(Action::Report(ReportArgs { list: true, ..make(None) })));
+    assert_eq!(
+        parse(&["report", "d.vsdx", "--report", "asset-report", "--out", "a.CSV"]),
+        Ok(Action::Report(ReportArgs { report: Some("asset-report".to_owned()), out: Some("a.CSV".to_owned()), ..make(Some("d.vsdx")) }))
+    );
+    assert_eq!(
+        parse(&["report", "--all-pages", "d.vsdx", "--report=door-schedule", "--out", "a.csv", "--separator", "SemiColon"]),
+        Ok(Action::Report(ReportArgs {
+            report: Some("door-schedule".to_owned()),
+            out: Some("a.csv".to_owned()),
+            all_pages: true,
+            separator: Some("semicolon".to_owned()),
+            ..make(Some("d.vsdx"))
+        }))
+    );
+    assert_eq!(
+        parse(&["report", "d.vsdx", "--report", "x", "--out", "a.csv", "--page", "2"]),
+        Ok(Action::Report(ReportArgs { report: Some("x".to_owned()), out: Some("a.csv".to_owned()), page: Some(2), ..make(Some("d.vsdx")) }))
+    );
+    for bad in [
+        &["report"][..],
+        &["report", "d.vsdx"],
+        &["report", "d.vsdx", "--report", "x"],
+        &["report", "d.vsdx", "--out", "a.csv"],
+        &["report", "d.vsdx", "--report", "x", "--out", "a.txt"],
+        &["report", "d.vsdx", "--report", "x", "--out", "a"],
+        &["report", "d.vsdx", "--report", "x", "--out", ".csv"],
+        &["report", "d.vsdx", "e.vsdx", "--report", "x", "--out", "a.csv"],
+        &["report", "d.vsdx", "--report", "x", "--out", "a.csv", "--all-pages", "--page", "1"],
+        &["report", "d.vsdx", "--report", "x", "--out", "a.csv", "--page", "0"],
+        &["report", "d.vsdx", "--report", "x", "--out", "a.csv", "--separator", "pipe"],
+        &["report", "d.vsdx", "--list", "--report", "x"],
+        &["report", "d.vsdx", "--list", "--out", "a.csv"],
+        &["report", "d.vsdx", "--list", "--all-pages"],
+        &["report", "d.vsdx", "--report", "x", "--report", "y", "--out", "a.csv"],
+        &["report", "d.vsdx", "--report", "x", "--out", "a.csv", "--bundled-fonts"],
+        &["report", "d.vsdx", "--report", "x", "--out", "a.csv", "--unknown"],
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?} should be refused");
+    }
+}
+
+#[test]
 fn export_takes_a_drawing_an_output_and_the_options_that_suit_the_format() {
     use args::{ExportArgs, Format};
     let make = |file: &str, page: Option<usize>, out: &str, format: Format| ExportArgs {
@@ -237,6 +292,18 @@ fn export_takes_a_drawing_an_output_and_the_options_that_suit_the_format() {
         parse(&["export", "d.vsdx", "--out", "p.svg", "--text", "outlines"]),
         Ok(Action::Export(ExportArgs { outlines: true, ..make("d.vsdx", None, "p.svg", Format::Svg) }))
     );
+    // A web page is every page, or the one `--page` counts, and takes the text option and no other picture choice.
+    assert_eq!(parse(&["export", "d.vsdx", "--out", "p.html"]), Ok(Action::Export(make("d.vsdx", None, "p.html", Format::Html))));
+    assert_eq!(parse(&["export", "d.vsdx", "--page", "2", "--out", "p.HTM"]), Ok(Action::Export(make("d.vsdx", Some(2), "p.HTM", Format::Html))));
+    assert_eq!(
+        parse(&["export", "d.vsdx", "--out", "p.html", "--text", "outlines"]),
+        Ok(Action::Export(ExportArgs { outlines: true, ..make("d.vsdx", None, "p.html", Format::Html) }))
+    );
+    for bad in [&["export", "d.vsdx", "--out", "p.html", "--dpi", "96"][..], &["export", "d.vsdx", "--out", "p.html", "--transparent"]] {
+        assert!(parse(bad).is_err(), "{bad:?} should be refused");
+    }
+    // `convert` writes drawing types and pictures of one page: a web page is `export`'s.
+    assert!(parse(&["convert", "d.vsdx", "--out", "p.html"]).is_err());
     for bad in [
         &["export"][..],
         &["export", "d.vsdx"],
@@ -428,7 +495,7 @@ fn edit_with_move_is_refused() {
 #[test]
 fn compare_takes_content_once_and_two_files() {
     use args::CompareArgs;
-    let make = |content: bool| CompareArgs { first: "a.vsdx".to_owned(), second: "b.vsdx".to_owned(), content };
+    let make = |content: bool| CompareArgs { first: "a.vsdx".to_owned(), second: "b.vsdx".to_owned(), content, changes: false, results: None };
     assert_eq!(parse(&["compare", "a.vsdx", "b.vsdx"]), Ok(Action::Compare(make(false))));
     assert_eq!(parse(&["compare", "--content", "a.vsdx", "b.vsdx"]), Ok(Action::Compare(make(true))));
     assert_eq!(parse(&["compare", "a.vsdx", "b.vsdx", "--content"]), Ok(Action::Compare(make(true))), "wherever it stands");
@@ -439,6 +506,42 @@ fn compare_takes_content_once_and_two_files() {
         &["compare", "--content", "a.vsdx", "b.vsdx", "c.vsdx"],
         &["compare", "--contents", "a.vsdx", "b.vsdx"],
         &["compare", "--content=1", "a.vsdx", "b.vsdx"],
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?} should be refused");
+    }
+}
+
+/// `compare --changes`: the changes between two drawings of any type, given once, with two files, and not with `--content`.
+#[test]
+fn compare_takes_changes_once_and_two_files_and_not_with_content() {
+    use args::CompareArgs;
+    let want = CompareArgs { first: "a.vsdx".to_owned(), second: "b.odg".to_owned(), content: false, changes: true, results: None };
+    assert_eq!(parse(&["compare", "--changes", "a.vsdx", "b.odg"]), Ok(Action::Compare(want)));
+    for bad in [
+        &["compare", "--changes", "--content", "a.vsdx", "b.vsdx"][..],
+        &["compare", "--changes", "a.vsdx"],
+        &["compare", "--changes"],
+        &["compare", "--changes", "--changes", "a.vsdx", "b.vsdx"],
+        &["compare", "--changes", "a.vsdx", "b.vsdx", "c.vsdx"],
+        &["compare", "--changes=1", "a.vsdx", "b.vsdx"],
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?} should be refused");
+    }
+}
+
+/// `compare --results`: a `.csv` file after `--changes`, and nowhere else.
+#[test]
+fn compare_takes_results_only_with_changes_and_a_csv_name() {
+    use args::CompareArgs;
+    let want =
+        CompareArgs { first: "a.vsdx".to_owned(), second: "b.odg".to_owned(), content: false, changes: true, results: Some("out.CSV".to_owned()) };
+    assert_eq!(parse(&["compare", "--changes", "--results", "out.CSV", "a.vsdx", "b.odg"]), Ok(Action::Compare(want)));
+    for bad in [
+        &["compare", "--results", "out.csv", "a.vsdx", "b.vsdx"][..],
+        &["compare", "--content", "--results", "out.csv", "a.vsdx", "b.vsdx"],
+        &["compare", "--changes", "--results", "out.txt", "a.vsdx", "b.vsdx"],
+        &["compare", "--changes", "--results", "a.vsdx", "b.vsdx"],
+        &["compare", "--changes", "--results", "one.csv", "--results", "two.csv", "a.vsdx", "b.vsdx"],
     ] {
         assert!(parse(bad).is_err(), "{bad:?} should be refused");
     }
@@ -649,7 +752,7 @@ fn mcp_takes_root_flags_in_either_spelling_and_repeated() {
 
 #[test]
 fn the_root_flags_are_mcps_alone_and_cannot_keep_the_running_app() {
-    for command in ["run", "export", "convert", "roundtrip", "oracle", "compare", "commands"] {
+    for command in ["run", "export", "report", "convert", "roundtrip", "oracle", "compare", "commands"] {
         let error = parse(&[command, "--automation-read-root", "/a"]).expect_err("only mcp has roots");
         assert!(!error.is_empty(), "{command}: {error}");
     }
@@ -666,7 +769,8 @@ fn the_default_mode_with_roots_does_not_go_on_in_an_app_it_cannot_keep() {
     let roots = diacraft_engine::file_access::AutomationRoots::new(&[dir.as_path()], &[dir.as_path()]).expect("roots").expect("some");
     let (addr, log) = fake_app("diacraft");
     let mut output = Vec::new();
-    let ended = crate::mcp_with_roots(Mode::Auto, &addr, args::FontChoice::Bundled, Some(roots.clone()), FILE_NEW, &mut output);
+    let ended =
+        crate::mcp_with_roots(Mode::Auto, &addr, args::FontChoice::Bundled, Some(roots.clone()), &mut Default::default(), FILE_NEW, &mut output);
     let Err(crate::Failure::Message(words)) = ended else { panic!("the server went on in the app") };
     assert!(words.contains("--headless") && words.contains("--automation-read-root"), "{words}");
     assert!(output.is_empty(), "nothing was served");
@@ -682,8 +786,15 @@ fn the_default_mode_with_roots_does_not_go_on_in_an_app_it_cannot_keep() {
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "command_run", "arguments": {"id": "file.save_as", "params": {"path": outside.to_str().expect("text")}}}})
     );
     let mut output = Vec::new();
-    let ended =
-        crate::mcp_with_roots(Mode::Auto, &nothing_listens(), args::FontChoice::Bundled, Some(roots), format!("{ask}{save}").as_bytes(), &mut output);
+    let ended = crate::mcp_with_roots(
+        Mode::Auto,
+        &nothing_listens(),
+        args::FontChoice::Bundled,
+        Some(roots),
+        &mut Default::default(),
+        format!("{ask}{save}").as_bytes(),
+        &mut output,
+    );
     assert!(ended.is_ok());
     let replies = String::from_utf8(output).expect("UTF-8");
     assert!(replies.contains("automation path rejected"), "{replies}");

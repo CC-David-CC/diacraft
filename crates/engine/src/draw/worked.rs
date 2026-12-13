@@ -5,7 +5,10 @@
 //! which such a cell has none of: a shape pinned at `=1+1` was drawn at 2 inches and picked, moved, snapped and shown as if it sat at the origin. A [`Worked`] is what they read it
 //! with: [`Worked::number_of`] gives the saved number of a cell that has one, and the answer of the formula for a cell that holds a formula and no value saved anywhere on the way
 //! to it ([`diacraft_doc::Resolved::holds_unsaved_formula`]). Nothing is written to the document: the answer is read and not stored in a cell, so a save still writes no value for a
-//! cell the file had none for.
+//! cell the file had none for. **A value another sheet saved is worked out the same way** (`Resolved::needs_working_out`: a master's or a style's value beside a call that answers for
+//! the shape), and it stands where the shape has no answer. **A number whose value is the marker `Themed`** (the `Theme` style's `THEMEVAL()`,
+//! which a shape of a themed page reads its fill, line, shadow and effects from) has no number of its own, and is asked of the theme as the picture asks it, the root style's cell standing
+//! where the theme gives no answer ([`Worked::number_of`]); a text is read as saved, the marker itself.
 //!
 //! **A reader holds one, and it costs nothing until a cell needs it.** The evaluator that works the formulas out is made on the first cell that holds a formula and no value, and
 //! **kept for the reader's life**: what it builds (the lists of the page's shapes, the names, the memo of the cells it has worked out) is built once, and not for each cell, which
@@ -279,32 +282,98 @@ impl<'a> Worked<'a> {
     }
 
     /// [`Worked::number_at`] for a cell the caller has resolved: `found` is what `res.resolve(sheet, addr)` gave. A reader that has the cell of a row at hand (`EffectiveRow`) asks
-    /// with the address of the row's cell (`CellAddr { section, row, cell }`).
+    /// with the address of the row's cell (`CellAddr { section, row, cell }`). **A value that is the marker `Themed` is asked of the theme** (`themed_number`), as the
+    /// picture asks it.
     pub fn number_of(&self, sheet: &SheetRef, addr: &CellAddr, found: &Resolved<'_>) -> Option<f64> {
-        if found.holds_unsaved_formula() {
+        if self.needs_working_out(sheet, addr, found) {
             return match self.answer(sheet, addr) {
                 Some(Answer::Number(n)) => Some(n),
                 // A text, a colour and "no value" are no number, and nothing stands in for them: the picture reads a number from such a cell as the caller's default.
                 Some(_) => None,
-                None => self.unanswered(sheet, addr, found).and_then(Value::number),
+                // A value saved on the way (another sheet's answer, which this one has none in place of) stands.
+                None => found.value.cell.and_then(|c| c.value.as_ref()).or_else(|| self.unanswered(sheet, addr, found)).and_then(Value::number),
             };
         }
-        found.value.cell.and_then(|c| c.value.as_ref()).and_then(|v| v.number())
+        let value = found.value.cell.and_then(|c| c.value.as_ref())?;
+        if value.is_themed() {
+            return self.themed_number(sheet, addr);
+        }
+        value.number()
+    }
+
+    /// The number a cell whose value is the marker `Themed` reads as, **the picture's reading** (`crates/render/src/read.rs`):
+    /// the theme's answer, the cell's own formula (`THEMEVAL()`) worked out on `sheet`, and where the theme gives no answer (an error, a function the evaluator lacks, steps that ran
+    /// out) the root style's cell of the same name. `#N/A`, a colour and a text are no number. The marker has no number of its own, so every reader of this kind read
+    /// a themed `FillPattern` or `LinePattern` as 0, and a draw.io file of a themed drawing was written with no fill and no line.
+    fn themed_number(&self, sheet: &SheetRef, addr: &CellAddr) -> Option<f64> {
+        match self.answer(sheet, addr) {
+            Some(Answer::Number(n)) => Some(n),
+            Some(_) => None,
+            None => self.resolver().resolve(&SheetRef::Style(0), addr)?.value.cell?.value.as_ref()?.number(),
+        }
     }
 
     /// The text the cell at `addr` of `sheet` holds, as [`Worked::number_of`] reads a number: its saved text, or for a cell that holds a formula and no value saved anywhere on the way to
     /// it what the formula works out to (a number as the cell shows it, a colour as `#rrggbb`). `found` is what the resolver gave for the cell. `None` for a cell that holds no value.
     pub fn text_of(&self, sheet: &SheetRef, addr: &CellAddr, found: &Resolved<'_>) -> Option<String> {
-        if found.holds_unsaved_formula() {
+        if self.needs_working_out(sheet, addr, found) {
             return match self.answer(sheet, addr) {
                 Some(Answer::Text(t)) => Some(t.to_string()),
                 Some(Answer::Number(n)) => Some(n.to_string()),
                 Some(Answer::Colour(r, g, b)) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
                 Some(Answer::Empty) => None,
-                None => self.unanswered(sheet, addr, found).map(|v| v.text().to_owned()),
+                None => found.value.cell.and_then(|c| c.value.as_ref()).or_else(|| self.unanswered(sheet, addr, found)).map(|v| v.text().to_owned()),
             };
         }
         found.value.cell.and_then(|c| c.value.as_ref()).map(|v| v.text().to_owned())
+    }
+
+    /// **The question every reader asks of a cell it has resolved** (`calc`'s `Evaluator::needs_working_out`): whether the cell is worked out on its shape in place of read as
+    /// saved. It holds a formula and no value anywhere on the way, or a value another sheet saved beside a call that answers for the shape, or such a value of a formula that reads,
+    /// through any chain of such cells, a cell that calls one. The first part costs nothing; the rest is asked only of a cache of another
+    /// sheet's formula, in the evaluator of the reader, with steps from its budget. **A walk the steps cannot pay for gives no**: the cell is read as saved, and the reader works no
+    /// more cells out when it has given up on too many.
+    pub fn needs_working_out(&self, sheet: &SheetRef, addr: &CellAddr, found: &Resolved<'_>) -> bool {
+        if found.needs_working_out() {
+            return true;
+        }
+        if !found.inherits_formula_cache() {
+            return false;
+        }
+        let mut borrowed = self.state.borrow_mut();
+        let state = &mut *borrowed;
+        if state.out {
+            return false;
+        }
+        let at = CellAddress::new(sheet.clone(), addr.clone());
+        let held = state.held.get_or_insert_with(|| Held { budget: current().unwrap_or_else(|| WorkedBudget::new(WORKED_STEPS)), steps: 0 });
+        let (doc, bytes) = (self.doc, self.bytes);
+        let ev = state.ev.get_or_insert_with(|| {
+            count(|c| c.evaluators = c.evaluators.saturating_add(1));
+            Evaluator::owning(doc, context(0, bytes))
+        });
+        let have = ev.steps_left();
+        if have < self.part {
+            ev.grant_steps(held.budget.take(self.part - have));
+        }
+        held.steps = ev.steps_left();
+        if held.steps == 0 {
+            state.out = true;
+            return false;
+        }
+        let reads = ev.needs_working_out(&at, found);
+        held.steps = ev.steps_left();
+        if ev.stats().budget_exhausted {
+            // The walk needed more than a part, or the memory ran out: the evaluator is let go of, and the cell is read as saved.
+            state.ev = None;
+            held.steps = 0;
+            state.give_ups = state.give_ups.saturating_add(1);
+            if held.budget.left() == 0 || state.give_ups >= MAX_GIVE_UPS {
+                state.out = true;
+            }
+            return false;
+        }
+        reads
     }
 
     /// **The one rule for a formula that cannot be worked out** (an error, a function the evaluator lacks, steps that ran out, a formula that needed more than a part of them), which is the
@@ -334,15 +403,21 @@ impl<'a> Worked<'a> {
     /// [`diacraft_render::geom_rows`].
     pub fn geom_rows(&self, sheet: &SheetRef, key: &SectionKey, rows: &[EffectiveRow<'_>]) -> (Vec<GeomRow>, usize) {
         diacraft_render::geom_rows_worked(rows, |row, name, found| {
-            if !found.holds_unsaved_formula() {
+            // The address is made only for a cell that is a cache of a formula or has none: a cell read as saved costs no clone of the names.
+            if !found.needs_working_out() && !found.inherits_formula_cache() {
                 return None;
             }
             let addr = CellAddr { section: Some(key.clone()), row: Some(row.key.clone()), cell: name.clone() };
+            if !self.needs_working_out(sheet, &addr, found) {
+                return None;
+            }
             Some(match self.answer(sheet, &addr) {
                 Some(Answer::Number(n)) => CellValue::Num(n),
                 Some(Answer::Text(t)) => CellValue::Text(t),
                 Some(Answer::Colour(r, g, b)) => CellValue::Color(Rgba::rgb(r, g, b)),
                 Some(Answer::Empty) => CellValue::Missing,
+                // A value saved on the way stands: left to be read as saved.
+                None if found.value.cell.is_some() => return None,
                 None => self.unanswered(sheet, &addr, found).and_then(Value::number).map_or(CellValue::Missing, CellValue::Num),
             })
         })
@@ -354,8 +429,8 @@ impl<'a> Worked<'a> {
         RowView { worked: self, sheet, section, row }
     }
 
-    /// What the formula of the cell at `addr` of `sheet` works out to, run on that sheet; the caller has found that the cell holds a formula and no saved value
-    /// ([`Resolved::holds_unsaved_formula`]). `None` when the formula gives no number or text (an error, a function the evaluator lacks, a colour), when the steps ran out, and
+    /// What the formula of the cell at `addr` of `sheet` works out to, run on that sheet; the caller has found that the cell is one a reader works out
+    /// ([`Worked::needs_working_out`]), or the marker `Themed` beside its formula. `None` when the formula gives no number or text (an error, a function the evaluator lacks, a colour), when the steps ran out, and
     /// when the formula needed more than a part of them. Each cell is worked out once.
     pub fn answer(&self, sheet: &SheetRef, addr: &CellAddr) -> Option<Answer> {
         self.consulted.set(self.consulted.get().saturating_add(1));
@@ -833,5 +908,116 @@ mod tests {
         assert!(answered * 60_000 < MAX_ANSWER_BYTES + 60_000 * 2, "at most the bytes a reader holds were kept: {answered} answers");
         assert!(answered > 100 && answered < 300, "some were answered and the rest were not: {answered}");
         assert!(counts().unanswered > 0);
+    }
+
+    /// The number cells of the `Theme` style that hold the marker (`theme/style.rs`): every one a shape of a themed page reads its look from, but the colours.
+    const THEMED_NUMBERS: [&str; 36] = [
+        "LineWeight",
+        "LinePattern",
+        "LineCap",
+        "Rounding",
+        "BeginArrow",
+        "EndArrow",
+        "BeginArrowSize",
+        "EndArrowSize",
+        "LineColorTrans",
+        "FillPattern",
+        "FillForegndTrans",
+        "FillGradientEnabled",
+        "FillGradientDir",
+        "FillGradientAngle",
+        "RotateGradientWithShape",
+        "ShdwForegndTrans",
+        "ShdwPattern",
+        "ShapeShdwType",
+        "ShapeShdwOffsetX",
+        "ShapeShdwOffsetY",
+        "ShapeShdwScaleFactor",
+        "ShapeShdwBlur",
+        "GlowColorTrans",
+        "GlowSize",
+        "ReflectionTrans",
+        "ReflectionSize",
+        "ReflectionDist",
+        "ReflectionBlur",
+        "SoftEdgesSize",
+        "BevelTopType",
+        "BevelTopWidth",
+        "BevelTopHeight",
+        "BevelContourSize",
+        "BevelMaterialType",
+        "BevelLightingType",
+        "BevelLightingAngle",
+    ];
+
+    /// A number cell whose value is the marker `Themed` reads as the picture reads it: a Process of a Basic Flowchart drawing and a connector reach some
+    /// thirty of them through the `Theme` style, and each is the number the renderer draws with. The marker has no number of its own, and read as none it made the draw.io writer
+    /// write a shape with no fill and no line, and the snap and the window take a themed shape for one that draws no line.
+    #[test]
+    fn a_number_that_holds_the_theme_marker_reads_as_the_picture_reads_it() {
+        let mut s = crate::Session::new();
+        s.execute("file.new", &serde_json::json!({"template": "basic_flowchart", "units": "us"})).unwrap();
+        let page = s.document().unwrap().first_foreground_page().unwrap().id;
+        let mut drop = |x: f64| {
+            let made =
+                s.execute("shape.drop", &serde_json::json!({"master": "Process", "stencil": "flowchart", "page": page, "x": x, "y": 3.0})).unwrap();
+            u32::try_from(made["id"].as_u64().unwrap()).unwrap()
+        };
+        let (a, b) = (drop(2.0), drop(5.0));
+        let made = s.execute("connector.add", &serde_json::json!({"page": page, "from": {"id": a}, "to": {"id": b}})).unwrap();
+        let connector = u32::try_from(made["id"].as_u64().unwrap()).unwrap();
+        let doc = s.document().unwrap();
+        let res = Resolver::new(doc);
+        let worked = Worked::new(doc);
+        let mut themed = 0;
+        for id in [a, connector] {
+            let sheet = SheetRef::Shape(doc.find_shape(Owner::Page(page), id).unwrap());
+            for name in THEMED_NUMBERS {
+                let addr = CellAddr::direct(name);
+                let Some(found) = res.resolve(&sheet, &addr) else { continue };
+                if !found.value.cell.and_then(|c| c.value.as_ref()).is_some_and(|v| v.is_themed()) {
+                    continue;
+                }
+                themed += 1;
+                let picture = match diacraft_render::read_cell(doc, &sheet, &addr) {
+                    CellValue::Num(n) => Some(n),
+                    _ => None,
+                };
+                assert_eq!(worked.number_of(&sheet, &addr, &found), picture, "shape {id}, {name}");
+            }
+        }
+        assert!(themed >= 20, "the shapes read their look from the theme: {themed} cells");
+        for (id, name) in [(a, "FillPattern"), (a, "LinePattern"), (connector, "LinePattern")] {
+            let sheet = SheetRef::Shape(doc.find_shape(Owner::Page(page), id).unwrap());
+            let addr = CellAddr::direct(name);
+            let found = res.resolve(&sheet, &addr).unwrap();
+            assert!(worked.number_of(&sheet, &addr, &found).is_some_and(|n| n != 0.0), "shape {id} draws its {name}");
+        }
+    }
+
+    /// Where the theme gives no answer for a cell that holds the marker (a formula the evaluator cannot work out), the cell reads as the root style's of the same name, as the picture
+    /// reads it; a page with no theme answers `THEMEVAL()` with the root's cell itself.
+    #[test]
+    fn a_marker_the_theme_gives_no_answer_for_reads_as_the_root_styles_cell() {
+        use diacraft_testkit::build::StyleBuilder;
+        let theme = StyleBuilder::new()
+            .name("Theme")
+            .links(Some(0), Some(0), Some(0))
+            .formula("LinePattern", "THEMEVAL()", "Themed")
+            .formula("LineWeight", "NOSUCHFUNCTION()", "Themed")
+            .formula("FillPattern", "THEMEVAL()", "Themed");
+        let doc = DocBuilder::new()
+            .root(|r| r.cell("LinePattern", "1").cell("LineWeight", "0.03").cell("FillPattern", "1"))
+            .style(1, theme)
+            .page(1, PageBuilder::new().shape(ShapeBuilder::new(1).links(Some(1), Some(1), Some(1))))
+            .build();
+        let res = Resolver::new(&doc);
+        let worked = Worked::new(&doc);
+        for (name, want) in [("LinePattern", 1.0), ("LineWeight", 0.03), ("FillPattern", 1.0)] {
+            let addr = CellAddr::direct(name);
+            let found = res.resolve(&sheet(0), &addr).unwrap();
+            assert_eq!(worked.number_of(&sheet(0), &addr, &found), Some(want), "{name}");
+            assert_eq!(diacraft_render::read_cell(&doc, &sheet(0), &addr), CellValue::Num(want), "{name}: the picture reads it so");
+        }
     }
 }

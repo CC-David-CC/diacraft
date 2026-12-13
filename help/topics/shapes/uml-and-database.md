@@ -31,6 +31,30 @@ Drag a line from the stencil and drop its ends on two shapes, or use the Connect
 
 A drawing from an earlier version keeps its classes as they were saved. Drop a new Class to get the list form.
 
+## Build a Crow's Foot entity from its attributes {#entity}
+
+**Entity** and **Entity With Attributes** in Crow's Foot Database Notation are lists too. Dropping one makes the entity with a primary key attribute, a key separator line and two attributes under its name.
+
+1. Drag **Entity** from Crow's Foot Database Notation onto the page. It shows **Entity Name** at the top and four items under it.
+2. Select the entity and type its name. A name of several lines makes the top band taller, and the attributes move down.
+3. Select an attribute and type its name and type. An attribute that needs more lines grows, and the attributes under it move down.
+4. Drop an **Attribute** or a **Primary Key Attribute** on the entity: it joins the list where its middle falls, or at the end when it falls just under the entity, and takes the width of the entity. Move an attribute out of the entity to take it out of the list. The entity grows and shrinks with its attributes.
+5. Drag the **Resize List** handle at the right edge to make the entity wider or narrower.
+
+A drawing from an earlier version keeps its entities as they were saved. Drop a new Entity to get the list form.
+
+## Show a choice in a sequence diagram {#alternative}
+
+**Alternative fragment** in UML Sequence is a list too. Dropping one makes a frame with **alt** in its tag and two operands under it, one for each choice. A dashed line marks the top of each operand.
+
+1. Drag **Alternative fragment** from UML Sequence onto the page.
+2. Select an operand and type its guard, such as **\[balance > 0\]** over the first and **\[else\]** over the second.
+3. Drop an **Interaction operand** on the fragment to add a choice. It joins where its middle falls and takes the width of the fragment. Move an operand out of the fragment to take it out of the list.
+4. Select an operand and drag its top or bottom handle to give it more room. The fragment is always as tall as its operands, so dragging the fragment's own top or bottom handle changes nothing.
+5. Drag the **Resize list** handle at the right edge to make the fragment and its operands wider or narrower.
+
+A drawing from an earlier version keeps its alternative fragments as they were saved. Drop a new one to get the list form.
+
 ## Change a line's kind {#kind}
 
 Right-click a line to change what it says:
@@ -47,11 +71,20 @@ Each change is one step that [Cmd+Z](key:Cmd+Z) takes back. The item in use is t
 
 - A Chen entity becomes weak or associative with **Set Weak Entity** and **Set Associative**, and a relationship identifying with **Set Identifying**.
 - A Chen attribute becomes multivalued (a double oval), derived (a dotted oval) or a primary key (its name underlined) from its menu.
-- Show Stereotype, Show Template Parameter, Show Multiplicity, Show Attribute Types and Show Destruction turn their setting on or off, and their item shows a tick while it is on. Apart from the class, interface and enumeration, the shapes do not draw the part each one names yet.
+- Show Stereotype, Show Template Parameter, Show Multiplicity, Show Attribute Types and Show Destruction turn their setting on or off, and their item shows a tick while it is on.
+- On a **Node**, **Artifact**, **Deployment Spec** or **Component** (and their instances) in UML Deployment, and on the **Component** in UML Component, **Show Stereotype** shows or hides the line above the name, such as **«device/environment»**, **«artifact»**, **«deployment spec»** or **«component»**.
+- Apart from these shapes and the class, interface and enumeration, the shapes do not draw the part each item names yet.
+
+## Name a node, an artifact or a component {#deployment-names}
+
+A **Node**, **Artifact**, **Deployment Spec** or **Component** drops with a name made of its kind and a number, such as **Node1**. The number is the shape's **Label** value. Select the shape and type to give it a name of your own.
+
+An instance shape (**Node Instance**, **Artifact Instance**, **Deployment Spec Instance** or **Component Instance**) drops with an underlined name such as **name : Node**. Select it and type the instance's name before the colon, and its type after it.
 
 ## What is not built yet {#not-yet}
 
-- A database entity (UML Database Notation, Crow's Foot, IDEF1X) or an alternative fragment is dropped as one shape: the attribute, separator and operand shapes do not join it as a list.
+- A UML Database Notation or IDEF1X entity is dropped as one shape: the attribute and separator shapes do not join it as a list.
+- A Crow's Foot attribute shows its name alone: the key mark and the type column are not drawn.
 - A UML Activity swimlane is dropped as one shape, not as a cross-functional structure.
 - A note does not tie itself to a shape. Use a Note Link line to point at a shape.
 - The multiplicity labels at a line's ends, and the curved centre-to-centre lines of data flow diagrams, are not drawn.

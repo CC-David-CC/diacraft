@@ -147,7 +147,7 @@ fn a_drawings_master_named_by_a_key_at_its_size_links_to_the_generic_master_and_
     assert!(builtin_of_master(&bare).is_none());
     // A copy of a built-in master is found by its identity, whatever its name.
     let rectangle = find_master("rectangle").unwrap();
-    let copy = foreign("rectangle", mapped.key, Some(&rectangle.guid()));
+    let copy = foreign("rectangle", mapped.key, Some(&rectangle.guid_for(crate::stencil::Units::Us)));
     assert_eq!(builtin_of_master(&copy).map(|m| m.id), Some("rectangle"));
 }
 

@@ -11,9 +11,10 @@ use std::sync::Arc;
 use diacraft_container::limits::{MAX_XML_NODES, XML_DEPTH_CEILING};
 use diacraft_container::xml::{El, Node};
 use diacraft_doc::{
-    Cell, CellExtra, ColorEntry, Connect, DocProps, Document, FaceName, ForeignData, FormulaSlot, Kept, Links, MAX_CELLS_PER_CONTAINER,
-    MAX_COLOR_ENTRIES, MAX_MASTERS, MAX_NAME_BYTES, MAX_PAGES, MAX_ROWS_PER_SECTION, MAX_SECTIONS_PER_SHEET, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE,
-    MAX_STYLES, Master, Media, Page, RawNode, Row, Section, Shape, ShapeType, Sheet, Style, Text, TextPart, Theme,
+    Cell, CellExtra, CellName, CellPlace, Cells, ColorEntry, Connect, DocProps, Document, FaceName, ForeignData, FormulaSlot, Kept, Links,
+    MAX_CELLS_PER_CONTAINER, MAX_COLOR_ENTRIES, MAX_MASTERS, MAX_NAME_BYTES, MAX_PAGES, MAX_ROWS_PER_SECTION, MAX_SECTIONS_PER_SHEET,
+    MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, MAX_STYLES, Master, Media, Page, RawNode, Row, Section, Shape, ShapeType, Sheet, Style, Text, TextPart,
+    Theme,
 };
 
 use super::escape::{ATTR_MAX_BYTES, base64_encode, needs_base64};
@@ -58,6 +59,9 @@ pub(crate) struct Encoder<'b> {
     pub(super) shares: bool,
     /// Whether the record of a blob takes the stamp of its bytes ([`Encoder::without_stamps`]).
     stamps: bool,
+    /// Whether the cells of each place are written in the order of their names, as the writer of version 1.0 did ([`Encoder::with_cells_by_name`]), and not in the order the place
+    /// holds them.
+    by_name: bool,
 }
 
 /// The units of a part that the model shares, **by value**: how many places hold each class of equal units, and the name each class was given when it was first
@@ -157,7 +161,20 @@ impl<'b> Encoder<'b> {
             units: Units::default(),
             shares: true,
             stamps: true,
+            by_name: false,
         }
+    }
+
+    /// This encoder, writing the cells of each place **in the order of their names** (the part of version 1.0 of the vocabulary): what the content stamp walks, which is over the
+    /// content (a cell is found by its name) and keeps every stamp already stored, whatever order a place's cells are read and written in (3.9, 3.17, 5.5 of the format).
+    pub(super) fn with_cells_by_name(mut self) -> Encoder<'b> {
+        self.by_name = true;
+        self
+    }
+
+    /// The cells of a place in the order this encoder writes them.
+    fn cells_of<'c>(&self, cells: &'c Cells, place: CellPlace<'_>) -> Vec<(&'c CellName, &'c Cell)> {
+        if self.by_name { cells.iter().collect() } else { cells.written(place) }
     }
 
     /// This encoder, with the records of its blobs left without the stamp of their bytes: for a walk that measures a part and keeps none of it ([`super::gauge`]), which does not
@@ -437,6 +454,9 @@ impl<'b> Encoder<'b> {
             parts,
             vsdx,
             comments,
+            validation,
+            shape_data_sets,
+            data_sets,
             // A cache of PNGs drawn from the pictures' own bytes, which the engine draws again (`diacraft_doc::standin`).
             stand_ins: _,
         } = doc;
@@ -482,6 +502,21 @@ impl<'b> Encoder<'b> {
         }
         if !comments.is_empty() {
             let e = self.comment_list(comments, &mut keyed)?;
+            self.add(&mut root, e)?;
+        }
+        if !validation.is_empty() || validation.part.is_some() {
+            let e = self.validation_el(validation, &mut keyed)?;
+            self.add(&mut root, e)?;
+        }
+        // The shape data sets: the `Custom_Property_Sets` element the model makes of them, kept whole, as the application's own data is.
+        if !shape_data_sets.is_empty() {
+            let mut e = self.elem(el::SHAPE_DATA_SETS);
+            let inner = self.raw_element_el(&shape_data_sets.to_element())?;
+            self.add(&mut e, inner)?;
+            self.add(&mut root, e)?;
+        }
+        if !data_sets.is_unused() {
+            let e = self.data_sets_el(data_sets, &mut keyed)?;
             self.add(&mut root, e)?;
         }
         self.kept(&mut root, passthrough)?;
@@ -847,7 +882,7 @@ impl<'b> Encoder<'b> {
         Self::put_opt_u32(&mut e, at::LINE_STYLE, *line);
         Self::put_opt_u32(&mut e, at::FILL_STYLE, *fill);
         Self::put_opt_u32(&mut e, at::TEXT_STYLE, *text);
-        for (name, cell) in cells {
+        for (name, cell) in self.cells_of(cells, CellPlace::Sheet) {
             let c = self.cell(name.as_str(), cell)?;
             self.add(&mut e, c)?;
         }
@@ -911,12 +946,12 @@ impl<'b> Encoder<'b> {
         self.put_req(&mut e, at::N, name.as_str())?;
         Self::put_opt_u32(&mut e, at::SECTION_IX, *ix);
         Self::put_flag(&mut e, at::SECTION_DEL, *del);
-        for (name, cell) in cells {
+        for (name, cell) in self.cells_of(cells, CellPlace::Section) {
             let c = self.cell(name.as_str(), cell)?;
             self.add(&mut e, c)?;
         }
         for row in rows {
-            let r = self.row(row)?;
+            let r = self.row(name.as_str(), row)?;
             self.add(&mut e, r)?;
         }
         self.raw_attrs(&mut e, raw)?;
@@ -927,7 +962,7 @@ impl<'b> Encoder<'b> {
         Ok(e)
     }
 
-    fn row(&mut self, r: &Row) -> Result<El, CodecError> {
+    fn row(&mut self, section: &str, r: &Row) -> Result<El, CodecError> {
         let Row { name, ix, local_name, row_type, del, cells, raw, passthrough, ext } = r;
         if let Some(name) = name {
             check_name(name)?;
@@ -941,7 +976,7 @@ impl<'b> Encoder<'b> {
         self.put_opt(&mut e, at::LOCAL_NAME, local_name.as_ref())?;
         self.put_opt(&mut e, at::ROW_T, row_type.as_ref())?;
         Self::put_flag(&mut e, at::SECTION_DEL, *del);
-        for (name, cell) in cells {
+        for (name, cell) in self.cells_of(cells, CellPlace::Row(section)) {
             let c = self.cell(name.as_str(), cell)?;
             self.add(&mut e, c)?;
         }
@@ -1075,6 +1110,12 @@ pub fn encode_page(page: &Page, blobs: &mut dyn BlobSink) -> Result<El, CodecErr
 /// One master as a part's tree.
 pub fn encode_master(master: &Master, blobs: &mut dyn BlobSink) -> Result<El, CodecError> {
     Encoder::new(blobs).master_part(master).map(|(e, _)| e)
+}
+
+/// [`encode_master`] with the cells of each place written in the order of their names: the form a fingerprint of what a master holds is taken over, which the order its cells are held in
+/// does not move, as it does not move [`super::content_stamp`].
+pub fn encode_master_by_name(master: &Master, blobs: &mut dyn BlobSink) -> Result<El, CodecError> {
+    Encoder::new(blobs).with_cells_by_name().master_part(master).map(|(e, _)| e)
 }
 
 /// One shape and the shapes under it, as an element that declares the namespace, for a carrier that holds it.

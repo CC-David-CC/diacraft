@@ -91,6 +91,7 @@ pub(super) fn walk<'d, 'c>(
             group_names: &names,
             page_held: PageBasis::Model,
             from_vsdx: false,
+            members: None,
         };
         let mut stack: Vec<(ShapeRef, &Arc<Shape>)> = Vec::new();
         for (pos, shape) in page.shapes.iter().enumerate().rev() {
@@ -98,7 +99,8 @@ pub(super) fn walk<'d, 'c>(
         }
         while let Some((at, shape)) = stack.pop() {
             work.tick(1)?;
-            if at.path.len() > MAX_SHAPE_DEPTH {
+            // (A deleted-member marker is no shape: it hides no text and glues nothing.)
+            if at.path.len() > MAX_SHAPE_DEPTH || shape.del {
                 continue;
             }
             let own = SheetRef::Shape(at.clone());
@@ -107,7 +109,7 @@ pub(super) fn walk<'d, 'c>(
                 out.hidden.try_reserve(1).map_err(|_| "there is not enough memory to save the hidden texts".to_owned())?;
                 out.hidden.insert((page.id, shape.id));
             }
-            if !shape.children.is_empty() {
+            if shape.has_members() {
                 if let Some(sides) = one.group_sides(&own, work)? {
                     out.sides.try_reserve(1).map_err(|_| "there is not enough memory to save the groups' glue points".to_owned())?;
                     out.sides.insert((page.id, shape.id), sides);

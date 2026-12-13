@@ -109,7 +109,7 @@ pub fn drop_preview(doc: &Document, page: u32, master: DropMaster<'_>, centre: P
             let (mut width, mut height) = (info.width, info.height);
             page_sized = info.page_sized;
             if let Some(stock) = built_in
-                && !crate::stencil::uml_class::lists::on_drop(&mut scratch, page, info.id, stock, info.id).ok()?.is_empty()
+                && !crate::stencil::hooks::uml_items(&mut scratch, page, info.id, stock, info.id).ok()?.is_empty()
             {
                 let frame = draw::shape_frame(&scratch, page, info.id)?;
                 (width, height) = (frame.width, frame.height);
@@ -184,8 +184,11 @@ fn bare_copy(doc: &Document, page: u32) -> Option<Document> {
 fn structure(spec: &MasterSpec, centre: P, k: f64) -> ((f64, f64), Vec<P>) {
     let (width, height) = drop_scale::built_in_size(spec.width, spec.height, k);
     let (low_x, low_y) = (centre.0 * k - width / 2.0, centre.1 * k - height / 2.0);
-    let points =
-        spec.connection_offsets_at(width, height).into_iter().take(MAX_OWN_POINTS).map(|(x, y)| ((low_x + x) / k, (low_y + y) / k)).collect();
+    let points = crate::stencil::hooks::connection_offsets(spec, width, height)
+        .into_iter()
+        .take(MAX_OWN_POINTS)
+        .map(|(x, y)| ((low_x + x) / k, (low_y + y) / k))
+        .collect();
     ((width / k, height / k), points)
 }
 
@@ -235,7 +238,8 @@ mod tests {
         assert!(preview("rectangle").categories().is_empty());
         assert!(near(member.width(), 48.0 * MM) && near(member.height(), 6.35 * MM), "{} {}", member.width(), member.height());
         assert!(member.points_at((4.0, 5.0)).is_empty());
-        assert!(near(class.width(), 65.0 * MM) && near(class.height(), 26.7785 * MM), "{} {}", class.width(), class.height());
+        // The fixture page is a US one, so the Class is the US variant, in inches.
+        assert!(near(class.width(), 2.5) && near(class.height(), 1.03125), "{} {}", class.width(), class.height());
         assert_eq!(class.points_at((4.0, 5.0)).len(), 4);
     }
 }

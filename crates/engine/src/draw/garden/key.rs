@@ -21,6 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use diacraft_doc::cells_of;
 use diacraft_doc::{
     Cell, CellAddr, CellName, Document, FormulaSlot, MAX_SHAPES_PER_PAGE, Owner, Resolver, Row, RowKey, Section, SectionKey, Shape, ShapeList,
     ShapeRef, ShapeType, Sheet, SheetRef, TextPart, Value,
@@ -318,7 +319,7 @@ fn text_box(centre: (f64, f64), size: (f64, f64), align: f64) -> (Vec<(&'static 
 }
 
 fn ix_row(ix: u32, cells: Vec<(&str, Cell)>) -> Arc<Row> {
-    Arc::new(Row { ix: Some(ix), cells: cells.into_iter().map(|(n, c)| (CellName::new(n), c)).collect(), ..Row::default() })
+    Arc::new(Row { ix: Some(ix), cells: cells_of(cells.into_iter().map(|(n, c)| (CellName::new(n), c))), ..Row::default() })
 }
 
 /// The text of a variety's entry: its name in bold in its tint, and the lines under it.
@@ -368,26 +369,27 @@ fn group_sheet(pin: (f64, f64), (w, h): (f64, f64)) -> Sheet {
     let mut user = Section::new("User", None);
     user.append_row(Arc::new(Row {
         name: Some(Arc::from(PART_ROW)),
-        cells: std::iter::once((CellName::new("Value"), text_cell(PART_WORD))).collect(),
+        cells: cells_of([(CellName::new("Value"), text_cell(PART_WORD))]),
         ..Row::default()
     }));
     let names: Vec<&str> = dates::LANGUAGES.iter().map(|(name, ..)| *name).collect();
     let mut data = Section::new("Property", None);
     data.append_row(Arc::new(Row {
         name: Some(Arc::from(LANGUAGE_ROW)),
-        cells: [
-            ("Label", text_cell("Language")),
-            ("Type", plain(1.0)),
-            ("Format", text_cell(&names.join(";"))),
-            ("Value", text_cell(names.first().copied().unwrap_or("English"))),
-        ]
-        .into_iter()
-        .map(|(n, c)| (CellName::new(n), c))
-        .collect(),
+        cells: cells_of(
+            [
+                ("Label", text_cell("Language")),
+                ("Type", plain(1.0)),
+                ("Format", text_cell(&names.join(";"))),
+                ("Value", text_cell(names.first().copied().unwrap_or("English"))),
+            ]
+            .into_iter()
+            .map(|(n, c)| (CellName::new(n), c)),
+        ),
         ..Row::default()
     }));
     Sheet {
-        cells: cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect(),
+        cells: cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(name), cell))),
         sections: vec![Arc::new(user), Arc::new(data)],
         ..Sheet::default()
     }

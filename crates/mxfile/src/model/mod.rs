@@ -32,6 +32,7 @@ mod images;
 mod kit;
 mod labels;
 mod layers;
+pub mod library;
 mod lookup;
 mod onto;
 mod outlines;
@@ -50,6 +51,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use diacraft_doc::{CellName, Cells, DocError, Document, ForeignData, FormulaSlot, Sheet, Text};
+use diacraft_sort::SharedSort as _;
 
 pub use onto::{MIDDLE_X, MIDDLE_Y};
 pub(crate) use pages::{Names, page_name};
@@ -76,6 +78,8 @@ pub(crate) struct Builder {
     tally: cost::Tally,
     /// The stand-ins, by name (S-R13).
     approx: Approx,
+    /// The library shapes marked to be drawn as DiaCraft's masters, by their key (S-R50).
+    drawn: Approx,
     /// What the pictures keep, and the pages waiting for the last page to be put behind.
     pictures: images::State,
     /// The cells that turned on `glass`, `sketch`, `comic` and `rough`, in that order.
@@ -157,6 +161,8 @@ const MAX_APPROX_NAMES: usize = 256;
 #[derive(Default)]
 struct Approx {
     names: HashMap<Box<str>, u64>,
+    /// The stand-ins by the library of their names, `mxgraph.<library>` ([`library::library_of`]); a name with none is in `count` only.
+    libraries: HashMap<Box<str>, u64>,
     other: u64,
     count: u64,
 }
@@ -173,15 +179,32 @@ impl Approx {
         } else {
             self.other = self.other.saturating_add(1);
         }
+        if let Some(library) = library::library_of(cut) {
+            if let Some(n) = self.libraries.get_mut(library) {
+                *n = n.saturating_add(1);
+            } else if self.libraries.len() < MAX_APPROX_NAMES {
+                self.libraries.insert(Box::from(library), 1);
+            }
+        }
+    }
+
+    /// The `room` libraries with the most stand-ins, most first, then by name: each with its count.
+    fn top_libraries(&self, room: usize) -> Vec<(String, u64)> {
+        let mut ranked: Vec<(&str, u64)> = self.libraries.iter().map(|(name, n)| (&**name, *n)).collect();
+        ranked.shared_sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        ranked.into_iter().take(room).map(|(name, n)| (shown(name, NAME_CHARS), n)).collect()
     }
 
     /// The `room` most frequent names with their counts, most first, then by name: each `name count`, the name escaped and cut.
     fn top(&self, room: usize) -> Vec<String> {
         let mut ranked: Vec<(&str, u64)> = self.names.iter().map(|(name, n)| (&**name, *n)).collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        ranked.shared_sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         ranked.into_iter().take(room).map(|(name, n)| format!("{} {n}", shown(name, NAME_CHARS))).collect()
     }
 }
+
+/// How many libraries the stand-ins' sentence names (S-R54).
+const MOST_LIBRARIES_NAMED: usize = 3;
 
 /// How many names a warning names: the style's rule too (S-R6).
 const TOP_NAMED: usize = crate::style::TOP_IGNORED;
@@ -214,6 +237,7 @@ impl Builder {
             parsed: HashMap::new(),
             tally: cost::Tally::new(limits.max_model_bytes),
             approx: Approx::default(),
+            drawn: Approx::default(),
             pictures: images::State::default(),
             effects: [0; 4],
             label: String::new(),
@@ -428,15 +452,23 @@ impl Builder {
     pub(crate) fn finish(mut self, doc: &mut Document, reading: &mut Reading<'_>, file: &Mxfile) -> Result<u64, DrawioError> {
         // The file's own properties, and what waited for the last page (a link to a page that came later, the count of pages).
         data::vars(&mut self, reading, doc, file)?;
+        // The file's `modified` is the drawing's modified time, kept as the text it holds.
+        if let Some(modified) = &file.modified {
+            Arc::make_mut(&mut doc.props).modified = Some(Arc::from(modified.as_str()));
+        }
         let waiting = std::mem::take(&mut self.fixups);
         fixups::apply(doc, &waiting, &self.page_names, reading)?;
         images::finish(&mut self, doc, reading)?;
-        let Builder { styles, approx, effects, tally, let_go, .. } = self;
+        let Builder { styles, approx, drawn, effects, tally, let_go, .. } = self;
         styles.finish(reading)?;
         let room = TOP_NAMED.min(reading.limits.max_cases);
+        note_counted(reading, warn::LIBRARY_SHAPE_DRAWN, drawn.count, drawn.top(room));
         note_counted(reading, warn::SHAPE_APPROXIMATED, approx.count, approx.top(room));
+        if approx.count > 0 {
+            reading.report.warnings.entry(warn::SHAPE_APPROXIMATED).or_default().parts = approx.top_libraries(MOST_LIBRARIES_NAMED);
+        }
         let mut effect_cases: Vec<(&str, u64)> = ["glass", "sketch", "comic", "rough"].into_iter().zip(effects).filter(|(_, n)| *n > 0).collect();
-        effect_cases.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        effect_cases.shared_sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         note_counted(
             reading,
             warn::EFFECT_DROPPED,

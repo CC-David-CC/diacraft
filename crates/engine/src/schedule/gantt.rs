@@ -18,6 +18,7 @@
 use std::collections::HashSet;
 
 use diacraft_doc::Document;
+use diacraft_sort::SharedSort as _;
 use jiff::civil::Date;
 
 use super::dates;
@@ -329,7 +330,7 @@ pub(crate) fn read(doc: &Document, page: u32, frame: u32, today: Date) -> Chart 
             (parts::number_of(doc, page, *id, &prop("TaskID")).unwrap_or(f64::MAX), task)
         })
         .collect();
-    bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+    bars.shared_sort_by(|a, b| a.0.total_cmp(&b.0));
     let count = bars.len();
     // A copy of a link line is the same link: each pair is taken once, so copies add no work to a command.
     let mut taken = HashSet::new();
@@ -940,6 +941,7 @@ fn from_menu(doc: &mut Document, page: u32, id: u32, action: Action) -> Result<(
 macro_rules! handler {
     ($name:ident, $word:literal, $action:expr) => {
         pub(crate) const $name: Handler = Handler {
+            key: $word,
             word: $word,
             run: {
                 fn run(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {

@@ -1,27 +1,31 @@
 //! The stack of stencil titles (and -22): the order the person gave the stencils, and the place
 //! each title row stands.
 //!
-//! **Quick Shapes stays first**, the results of a search come after it, and then the stencils: in the engine's order until
-//! the person moves one, and then in the order they made, with a stencil opened later at the end. The order is the window's; the drawing and the
-//! stencil files are not changed by it. The Quick Shapes stencil gathers the groups in the same order.
+//! **Quick Shapes stays first**, and then the stencils: in the engine's order until the person moves one, and then in the order
+//! they made, with a stencil opened later at the end. The results of a search have no title row: while a search is on they take the place of the whole
+//! list (`shapes_window.rs`). The order is the window's; the drawing and the stencil files are not changed by it. The Quick Shapes stencil gathers the
+//! groups in the same order.
 
 use std::collections::HashMap;
 
 use super::{Kind, StencilInfo};
+use diacraft_sort::SharedSort as _;
 
 /// The ids of the stencils of `list` that can be moved, in the order they stand: every stencil but the gathered ones.
 pub fn movable(list: &[StencilInfo]) -> Vec<String> {
     list.iter().filter(|s| !s.is_gathered()).map(|s| s.id.clone()).collect()
 }
 
-/// `list` in the order the rows stand: the Quick Shapes stencil, the search results, then the stencils as the list has them.
+/// `list` in the order the rows stand: the Quick Shapes stencil, then the stencils as the list has them. **The search results have no row**: while they last they take the place
+/// of the title list (census, owner ruling (a)).
 pub fn rows(list: &[StencilInfo]) -> impl Iterator<Item = &StencilInfo> {
     let kind = |k: Kind| list.iter().filter(move |s| s.kind == k);
-    kind(Kind::Quick).chain(kind(Kind::Search)).chain(kind(Kind::Normal))
+    kind(Kind::Quick).chain(kind(Kind::Normal))
 }
 
-/// Puts the stencils of `list` in the order `order` names, those it does not name after them in the order they had; and the masters of each
-/// gathered stencil in the order of the stencils they are in. The gathered stencils stay where they are.
+/// Puts the stencils of `list` in the order `order` names, those it does not name after them in the order they had; and the masters of the
+/// Quick Shapes stencil in the order of the stencils they are in. The gathered stencils stay where they are. The search results keep the order
+/// the engine gives them, that of the names (and -4), whatever order the person gave the stencils.
 pub fn put_in_order(list: &mut [StencilInfo], order: &[String]) {
     if order.is_empty() {
         return;
@@ -32,11 +36,11 @@ pub fn put_in_order(list: &mut [StencilInfo], order: &[String]) {
         let cut = list.iter().position(StencilInfo::is_gathered).unwrap_or(list.len());
         list.split_at_mut(cut)
     };
-    stencils.sort_by_key(|s| ranks.get(s.id.as_str()).copied().unwrap_or(usize::MAX));
+    stencils.shared_sort_by_key(|s| ranks.get(s.id.as_str()).copied().unwrap_or(usize::MAX));
     let places: HashMap<String, usize> = stencils.iter().enumerate().map(|(at, s)| (s.id.clone(), at)).collect();
-    for s in gathered {
+    for s in gathered.iter_mut().filter(|s| s.kind == Kind::Quick) {
         // A stable sort: the masters of one stencil keep their order.
-        s.masters.sort_by_key(|m| m.home.as_ref().and_then(|h| places.get(&h.id)).copied().unwrap_or(usize::MAX));
+        s.masters.shared_sort_by_key(|m| m.home.as_ref().and_then(|h| places.get(&h.id)).copied().unwrap_or(usize::MAX));
     }
 }
 
@@ -110,6 +114,24 @@ mod tests {
         assert_eq!(gathered, ["c1", "a1", "b1", "b2"], "the groups in the stencils' order, each in its own");
         let shown: Vec<&str> = rows(&list).map(|s| s.id.as_str()).collect();
         assert_eq!(shown, ["quick", "c", "a", "b"], "Quick Shapes first");
+    }
+
+    #[test]
+    fn the_search_results_have_no_title_row() {
+        let list = vec![stencil("a", Kind::Normal), stencil("search", Kind::Search), stencil("quick", Kind::Quick), stencil("b", Kind::Normal)];
+        let shown: Vec<&str> = rows(&list).map(|s| s.id.as_str()).collect();
+        assert_eq!(shown, ["quick", "a", "b"], "the results are no row, wherever the list holds them");
+    }
+
+    #[test]
+    fn the_search_results_keep_the_engines_order_whatever_order_the_person_gave_the_stencils() {
+        let mut found = stencil("search", Kind::Search);
+        found.masters = vec![master("a1", "a"), master("b1", "b"), master("c1", "c")];
+        let mut list = vec![stencil("a", Kind::Normal), stencil("b", Kind::Normal), stencil("c", Kind::Normal), found];
+        put_in_order(&mut list, &["c".to_owned(), "a".to_owned(), "b".to_owned()]);
+        assert_eq!(ids(&list), ["c", "a", "b", "search"]);
+        let results: Vec<&str> = list[3].masters.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(results, ["a1", "b1", "c1"], "by name, not by the title list");
     }
 
     #[test]

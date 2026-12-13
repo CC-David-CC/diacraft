@@ -11,9 +11,9 @@
 //! * [`effective`] is design 5.1's table: what a resolved `LangID` value means in a drawing whose language is `document`.
 //! * [`document_language`] is the drawing's language: `DocLangID`, else the core properties' language, else the person's preferred one, else `en-US`.
 //! * [`from_lcid`] and [`to_lcid`] pair the numbers of the legacy XML with tags, [`known`] lists the tags a person can pick, [`english_name`] names a tag in English,
-//!   [`quotes`] gives a language's quotation marks and [`script_of_language`] the script type of its likely script. **The tables are generated** by `cargo xtask langdata`
-//!   (`lang/lcid.rs`, `names.rs`, `quotes.rs` and `scripts.rs`) from ICU4C's `locmap.cpp` and Unicode CLDR's JSON, both under the Unicode License V3 (NOTICE): the numbers
-//!   are never taken from a table of the reference app's file format (design call).
+//!   [`quotes`] gives a language's quotation marks, [`script_of_language`] the script type of its likely script and [`first_weekday`] the day a person's week begins on.
+//!   **The tables are generated** by `cargo xtask langdata` (`lang/lcid.rs`, `names.rs`, `quotes.rs`, `scripts.rs` and `weekdays.rs`) from ICU4C's `locmap.cpp` and
+//!   Unicode CLDR's JSON, both under the Unicode License V3 (NOTICE): the numbers are never taken from a table of the reference app's file format (design call
 //!
 //! **Numbers**. A value that is digits only is a number of the legacy XML: 0 is no language, a number [`from_lcid`] pairs with a tag is that language, and every
 //! other number (65535, one the table lacks, one past 16 bits) reads as the document's language.
@@ -30,6 +30,7 @@ mod lcid;
 mod names;
 mod quotes;
 mod scripts;
+mod weekdays;
 
 /// The longest language tag [`parse`] accepts: 255 bytes. A project rule (design 7.8): RFC 5646 sets no length, and every tag of the census is under 20 bytes.
 pub const MAX_TAG_BYTES: usize = 255;
@@ -355,6 +356,14 @@ pub fn document_language(doc: &Document, preferred: Option<&Tag>) -> Tag {
     [doc_lang_id, core].into_iter().flatten().find_map(usable).or_else(|| preferred.cloned()).unwrap_or_else(fallback_language)
 }
 
+/// The language the drawing itself states, in [`document_language`]'s order and with its rules (`DocLangID`, then the core properties' language, each only when [`usable`]): `None` when it
+/// states none, where [`document_language`] falls back to the person's language or `en-US`. A web page names the language of its text only when the drawing says one.
+pub fn stated_language(doc: &Document) -> Option<Tag> {
+    let doc_lang_id = doc.sheet.cell("DocLangID").and_then(|cell| cell.value.as_ref()).map(Value::text);
+    let core = doc.props.language.as_deref();
+    [doc_lang_id, core].into_iter().flatten().find_map(usable)
+}
+
 // ---- the tables ---------------------------------------------------------------------------------------------------------------------
 
 /// The tag the table pairs with an LCID number of the legacy XML (`1033` is `en-US`, `2052` is `zh-CN`), or `None` for a number it lacks: 0, 65535, the invariant locale
@@ -504,4 +513,71 @@ pub fn script_of_language(tag: &Tag) -> Option<ScriptKind> {
         None => tag.region().and_then(|region| likely(&format!("{}-{region}", tag.primary()))).or_else(|| likely(tag.primary()))?,
     };
     Some(kind_of_script(script))
+}
+
+// ---- the first day of the week ------------------------------------------------------------------------------------------------------
+
+/// A day of the week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+/// CLDR's code for the world, whose day stands for every region the table does not list.
+const WORLD: &str = "001";
+
+/// The day a week begins on for a person whose locale of dates is `tag` (the locale is what
+/// `diacraft_prefs::LocaleSource::date_tag` reads):
+///
+/// 1. the day the tag's own Unicode keyword `-u-fw-` names (`en-US-u-fw-mon` is Monday);
+/// 2. else the day CLDR's week data gives the tag's region (`en-US` is Sunday, `en-GB` Monday, `ar-EG` Saturday);
+/// 3. else the world's day, Monday: a tag with no region (`de`) and a region the data does not list.
+///
+/// With no locale at all (`None`: `C`, `POSIX`, a system that says none) the day is that of [`fallback_language`], Sunday.
+pub fn first_weekday(tag: Option<&Tag>) -> Weekday {
+    let fallback = fallback_language();
+    let tag = tag.unwrap_or(&fallback);
+    // The table holds the world's row (the generator refuses data without one), so the last answer is never reached.
+    keyword_day(tag).or_else(|| tag.region().and_then(region_day)).or_else(|| region_day(WORLD)).unwrap_or(Weekday::Monday)
+}
+
+/// The day the tag's `-u-fw-` keyword names (UTS #35), `None` without the keyword, with a value that names no day, and in private use (`-x-`), which only its writer reads.
+fn keyword_day(tag: &Tag) -> Option<Weekday> {
+    let mut subs = tag.as_str().split('-');
+    // A tag of private use alone (`x-...`) holds no extension.
+    if subs.next() == Some("x") {
+        return None;
+    }
+    // On to the `u` of the Unicode extension, which comes before private use.
+    subs.by_ref().take_while(|sub| *sub != "x").find(|sub| *sub == "u")?;
+    // Its words run to the next singleton. A key is two characters, and the word after `fw` is the day.
+    let mut words = subs.take_while(|sub| sub.len() > 1);
+    words.find(|sub| *sub == "fw")?;
+    day_named(words.next()?)
+}
+
+/// The day a `fw` value names.
+fn day_named(name: &str) -> Option<Weekday> {
+    Some(match name {
+        "mon" => Weekday::Monday,
+        "tue" => Weekday::Tuesday,
+        "wed" => Weekday::Wednesday,
+        "thu" => Weekday::Thursday,
+        "fri" => Weekday::Friday,
+        "sat" => Weekday::Saturday,
+        "sun" => Weekday::Sunday,
+        _ => return None,
+    })
+}
+
+/// The day CLDR's week data gives a region, when it lists the region.
+fn region_day(region: &str) -> Option<Weekday> {
+    let at = weekdays::FIRST_DAY.binary_search_by(|(listed, _)| (*listed).cmp(region)).ok()?;
+    weekdays::FIRST_DAY.get(at).map(|(_, day)| *day)
 }

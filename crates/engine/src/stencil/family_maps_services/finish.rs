@@ -27,6 +27,16 @@ use crate::stencil::{MasterSpec, Units, number_text, put};
 /// The factor of the drop scale on the shape itself.
 const FACTOR: &str = "IF(DropOnPageScale>0,DropOnPageScale,1)";
 
+/// The doors and bays of Warehouse - Shipping and Receiving that drop with no height, as their specs read them (a gap in a wall band): their looks draw them by a fixed thickness (`looks.rs`).
+pub(super) const NO_HEIGHT: [&str; 6] = [
+    "warehouse-shipping.gate",
+    "warehouse-shipping.insulated-door",
+    "warehouse-shipping.loading-bay",
+    "warehouse-shipping.roller-shutter",
+    "warehouse-shipping.swing-door-1",
+    "warehouse-shipping.swing-door-2",
+];
+
 fn constant(text: &str) -> Cell {
     Cell::constant(Value::from_text(text))
 }
@@ -78,6 +88,9 @@ pub(super) fn finish(spec: &MasterSpec, extra: &Extra, units: Units, shape: &mut
     }
     if let Some(cell) = extra.flip_y {
         put(&mut sheet.cells, "FlipY", Cell::with_formula(&format!("User.{cell}"), None).with_unit("BOOL"));
+    }
+    if NO_HEIGHT.contains(&spec.id) {
+        put(&mut sheet.cells, "Height", constant("0").with_unit("IN"));
     }
 }
 

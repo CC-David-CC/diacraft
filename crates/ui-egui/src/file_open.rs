@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use crate::app::DiacraftApp;
 use crate::control::ControlReply;
 use crate::findings::{self, Finding};
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets;
 
@@ -142,10 +143,27 @@ pub(crate) struct Opening {
     pub(crate) queued: Option<(PathBuf, diacraft_engine::file_access::ScopeHandle)>,
     /// What the reader said of the file that is open.
     pub(crate) reading: Vec<Finding>,
+    /// Its notes as they came and how many there were, so that one that is no longer true can be taken out (a stencil that was not loaded and now is).
+    read_notes: (Vec<String>, u64),
     /// How many reading threads are alive, the ones whose opening was cancelled included.
     readers: Arc<AtomicUsize>,
     /// The card of an import over the drawing, and the folder its diagram came from (`open_note.rs`).
     pub(crate) imports: crate::open_note::Imports,
+}
+
+impl Opening {
+    /// Forgets what the open said of the file, as a new drawing does.
+    pub(crate) fn forget_reading(&mut self) {
+        self.reading.clear();
+        self.read_notes = (Vec::new(), 0);
+    }
+
+    /// Takes `sentence` out of what the open said of the file: it is no longer true (a stencil that was not loaded has been opened).
+    pub(crate) fn forget_note(&mut self, sentence: &str) {
+        let (notes, total) = &mut self.read_notes;
+        findings::forget_sentence(notes, total, sentence);
+        self.reading = findings::from_reading(notes, *total);
+    }
 }
 
 impl Default for Opening {
@@ -162,6 +180,7 @@ impl Default for Opening {
             banner_recent: None,
             queued: None,
             reading: Vec::new(),
+            read_notes: (Vec::new(), 0),
             readers: Arc::new(AtomicUsize::new(0)),
             imports: crate::open_note::Imports::default(),
         }
@@ -211,7 +230,7 @@ pub fn refusal_text(name: &str, problem: OpenProblem) -> String {
         OpenProblem::Unreadable => format!("{name} could not be read from the disk."),
         OpenProblem::NotAPackage => {
             format!(
-                "{name} is not a drawing file DiaCraft can open. It opens .diacraft, .diacraft-stencil and .diacraft-template files, .vsdx, .vsdm, .vssx, .vssm, .vstx and .vstm files, OpenDocument drawings and templates (.odg, .otg and .fodg), and .drawio and .dio files."
+                "{name} is not a drawing file DiaCraft can open. It opens .diacraft, .diacraft-stencil and .diacraft-template files, .vsdx, .vsdm, .vssx, .vssm, .vstx and .vstm files, OpenDocument drawings and templates (.odg, .otg and .fodg), .drawio and .dio files, and scene JSON drawings (.excalidraw and .json)."
             )
         }
         OpenProblem::TooBig => format!("{name} is too big to open safely: it holds more than DiaCraft will read."),
@@ -492,6 +511,17 @@ impl DiacraftApp {
     }
 
     fn finish_open(&mut self, job: OpenJob, outcome: Result<Opened, Failure>) {
+        // In the browser, a file whose reading needs a stencil's file that has not come (a draw.io diagram's library shapes) is kept, with what the file host holds of it, and read
+        // again when the stencil's file has come or failed (`stencil_wait.rs`). The drawing on view stays as it was meanwhile.
+        if let Err(Failure::Refused(EngineError::NotLoaded { stencil, .. })) = &outcome
+            && self.has_stencil_host()
+            && self.ui.stencil_files.open_reruns < crate::stencil_host::MOST_RERUNS
+        {
+            let stencil = stencil.clone();
+            self.gather_for_open(&stencil, job.name, job.path, job.kind, job.origin, job.reply);
+            return;
+        }
+        self.ui.stencil_files.open_reruns = 0;
         // Whatever the reading was, what the host kept of the file is not needed now: the engine has the bytes, or has refused them.
         self.release_file(&job.path);
         let outcome = match outcome {
@@ -500,7 +530,10 @@ impl DiacraftApp {
         };
         match outcome {
             Ok(opened) => {
+                // Apply Theme to New Shapes is the person's and not the drawing's: the session that replaces this one has it too.
+                let apply_theme = self.session.apply_theme_to_new_shapes();
                 self.session = opened.session;
+                self.session.set_apply_theme_to_new_shapes(apply_theme);
                 self.stencils_after_open();
                 self.began_opened_drawing(&opened.result, Some(&job.path));
                 // After the drawing's own notices are cleared: the stencils that did not open again are said beside the drawing that was read.
@@ -578,9 +611,19 @@ impl DiacraftApp {
         // sentences there are past the first twenty, not how many times something happened.
         let total = crate::open_note::sentences_of(result).unwrap_or(total);
         self.opening.reading = findings::from_reading(&warnings, total);
+        self.opening.read_notes = (warnings, total);
         // The card of an import, and its folder, or none for any other drawing.
         self.set_import_note(result, from);
         self.set_diagram_origin(result, from);
+        // In the browser, the files of the drawing's stencils are fetched now, behind everything else (`stencil_host.rs`).
+        self.prefetch_stencils_of_drawing();
+        // A drawing saved with Show this dialog box on file open ticked shows Refresh Data; nothing is read until the person presses Refresh.
+        self.show_refresh_on_open();
+    }
+
+    /// The notes the open of the drawing gave, as the status bar's list says them (for a test).
+    pub fn open_notes(&self) -> Vec<String> {
+        self.opening.reading.iter().map(|finding| finding.text.clone()).collect()
     }
 
     /// `engine.execute file.open` from the control channel: read on a thread, answered when the reading ends. `edit_template` is the engine's own
@@ -649,11 +692,15 @@ impl DiacraftApp {
                         label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
                     });
                     ui.add_space(8.0);
-                    let cancel = ui.add(egui::Button::new(egui::RichText::new("Cancel").font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
-                    self.note("opening.cancel", cancel.rect, true);
-                    if cancel.on_hover_text("Stop waiting for this file (Esc)").clicked() {
-                        cancelled = true;
-                    }
+                    ui.horizontal(|ui| {
+                        crate::widgets::dialog_help(ui, "card_opening", None);
+                        let cancel =
+                            ui.add(egui::Button::new(egui::RichText::new("Cancel").font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
+                        self.note("opening.cancel", cancel.rect, true);
+                        if cancel.screen_tip("Stop waiting for this file (Esc)").clicked() {
+                            cancelled = true;
+                        }
+                    });
                 });
             crate::ask::keep_centred(&ctx, modal.response.rect);
             // Escape is Cancel, as in a dialog. Nothing else is under way that Escape could mean while a file is being read.
@@ -707,7 +754,7 @@ impl DiacraftApp {
                                     );
                                     widgets::name_button(&button, true, words);
                                     self.note("open-error.removeFromList", button.rect, true);
-                                    if button.on_hover_text("Take this drawing off the list of recent drawings. The file is not touched.").clicked() {
+                                    if button.screen_tip("Take this drawing off the list of recent drawings. The file is not touched.").clicked() {
                                         remove = true;
                                     }
                                 }
@@ -719,7 +766,7 @@ impl DiacraftApp {
                             let ink = Stroke::new(1.4, t.text);
                             ui.painter().line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], ink);
                             ui.painter().line_segment([c + vec2(-4.0, 4.0), c + vec2(4.0, -4.0)], ink);
-                            if resp.on_hover_text("Dismiss").clicked() {
+                            if resp.screen_tip("Dismiss").clicked() {
                                 dismissed = true;
                             }
                             self.note("open-error.dismiss", rect, true);

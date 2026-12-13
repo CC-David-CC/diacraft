@@ -238,15 +238,16 @@ fn a_guide_drag_moves_it_and_the_shape_glued_to_it_follows() {
     assert!(near(moved[0].at, 5.5, 1e-4), "{moved:?}");
     assert!(near(bounds(&w, rectangle).0, moved[0].at, 1e-9), "the glued shape follows its guide: {:?}", bounds(&w, rectangle));
     assert_eq!(w.state().session().revision(), revision + 1, "one command");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label()), Some("Set Pin"), "a line guide's move is named Set Pin");
     undo(&mut w);
     assert!(near(guides(&w)[0].at, 4.0, 1e-9));
     assert!(near(bounds(&w, rectangle).0, 4.0, 1e-9), "one undo takes the guide and its shape back");
 }
 
-/// Delete on a selected guide sends `guide.delete`: a free guide goes, in one undo step; a guide that a shape is glued to is refused, the status bar
-/// says why, and the guide stays.
+/// Delete on a selected guide sends `guide.delete`: a free guide goes, in one undo step named Delete; a guide that a shape is glued to goes too, with no prompt, the shape
+/// stays where it is and is no longer held, and one Undo brings the guide and the hold back (the census).
 #[test]
-fn delete_removes_a_free_guide_and_refuses_a_glued_one_with_a_notice() {
+fn delete_removes_a_free_guide_and_a_glued_one_which_leaves_its_shape_where_it_is() {
     let mut w = edit_window([1280.0, 900.0]);
     let (rectangle, glued) = rectangle_and_guide(&mut w);
     drag_with(&mut w, (7.0, 4.0), (4.8, 4.0), Modifiers::NONE);
@@ -261,20 +262,22 @@ fn delete_removes_a_free_guide_and_refuses_a_glued_one_with_a_notice() {
     assert_eq!(w.state().session().revision(), revision + 1);
     assert_eq!(w.state().selected_guide_id(), None);
     assert_eq!(shape_ids(&w).len(), 2, "and nothing else: the rectangle and the other guide");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label()), Some("Delete"), "a line guide's step is named Delete");
     // The glued one.
     click_at(&mut w, 4.0, 6.5);
     assert_eq!(w.state().selected_guide_id(), Some(glued));
+    let place = bounds(&w, rectangle);
     key(&mut w, Key::Delete, Modifiers::NONE);
-    assert_eq!(guides(&w).len(), 1, "the glued guide stays");
-    // The window's own words, told apart from the engine's (which name a command and also say "glued").
-    assert_eq!(
-        w.state().notice(),
-        Some("The guide was not deleted: shapes are glued to it. Move them off the guide first, then delete it."),
-        "the window says why"
-    );
-    assert_eq!(w.state().selected_guide_id(), Some(glued), "and it stays selected");
+    assert!(guides(&w).is_empty(), "the glued guide goes too");
+    assert_eq!(w.state().notice(), None, "with no refusal and no prompt");
+    assert_eq!(w.state().selected_guide_id(), None);
+    assert_eq!(bounds(&w, rectangle), place, "the shape stays where it is");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label()), Some("Delete"));
+    // Undo brings the glued guide and the hold back.
+    undo(&mut w);
+    assert_eq!(guides(&w).len(), 1);
     assert_eq!(held_to(&w, glued), vec![rectangle]);
-    // Undo brings the free one back.
+    // And the free one.
     undo(&mut w);
     assert_eq!(guides(&w).len(), 2);
     assert_eq!(w.state().ui_panics(), 0);

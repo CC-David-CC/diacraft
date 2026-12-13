@@ -20,6 +20,7 @@ use std::collections::HashMap;
 
 use diacraft_container::xml::{El, Node};
 use diacraft_doc::{Document, Placed, RawElement, RawNode};
+use diacraft_sort::SharedSort as _;
 
 use super::document::Left;
 use super::{WORDS_KEPT, WORDS_NAMES, bounded, ensure_declarations, set_version};
@@ -228,7 +229,7 @@ pub(super) fn dress(
             }
         }
     }
-    groups.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+    groups.shared_sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
     for (path, list) in groups {
         let Some(container) = container_mut(&mut root, &path) else {
             unplaced = unplaced.saturating_add(list.len());

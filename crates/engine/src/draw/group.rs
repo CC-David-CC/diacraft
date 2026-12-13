@@ -6,12 +6,30 @@
 //! `Height` by formula (`Width*0.5`), its angle is 0. The members' cells are carried into it ([`super::lift`]: a move by minus the
 //! box's lower-left corner), so that each draws where it did. The group stands in the list where the topmost of its members stood, and the members
 //! keep the order they had. The shapes named must be in one list (the page's, or one group's members); a shape named with a group it is in is left
-//! to the group; two shapes are the fewest.
+//! to the group.
+//!
+//! the reference application renders Group live for one rectangle and greyed for a whole group.
+//! One shape alone makes a group that holds it, framed as any group is. One shape alone is refused when it is a group or a guide.
+//!
+//! (A) (what the reference application does: Group on one member of a group takes it out of the group and
+//! makes a new group that holds it alone, in front of everything on the page, in one undo step, **Group**). A member named alone is taken out as Remove from Group
+//! takes it ([`super::members::remove_from_group`], with its refusals), so it goes one level up, and a group
+//! left with no member goes with it. The new group is made there and brought to the front of that list. The reference was read for a group of
+//! the page: for a group inside a group, the front of the list the group is in is ours.
 //!
 //! `shape.ungroup` is the opposite for each group named: its members go to the list the group was in, in the place of the group, in their order,
 //! and their cells are carried out through the group's pose, which may be turned and flipped. The group's own cells go with it. **A connector
 //! glued to the group itself is left with that end a plain point where it was** (which this is for the group's shape). A group named
-//! with a group it is in is not ungrouped in the same call.
+//! with a group it is in is not ungrouped in the same call. A group that holds no members, which Convert to Group makes of a plain shape (
+//! (B), `draw/convert_group.rs`), has nothing to take apart: an ungroup of no group that has members, with such a group among them, is refused in words.
+//!
+//! A shape whose only members are its data graphic's was no group before its graphic: Ungroup of it takes nothing apart, leaves it as it is, and
+//! still makes one undo step, named "Ungroup". **A shape that holds members of its own besides the graphic's is taken apart as any group is**
+//! (the reading of B): its own members and its graphic's take its place and draw where they did, in one undo step named "Ungroup"; the
+//! shape goes, and with it its Shape Data, its data graphic's rows and its colours. Each of the graphic's members is left a shape of the page: an instance of
+//! its style's master that shows what it showed (the cells that read the shape are the constants of what they gave, `release_groups`, and so is the number
+//! of an icon, `data_graphic::keep_icon_numbers`), on the page's Data Graphic layer. It is no member of any shape's data graphic, so no list names a host
+//! for it.
 //!
 //! Neither command routes a connector again, and neither changes a Connect row: the `ID`s of the members stay, a glue is to a shape by its `ID`, and
 //! a formula that reaches a member by `Sheet.<id>` or by `PAR(PNT(...))` finds it where it is.
@@ -25,9 +43,10 @@ use diacraft_doc::{
     SheetRef,
 };
 
-use super::arrange::{Rect, put_siblings, siblings};
+use super::arrange::{Rect, Stack, order_shapes, put_siblings, siblings};
 use super::lift::{Affine, Lift, POSE_CELLS, frame_cells, lift};
 use super::local::localise_geometry;
+use super::members::remove_from_group;
 use super::nested::tie_to_group;
 use super::read::Reader;
 use super::remap::freeze_refs;
@@ -67,6 +86,8 @@ pub struct Grouped {
     pub id: u32,
     /// How many shapes it holds directly.
     pub members: usize,
+    /// Whether the group was made of one member of a group, which was taken out of it first ((A)).
+    pub out_of_group: bool,
 }
 
 /// What `shape.ungroup` did.
@@ -133,17 +154,17 @@ fn group_shape(id: u32, rect: &Rect, members: Vec<Arc<Shape>>) -> Shape {
 /// between frames. `shapes` is each shape's `ID` and where it is now, and `written` the names of the cells written under each, in the same order
 /// ([`lift`] gives them so): one pass, linear in the shapes and the cells.
 pub(super) fn reparent_changes(doc: &Document, shapes: &[(u32, ShapeRef)], written: &[Vec<&'static str>]) -> Vec<(SheetRef, CellAddr)> {
-    let mut cells: Vec<(SheetRef, CellAddr)> = Vec::new();
+    let mut changed: Vec<(SheetRef, CellAddr)> = Vec::new();
     for ((_, at), names) in shapes.iter().zip(written) {
         note_work(1 + names.len());
         let sheet = SheetRef::Shape(at.clone());
-        cells.extend(POSE_CELLS.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
-        cells.extend(names.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
+        changed.extend(POSE_CELLS.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
+        changed.extend(names.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
         if let Some(shape) = doc.shape(at) {
-            cells.extend(frame_cells(&shape.sheet).into_iter().map(|addr| (sheet.clone(), addr)));
+            changed.extend(frame_cells(&shape.sheet).into_iter().map(|addr| (sheet.clone(), addr)));
         }
     }
-    cells
+    changed
 }
 
 /// How many levels of shapes `shape` holds, itself counted: 1 for a shape with no members. Iterative, and no deeper than the model allows.
@@ -168,18 +189,67 @@ pub(super) fn levels(shape: &Shape) -> usize {
 
 // ---- group -----------------------------------------------------------------------------------------------------------------------
 
-/// Makes a group of the shapes named, with an `ID` above `above` and above every `ID` on the page.
+/// Whether `shape` is a group that holds no members and is no instance of a master's: what Convert to Group makes of a plain shape ((B)), and what a file may hold.
+/// (An instance of a group master with no local members takes its members from the master.)
+pub(crate) fn is_memberless_group(shape: &Shape) -> bool {
+    shape.kind == ShapeType::Group && shape.children.is_empty() && shape.master.is_none() && shape.master_shape.is_none()
+}
+
+/// Whether the one shape named, at `at`, may be grouped by itself: a shape that is neither a group nor a guide. A member of a group is
+/// taken out of its group first ((A)).
+fn check_alone(doc: &Document, at: &ShapeRef) -> Result<(), Problem> {
+    let Some(shape) = doc.shape(at) else { return Err(Problem::failed("the shape went away")) };
+    if shape.kind == ShapeType::Group || !shape.children.is_empty() {
+        return Err(Problem::bad("a group is not grouped by itself: name another shape with it (a shape named with the group it is in counts once)"));
+    }
+    if shape.kind == ShapeType::Guide {
+        return Err(Problem::bad("a guide is not grouped by itself"));
+    }
+    Ok(())
+}
+
+/// Takes the member `id`, which is at `at`, out of its group as Remove from Group does ((A)), and gives where it went: just above the group it left, or in the
+/// place of that group when it had no other member and went with it.
+fn take_out(doc: &mut Document, page: u32, id: u32, at: &ShapeRef) -> Result<ShapeRef, Problem> {
+    let removed = remove_from_group(doc, page, &[id])?;
+    let mut path = at.path.split_last().map(|(_, group)| group.to_vec()).unwrap_or_default();
+    if removed.groups.is_empty()
+        && let Some(place) = path.last_mut()
+    {
+        *place = place.checked_add(1).ok_or_else(|| Problem::failed("too many shapes"))?;
+    }
+    Ok(ShapeRef { owner: at.owner, path })
+}
+
+/// Makes a group of the shapes named ((A)), with an `ID` above `above` and above every `ID` on the page.
 pub fn group_shapes(doc: &mut Document, page: u32, ids: &[u32], above: u32) -> Result<Grouped, Problem> {
     let (scan, shapes) = scan::named(doc, page, ids)?;
     let shapes = scan::outermost(shapes);
-    if shapes.len() < 2 {
-        return Err(Problem::bad("a group needs two shapes at least (a shape named with the group it is in counts once)"));
-    }
+    // The one member named alone, and where it is: it is taken out of its group before the new one is made.
+    let member = match shapes.as_slice() {
+        [] => return Err(Problem::bad("a group needs a shape")),
+        [(id, only)] => {
+            check_alone(doc, only)?;
+            (only.path.len() > 1).then(|| (*id, only.clone()))
+        }
+        _ => None,
+    };
+    // The `ID` is chosen while the page holds every shape, so that a group that goes with its last member gives its own `ID` to nobody.
+    let id = new_id(&scan, above)?;
+    let Some((member, at)) = member else { return group_list(doc, page, shapes, id) };
+    let now = take_out(doc, page, member, &at)?;
+    let made = group_list(doc, page, vec![(member, now)], id)?;
+    // The reference application puts the new group in front of everything, not where the group the member left stands: Bring to Front.
+    order_shapes(doc, page, &[id], Stack::Front)?;
+    Ok(Grouped { out_of_group: true, ..made })
+}
+
+/// Makes the group `id` of `shapes`, which are in one list.
+fn group_list(doc: &mut Document, page: u32, shapes: Vec<(u32, ShapeRef)>, id: u32) -> Result<Grouped, Problem> {
     let parent: Vec<u32> = shapes.first().and_then(|(_, at)| at.path.split_last().map(|(_, up)| up.to_vec())).unwrap_or_default();
     if shapes.iter().any(|(_, at)| at.path.split_last().map(|(_, up)| up) != Some(parent.as_slice())) {
         return Err(Problem::failed("shapes that are in different groups cannot be grouped together yet"));
     }
-    let id = new_id(&scan, above)?;
     // The group is one level deeper than the members were, and a file holds no shapes nested deeper than the model allows.
     let deepest = shapes.iter().filter_map(|(_, at)| doc.shape(at)).map(|shape| levels(shape)).max().unwrap_or(1);
     if parent.len().saturating_add(1).saturating_add(deepest) > MAX_GROUP_DEPTH {
@@ -233,11 +303,11 @@ pub fn group_shapes(doc: &mut Document, page: u32, ids: &[u32], above: u32) -> R
     let came_from = ShapeRef { owner: Owner::Page(page), path: parent.clone() };
     let old_parent = if parent.is_empty() { None } else { doc.shape(&came_from).map(|shape| shape.id) };
     tie_to_group(doc, id, &group_ref, &members, old_parent)?;
-    let mut cells = reparent_changes(doc, &moved, &written);
+    let mut changed = reparent_changes(doc, &moved, &written);
     let group_sheet = SheetRef::Shape(group_ref);
-    cells.extend(["PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY"].map(|name| (group_sheet.clone(), CellAddr::direct(name))));
-    settle_kept(doc, page, &Changes { cells, ..Changes::default() })?;
-    Ok(Grouped { id, members: shapes.len() })
+    changed.extend(["PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY"].map(|name| (group_sheet.clone(), CellAddr::direct(name))));
+    settle_kept(doc, page, &Changes { cells: changed, ..Changes::default() })?;
+    Ok(Grouped { id, members: shapes.len(), out_of_group: false })
 }
 
 /// The `ID` of a new shape: above every one on the page and above `above`; the page has room for one more.
@@ -250,18 +320,59 @@ pub(super) fn new_id(scan: &Scan, above: u32) -> Result<u32, Problem> {
 
 // ---- ungroup ---------------------------------------------------------------------------------------------------------------------
 
-/// Takes apart the groups among the shapes named. A shape named that holds no members is left alone; when none is a group the document
-/// is not touched.
+/// Whether `shape.ungroup` of the shapes named takes nothing apart: every shape with members among them holds only its data graphic's, and there is one. Such a call leaves the
+/// drawing as it is and makes one undo step, named "Ungroup".
+pub(crate) fn ungroup_takes_nothing_apart(doc: &Document, page: u32, ids: &[u32]) -> Result<bool, Problem> {
+    let (_, shapes) = scan::named(doc, page, ids)?;
+    let mut graphic = false;
+    for (_, at) in scan::outermost(shapes) {
+        let Some(shape) = doc.shape(&at) else { continue };
+        if shape.children.is_empty() {
+            continue;
+        }
+        if super::data_graphic::only_members(doc, shape) {
+            graphic = true;
+        } else {
+            return Ok(false);
+        }
+    }
+    Ok(graphic)
+}
+
+/// Whether one of the shapes named that holds members has a data graphic: the call is then one undo step named "Ungroup", whether it takes the shape apart
+/// (it held members of its own besides the graphic's) or leaves it as it is.
+pub(crate) fn ungroup_names_a_graphic(doc: &Document, page: u32, ids: &[u32]) -> Result<bool, Problem> {
+    let (_, shapes) = scan::named(doc, page, ids)?;
+    let graphic = scan::outermost(shapes)
+        .into_iter()
+        .filter_map(|(_, at)| doc.shape(&at))
+        .any(|shape| !shape.children.is_empty() && super::data_graphic::has_graphic(doc, shape));
+    Ok(graphic)
+}
+
+/// Takes apart the groups among the shapes named. A shape named that holds no members is left alone; when none holds any the document
+/// is not touched, and the call is refused in words if one of them is a group with no members. A shape whose only members are its data graphic's is left
+/// as it is; one that holds members of its own besides them is taken apart with them, and its graphic's members stay shapes of the page.
 pub fn ungroup_shapes(doc: &mut Document, page: u32, ids: &[u32]) -> Result<Ungrouped, Problem> {
     let (_, shapes) = scan::named(doc, page, ids)?;
-    let groups: Vec<(u32, ShapeRef)> =
-        scan::outermost(shapes).into_iter().filter(|(_, at)| doc.shape(at).is_some_and(|s| !s.children.is_empty())).collect();
+    let (with_members, rest): (Vec<_>, Vec<_>) =
+        scan::outermost(shapes).into_iter().partition(|(_, at)| doc.shape(at).is_some_and(|s| !s.children.is_empty()));
+    // Asked before the data graphics are set aside: a call that names one of those beside a group with no members still makes its step.
+    if with_members.is_empty()
+        && let Some((id, _)) = rest.iter().find(|(_, at)| doc.shape(at).is_some_and(|s| is_memberless_group(s)))
+    {
+        return Err(Problem::bad(format!("shape {id} is a group with no members: there is nothing to ungroup")));
+    }
+    // A shape whose only members are its data graphic's was no group before its graphic: Ungroup takes nothing apart and leaves it as it is.
+    let (_, groups): (Vec<_>, Vec<_>) =
+        with_members.into_iter().partition(|(_, at)| doc.shape(at).is_some_and(|s| super::data_graphic::only_members(doc, s)));
     if groups.is_empty() {
         return Ok(Ungrouped::default());
     }
     // A group that holds a shape on a locked layer is not taken apart: its members' cells and the formulas that name it would be rewritten.
     let named: Vec<u32> = groups.iter().map(|(id, _)| *id).collect();
     super::layers::refuse_locked_in_group(doc, page, &named, "ungrouped")?;
+    // A group that held members of its own before it got a data graphic is taken apart with the graphic's members among the rest (B).
     if let Some((id, _)) = groups.iter().find(|(_, at)| doc.shape(at).is_some_and(|s| s.master.is_some())) {
         return Err(Problem::failed(format!(
             "shape {id} is an instance of a master, and its members take their cells from it: it cannot be ungrouped yet"
@@ -303,18 +414,11 @@ pub fn ungroup_shapes(doc: &mut Document, page: u32, ids: &[u32]) -> Result<Ungr
     }
     let member_ids: HashSet<u32> = items.iter().map(|i| i.id).collect();
     let gone: BTreeSet<u32> = groups.iter().map(|(id, _)| *id).collect();
-    // A formula of a member (or of anything inside one) that names a group that is going would be worked out against a shape that is not there, and
-    // saved naming nothing: each such cell is the constant of its cached value. It comes before the lift, which leaves a connector's
-    // pose cells to their formulas and so must see which still have one.
-    let named: HashSet<u32> = gone.iter().copied().collect();
-    freeze_names_of(doc, page, &items, &named)?;
-    // A connector glued to a group itself is left with that end a plain point, and no Connect row names a group that is gone. This
-    // comes first: such an end is then a constant, and is carried out with the cells of the connector, which may be a member.
-    let unglued = unglue_connectors(doc, page, &gone)?;
-    if let Some(p) = super::page_mut(doc, page) {
-        let kept = p.connects.iter().filter(|c| !gone.contains(&c.to_sheet) && !gone.contains(&c.from_sheet)).cloned().collect();
-        p.connects = Connects::from_vec(kept);
-    }
+    // The members of a data graphic that a group taken apart held are left shapes of the page, whose icons show what they showed.
+    let places: Vec<ShapeRef> = groups.iter().map(|(_, at)| at.clone()).collect();
+    super::data_graphic::keep_icon_numbers(doc, page, &places)?;
+    // What the page keeps of a group that is going: the formulas that name it, the connectors glued to it and the `Connect` rows that name it.
+    let unglued = release_groups(doc, page, &items, &gone)?;
     let written = lift(doc, &items, &glued_ends(doc, page, &member_ids))?;
     // Where each member is once the groups are replaced by their members: known from the rebuild, not found again by `ID`, which a page that holds
     // an `ID` twice would answer with the other shape.
@@ -335,21 +439,47 @@ pub fn ungroup_shapes(doc: &mut Document, page: u32, ids: &[u32]) -> Result<Ungr
         let members: Vec<ShapeRef> = lifted.iter().map(|(_, member)| member.clone()).collect();
         tie_to_group(doc, parent_id, &parent, &members, None)?;
     }
-    let mut cells = reparent_changes(doc, &now, &written);
-    if !unglued.is_empty() {
-        // The connectors that were glued to a group are anywhere on the page, found by their `ID` as `unglue_connectors` found them.
-        let wanted: HashSet<u32> = unglued.iter().copied().collect();
-        let found = scan::scan(doc, page, &wanted)?;
-        for id in &unglued {
-            if let Some(at) = found.found.get(id) {
-                let sheet = SheetRef::Shape(at.clone());
-                cells.extend(["BeginX", "BeginY", "EndX", "EndY"].map(|name| (sheet.clone(), CellAddr::direct(name))));
-            }
-        }
-    }
-    let changes = Changes { cells, removed: gone.iter().copied().collect(), ..Changes::default() };
+    // The cells to work out: what was carried, and the ends of the connectors that were glued to a group.
+    let changed = reparent_changes(doc, &now, &written).into_iter().chain(unglued_cells(doc, page, &unglued)?).collect();
+    let changes = Changes { cells: changed, removed: gone.iter().copied().collect(), ..Changes::default() };
     settle_kept(doc, page, &changes)?;
     Ok(Ungrouped { groups: groups.len(), members: now.iter().map(|(id, _)| *id).collect() })
+}
+
+/// What the page keeps of the groups `gone`, which are about to be deleted with the members `items` carried out of them (an ungroup, and the removal of a group's last member from
+/// it, the same): a formula of a member (or of anything inside one) that names a group that is going would be worked out against a shape that is not there, and saved
+/// naming nothing, so each such cell is the constant of its cached value; a connector glued to a group itself is left with that end a plain point where it was; and no
+/// `Connect` row names a group that is gone. It comes before the lift, which leaves a connector's pose cells to their formulas and so must see which still have one. A plain point is
+/// then a constant, and is carried out with the cells of the connector, which may be a member. → the `ID`s of the connectors that were glued to a group.
+pub(super) fn release_groups(doc: &mut Document, page: u32, items: &[Lift], gone: &BTreeSet<u32>) -> Result<Vec<u32>, Problem> {
+    let named: HashSet<u32> = gone.iter().copied().collect();
+    freeze_names_of(doc, page, items, &named)?;
+    let unglued = unglue_connectors(doc, page, gone)?;
+    if let Some(p) = super::page_mut(doc, page) {
+        let kept = p.connects.iter().filter(|c| !gone.contains(&c.to_sheet) && !gone.contains(&c.from_sheet)).cloned().collect();
+        p.connects = Connects::from_vec(kept);
+    }
+    // A group that goes keeps no link to data; the members carried out of it keep theirs.
+    super::data_linking::forget_shapes(doc, page, gone);
+    Ok(unglued)
+}
+
+/// The cells of the connectors `unglued` ([`release_groups`]) whose ends were made plain points, which the recalculation is told of. The connectors are anywhere on the page, found by
+/// their `ID` as `unglue_connectors` found them, in one walk of it.
+pub(super) fn unglued_cells(doc: &Document, page: u32, unglued: &[u32]) -> Result<Vec<(SheetRef, CellAddr)>, Problem> {
+    let mut changed = Vec::new();
+    if unglued.is_empty() {
+        return Ok(changed);
+    }
+    let wanted: HashSet<u32> = unglued.iter().copied().collect();
+    let found = scan::scan(doc, page, &wanted)?;
+    for id in unglued {
+        if let Some(at) = found.found.get(id) {
+            let sheet = SheetRef::Shape(at.clone());
+            changed.extend(["BeginX", "BeginY", "EndX", "EndY"].map(|name| (sheet.clone(), CellAddr::direct(name))));
+        }
+    }
+    Ok(changed)
 }
 
 /// Makes each cell of the members in `items`, and of everything inside them, whose formula names a shape in `named` the constant of its cached value.

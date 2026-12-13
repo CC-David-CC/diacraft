@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use diacraft_calc::row_refs::{self, CONNECTIONS, RowName, RowRefError, RowTarget};
 use diacraft_doc::{Cell, CellAddr, CellName, Connect, Connects, Document, FormulaSlot, MAX_SHAPE_DEPTH, Row, Section, ShapeList, ShapeRef, Sheet};
+use diacraft_sort::SharedSort as _;
 
 use super::conn_marker::{self, Found, MARKER_ROW};
 use super::connectors::TO_PART_BASE;
@@ -199,7 +200,7 @@ impl RowMap {
         if entries.len() > MAX_MAPPED_ROWS {
             return Err(Problem::bad(format!("the row map holds more than {MAX_MAPPED_ROWS} rows")));
         }
-        entries.sort_by_key(|e| e.index);
+        entries.shared_sort_by_key(|e| e.index);
         if let Some(twice) = entries.windows(2).find_map(|pair| match pair {
             [a, b] if a.index == b.index => Some(a.index),
             _ => None,

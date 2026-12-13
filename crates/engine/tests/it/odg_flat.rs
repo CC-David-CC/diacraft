@@ -151,7 +151,7 @@ fn odg_package_a_flat_template_is_refused_in_words_and_the_open_drawing_stays() 
 /// A hostile flat file is refused in words, by the kind of trouble, with nothing of the file in the words, and the drawing that was open stays open as it was.
 #[test]
 fn odg_package_a_hostile_flat_file_is_refused_in_words_and_the_open_drawing_stays() {
-    let secret = "SECRET-WORDS";
+    let secret = "Secret-Words-4711";
     let good = four().flat_xml(DRAWING);
     // A drawing nested far deeper than the container's depth cap, in the page.
     let deep = {

@@ -20,13 +20,13 @@ The template opens **Garden Planning**, **Vegetables** and **Flowers**. Its page
 2. Type the length and the width in the card. Type a unit with each number, such as `8 ft` or `2.4 m`; a number with no unit takes the unit the card shows.
 3. Choose **OK**. Closing the card keeps the starting size: 6 ft by 3 ft, or 1.8 m by 0.9 m.
 
-Shape Data changes the bed later, and a handle does not resize it. A length of zero or less keeps the starting size. The bed shows its length and width below it. A bed is an ordinary shape in the order you drop it, so drop a bed before its plants, or send it to the back. No connector joins a bed.
+Shape Data changes the bed later, and a handle does not resize it. A length of zero or less keeps the starting size. The bed shows its length and width below it. A bed is an ordinary shape in the order you drop it, so drop a bed before its plants, or send it to the back. No connector joins a bed: it shows no AutoConnect arrows, and a drag from another shape's arrow does not join it. A Raised Bed that you let go on such an arrow is dropped there and joined to nothing.
 
 ## Plants
 
 1. Choose a crop stencil in the Shapes window. The template has **Vegetables** and **Flowers** open. Open **Kitchen Garden**, **Fruit** and **Field and Fibre Crops**, or any crop stencil in another drawing, from **More Shapes**, **Maps and Floor Plans**.
 2. Drag a crop to the page.
-3. In the card, type the variety, the spacing, the sowing date and the germination days. Type a unit with the spacing, such as `6 in` or `15 cm`. The numbers come from your own seed packet.
+3. In the card, type the variety, the spacing, the sowing date and the germination days. A plant you drop in a metric drawing shows its spacing in centimetres, and one in a US drawing in inches. A number with no unit takes the unit shown, or type a unit with it, such as `6 in` or `15 cm`. The numbers come from your own seed packet.
 
 The crops have no spacing of their own. A new plant is the whole illustration, with no ring and no dates, until you type a spacing. A plant with a spacing is as wide and as tall as the spacing at the page's scale, with a dashed ring in its variety's colour. A handle does not resize it: type a spacing in Shape Data instead.
 

@@ -174,10 +174,6 @@ impl Dec<'_> {
             }
             Ok(true)
         })?;
-        // A kept element's declaration of the namespace that builds made before the id moved to `diacraft.app` wrote is held as one of the current namespace (APPID).
-        if (name == "xmlns" || name.starts_with("xmlns:")) && value == diacraft_doc::DIACRAFT_URN_LEGACY {
-            value = diacraft_doc::DIACRAFT_URN.to_owned();
-        }
         Ok((name, value))
     }
 

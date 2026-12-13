@@ -20,7 +20,7 @@
 //!   (`inherited_look`): the cell holds the value as an inherited cell (`F="Inh"`), and the writer says in DiaCraft's data that the shape holds none, or its cached value.
 //! * The `Geometry` and `Connection` sections (a 1-D shape's too), **merged with the master's**, each cell with the
 //!   formula it resolves to and the value this shape holds: the writer recognises a basic shape by the forms `Width*0.5` and `Height`.
-//! * A connector (a 1-D shape that is glued, that holds the route marker `connector.add` writes, or that holds a route cell already) has
+//! * A connector (a 1-D shape that is glued, that holds the route marker `connector.add` writes, or that holds a route cell already; not a drawn line that is only glued) has
 //!   `ShapeRouteStyle` and `ConLineRouteExt` as the route style the engine draws it in (`draw::path_style`), which is what the writer reads to write
 //!   a `draw:connector` and not a `draw:line`; and its marker row of `User`.
 //! * Its plain text, `Data1` to `Data3`, foreign data and the attributes and elements of the file's own are as the shape has them: the writer says what
@@ -57,21 +57,28 @@
 //! hold before it is made** ([`Work::charge`]: the shape the model keeps and the copy the save holds, each at what the shape holds, `hold::shape_bytes`). Lookups
 //! of a shape's place in the index and in what was flattened are by `ID` in a map. The copy of the document shares everything the save does not change.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_doc::{
-    Cell, CellAddr, CellName, ColorEntry, Document, FormulaSlot, Links, MAX_SHAPE_DEPTH, Master, Owner, RawAttrs, Rebind, Resolved, Row, RowKey,
-    Section, Shape, ShapeList, ShapeRef, SharedVec, Sheet, SheetRef, Source, Style, Theme, Value, cell_names, cells_changed, owner_places_after,
+    Cell, CellAddr, CellName, CellPlace, ColorEntry, Document, FormulaSlot, Links, MAX_SHAPE_DEPTH, Master, Owner, RawAttrs, Rebind, Resolved, Row,
+    RowKey, Section, Shape, ShapeList, ShapeRef, SharedVec, Sheet, SheetRef, Source, Style, Theme, Value, cell_names, cells_changed,
+    owner_places_after,
 };
 use diacraft_odg::{ShapeIndex, TEXT_OBJECT_ROW};
 
 use super::hold::Sizer;
 
+mod effects;
 mod walk;
+use crate::draw::pen::oned::keeps_its_path;
 use crate::draw::{PathStyle, Reader as DrawReader, page_mut, path_style, rewrite_refs, sheet_refs};
 use crate::formatting::{LookReader, LookVal, look_eval_ctx};
 use crate::stencil::number_text;
+#[cfg(test)]
+pub(crate) use effects::shown_by;
+pub(crate) use effects::shown_effects;
 
 /// The words a refusal of the writer holds when it names an element an undo put back (a page the save took out of the file: `structure.rs`); `save.rs` gives such a refusal the
 /// way out that works (a redo), since the undo that put the page back is the change, and undoing again does not save. (A connector of the file glued to a shape an undo put back
@@ -235,6 +242,9 @@ const TEXT_BLOCK_CELLS: [&str; 10] =
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Flattened {
     entries: BTreeMap<(u32, u32), Made>,
+    /// The shapes flattened as members of groups, at any depth, by the page's `ID` and the shape's, with what each copy lost: one that is put at another place (a group taken apart, a shape
+    /// removed from one) is flattened again, since the file holds it as that copy.
+    inside: BTreeMap<(u32, u32), Lost>,
     context: Option<Context>,
 }
 
@@ -253,6 +263,16 @@ impl Flattened {
     /// The bits of what the shape's copy lost, if it was flattened.
     pub(crate) fn lost(&self, page: u32, shape: u32) -> Option<Lost> {
         self.entries.get(&(page, shape)).map(|m| m.lost)
+    }
+
+    /// What an earlier save said the shape's copy lost, as itself or as a member of a group.
+    fn said(&self, page: u32, shape: u32) -> Lost {
+        self.lost(page, shape).or_else(|| self.inside.get(&(page, shape)).copied()).unwrap_or(0)
+    }
+
+    /// Whether an earlier save flattened the shape, as itself or as a member of a group.
+    fn was_flattened(&self, page: u32, shape: u32) -> bool {
+        self.entries.contains_key(&(page, shape)) || self.inside.contains_key(&(page, shape))
     }
 
     /// The shapes of the model the copies were made from, which the engine holds beside the model.
@@ -319,6 +339,10 @@ pub(crate) struct Flat {
     pub hidden_text: diacraft_odg::HiddenText,
     /// The glue ids of the groups whose connection rows are the four side middles in an order of their own ([`walk::walk`]).
     pub group_sides: diacraft_odg::GroupSides,
+    /// What the shapes show of the effect cells that they do not hold themselves, for the writer to make their extrusion from ([`effects::shown_effects`]).
+    pub shown_effects: diacraft_odg::ShownEffects,
+    /// The bytes those hold, beside what the writer counts.
+    pub shown_effects_held: u64,
 }
 
 /// What a shape shows that it may not hold itself: its text and its picture (the master's, when the shape holds none).
@@ -456,7 +480,7 @@ fn written_as_new(shape: &Shape, held: PageBasis<'_>, flattened_before: bool, wo
 /// visit of the group pays for the look. Past it, a step for each member looked at, and a group deeper than the model allows (`MAX_SHAPE_DEPTH`) is no group a command made, so it is left as it is.
 /// With no file (`PageBasis::Model`) there is no group of the file to write anew.
 fn written_anew(shape: &Shape, held: PageBasis<'_>, work: &mut Work) -> Result<bool, String> {
-    if !matches!(held, PageBasis::Index(_)) || shape.children.get(0).is_none_or(|first| held.holds(first)) {
+    if !matches!(held, PageBasis::Index(_)) || shape.children.iter().find(|m| !m.del).is_none_or(|first| held.holds(first)) {
         return Ok(false);
     }
     let mut groups: Vec<(&Shape, usize)> = vec![(shape, 1)];
@@ -466,10 +490,13 @@ fn written_anew(shape: &Shape, held: PageBasis<'_>, work: &mut Work) -> Result<b
         }
         for member in group.children.iter() {
             work.tick(1)?;
+            if member.del {
+                continue;
+            }
             if held.holds(member) {
                 return Ok(false);
             }
-            if !member.children.is_empty() {
+            if member.has_members() {
                 groups.try_reserve(1).map_err(|_| "there is not enough memory to save the new shapes".to_owned())?;
                 groups.push((member, depth.saturating_add(1)));
             }
@@ -491,8 +518,102 @@ pub(crate) fn flatten_model(doc: &Document, before: &Flattened, room: u64) -> Re
     flatten_on(doc, Basis::Model, before, &mut Work::new(MAX_STEPS, room))
 }
 
+/// What the save says once of what a copy lost that an earlier save did not (`previous`), by kind, counting the shape at `at`.
+fn note_lost(dropped: &mut HashMap<Lost, (u64, (u32, u32))>, previous: Lost, lost: Lost, at: (u32, u32)) {
+    let fresh = lost & !previous;
+    for (bit, _) in KINDS {
+        if fresh & bit != 0 {
+            let slot = dropped.entry(bit).or_insert((0, at));
+            slot.0 = slot.0.saturating_add(1);
+        }
+    }
+}
+
+/// What a save into the file does with a shape of the top level that the file holds and that no save flattened itself: `Some(false)` flattens it (an earlier save flattened it as a member of a
+/// group), `Some(true)` walks it for the members it flattens ([`holds_members_to_flatten`]), and `None` leaves it.
+fn held_again(shape: &Shape, held: PageBasis<'_>, before: &Flattened, page: u32) -> Option<bool> {
+    if before.inside.contains_key(&(page, shape.id)) {
+        return Some(false);
+    }
+    (matches!(held, PageBasis::Index(_)) && holds_members_to_flatten(shape, held, before, page)).then_some(true)
+}
+
+/// Whether the group of the file `shape` holds, at any depth, a member the save flattens: one the file does not hold (a new shape put into it) or one an earlier save flattened.
+/// One look at each member, no deeper than the model allows.
+fn holds_members_to_flatten(shape: &Shape, held: PageBasis<'_>, before: &Flattened, page: u32) -> bool {
+    let mut groups: Vec<(&Shape, usize)> = vec![(shape, 1)];
+    while let Some((group, depth)) = groups.pop() {
+        for member in group.children.iter() {
+            // (A deleted-member marker is no shape of the file or of the model.)
+            if member.del {
+                continue;
+            }
+            if !held.holds(member) || before.was_flattened(page, member.id) {
+                return true;
+            }
+            if depth < MAX_SHAPE_DEPTH && !member.children.is_empty() {
+                groups.push((member, depth.saturating_add(1)));
+            }
+        }
+    }
+    false
+}
+
+/// What a save knows of the members of the groups it flattens: what an earlier save flattened, and the members this one does.
+struct Members<'a> {
+    before: &'a Flattened,
+    noted: RefCell<Vec<(u32, Lost)>>,
+}
+
 /// The flattening, for either [`Basis`].
 pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, work: &mut Work) -> Result<Flat, String> {
+    let mut flat = flatten_shapes(doc, held, before, work)?;
+    memberless_groups_as_shapes(doc, &mut flat);
+    Ok(flat)
+}
+
+/// **A group with no members that draws something of its own, a figure or words, is written as the plain shape** (Convert to Group of a plain shape makes one): a `draw:g` holds its
+/// members and neither, so the copy the writer is given holds it as the shape it draws, and the save says so. A group with no members that draws nothing (an empty `draw:g` of a file) is left as
+/// it is. One walk of the shapes, no deeper than the model allows.
+fn memberless_groups_as_shapes(doc: &Document, flat: &mut Flat) {
+    let source = flat.doc.as_ref().unwrap_or(doc);
+    let mut found: Vec<(u32, Vec<u32>, u32)> = Vec::new();
+    for page in source.pages.iter() {
+        let mut stack: Vec<(&ShapeList, Vec<u32>)> = vec![(&page.shapes, Vec::new())];
+        while let Some((list, base)) = stack.pop() {
+            for (i, shape) in list.iter().enumerate() {
+                let Ok(i) = u32::try_from(i) else { break };
+                let draws = shape.text.is_some() || shape.sheet.sections.iter().any(|s| s.name.as_str() == "Geometry");
+                if crate::draw::is_memberless_group(shape) && draws {
+                    let mut path = base.clone();
+                    path.push(i);
+                    found.push((page.id, path, shape.id));
+                } else if !shape.children.is_empty() && base.len() < MAX_SHAPE_DEPTH {
+                    let mut path = base.clone();
+                    path.push(i);
+                    stack.push((&shape.children, path));
+                }
+            }
+        }
+    }
+    let Some((page, _, shape)) = found.first() else { return };
+    let (n, first_page, first) = (found.len(), *page, *shape);
+    let mut out = flat.doc.take().unwrap_or_else(|| doc.clone());
+    for (page, path, _) in &found {
+        if let Some(shape) = crate::draw::shape_mut(&mut out, *page, path) {
+            shape.kind = diacraft_doc::ShapeType::Shape;
+        }
+    }
+    flat.doc = Some(out);
+    let (groups, were, as_what) =
+        if n == 1 { ("group with no members", "was", "a plain shape") } else { ("groups with no members", "were", "plain shapes") };
+    flat.notes.push(format!(
+        "{n} {groups} {were} written as {as_what} (the first is shape {first} on page {first_page}): an .odg file holds no group without members, so it is a plain shape when the file is opened again"
+    ));
+}
+
+/// The shapes of the drawing that are flattened ([`flatten_on`]).
+fn flatten_shapes(doc: &Document, held: Basis<'_>, before: &Flattened, work: &mut Work) -> Result<Flat, String> {
     let mut flat = Flat::default();
     let starved = || "there is not enough memory to save the new shapes".to_owned();
     let context = Context::of(doc);
@@ -500,12 +621,15 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
     let masters: HashMap<u32, &Arc<Master>> = doc.masters.iter().map(|m| (m.id, m)).collect();
     // Which shapes: by place on the page, one walk of each page's top level, a look in two maps for each. A shape that is not flattened is looked at for
     // the colours a person chose, which are `RGB(r,g,b)` in the model and constants in a file (`constants`).
-    let mut picks: Vec<(usize, Vec<usize>)> = Vec::new();
+    // By page: the places of the top-level shapes the copy makes, each with whether it is a group of the file walked for the members the save flattens.
+    let mut picks: Vec<(usize, Vec<(usize, bool)>)> = Vec::new();
+    let mut inside = before.inside.clone();
     let mut gives: Vec<Swaps> = Vec::new();
     let mut swaps: Vec<Swaps> = Vec::new();
     let mut sizes: Vec<usize> = Vec::new();
     let mut kept: BTreeMap<(u32, u32), Made> = BTreeMap::new();
     let mut eval = look_eval_ctx();
+    // A deleted-member marker is no shape of the drawing and is copied as it is: the writer gives it no element and keeps it in DiaCraft's data.
     let look = LookReader::new(doc, &mut eval);
     let draw = DrawReader::new(doc);
     flat.figures = Arc::new(group_figures(doc, (&look, &draw, &masters), work)?);
@@ -514,6 +638,9 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
     let walked = walk::walk(doc, (&look, &draw, &masters), &mut Work::new(work.cap, work.room))?;
     flat.hidden_text = Arc::new(walked.hidden);
     flat.group_sides = Arc::new(walked.sides);
+    // The sheets of the bevels are copies the save holds, so they are charged with the others, and they may take what is left of the room.
+    (flat.shown_effects, flat.shown_effects_held) = effects::shown_effects(doc, work.room.saturating_sub(work.charged))?;
+    work.charge(0, flat.shown_effects_held)?;
     // The `Theme` style, which a shape that follows it keeps the links to: the root is no style a shape follows.
     let theme = crate::theme::theme_style_id(doc).filter(|id| *id != 0);
     let from_vsdx = doc.vsdx.as_ref().is_some_and(|held| !held.rels.is_empty());
@@ -532,14 +659,14 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
         let glued: HashSet<u32> = page.connects.iter().map(|c| c.from_sheet).collect();
         let selected = crate::theme::selection_of(doc, page.id).unwrap_or_default();
         let (selection, themed_page) = (selected.numbers(), selected.is_themed());
-        let (mut here, mut given, mut swapped): (Vec<usize>, Placed, Placed) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut here, mut given, mut swapped): (Vec<(usize, bool)>, Placed, Placed) = (Vec::new(), Vec::new(), Vec::new());
         for (pos, shape) in page.shapes.iter().enumerate() {
             flat.visited = flat.visited.saturating_add(1);
             work.tick(1)?;
             let flattened_before = before.entries.get(&(page.id, shape.id));
             if written_as_new(shape, page_held, flattened_before.is_some(), work)? {
                 here.try_reserve(1).map_err(|_| starved())?;
-                here.push(pos);
+                here.push((pos, false));
             } else if let Some(made) = flattened_before {
                 // Flattened by an earlier save: the same copy again if nothing it was made from has changed, else flattened anew.
                 let current_master = shape.master.and_then(|id| masters.get(&id).copied());
@@ -568,8 +695,11 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
                     flat.reused = flat.reused.saturating_add(1);
                 } else {
                     here.try_reserve(1).map_err(|_| starved())?;
-                    here.push(pos);
+                    here.push((pos, false));
                 }
+            } else if let Some(walked) = held_again(shape, page_held, before, page.id) {
+                here.try_reserve(1).map_err(|_| starved())?;
+                here.push((pos, walked));
             } else {
                 let mut new = constants(shape, page_held, 1, work)?;
                 // A save from the model alone states again what a connector of an `.odg` takes from its master.
@@ -587,6 +717,7 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
                         group_names: &no_names,
                         page_held,
                         from_vsdx,
+                        members: None,
                     };
                     let at = ShapeRef::top(Owner::Page(page.id), u32::try_from(pos).map_err(|_| "a page has too many shapes".to_owned())?);
                     new = one.restated(new.as_ref().unwrap_or(shape), &at, work)?.or(new);
@@ -649,8 +780,9 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
         let glued: HashSet<u32> = page.connects.iter().map(|c| c.from_sheet).collect();
         let mut made: Vec<(usize, Arc<Shape>)> = Vec::new();
         made.try_reserve_exact(positions.len()).map_err(|_| "there is not enough memory to save the new shapes".to_owned())?;
-        let group_names = new_group_names(page, &positions, work)?;
-        for pos in positions {
+        let group_names = new_group_names(page, &positions, page_held, before, work)?;
+        let members = Members { before, noted: RefCell::new(Vec::new()) };
+        for (pos, mixed) in positions {
             let Some(shape) = page.shapes.get(pos) else { continue };
             let one = Flattener {
                 look: &look,
@@ -665,7 +797,14 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
                 group_names: &group_names,
                 page_held,
                 from_vsdx,
+                members: Some(&members),
             };
+            if mixed {
+                let copy = one.walked_group(shape, before, &mut dropped, work)?;
+                flat.flattened = flat.flattened.saturating_add(u64::from(copy.is_some()));
+                made.extend(copy.map(|copy| (pos, copy)));
+                continue;
+            }
             let before_shape = work.price(shape);
             // The shape of the model stays beside its copy: charged before the copy is made, the copy at what the original holds as an upper bound of a
             // shape that is flattened and is then charged again at what it came to.
@@ -673,15 +812,7 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
             let entry = one.shape(shape, work)?;
             let made_bytes = work.price(&entry.flat);
             work.charge(0, made_bytes.saturating_sub(before_shape))?;
-            let previous = before.lost(page.id, shape.id).unwrap_or(0);
-            // Said once: what the save before already said of this shape is not said again.
-            let fresh = entry.lost & !previous;
-            for (bit, _) in KINDS {
-                if fresh & bit != 0 {
-                    let slot = dropped.entry(bit).or_insert((0, (page.id, shape.id)));
-                    slot.0 = slot.0.saturating_add(1);
-                }
-            }
+            note_lost(&mut dropped, before.said(page.id, shape.id), entry.lost, (page.id, shape.id));
             flat.flattened = flat.flattened.saturating_add(1);
             made.push((pos, Arc::clone(&entry.flat)));
             kept.insert((page.id, shape.id), entry.made(shape, one.master_of(shape), glued.contains(&shape.id), selection));
@@ -693,10 +824,12 @@ pub(crate) fn flatten_on(doc: &Document, held: Basis<'_>, before: &Flattened, wo
                 }
             }
         }
+        inside.extend(members.noted.into_inner().into_iter().map(|(id, lost)| ((page.id, id), lost)));
     }
     flat.notes = lost_notes(&dropped);
     flat.notes.extend(formulas_lost_words(work.formulas_lost));
     flat.made.entries = kept;
+    flat.made.inside = inside;
     flat.made.context = Some(context);
     flat.steps = work.steps;
     flat.replaced = work.replaced;
@@ -734,6 +867,7 @@ fn group_figures<'d, 'c>(
             group_names: &names,
             page_held: PageBasis::Model,
             from_vsdx: false,
+            members: None,
         };
         let mut stack: Vec<(ShapeRef, &Arc<Shape>)> = Vec::new();
         for (pos, shape) in page.shapes.iter().enumerate().rev() {
@@ -741,7 +875,7 @@ fn group_figures<'d, 'c>(
         }
         while let Some((at, shape)) = stack.pop() {
             work.tick(1)?;
-            if shape.children.is_empty() || at.path.len() > MAX_SHAPE_DEPTH {
+            if !shape.has_members() || at.path.len() > MAX_SHAPE_DEPTH {
                 continue;
             }
             if let Some(figure) = one.figure(shape, &at, work)? {
@@ -768,31 +902,44 @@ fn group_figures<'d, 'c>(
 /// file had it, and a group a person makes with nothing on it needs no key either. A group with a name of its own that is unique keeps it. **A group of the file written anew**
 /// (`written_anew`) is among the new shapes and is named by the same rule: its name is of its `ID`, which it keeps, so a later save writes the same one. Nothing is done
 /// for a page with no new group; each shape of the page is a step, and so is each of the walk that finds the groups that need a name.
-fn new_group_names(page: &diacraft_doc::Page, positions: &[usize], work: &mut Work) -> Result<HashMap<u32, Arc<str>>, String> {
+fn new_group_names(
+    page: &diacraft_doc::Page,
+    positions: &[(usize, bool)],
+    held: PageBasis<'_>,
+    before: &Flattened,
+    work: &mut Work,
+) -> Result<HashMap<u32, Arc<str>>, String> {
     let starved = || "there is not enough memory to save the new shapes".to_owned();
     let mut names: HashMap<u32, Arc<str>> = HashMap::new();
-    if !positions.iter().any(|p| page.shapes.get(*p).is_some_and(|s| !s.children.is_empty())) {
+    if !positions.iter().any(|(p, _)| page.shapes.get(*p).is_some_and(|s| s.has_members())) {
         return Ok(names);
     }
-    let new_tops: HashSet<usize> = positions.iter().copied().collect();
+    let new_tops: HashSet<usize> = positions.iter().filter(|(_, mixed)| !mixed).map(|(p, _)| *p).collect();
     // Every group of the page in pre-order, with whether it is new (under a new shape of the top level), and how many groups have each name.
     let mut counts: HashMap<&str, u32> = HashMap::new();
     let mut groups: Vec<(u32, Option<&str>, bool)> = Vec::new();
-    let mut stack: Vec<(&Arc<Shape>, bool)> = Vec::new();
+    // Each with whether it is under a new shape of the top level, and whether it is on the top level itself.
+    let mut stack: Vec<(&Arc<Shape>, bool, bool)> = Vec::new();
     stack.try_reserve(page.shapes.len()).map_err(|_| starved())?;
-    stack.extend(page.shapes.iter().enumerate().rev().map(|(at, s)| (s, new_tops.contains(&at))));
-    while let Some((shape, new)) = stack.pop() {
+    stack.extend(page.shapes.iter().enumerate().rev().map(|(at, s)| (s, new_tops.contains(&at), true)));
+    while let Some((shape, under, top)) = stack.pop() {
         work.tick(1)?;
-        if shape.children.is_empty() {
+        if !shape.has_members() {
             continue;
         }
         let name = shape.name_u.as_deref();
         let count = counts.entry(name.unwrap_or_default()).or_insert(0);
         *count = count.saturating_add(1);
+        // A group of the file moved into a new group is the file's still, and is never renamed: in a save into the file, a group is new when the file lacks it, or an earlier
+        // save flattened it, or it is a shape of the top level the copy makes.
+        let new = match held {
+            PageBasis::Model => under,
+            PageBasis::Index(_) => (top && under) || !held.holds(shape) || before.was_flattened(page.id, shape.id),
+        };
         groups.try_reserve(1).map_err(|_| starved())?;
         groups.push((shape.id, name, new));
         stack.try_reserve(shape.children.len()).map_err(|_| starved())?;
-        stack.extend(shape.children.iter().rev().map(|c| (c, new)));
+        stack.extend(shape.children.iter().rev().map(|c| (c, under, false)));
     }
     // Which groups need a key at all: one that holds no data is left as it is. The walk is charged here, in the steps of this copy, and past the room it is refused as any other is.
     let keys = diacraft_odg::groups_needing_a_key(page, work.cap.saturating_sub(work.steps));
@@ -909,6 +1056,8 @@ struct Flattener<'a, 'd, 'c> {
     group_names: &'a HashMap<u32, Arc<str>>,
     /// What the file holds of the page: a member of a new group that it holds is a shape of the file put into the group (the writer refuses that in its own words).
     page_held: PageBasis<'a>,
+    /// What the save knows of the members of groups ([`Members`]), for a save into the file.
+    members: Option<&'a Members<'a>>,
     /// The drawing came from a VSDX file (it holds the package data of one): a formula of a member of a group or of a line that the reader works out is said lost, and counted for the save's words
     /// ([`Flattener::own_formulas`]). The check after the save names it for a drawing of any origin.
     from_vsdx: bool,
@@ -1187,6 +1336,61 @@ impl Flattener<'_, '_, '_> {
         Ok(())
     }
 
+    /// [`Flattener::held_at`] for a group of the file on the page's top level, with what the copies lost that the save before did not say counted in `dropped`.
+    fn walked_group(
+        &self,
+        shape: &Arc<Shape>,
+        before: &Flattened,
+        dropped: &mut HashMap<Lost, (u64, (u32, u32))>,
+        work: &mut Work,
+    ) -> Result<Option<Arc<Shape>>, String> {
+        let at = ShapeRef::top(Owner::Page(self.page), u32::try_from(self.pos).map_err(|_| "a page has too many shapes".to_owned())?);
+        let (copy, lost) = self.held_at(shape, &at, work)?;
+        note_lost(dropped, before.said(self.page, shape.id), lost, (self.page, shape.id));
+        Ok(copy)
+    }
+
+    fn was_flattened(&self, id: u32) -> bool {
+        self.members.is_some_and(|m| m.before.was_flattened(self.page, id))
+    }
+
+    /// Notes a member this save flattened.
+    fn note(&self, id: u32, lost: Lost) {
+        if let Some(members) = self.members {
+            members.noted.borrow_mut().push((id, lost));
+        }
+    }
+
+    /// A shape of the file at `at`, left as it is but for the colours a person chose ([`constants`]), with the members the save flattens (new ones, and those an earlier save flattened)
+    /// flattened in their places: the copy when anything changed, and what the flattened members lost.
+    fn held_at(&self, shape: &Arc<Shape>, at: &ShapeRef, work: &mut Work) -> Result<(Option<Arc<Shape>>, Lost), String> {
+        if at.path.len() > MAX_SHAPE_DEPTH {
+            return Err("shapes are nested deeper than the model allows".to_owned());
+        }
+        let up = shape.has_members() && self.frame_reads_back(at, work)?;
+        let mut lost: Lost = 0;
+        let copy = constants_with(shape, self.page_held, at.path.len(), work, &mut |place, member, work| {
+            let member_at = at.child(u32::try_from(place).map_err(|_| "a group has too many members".to_owned())?);
+            if self.page_held.holds(member) && !self.was_flattened(member.id) {
+                let (copy, theirs) = self.held_at(member, &member_at, work)?;
+                lost |= theirs;
+                return Ok(copy);
+            }
+            if !self.page_held.holds(member) && is_object(member, work)? {
+                return Err(OBJECT_NOT_IN_FILE.to_owned());
+            }
+            let price = work.price(member);
+            work.charge(price, price)?;
+            let entry = self.shape_at(member, member_at, up, work)?;
+            let made = work.price(&entry.flat);
+            work.charge(0, made.saturating_sub(price))?;
+            self.note(member.id, entry.lost);
+            lost |= entry.lost;
+            Ok(Some(entry.flat))
+        })?;
+        Ok((copy, lost))
+    }
+
     /// The shape, flattened, and what it had that is not carried.
     fn shape(&self, shape: &Arc<Shape>, work: &mut Work) -> Result<Entry, String> {
         let top = ShapeRef::top(Owner::Page(self.page), u32::try_from(self.pos).map_err(|_| "a page has too many shapes".to_owned())?);
@@ -1247,9 +1451,14 @@ impl Flattener<'_, '_, '_> {
         members.try_reserve_exact(shape.children.len()).map_err(|_| "there is not enough memory to save the new shapes".to_owned())?;
         for (place, member) in shape.children.iter().enumerate() {
             work.tick(1)?;
+            if member.del {
+                members.push(Arc::clone(member));
+                continue;
+            }
             let member_at = at.child(u32::try_from(place).map_err(|_| "a group has too many members".to_owned())?);
             // A member the file does not hold is as new as a shape of the page's top level that it does not hold: an object among them (a copy of a group that holds one)
-            // is refused as one is there (B1), under the same `Work`. A member the file holds is a shape put into the group, which the writer refuses.
+            // is refused as one is there (B1), under the same `Work`. A member the file holds is a shape of the file put into the group, whose element the writer
+            // moves into it: it is left as it is, like a shape of the file at the top of the page, unless an earlier save flattened it.
             if !self.page_held.holds(member) && is_object(member, work)? {
                 return Err(OBJECT_NOT_IN_FILE.to_owned());
             }
@@ -1260,8 +1469,13 @@ impl Flattener<'_, '_, '_> {
                 let kept = constants(member, self.page_held, at.path.len().saturating_add(1), work)?.unwrap_or_else(|| Arc::clone(member));
                 let kept = self.restated(&kept, &member_at, work)?.unwrap_or(kept);
                 Entry { flat: kept, lost: 0, style: None }
+            } else if self.page_held.holds(member) && !self.was_flattened(member.id) {
+                let (copy, lost) = self.held_at(member, &member_at, work)?;
+                Entry { flat: copy.unwrap_or_else(|| Arc::clone(member)), lost, style: None }
             } else {
-                self.shape_at(member, member_at, formulas, work)?
+                let entry = self.shape_at(member, member_at, formulas, work)?;
+                self.note(member.id, entry.lost);
+                entry
             };
             lost |= entry.lost;
             members.push(entry.flat);
@@ -1295,7 +1509,7 @@ impl Flattener<'_, '_, '_> {
 
     /// The copy of `shape`, which is at `at` in the document (a shape of the page's top level, or a member of a group).
     fn shape_at(&self, shape: &Arc<Shape>, at: ShapeRef, up: bool, work: &mut Work) -> Result<Entry, String> {
-        if !shape.children.is_empty() {
+        if shape.has_members() {
             return self.group_at(shape, &at, up, work);
         }
         if shape.kind == diacraft_doc::ShapeType::Guide {
@@ -1307,7 +1521,9 @@ impl Flattener<'_, '_, '_> {
         let marked =
             shape.sheet.sections.iter().any(|s| s.name.as_str() == "User" && s.rows.iter().any(|r| r.name.as_deref() == Some("DiaCraftRoute")));
         let routed = ["ShapeRouteStyle", "ConLineRouteExt"].iter().any(|n| shape.sheet.cell(n).is_some());
-        let connector = one_d && (self.glued.contains(&shape.id) || marked || routed);
+        // A drawn line is no connector, glued or not: with route cells an arc or a curve would be a connector whose path the writer does not write, and the file read again
+        // would route it.
+        let connector = one_d && (self.glued.contains(&shape.id) || marked || routed) && !keeps_its_path(self.draw, &shape_ref);
         // **The link to the `Theme` style is carried**: a shape whose three links name it is written as a shape whose automatic style has it as its parent
         // And so the shape that was dropped after `theme.apply` follows `theme.variant` when the file is read again (the copy of it had the root's links
         // and the theme's look as constants, which no variant moves). Then a cell the shape has from the style, and from no cell of its own or of its master's, is left to the
@@ -1363,6 +1579,23 @@ impl Flattener<'_, '_, '_> {
                     && let Some(text) = held.value.as_ref().map(Value::text)
                 {
                     put(name, Some(Cell::read(Some(formula), Some(text), held.unit.as_deref(), None, &mut 64)));
+                }
+            }
+            // The reader gives a segment its pin at half its height. A drawn arc holds it where its chord lies, as another share of the height (`Height*0`, `Height*1`): the copy
+            // holds that formula too, so that the writer carries it and the arc reads back with it. Only a drawn line has it so: a shape of no master that is no connector of a route.
+            if !marked
+                && !routed
+                && shape.master.is_none()
+                && shape.master_shape.is_none()
+                && let Some(FormulaSlot::Local(own)) = shape.sheet.cells.get("LocPinY").map(|c| &c.formula)
+                && let Some(share) = own.source.strip_prefix("Height*").and_then(|k| k.parse::<f64>().ok()).filter(|k| k.is_finite())
+            {
+                let height = self.num(&at, "Height", work)?;
+                if let Some(held) = self.number(&at, "LocPinY", work)?
+                    && let Some(value) = held.value.as_ref()
+                    && value.number().is_some_and(|n| (n - share * height).abs() <= 1e-9 * (1.0 + height.abs()))
+                {
+                    put("LocPinY", Some(Cell::read(Some(&own.source), Some(value.text()), held.unit.as_deref(), None, &mut 64)));
                 }
             }
         }
@@ -1423,7 +1656,7 @@ impl Flattener<'_, '_, '_> {
         // **What the shape holds of its own that is carried as it is** (the marker of a route that is the engine's to make again, `User` rows, the layer, rounded corners, a moved text
         // block, any other cell or section) and what a style gives it that has no attribute of a file (rounded corners and a shadow).
         Self::own_rest(shape, one_d, &mut sheet, work)?;
-        self.style_look(&at, shape, &mut sheet, work)?;
+        self.style_look(&at, shape, carried, &mut sheet, work)?;
         sheet.raw = without_ids(&shape.sheet.raw);
         // The text, whole: its characters, the markers of its runs, paragraphs and tabs, and its fields (the writer carries what a text holds beyond its characters in DiaCraft's
         // own data on the shape's style). Only the formatting a style sheet gives it is lost, and said. **What the shape shows through its master is the shape's own in the file**:
@@ -1459,7 +1692,8 @@ impl Flattener<'_, '_, '_> {
             data2: shape.data2.clone(),
             data3: shape.data3.clone(),
             foreign,
-            children: ShapeList::default(),
+            // None, or the markers of a shape whose members are all deleted, which the writer keeps in the shape's data.
+            children: shape.children.clone(),
             raw: without_ids(&shape.raw),
             passthrough: owner_nodes,
             // As for a group above.
@@ -1854,7 +2088,7 @@ impl Flattener<'_, '_, '_> {
     /// ([`Self::inherited_look`]), and the file read again inherits it still; the members of a group the same way. `None` when the shape and its members hold all the markup needs.
     fn restated(&self, shape: &Arc<Shape>, at: &ShapeRef, work: &mut Work) -> Result<Option<Arc<Shape>>, String> {
         work.tick(1)?;
-        if !shape.children.is_empty() {
+        if shape.has_members() {
             if at.path.len() >= MAX_SHAPE_DEPTH {
                 return Ok(None);
             }
@@ -1929,7 +2163,10 @@ impl Flattener<'_, '_, '_> {
 
     /// What a shape has from a style sheet that the file has no attribute for (rounded corners and a shadow): the copy has no link to the sheet, so the cells are given as
     /// constants of what the shape resolves to, unless the shape holds them (its own cells are copied as they are) or its master does (the link gives them).
-    fn style_look(&self, at: &SheetRef, shape: &Shape, sheet: &mut Sheet, work: &mut Work) -> Result<(), String> {
+    ///
+    /// **A shadow whose pattern is the shape's own, or its master's, takes the cells a style sheet gives it too**: the type of the shadow, an inner one among them, was lost
+    /// with the link. Only a sheet the copy does not keep is taken from: not the root style, which every shape of the copy links, nor the theme style a copy keeps its links to (`carried`).
+    fn style_look(&self, at: &SheetRef, shape: &Shape, carried: Option<u32>, sheet: &mut Sheet, work: &mut Work) -> Result<(), String> {
         if !sheet.cells.contains_key("Rounding")
             && !self.through_link(shape, "Rounding")
             && self.num(at, "Rounding", work)? != 0.0
@@ -1937,10 +2174,19 @@ impl Flattener<'_, '_, '_> {
         {
             sheet.cells.insert(CellName::new("Rounding"), cell);
         }
-        if !sheet.cells.contains_key("ShdwPattern") && !self.through_link(shape, "ShdwPattern") && self.num(at, "ShdwPattern", work)? != 0.0 {
+        let whole = !sheet.cells.contains_key("ShdwPattern") && !self.through_link(shape, "ShdwPattern");
+        if self.num(at, "ShdwPattern", work)? != 0.0 {
             for name in SHADOW_CELLS {
                 if sheet.cells.contains_key(name) || self.through_link(shape, name) {
                     continue;
+                }
+                if !whole {
+                    work.tick(1)?;
+                    let found = self.look.res.resolve(at, &CellAddr::direct(name));
+                    let of_a_sheet = found.is_some_and(|r| matches!(r.value.source, Source::Style { id, .. } if id != 0));
+                    if carried.is_some() || !of_a_sheet {
+                        continue;
+                    }
                 }
                 let cell = if name == "ShdwForegnd" { self.colour(at, name, work)? } else { self.number(at, name, work)? };
                 if let Some(cell) = cell {
@@ -2210,9 +2456,9 @@ fn section_over(master: &Section, own: &Section, work: &mut Work) -> Result<Sect
         }
         let mut merged = Row::clone(row);
         // The master's row holds the nodes it had among its cells: the cells the shape's row adds go in among them as a cell is put in.
-        let before = cell_names(&merged.passthrough, &merged.cells);
+        let before = cell_names(&merged.passthrough, &merged.cells, CellPlace::Row(name));
         merged.cells.extend(over.cells.iter().map(|(k, v)| (k.clone(), v.clone())));
-        cells_changed(&mut merged.passthrough, &before, &merged.cells);
+        cells_changed(&mut merged.passthrough, &before, &merged.cells, CellPlace::Row(name));
         if over.row_type.is_some() {
             merged.row_type.clone_from(&over.row_type);
         }
@@ -2266,8 +2512,8 @@ fn own_markup(shape: &Shape, sheet: &mut Sheet, work: &mut Work) -> Result<(), S
             let row = Arc::make_mut(row);
             row.raw = was.raw.clone();
             row.passthrough = was.passthrough.clone();
-            let before = cell_names(&row.passthrough, &was.cells);
-            cells_changed(&mut row.passthrough, &before, &row.cells);
+            let before = cell_names(&row.passthrough, &was.cells, CellPlace::Row(name));
+            cells_changed(&mut row.passthrough, &before, &row.cells, CellPlace::Row(name));
         }
         section.take_places_of(own);
     }
@@ -2328,12 +2574,26 @@ pub(crate) fn constant_colour(cell: &Cell) -> Option<Cell> {
 /// that still holds the expression the file gave it or the last save carried: its formula is the file's, beside the attribute, and the writer
 /// carries it with its fingerprint. `depth` counts the levels so far, held to the model's own bound.
 fn constants(shape: &Arc<Shape>, held: PageBasis<'_>, depth: usize, work: &mut Work) -> Result<Option<Arc<Shape>>, String> {
+    constants_with(shape, held, depth, work, &mut |_, member, work| constants(member, held, depth + 1, work))
+}
+
+/// How [`constants_with`] copies a member: its place in the group and the member, giving the copy when it is not the member itself.
+type MemberCopy<'f> = dyn FnMut(usize, &Arc<Shape>, &mut Work) -> Result<Option<Arc<Shape>>, String> + 'f;
+
+/// [`constants`] of the shape's own cells, with each member copied by `copy_member`.
+fn constants_with(
+    shape: &Arc<Shape>,
+    held: PageBasis<'_>,
+    depth: usize,
+    work: &mut Work,
+    copy_member: &mut MemberCopy<'_>,
+) -> Result<Option<Arc<Shape>>, String> {
     work.tick(1)?;
     // A colour cell the file already says the value of holds the file's own formula (a colour DiaCraft wrote with its `RGB(r,g,b)` beside the attribute):
     // it is left as it is, so the formula and its fingerprint stay. A value the file does not say is the person's, and the writer takes a constant for it.
     // **A group's own colours stay as they are** (ORG.GROUPS.ODG): its cells are written whole in its entry in DiaCraft's document file, the formula beside the
     // value, and its face takes the value; a group read from a file and saved into it lost the `RGB(r,g,b)` an org chart family gives it, and the save was an edit of nothing.
-    let own_colours: &[&str] = if shape.children.is_empty() { &COLOUR_CELLS } else { &[] };
+    let own_colours: &[&str] = if shape.has_members() { &[] } else { &COLOUR_CELLS };
     let swapped: Vec<(CellName, Cell)> = own_colours
         .iter()
         .filter_map(|name| {
@@ -2353,7 +2613,11 @@ fn constants(shape: &Arc<Shape>, held: PageBasis<'_>, depth: usize, work: &mut W
     let mut members: Option<Vec<Arc<Shape>>> = None;
     if depth < MAX_SHAPE_DEPTH && !shape.children.is_empty() {
         for (at, member) in shape.children.iter().enumerate() {
-            let Some(new) = constants(member, held, depth + 1, work)? else { continue };
+            // A deleted-member marker is copied as it is.
+            if member.del {
+                continue;
+            }
+            let Some(new) = copy_member(at, member, work)? else { continue };
             if members.is_none() {
                 let list = (shape.children.len() as u64).saturating_mul(8);
                 work.charge(0, list.saturating_add(shape.children.len() as u64 / diacraft_doc::CHUNK as u64 * 8))?;

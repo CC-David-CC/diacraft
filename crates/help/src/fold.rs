@@ -9,8 +9,9 @@
 //! The pairs of the Turkish i are copied from WordCraft (see `docs/provenance.md`): `İ` with `i` and `I` with `ı`, which Unicode's default casing would turn into `i` and
 //! a combining dot, and `ı`.
 
-use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
+use icu_normalizer::DecomposingNormalizerBorrowed;
+use icu_properties::CodePointMapData;
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 
 use crate::{MAX_QUERY_CHARS, MAX_QUERY_WORDS};
 
@@ -36,9 +37,12 @@ pub fn fold(s: &str, casing: Casing) -> String {
     let mut out = String::with_capacity(s.len());
     let mut pending_space = false;
     let turkic = casing == Casing::Turkic;
-    for c in s.chars().map(|c| if turkic { turkic_pair(c) } else { c }).nfkd() {
+    let category = CodePointMapData::<GeneralCategory>::new();
+    let given = s.chars().map(|c| if turkic { turkic_pair(c) } else { c });
+    for c in DecomposingNormalizerBorrowed::new_nfkd().normalize_iter(given) {
         for lower in c.to_lowercase() {
-            if is_combining_mark(lower) || is_invisible(lower) {
+            // A combining mark is a character of the general category Mark, spacing and enclosing marks too.
+            if GeneralCategoryGroup::Mark.contains(category.get(lower)) || is_invisible(lower) {
                 continue;
             }
             if lower.is_whitespace() {

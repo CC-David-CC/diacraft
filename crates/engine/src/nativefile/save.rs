@@ -15,6 +15,7 @@
 //! when it is alone. A refusal for memory names that budget, the one the save was held against.
 
 use diacraft_doc::Document;
+use diacraft_doc::stamp::Stamp;
 use diacraft_native::{Ledger, NativeError, Previous, State, WriteOptions};
 
 use super::NativeState;
@@ -35,7 +36,7 @@ pub(crate) struct Saved {
 }
 
 /// Who wrote the file, as the manifest says it: free text for people.
-fn written_by() -> String {
+pub(crate) fn written_by() -> String {
     format!("DiaCraft {}", env!("CARGO_PKG_VERSION"))
 }
 
@@ -93,12 +94,14 @@ pub(crate) fn save(
     source: Option<&OpenFile>,
     kind: diacraft_native::Kind,
     edited: bool,
+    restamp: Option<Option<Stamp>>,
 ) -> Result<Saved, EngineError> {
     let held = s.held_memory();
     // **`Limits::for_save`**: the figure the process holds in all, the model once, less the codec's own room for the tree of the child in hand, the
     // tables of its check and the bytes of a part, is what the package itself may take; a process that leaves no room is refused here, in words, before anything is made.
     let limits = diacraft_native::Limits::for_save(held.total()).map_err(|e| refusal(cmd, &e, &held))?;
-    let state = State { ledger: ledger_of(s, doc), content_stamp: s.content_stamp() };
+    // A save that gave an unedited drawing a new modified time stamps its content again: the caller's stamp, in place of the one the drawing has.
+    let state = State { ledger: ledger_of(s, doc), content_stamp: restamp.unwrap_or_else(|| s.content_stamp()) };
     // A stencil that is made of another kind of file has no picture to carry over: the package it would copy from has one of its own page, and a stencil has none. (A stencil saved over a
     // stencil, and every other kind, copies what did not change.)
     let previous = source

@@ -1,66 +1,179 @@
 # The sections of the help home: section <TAB> topic id, in the order the home shows them. A section is shown with the topics
 # of its rows, in the order of the rows. The title of a section is a string of the window, so it is translated with the window.
 # A topic that is in no row must say `unlisted: yes` in its header.
-Get started	use-help
+#
+# The rows are kept in blocks, one block per section, in the order of the help home. Add a topic's row inside the block of its
+# section, where it reads best. The sections are those of the help home's design, in this order: Get started; Draw and connect;
+# Shapes and stencils; Text; Pages and layers; Format and themes; Arrange; Diagrams; Data; Review; View and windows; Files and
+# formats; Print and export; Automate; Keyboard shortcuts; Get help; What's new. A section with no topic yet has no block: its
+# first row starts the block at its place in that order.
+Get started	learn
+Get started	getting-started
+Get started	the-window
 Get started	the-ribbon
-Get help	get-help
-Get started	open-drawio-diagrams
-Get started	save-drawio-diagrams
-Design	theme-colour-sets
-Get started	copy-and-paste
-Get started	paste-special
-Get started	paste-as-hyperlink
-Get started	add-hyperlinks
-Get started	zoom-and-pan
-Get started	customize-the-status-bar
-Design	page-backgrounds-and-borders
-Design	page-measurement-units
+Get started	the-file-view
+Get started	task-panes
+Get started	use-help
+Get started	screentips
 Get started	start-from-template
-Get started	shape-menu-and-data
-Get started	decorative-line-styles
-Get started	shapes-window
-Design	org-chart-styles
-Get started	callouts
-Design	data-graphics
-Get started	containers
-Get started	business-process-diagrams
-Get started	control-handles
-Design	shape-reports
-Get started	software-and-web
-Get started	mechanical-and-process-drawings
-Get started	electrical-diagrams
-Get started	electrical-panels
-Design	custom-patterns
-Get started	uml-and-database
-Get started	business-figures
-Get started	calendars-gantt-timelines
-Get started	network
-Get started	cloud
-Get started	floor-plans
-Get started	icons
-Get started	wireframes
-Get started	site-and-map-stencils
-Get started	garden-and-panel-artwork
-Get started	building-services
-Get started	raised-bed-gardens
-Get started	software-icons
-Get started	drawing-aids
-Get started	infographic-shapes
-Get started	kubernetes
-Get started	org-chart-families
-Get started	shapes-that-do-not-move
-Get started	protect-shapes
-Get started	locked-shapes
-Design	connectors-and-line-jumps
-Get started	present-a-drawing
-Get started	format-text
-Get started	reopen-drawings
-Get started	manage-the-recent-list
-Get started	delete-a-drawing-file
-Get started	next-shape-formatting
-Get started	edit-text
-Get started	print-a-drawing
-Design	drawing-scales
-Design	page-setup
-Get started	connector-splitting
-Get started	pictures
+Get started	sample-diagrams
+Draw and connect	choose-a-tool
+Draw and connect	select-shapes
+Draw and connect	draw-shapes
+Draw and connect	connect-shapes
+Draw and connect	connectors-and-line-jumps
+Draw and connect	connector-splitting
+Draw and connect	snap-and-glue
+Draw and connect	control-handles
+Draw and connect	shape-operations
+Draw and connect	draw-tab
+Draw and connect	copy-and-paste
+Draw and connect	copy-between-drawings
+Draw and connect	copy-to-other-programs
+Draw and connect	paste-from-other-programs
+Draw and connect	paste-special
+Draw and connect	paste-as-hyperlink
+Shapes and stencils	shapes-window
+Shapes and stencils	shape-menu-and-data
+Shapes and stencils	change-shape
+Shapes and stencils	pictures
+Shapes and stencils	add-hyperlinks
+Shapes and stencils	icons
+Shapes and stencils	software-icons
+Shapes and stencils	drawing-aids
+Shapes and stencils	business-figures
+Shapes and stencils	infographic-shapes
+Shapes and stencils	network
+Shapes and stencils	cloud
+Shapes and stencils	kubernetes
+Shapes and stencils	software-and-web
+Shapes and stencils	wireframes
+Shapes and stencils	uml-and-database
+Shapes and stencils	floor-plans
+Shapes and stencils	building-services
+Shapes and stencils	site-and-map-stencils
+Shapes and stencils	raised-bed-gardens
+Shapes and stencils	garden-and-panel-artwork
+Shapes and stencils	electrical-diagrams
+Shapes and stencils	electrical-panels
+Shapes and stencils	mechanical-and-process-drawings
+Text	edit-text
+Text	text-font
+Text	text-paragraph
+Text	format-text
+Text	find-and-replace
+Text	insert-symbol
+Text	insert-field
+Pages and layers	add-pages
+Pages and layers	the-design-tab
+Pages and layers	page-size-and-orientation
+Pages and layers	page-setup
+Pages and layers	page-tabs
+Pages and layers	page-setup-dialog
+Pages and layers	drawing-scales
+Pages and layers	page-measurement-units
+Pages and layers	page-backgrounds-and-borders
+Pages and layers	layers
+Pages and layers	layer-properties
+Format and themes	quick-styles
+Format and themes	fill-shapes
+Format and themes	format-lines
+Format and themes	format-painter
+Format and themes	format-shape
+Format and themes	more-colors
+Format and themes	themes
+Format and themes	theme-colour-sets
+Format and themes	theme-effect-choices
+Format and themes	theme-embellishment
+Format and themes	theme-new-shapes
+Format and themes	shape-effects
+Format and themes	hand-drawn
+Format and themes	custom-patterns
+Format and themes	decorative-line-styles
+Format and themes	next-shape-formatting
+Arrange	align-and-space-shapes
+Arrange	rotate-and-flip-shapes
+Arrange	order-and-group-shapes
+Arrange	size-and-position
+Arrange	select-by-type
+Arrange	shapes-that-do-not-move
+Arrange	locked-shapes
+Arrange	protect-shapes
+Arrange	group-members
+Arrange	re-layout-a-page
+Arrange	configure-layout
+Diagrams	business-process-diagrams
+Diagrams	cross-functional-flowcharts
+Diagrams	the-process-tab
+Diagrams	check-diagram
+Diagrams	org-chart-families
+Diagrams	org-chart-styles
+Diagrams	org-chart-layout
+Diagrams	containers
+Diagrams	callouts
+Diagrams	calendars-gantt-timelines
+Data	the-data-tab
+Data	shape-data
+Data	shape-data-window
+Data	define-shape-data
+Data	shape-data-sets
+Data	data-graphics
+Data	edit-data-graphic-item
+Data	edit-data-graphic
+Data	import-data
+Data	data-sets
+Data	external-data-window
+Data	link-data
+Data	refresh-data
+Data	shape-reports
+Review	the-review-tab
+Review	comments
+Review	comments-pane
+Review	compare-drawings
+Review	accessibility-check
+Review	accessibility-assistant
+View and windows	the-view-tab
+View and windows	show-and-hide
+View and windows	zoom-and-pan
+View and windows	ruler-and-grid
+View and windows	use-the-grid
+View and windows	visual-aids
+View and windows	status-bar
+View and windows	customize-the-status-bar
+View and windows	present-a-drawing
+View and windows	drawing-explorer
+View and windows	shapesheet-window
+View and windows	options
+Files and formats	open-a-drawing
+Files and formats	reopen-drawings
+Files and formats	manage-the-recent-list
+Files and formats	save-a-drawing
+Files and formats	save-across-formats
+Files and formats	diacraft-files
+Files and formats	vsdx-files
+Files and formats	opendocument-drawings
+Files and formats	open-drawio-diagrams
+Files and formats	open-scene-json
+Files and formats	save-drawio-diagrams
+Files and formats	make-a-template
+Files and formats	stencil-files
+Files and formats	files-in-the-browser
+Files and formats	delete-a-drawing-file
+Files and formats	file-formats
+Files and formats	native-format
+Print and export	print-a-drawing
+Print and export	export-a-picture
+Print and export	export-a-web-page
+Automate	the-developer-tab
+Automate	shapesheet-design-tab
+Automate	use-diacraft-cli
+Automate	agents-and-mcp
+Automate	control-channel
+Automate	help-from-programs
+Automate	command-line
+Automate	agents
+Keyboard shortcuts	keyboard-shortcuts
+Keyboard shortcuts	all-commands
+Get help	troubleshooting
+Get help	get-help
+Get help	about-diacraft

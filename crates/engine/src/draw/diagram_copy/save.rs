@@ -9,12 +9,13 @@ use diacraft_doc::{Connect, Document, Owner, Page, Shape, ShapeRef, ShapeType, S
 use diacraft_mxfile::embed::Image;
 use diacraft_mxfile::write::Shape as Kind;
 use diacraft_mxfile::write_file::{BackgroundPage, File, FileCell, FileLimits, Page as FilePage, write_file, write_image_file};
+use diacraft_sort::SharedSort as _;
 
 use super::layers::Layers;
 use super::outline;
 use super::pages::{self, Sheet};
-use super::shape::{Mapper, Node};
-use super::{PX, data, picture, shape_refs};
+use super::shape::{Mapper, Node, parts_are_the_library_shapes};
+use super::{PX, data, edge, picture, shape_refs, tied};
 use crate::draw::Problem;
 use crate::draw::page_setup::measurement_units;
 use crate::draw::read::Reader;
@@ -115,7 +116,9 @@ fn written_drawing(
     let page_ids: data::PageIds = written_pages.iter().map(|p| (p.id, format!("p{}", p.id))).collect();
     let mut written = Written::default();
     let mut pictures = picture::Pictures::new(PICTURE_BYTES);
-    let mut file = File { agent: options.agent.clone(), compressed: options.compressed, vars: data::vars(doc), pages: Vec::new() };
+    // The time is the drawing's own, which a save has just given it and an export has not (W-R2).
+    let modified = doc.props.modified.as_deref().map(str::to_owned);
+    let mut file = File { agent: options.agent.clone(), modified, compressed: options.compressed, vars: data::vars(doc), pages: Vec::new() };
     let mut cells = 0usize;
     for page in &written_pages {
         let sheet = pages::sheet(&reader, page.id);
@@ -129,6 +132,7 @@ fn written_drawing(
             ids: HashMap::new(),
             refs: shape_refs(page),
             glue: HashMap::new(),
+            glued_to: page.connects.iter().map(|connect| connect.to_sheet).collect(),
             boxes: HashMap::new(),
             page_ids: page_ids.clone(),
             pictures,
@@ -258,11 +262,15 @@ fn one_page<'d>(
         let name = page_name.clone();
         mapper.written.note("drawio_write_order_changed", || name);
     }
+    // The `Connect` rows first: a one-dimensional group that is glued is an edge, whose members are not written.
+    for connect in page.connects.iter() {
+        mapper.glue.entry(connect.from_sheet).or_default().push(Connect::clone(connect));
+    }
     // Every cell and its id first, so that a connector names a shape written after it.
     let mut entries: Vec<Entry> = Vec::new();
     let mut ids = CellIds::default();
     let mut order: Vec<usize> = (0..tops.len()).collect();
-    order.sort_by_key(|i| places.get(*i).copied().unwrap_or(0));
+    order.shared_sort_by_key(|i| places.get(*i).copied().unwrap_or(0));
     for i in order {
         let (Some((node, _)), Some(place)) = (tops.get(i), places.get(i)) else { continue };
         let mut stack: Vec<(Node, String)> = vec![(node.clone(), layers.parent(*place))];
@@ -289,7 +297,10 @@ fn one_page<'d>(
                     mapper.count("drawio_write_layer_merged", shape);
                 }
             }
-            if let Some(members) = reader.resolver().effective_members(node.at()) {
+            if edge::group_way(&mapper, &node, shape) != Some(edge::GroupWay::Line)
+                && !parts_are_the_library_shapes(reader, &node.sheet(), shape)
+                && let Some(members) = reader.resolver().effective_members(node.at())
+            {
                 for member in members.into_iter().rev() {
                     stack.push((node.child(member), id.clone()));
                 }
@@ -297,20 +308,19 @@ fn one_page<'d>(
             entries.push(Entry { node, id, parent });
         }
     }
-    for connect in page.connects.iter().filter(|c| mapper.ids.contains_key(&c.from_sheet)) {
-        mapper.glue.entry(connect.from_sheet).or_default().push(Connect::clone(connect));
-    }
+    // Only the rows of connectors that are written are kept.
+    mapper.glue.retain(|from, _| mapper.ids.contains_key(from));
     let mut origins: HashMap<String, (f64, f64)> = HashMap::new();
-    let mut cells = Vec::with_capacity(entries.len());
+    let mut cells = tied::Cells::default();
     for Entry { node, id, parent } in entries {
         let origin = origins.get(&parent).copied().unwrap_or((0.0, 0.0));
-        let cell = mapper.cell(&node, id, parent, origin)?;
+        let (cell, text_cell) = mapper.cell(&node, id, parent, origin)?;
         if let Kind::Vertex { x, y, .. } = &cell.cell.shape {
             origins.insert(cell.cell.id.clone(), (origin.0 + x, origin.1 + y));
         }
-        cells.push(cell);
+        cells.push(cell, text_cell);
     }
-    Ok(((layers.cells, cells), (mapper.pictures, mapper.written)))
+    Ok(((layers.cells, cells.finish()), (mapper.pictures, mapper.written)))
 }
 
 #[cfg(test)]

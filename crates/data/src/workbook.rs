@@ -1,11 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_opc::xml::{self, El, Node};
 use diacraft_opc::{Limits, Package, Rel, XmlLimits};
 
+use crate::dates::{builtin_is_date, code_is_date, serial_date};
 use crate::range::{Address, Area, named_area};
-use crate::{Cell, Choice, Error, MAX_CELL_BYTES, MAX_CELLS, MAX_DEFINED_NAMES, MAX_ROWS, MAX_SHEETS, MAX_TABLE_TEXT_BYTES, SourceKind};
+use crate::{
+    Cell, Choice, Error, MAX_CELL_BYTES, MAX_CELL_STYLES, MAX_CELLS, MAX_DEFINED_NAMES, MAX_ROWS, MAX_SHEETS, MAX_TABLE_TEXT_BYTES, SourceKind,
+};
 
 fn xml_limits() -> XmlLimits {
     XmlLimits { max_depth: 48, max_nodes: 1_000_000, max_attr_bytes: MAX_CELL_BYTES }
@@ -34,7 +37,17 @@ pub(crate) struct Workbook {
     package: Package,
     sheets: Vec<String>,
     selections: Vec<(usize, Option<Area>)>,
+    values: Values,
+}
+
+/// What a cell's value is read with beside its own element.
+#[derive(Default)]
+struct Values {
     shared: Vec<Arc<str>>,
+    /// For each cell style (`cellXfs` entry of the styles part), whether its number format shows a date.
+    date_styles: Vec<bool>,
+    /// Serial dates count from 1904-01-01 (`workbookPr date1904`).
+    date1904: bool,
 }
 
 impl Workbook {
@@ -88,15 +101,20 @@ impl Workbook {
         if sheets.is_empty() {
             return Err(Error::Invalid("no worksheets"));
         }
-        let mut workbook = Self { package, sheets, selections, shared: Vec::new() };
+        let date1904 = book.child("workbookPr").and_then(|p| p.attr("date1904")).is_some_and(|v| matches!(v.trim(), "1" | "true"));
+        let mut workbook = Self { package, sheets, selections, values: Values { date1904, ..Values::default() } };
         workbook.add_names(&book, list, &mut choices)?;
+        if let Some(rel) = rels.items.iter().find(|r| relationship(r, "styles")) {
+            let tree = part(&workbook.package, rel.target.as_deref().ok_or(Error::Invalid("external style part"))?, "styleSheet")?;
+            workbook.values.date_styles = date_styles(&tree)?;
+        }
         if let Some(rel) = rels.items.iter().find(|r| relationship(r, "sharedStrings")) {
             let tree = part(&workbook.package, rel.target.as_deref().ok_or(Error::Invalid("external string table"))?, "sst")?;
             for item in tree.children_named("si") {
-                if workbook.shared.len() == MAX_CELLS {
+                if workbook.values.shared.len() == MAX_CELLS {
                     return Err(Error::Limit("shared strings"));
                 }
-                workbook.shared.push(rich_text(item)?);
+                workbook.values.shared.push(rich_text(item)?);
             }
         }
         Ok((workbook, choices))
@@ -128,13 +146,51 @@ impl Workbook {
         Ok(())
     }
 
-    pub fn rows(&self, index: usize) -> Result<Vec<Vec<Cell>>, Error> {
+    /// The rows of a selection, and how many of its cells hold a formula with no saved result.
+    pub fn rows(&self, index: usize) -> Result<(Vec<Vec<Cell>>, usize), Error> {
         let (sheet, area) = self.selections.get(index).ok_or(Error::Selection)?;
-        let path = self.sheets.get(*sheet).ok_or(Error::Selection)?;
+        self.sheet_rows(*sheet, *area)
+    }
+
+    /// As [`Workbook::rows`], for the rectangle `area` of the worksheet that is selection `index`.
+    pub fn area_rows(&self, index: usize, area: Area) -> Result<(Vec<Vec<Cell>>, usize), Error> {
+        let (sheet, _) = self.selections.get(index).ok_or(Error::Selection)?;
+        self.sheet_rows(*sheet, Some(area))
+    }
+
+    fn sheet_rows(&self, sheet: usize, area: Option<Area>) -> Result<(Vec<Vec<Cell>>, usize), Error> {
+        let path = self.sheets.get(sheet).ok_or(Error::Selection)?;
         let tree = part(&self.package, path, "worksheet")?;
         let data = tree.child("sheetData").ok_or(Error::Invalid("missing worksheet data"))?;
-        read_rows(data, *area, &self.shared)
+        read_rows(data, area, &self.values)
     }
+}
+
+/// Which cell styles show a date: the number format each `cellXfs` entry names, built in or written in `numFmts`.
+fn date_styles(tree: &El) -> Result<Vec<bool>, Error> {
+    let mut written = HashMap::new();
+    if let Some(formats) = tree.child("numFmts") {
+        for (index, el) in formats.children_named("numFmt").enumerate() {
+            if index >= MAX_CELL_STYLES {
+                return Err(Error::Limit("number formats"));
+            }
+            let id = el.attr("numFmtId").and_then(|v| v.trim().parse::<u32>().ok());
+            if let (Some(id), Some(code)) = (id, el.attr("formatCode")) {
+                written.insert(id, code_is_date(code));
+            }
+        }
+    }
+    let mut styles = Vec::new();
+    if let Some(list) = tree.child("cellXfs") {
+        for xf in list.children_named("xf") {
+            if styles.len() == MAX_CELL_STYLES {
+                return Err(Error::Limit("cell styles"));
+            }
+            let id = xf.attr("numFmtId").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+            styles.push(written.get(&id).copied().unwrap_or_else(|| builtin_is_date(id)));
+        }
+    }
+    Ok(styles)
 }
 
 fn source_name(el: &El) -> Result<&str, Error> {
@@ -174,38 +230,56 @@ fn append_value(el: &El, value: &mut String) -> Result<(), Error> {
     Ok(())
 }
 
-fn cell_value(el: &El, shared: &[Arc<str>]) -> Result<Cell, Error> {
+/// A cell's value, and whether it is a formula with no saved result, which reads as blank. A formula is never evaluated.
+fn cell_value(el: &El, values: &Values) -> Result<(Cell, bool), Error> {
     let kind = el.attr("t").unwrap_or("n");
     if kind == "inlineStr" {
         let inline = el.child("is").ok_or(Error::Invalid("missing inline string"))?;
-        return Ok(Cell::Text(rich_text(inline)?));
+        return Ok((Cell::Text(rich_text(inline)?), false));
     }
+    let formula = el.child("f").is_some();
     let Some(value) = el.child("v") else {
-        if el.child("f").is_some() {
-            return Err(Error::Invalid("formula has no cached value"));
-        }
-        return Ok(Cell::Blank);
+        return Ok((Cell::Blank, formula));
     };
     let mut raw = String::new();
     append_value(value, &mut raw)?;
-    match kind {
-        "str" => Ok(Cell::Text(raw.into())),
-        "d" => Ok(Cell::Date(raw.into())),
-        "e" => Ok(Cell::Error(raw.into())),
-        "b" => match raw.trim() {
-            "1" | "true" => Ok(Cell::Boolean(true)),
-            "0" | "false" => Ok(Cell::Boolean(false)),
-            _ => Err(Error::Invalid("invalid boolean cell")),
-        },
-        "n" => raw.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(Cell::Number).ok_or(Error::Invalid("invalid numeric cell")),
-        "s" => {
-            raw.trim().parse::<usize>().ok().and_then(|i| shared.get(i)).cloned().map(Cell::Text).ok_or(Error::Invalid("invalid shared string index"))
-        }
-        _ => Err(Error::Invalid("unknown cell type")),
+    // A program that did not calculate may write an empty value beside the formula. An empty text result is a text.
+    if formula && kind != "str" && raw.trim().is_empty() {
+        return Ok((Cell::Blank, true));
     }
+    let cell = match kind {
+        "str" => Cell::Text(raw.into()),
+        "d" => Cell::Date(raw.into()),
+        "e" => Cell::Error(raw.into()),
+        "b" => match raw.trim() {
+            "1" | "true" => Cell::Boolean(true),
+            "0" | "false" => Cell::Boolean(false),
+            _ => return Err(Error::Invalid("invalid boolean cell")),
+        },
+        "n" => {
+            let number = raw.trim().parse::<f64>().ok().filter(|n| n.is_finite()).ok_or(Error::Invalid("invalid numeric cell"))?;
+            // A workbook holds a date as a number, and says that it is one by the cell's style.
+            let style = el.attr("s").map_or(Some(0), |s| s.trim().parse::<usize>().ok());
+            let dated = style.and_then(|i| values.date_styles.get(i)).copied().unwrap_or(false);
+            match dated.then(|| serial_date(number, values.date1904)).flatten() {
+                Some(date) => Cell::Date(date.into()),
+                None => Cell::Number(number),
+            }
+        }
+        "s" => raw
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| values.shared.get(i))
+            .cloned()
+            .map(Cell::Text)
+            .ok_or(Error::Invalid("invalid shared string index"))?,
+        _ => return Err(Error::Invalid("unknown cell type")),
+    };
+    Ok((cell, false))
 }
 
-fn read_rows(data: &El, selected: Option<Area>, shared: &[Arc<str>]) -> Result<Vec<Vec<Cell>>, Error> {
+fn read_rows(data: &El, selected: Option<Area>, book: &Values) -> Result<(Vec<Vec<Cell>>, usize), Error> {
     if let Some(area) = selected {
         area.dimensions()?;
     }
@@ -214,6 +288,7 @@ fn read_rows(data: &El, selected: Option<Area>, shared: &[Arc<str>]) -> Result<V
     let mut last_row = 0usize;
     let mut n_cells = 0usize;
     let mut text_bytes = 0usize;
+    let mut blank_formulas = 0usize;
     for (index, row) in data.children_named("row").enumerate() {
         if index >= MAX_ROWS {
             return Err(Error::Limit("worksheet rows"));
@@ -243,10 +318,16 @@ fn read_rows(data: &El, selected: Option<Area>, shared: &[Arc<str>]) -> Result<V
             if selected.is_some_and(|area| !area.contains(a)) {
                 continue;
             }
+            let (value, uncalculated) = cell_value(cell, book)?;
+            blank_formulas += usize::from(uncalculated);
+            // Formatting-only cells do not extend the data rectangle in a whole-sheet selection. A formula with no saved result
+            // reads as blank but is data: it keeps its place.
+            if selected.is_none() && matches!(value, Cell::Blank) && !uncalculated {
+                continue;
+            }
             let bounds = used.get_or_insert(Area { first: a, last: a });
             bounds.extend(a);
             bounds.dimensions()?;
-            let value = cell_value(cell, shared)?;
             text_bytes += value.text_bytes();
             if text_bytes > MAX_TABLE_TEXT_BYTES {
                 return Err(Error::Limit("selected cell text bytes"));
@@ -265,5 +346,5 @@ fn read_rows(data: &El, selected: Option<Area>, shared: &[Arc<str>]) -> Result<V
             .ok_or(Error::Invalid("cell outside selection"))?;
         *slot = value;
     }
-    Ok(rows)
+    Ok((rows, blank_formulas))
 }

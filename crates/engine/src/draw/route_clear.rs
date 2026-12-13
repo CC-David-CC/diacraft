@@ -16,7 +16,7 @@
 //!
 //! The boxes are the only obstacles. Full routing (round every shape, spread parallel legs, the other styles) replaces this and nothing else.
 
-use super::route::{self, BEND_COST, Dir, JOG, P, STANDOFF, directions, dot, flaws, length_of, near, step, sub, tidy};
+use super::route::{self, BEND_COST, Dir, JOG, P, STANDOFF, Turn, directions, dot, flaws, length_of, near, step, sub, tidy};
 
 /// A shape's box on the page: its four corners, in order round it (either way).
 pub type Quad = [P; 4];
@@ -28,9 +28,9 @@ const INSET: f64 = 1.0e-6;
 /// it lies on a line a [`JOG`] from a box's edge, and a line nearer than this is no candidate.
 const CLEARANCE: f64 = 0.125;
 
-/// The points of a route that stays out of the boxes: [`route::route`], or the shortest way round when that enters one.
-pub fn route_clear(b: P, bdir: Option<Dir>, e: P, edir: Option<Dir>, begin_box: Option<&Quad>, end_box: Option<&Quad>) -> Vec<P> {
-    let plain = route::route(b, bdir, e, edir);
+/// The points of a route that stays out of the boxes: [`route::route`] (with its `turn`), or the shortest way round when that enters one.
+pub fn route_clear(b: P, bdir: Option<Dir>, e: P, edir: Option<Dir>, begin_box: Option<&Quad>, end_box: Option<&Quad>, turn: Option<Turn>) -> Vec<P> {
+    let plain = route::route(b, bdir, e, edir, turn);
     if !(b.0.is_finite() && b.1.is_finite() && e.0.is_finite() && e.1.is_finite()) || near(b, e) {
         return plain;
     }
@@ -245,12 +245,12 @@ mod tests {
     #[test]
     fn a_route_that_enters_no_box_is_the_plain_route() {
         let (a, b) = (rect(-0.75, -0.5, 1.5, 1.0), rect(3.25, -0.5, 1.5, 1.0));
-        let plain = route::route((0.75, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left));
-        assert_eq!(route_clear((0.75, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left), Some(&a), Some(&b)), plain);
+        let plain = route::route((0.75, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left), None);
+        assert_eq!(route_clear((0.75, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left), Some(&a), Some(&b), None), plain);
         // No boxes at all: the plain route for every pair of ends.
         for bd in [None, Some(Dir::Up), Some(Dir::Left)] {
             for ed in [None, Some(Dir::Right), Some(Dir::Down)] {
-                assert_eq!(route_clear((0.0, 0.0), bd, (3.0, 2.0), ed, None, None), route::route((0.0, 0.0), bd, (3.0, 2.0), ed));
+                assert_eq!(route_clear((0.0, 0.0), bd, (3.0, 2.0), ed, None, None, None), route::route((0.0, 0.0), bd, (3.0, 2.0), ed, None));
             }
         }
     }
@@ -259,7 +259,7 @@ mod tests {
     fn two_points_facing_out_of_the_far_side_go_round_the_shape_by_a_standoff_past_it() {
         // The begin shape's right point (0.75, 0) and the end shape's right point (4.75, 0): both face right, the end shape in the way.
         let (a, b) = (rect(-0.75, -0.5, 1.5, 1.0), rect(3.25, -0.5, 1.5, 1.0));
-        let r = route_clear((0.75, 0.0), Some(Dir::Right), (4.75, 0.0), Some(Dir::Right), Some(&a), Some(&b));
+        let r = route_clear((0.75, 0.0), Some(Dir::Right), (4.75, 0.0), Some(Dir::Right), Some(&a), Some(&b), None);
         assert!(!leg_enters(&r, &a) && !leg_enters(&r, &b), "{r:?}");
         assert_eq!(r.first(), Some(&(0.75, 0.0)));
         assert_eq!(r.last(), Some(&(4.75, 0.0)));
@@ -274,10 +274,10 @@ mod tests {
     fn the_shorter_side_is_the_one_taken() {
         let (a, b) = (rect(-0.75, -0.3, 1.5, 1.0), rect(3.25, -0.5, 1.5, 1.0));
         // The begin is at 0.2, above the middle of the end shape: over is shorter than under.
-        let over = route_clear((0.75, 0.2), Some(Dir::Right), (4.75, 0.0), Some(Dir::Right), Some(&a), Some(&b));
+        let over = route_clear((0.75, 0.2), Some(Dir::Right), (4.75, 0.0), Some(Dir::Right), Some(&a), Some(&b), None);
         assert!(over.iter().any(|p| p.1 > 0.5), "{over:?}");
         let (a, b) = (rect(-0.75, -0.7, 1.5, 1.0), rect(3.25, -0.5, 1.5, 1.0));
-        let under = route_clear((0.75, -0.2), Some(Dir::Right), (4.75, 0.0), Some(Dir::Right), Some(&a), Some(&b));
+        let under = route_clear((0.75, -0.2), Some(Dir::Right), (4.75, 0.0), Some(Dir::Right), Some(&a), Some(&b), None);
         assert!(under.iter().any(|p| p.1 < -0.5), "{under:?}");
     }
 
@@ -285,19 +285,19 @@ mod tests {
     fn an_end_inside_its_own_box_or_leaving_it_inwards_has_no_box_to_leave() {
         let (a, b) = (rect(-0.75, -0.5, 1.5, 1.0), rect(3.25, -0.5, 1.5, 1.0));
         // A point at the middle of the begin shape: the begin box is no obstacle, the route is the plain one.
-        let plain = route::route((0.0, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left));
-        assert_eq!(route_clear((0.0, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left), Some(&a), Some(&b)), plain);
+        let plain = route::route((0.0, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left), None);
+        assert_eq!(route_clear((0.0, 0.0), Some(Dir::Right), (3.25, 0.0), Some(Dir::Left), Some(&a), Some(&b), None), plain);
         // A point on the right edge that faces left, into the shape.
-        let into = route::route((0.75, 0.0), Some(Dir::Left), (3.25, 0.0), Some(Dir::Left));
-        assert_eq!(route_clear((0.75, 0.0), Some(Dir::Left), (3.25, 0.0), Some(Dir::Left), Some(&a), Some(&b)), into);
+        let into = route::route((0.75, 0.0), Some(Dir::Left), (3.25, 0.0), Some(Dir::Left), None);
+        assert_eq!(route_clear((0.75, 0.0), Some(Dir::Left), (3.25, 0.0), Some(Dir::Left), Some(&a), Some(&b), None), into);
     }
 
     #[test]
     fn when_nothing_is_clear_the_plain_route_stands() {
         // The end shape holds the begin point's standoff and the shapes overlap: every candidate enters a box.
         let (a, b) = (rect(0.0, -0.5, 4.0, 1.0), rect(1.0, -0.5, 4.0, 1.0));
-        let plain = route::route((4.0, 0.0), Some(Dir::Right), (5.0, 0.0), Some(Dir::Right));
-        let r = route_clear((4.0, 0.0), Some(Dir::Right), (5.0, 0.0), Some(Dir::Right), Some(&a), Some(&b));
+        let plain = route::route((4.0, 0.0), Some(Dir::Right), (5.0, 0.0), Some(Dir::Right), None);
+        let r = route_clear((4.0, 0.0), Some(Dir::Right), (5.0, 0.0), Some(Dir::Right), Some(&a), Some(&b), None);
         assert!(r.len() >= 2 && r.len() <= route::MAX_POINTS);
         assert!(r == plain || (!leg_enters(&r, &a) || !leg_enters(&r, &b)), "{r:?}");
     }
@@ -306,7 +306,7 @@ mod tests {
     fn hostile_numbers_do_not_panic_or_grow() {
         let q = rect(0.0, 0.0, 1.0, 1.0);
         for bad in [f64::NAN, f64::INFINITY, -f64::INFINITY, 1.0e300, -1.0e300] {
-            let r = route_clear((bad, 0.0), Some(Dir::Right), (0.0, bad), Some(Dir::Up), Some(&q), Some(&q));
+            let r = route_clear((bad, 0.0), Some(Dir::Right), (0.0, bad), Some(Dir::Up), Some(&q), Some(&q), None);
             assert!(r.len() <= route::MAX_POINTS);
             let r = route_clear(
                 (0.0, 0.5),
@@ -314,6 +314,7 @@ mod tests {
                 (2.0, 0.5),
                 Some(Dir::Right),
                 Some(&[(bad, 0.0), (1.0, bad), (0.0, 1.0), (bad, bad)]),
+                None,
                 None,
             );
             assert!(r.len() <= route::MAX_POINTS);
@@ -330,9 +331,9 @@ mod tests {
         let mut detoured = 0;
         for (i, &bp) in begins.iter().enumerate() {
             for (j, &ep) in ends.iter().enumerate() {
-                let r = route_clear(bp, Some(dirs[i]), ep, Some(dirs[j]), Some(&a), Some(&b));
+                let r = route_clear(bp, Some(dirs[i]), ep, Some(dirs[j]), Some(&a), Some(&b), None);
                 assert!((2..=route::MAX_POINTS).contains(&r.len()), "{r:?}");
-                let plain = route::route(bp, Some(dirs[i]), ep, Some(dirs[j]));
+                let plain = route::route(bp, Some(dirs[i]), ep, Some(dirs[j]), None);
                 if r != plain {
                     detoured += 1;
                     assert_eq!(flaws(&r), 0, "{r:?}");

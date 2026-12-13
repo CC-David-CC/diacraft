@@ -46,20 +46,10 @@ fn extra_of(spec: &MasterSpec) -> Option<&'static spec::Extra> {
     table.binary_search_by_key(&spec.identity, |e| e.identity).ok().and_then(|at| table.get(at))
 }
 
-/// The writes of a drag of a control handle the family gives a law of its own: an evidence marker's measuring handle let go on a Reference point;
-/// `None` for every other drag.
-pub(super) fn control_drag_writes(
-    spec: &MasterSpec,
-    doc: &diacraft_doc::Document,
-    page: u32,
-    id: u32,
-    row: &str,
-    delta: (f64, f64),
-) -> Option<serde_json::Value> {
-    if !extra_of(spec).is_some_and(|extra| extra.measure) {
-        return None;
-    }
-    evidence::control_drag_writes(doc, page, id, row, delta)
+/// Whether the family's tables make `spec` a marker that measures from a reference point: for the test that holds the hooks' table to them.
+#[cfg(test)]
+pub(in crate::stencil) fn measures(spec: &MasterSpec) -> bool {
+    extra_of(spec).is_some_and(|extra| extra.measure)
 }
 
 /// The finisher of the family: what a master's shape holds besides the generic build ([`finish`]). Any other family's master is left as it is.

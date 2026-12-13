@@ -288,6 +288,46 @@ pub struct Archive<'a> {
     scratch: Vec<u8>,
 }
 
+/// An [`Archive`] that holds none of the bytes it was read from ([`Archive::detach`]): the rows, what was judged of them, which have been read and what
+/// that came to. It is the archive again once it is given the same bytes ([`Detached::attach`]).
+pub struct Detached {
+    len: usize,
+    entries: Vec<Entry>,
+    read: Vec<bool>,
+    rows: usize,
+    after: usize,
+    directory_start: usize,
+    starts: Vec<usize>,
+    tail: Tail,
+    max_ratio: u64,
+    max_package_bytes: u64,
+    total: u64,
+}
+
+impl Detached {
+    /// The archive again, over `bytes`, which are the bytes it was read from. Nothing is read: the directory is the one that was judged, and the
+    /// package total is where it was left. Bytes of another length are `zip_corrupt`.
+    pub fn attach(self, bytes: &[u8]) -> Result<Archive<'_>, ContainerError> {
+        if bytes.len() != self.len {
+            return Err(corrupt("the bytes are not the ones the archive was read from".to_owned()));
+        }
+        Ok(Archive {
+            bytes,
+            entries: self.entries,
+            read: self.read,
+            rows: self.rows,
+            after: self.after,
+            directory_start: self.directory_start,
+            starts: self.starts,
+            tail: self.tail,
+            max_ratio: self.max_ratio,
+            max_package_bytes: self.max_package_bytes,
+            total: self.total,
+            scratch: Vec::new(),
+        })
+    }
+}
+
 impl<'a> Archive<'a> {
     /// Reads the archive in `bytes` within `limits`, with the [`Plain`] judge. Nothing is inflated yet.
     pub fn read(bytes: &'a [u8], limits: &Limits) -> Result<Archive<'a>, ContainerError> {
@@ -336,6 +376,24 @@ impl<'a> Archive<'a> {
     /// The entries kept, given up: for a caller that has inflated what it wants and keeps the names.
     pub fn into_entries(self) -> Vec<Entry> {
         self.entries
+    }
+
+    /// The archive without the bytes of the file: for a caller that keeps the file and asks for its entries later, one at a time, without reading the
+    /// directory again. [`Detached::attach`] gives the archive back over those bytes. The scratch buffer of the inflater is let go.
+    pub fn detach(self) -> Detached {
+        Detached {
+            len: self.bytes.len(),
+            entries: self.entries,
+            read: self.read,
+            rows: self.rows,
+            after: self.after,
+            directory_start: self.directory_start,
+            starts: self.starts,
+            tail: self.tail,
+            max_ratio: self.max_ratio,
+            max_package_bytes: self.max_package_bytes,
+            total: self.total,
+        }
     }
 
     /// The index of the first entry kept under exactly `name`.

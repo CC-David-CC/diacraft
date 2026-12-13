@@ -689,4 +689,18 @@ mod tests {
         assert!(found.examined <= 48 * 10 + 1, "examined {}", found.examined);
         assert!(found.items.len() <= 64);
     }
+
+    /// A shape of a themed page draws the line its theme gives it, and the index says so. Its `LinePattern` holds the theme's marker, read as the
+    /// picture reads it: read as 0, every shape of a Basic Flowchart drawing was one with no line, and was passed over by the alignment of the adopted policy.
+    #[test]
+    fn a_shape_whose_line_the_theme_gives_draws_a_line() {
+        let mut s = crate::Session::new();
+        s.execute("file.new", &serde_json::json!({"template": "basic_flowchart", "units": "us"})).unwrap();
+        let page = s.document().unwrap().first_foreground_page().unwrap().id;
+        let made =
+            s.execute("shape.drop", &serde_json::json!({"master": "Process", "stencil": "flowchart", "page": page, "x": 3.0, "y": 3.0})).unwrap();
+        let id = u32::try_from(made["id"].as_u64().unwrap()).unwrap();
+        let index = ShapeIndex::build(s.document().unwrap(), page, 1.0, MAX_INDEXED);
+        assert!(index.find(id).unwrap().line, "the Process draws its theme's line");
+    }
 }

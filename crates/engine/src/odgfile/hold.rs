@@ -135,7 +135,8 @@ impl Sizer {
         bytes.saturating_add((section.raw.iter().count() as u64 + section.passthrough.iter().count() as u64).saturating_mul(NODE_BYTES))
     }
 
-    fn sheet(&mut self, sheet: &Sheet) -> u64 {
+    /// What a sheet holds: every cell, row and section, and the attributes and nodes it keeps.
+    pub(crate) fn sheet(&mut self, sheet: &Sheet) -> u64 {
         self.sheet_beside(sheet, None)
     }
 
@@ -453,6 +454,9 @@ impl Unshared {
         }
         if !Arc::ptr_eq(&old.title, &new.title) {
             self.add(ARC + old.title.len() as u64);
+        }
+        if !Arc::ptr_eq(&old.data_sets, &new.data_sets) {
+            self.add(old.data_sets.unshared_bytes(&new.data_sets));
         }
         if !Arc::ptr_eq(&old.props, &new.props) {
             self.add(

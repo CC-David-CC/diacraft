@@ -5,12 +5,13 @@
 use std::sync::{Arc, Mutex};
 
 use diacraft_render::{Rendered, Renderer};
-use diacraft_ui_egui::render_worker::{Drawer, Job, MakeDrawer};
+use diacraft_ui_egui::DiacraftApp;
+use diacraft_ui_egui::render_worker::{Drawer, Job, MakeDrawer, bundled_drawer};
 use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, Rect, TouchPhase, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
-use crate::support::{Rest, Window, click, drawing_window, elements_named, input, move_to, run_command};
+use crate::support::{Rest, Window, click, drawing_window, elements_named, fast_window_with, input, move_to, press, run_command};
 
 fn pages(w: &Window) -> Vec<(u32, String, bool, Option<u32>)> {
     w.state().session().document().unwrap().pages.iter().map(|p| (p.id, p.name.to_string(), p.background, p.back_page)).collect()
@@ -81,7 +82,7 @@ fn duplicate_this_page_in_the_new_page_menu_copies_the_page_in_view_and_shows_th
     assert!(!node.accesskit_node().is_disabled(), "the row works now");
     node.click();
     w.rest();
-    assert_eq!(names(&w), ["Page-1", "Page-1-2"]);
+    assert_eq!(names(&w), ["Page-1", "Page-2"], "the copy has the name a new page has");
     assert_eq!(shown_page(&w), 2, "the copy is the page on view");
     assert_eq!(w.state().session().document().unwrap().page(2).unwrap().shapes.len(), before);
     // The status bar counts it, and one Undo takes the copy away and goes back to the page it was made from.
@@ -127,34 +128,334 @@ fn background_page_in_the_new_page_menu_adds_a_background_page_and_shows_it_afte
     assert_eq!(names(&w), ["Background-1", "Background-2", "Page-1"]);
 }
 
+/// A window on the Insert tab whose page on view is a second page set to A4 landscape in millimetres, unlike the first (Letter, in inches), so that a new page
+/// that copies the first page, or nothing, is told apart.
+fn on_an_a4_landscape_page_in_millimetres() -> Window {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "page.add", json!({}));
+    run_command(&mut w, "page.select", json!({"id": 2}));
+    run_command(&mut w, "page.size", json!({"preset": "a4", "page": 2}));
+    run_command(&mut w, "page.orientation", json!({"orientation": "landscape", "page": 2}));
+    run_command(&mut w, "page.units", json!({"units": "mm", "page": 2}));
+    run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+    w
+}
+
+/// A third page was added with the setup of the page that was on view and is on view now, and the press was one undo step, "New Page", which takes it away.
+fn assert_a_page_like_the_one_on_view_was_added_and_shown(w: &mut Window) {
+    assert_eq!(names(w), ["Page-1", "Page-2", "Page-3"], "one page is added, after the others");
+    assert_eq!(shown_page(w), 3, "the new page is on view");
+    let setup = w.state_mut().execute("page.setup", &json!({"page": 3})).unwrap();
+    assert_eq!(
+        (&setup["size"]["id"], &setup["orientation"], &setup["units"]["code"]),
+        (&json!("a4"), &json!("landscape"), &json!("MM")),
+        "it has the setup of the page that was on view"
+    );
+    assert_eq!(w.state().session().history().unwrap().next_undo_label(), Some("New Page"));
+    run_command(w, "edit.undo", json!({}));
+    assert_eq!(names(w), ["Page-1", "Page-2"], "one Undo takes the page away and nothing else");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
 #[test]
-fn blank_page_in_the_new_page_menu_is_like_the_page_in_view() {
-    let mut w = insert_menu();
-    w.state_mut().execute("page.size", &json!({"preset": "a4"})).unwrap();
+fn blank_page_in_the_new_page_menu_adds_a_page_like_the_page_in_view_and_shows_it() {
+    let mut w = on_an_a4_landscape_page_in_millimetres();
+    w.get_by_label("New Page options").click();
+    w.step();
+    w.step();
     w.get_by_label("Blank Page").click();
     w.rest();
-    assert_eq!(w.state_mut().execute("page.setup", &json!({"page": 2})).unwrap()["size"]["id"], "a4");
-    assert_eq!(shown_page(&w), 1, "the page in view stays, as it does for the plus of the tab row");
+    assert_a_page_like_the_one_on_view_was_added_and_shown(&mut w);
+}
+
+#[test]
+fn the_face_of_new_page_adds_a_page_like_the_page_in_view_and_shows_it() {
+    let mut w = on_an_a4_landscape_page_in_millimetres();
+    press(&mut w, "ribbon.Insert.BlankPageInsertMenu.main");
+    w.rest();
+    assert_a_page_like_the_one_on_view_was_added_and_shown(&mut w);
+}
+
+/// Unlike Shift+F11, which is quiet on a background page, New Page works there: the new page is not a background, has the setup of the one on view and is shown.
+#[test]
+fn new_page_with_a_background_page_on_view_adds_a_page_that_is_not_one_and_shows_it() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "page.add", json!({"background": true}));
+    run_command(&mut w, "page.select", json!({"id": 2}));
+    run_command(&mut w, "page.size", json!({"preset": "a4", "page": 2}));
+    run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+    press(&mut w, "ribbon.Insert.BlankPageInsertMenu.main");
+    w.rest();
+    assert_eq!(shown_page(&w), 3, "the new page is on view");
+    let setup = w.state_mut().execute("page.setup", &json!({"page": 3})).unwrap();
+    assert_eq!((&setup["background"], &setup["size"]["id"]), (&json!(false), &json!("a4")));
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// New Page and Blank Page take the background page of the page on view, and the tabs put the new page before the background pages.
+#[test]
+fn new_page_and_blank_page_take_the_background_of_the_page_on_view() {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "page.add", json!({"name": "Page-2"}));
+    run_command(&mut w, "page.add", json!({"name": "Page-3", "background": true}));
+    run_command(&mut w, "page.add", json!({"name": "Page-4", "background": true}));
+    run_command(&mut w, "page.background", json!({"page": 1, "background": 3}));
+    run_command(&mut w, "page.background", json!({"page": 2, "background": 4}));
+    run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+    assert_eq!(shown_page(&w), 1, "Page-1 is on view");
+
+    press(&mut w, "ribbon.Insert.BlankPageInsertMenu.main");
+    w.rest();
+    assert_eq!(shown_page(&w), 5, "New Page's own part shows the new page");
+    let setup = w.state_mut().execute("page.setup", &json!({"page": 5})).unwrap();
+    assert_eq!(setup["back_page"], 3, "Page Setup's background is Page-3");
+    let mut tabs = elements_named(&w, "page-tab.");
+    tabs.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
+    assert_eq!(
+        tabs.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(),
+        ["page-tab.1", "page-tab.2", "page-tab.5", "page-tab.3", "page-tab.4"],
+        "after the last foreground page, before the background pages"
+    );
+    w.get_by_label("Page 3 of 5");
+
+    // Blank Page does the same: one undo takes the page away, and the menu's row adds it again.
+    run_command(&mut w, "edit.undo", json!({}));
+    w.get_by_label("New Page options").click();
+    w.step();
+    w.step();
+    w.get_by_label("Blank Page").click();
+    w.rest();
+    assert_eq!(shown_page(&w), 5);
+    let setup = w.state_mut().execute("page.setup", &json!({"page": 5})).unwrap();
+    assert_eq!(setup["back_page"], 3);
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The plus at the end of the page tabs adds a page like the page on view and shows it, as New Page, Blank Page, Insert and Shift+F11 do.
+#[test]
+fn the_plus_in_the_page_tabs_adds_a_page_like_the_page_in_view_and_shows_it() {
+    let mut w = on_an_a4_landscape_page_in_millimetres();
+    press(&mut w, "page-tabs.add");
+    w.rest();
+    assert_a_page_like_the_one_on_view_was_added_and_shown(&mut w);
+}
+
+/// Pictures of the window before and after New Page's own part, written to the folder `NEWPAGE_SHOTS` names, for a person to look at, in a wide and a narrow window. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of New Page to NEWPAGE_SHOTS, for a person to look at"]
+fn a_look_at_new_page() {
+    let dir = std::path::PathBuf::from(std::env::var_os("NEWPAGE_SHOTS").expect("NEWPAGE_SHOTS names the folder to write to"));
+    for (size, name) in [([1280.0_f32, 800.0_f32], "wide"), ([820.0, 640.0], "narrow")] {
+        let textures = crate::stencils::Textures::default();
+        let app = DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None).with_inline_pictures(bundled_drawer());
+        let mut w = fast_window_with(app, size, textures.clone());
+        w.rest();
+        run_command(&mut w, "page.size", json!({"preset": "a4"}));
+        run_command(&mut w, "page.orientation", json!({"orientation": "landscape"}));
+        run_command(&mut w, "page.units", json!({"units": "mm"}));
+        run_command(&mut w, "shape.drop", json!({"master": "rectangle", "page": 1, "x": 3.0, "y": 3.0}));
+        run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+        let shot = |w: &Window, what: &str| crate::stencils::save_png(&dir.join(format!("{name}-{what}.png")), crate::stencils::paint(w, &textures));
+        shot(&w, "1-before");
+        press(&mut w, "ribbon.Insert.BlankPageInsertMenu.main");
+        w.rest();
+        shot(&w, "2-after-new-page");
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------: the routes that make a page
+
+/// The drawing: Page-1 and Page-2, and the background pages Page-3 (Page-1's) and Page-4 (Page-2's), Page-1 on view.
+fn v36_window() -> Window {
+    let mut w = drawing_window([1280.0, 800.0]);
+    run_command(&mut w, "page.add", json!({"name": "Page-2"}));
+    run_command(&mut w, "page.add", json!({"name": "Page-3", "background": true}));
+    run_command(&mut w, "page.add", json!({"name": "Page-4", "background": true}));
+    run_command(&mut w, "page.background", json!({"page": 1, "background": 3}));
+    run_command(&mut w, "page.background", json!({"page": 2, "background": 4}));
+    run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+    assert_eq!(shown_page(&w), 1, "Page-1 is on view");
+    w
+}
+
+/// The pages as the tabs show them, left to right.
+fn tab_names(w: &mut Window) -> Vec<String> {
+    let mut tabs = elements_named(w, "page-tab.");
+    tabs.retain(|(name, ..)| name.strip_prefix("page-tab.").is_some_and(|id| id.parse::<u32>().is_ok()));
+    tabs.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
+    let doc = w.state().session().document().unwrap();
+    tabs.iter()
+        .map(|(name, ..)| {
+            let id: u32 = name.strip_prefix("page-tab.").unwrap().parse().unwrap();
+            doc.page(id).unwrap().name.to_string()
+        })
+        .collect()
+}
+
+fn next_undo(w: &Window) -> Option<String> {
+    w.state().session().history().unwrap().next_undo_label().map(str::to_owned)
+}
+
+fn back_of(w: &mut Window, page: u32) -> serde_json::Value {
+    w.state_mut().execute("page.setup", &json!({"page": page})).unwrap()["back_page"].clone()
+}
+
+const FOUR: [&str; 4] = ["Page-1", "Page-2", "Page-3", "Page-4"];
+
+/// The plus with Page-1 on view gives Page-5 with background Page-3, the tabs Page-1, Page-2, Page-5, Page-3, Page-4, and "New Page"; one Undo gives back the four tabs.
+#[test]
+fn the_plus_adds_page_5_with_the_background_of_the_page_on_view_after_the_last_foreground_page_in_a_step_called_new_page() {
+    let mut w = v36_window();
+    press(&mut w, "page-tabs.add");
+    w.rest();
+    assert_eq!(shown_page(&w), 5);
+    assert_eq!(back_of(&mut w, 5), json!(3));
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+    assert_eq!(next_undo(&w).as_deref(), Some("New Page"));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(tab_names(&mut w), FOUR, "one Undo gives back the four tabs");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Shift+F11 does the same as the plus.
+#[test]
+fn shift_f11_adds_page_5_the_way_the_plus_does() {
+    let mut w = v36_window();
+    run_command(&mut w, "window.insertPage", json!({}));
+    assert_eq!(shown_page(&w), 5);
+    assert_eq!(back_of(&mut w, 5), json!(3));
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+    assert_eq!(next_undo(&w).as_deref(), Some("New Page"));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(tab_names(&mut w), FOUR);
+}
+
+/// New Page's own part with the background page Page-3 on view makes a foreground Page-5 with no background, "New Page".
+#[test]
+fn new_page_from_a_background_page_makes_a_foreground_page_5_with_no_background_in_a_step_called_new_page() {
+    let mut w = v36_window();
+    run_command(&mut w, "page.select", json!({"id": 3}));
+    press(&mut w, "ribbon.Insert.BlankPageInsertMenu.main");
+    w.rest();
+    assert_eq!(shown_page(&w), 5);
+    assert_eq!(back_of(&mut w, 5), serde_json::Value::Null);
+    assert!(!w.state().session().document().unwrap().page(5).unwrap().background);
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+    assert_eq!(next_undo(&w).as_deref(), Some("New Page"));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(tab_names(&mut w), FOUR);
+}
+
+/// A right click on Page-1's tab, Insert and OK gives Page-5 with background Page-3 right after Page-1, and "Insert Page".
+#[test]
+fn a_tabs_insert_puts_the_new_page_right_after_that_tab_in_a_step_called_insert_page() {
+    let mut w = v36_window();
+    // The page on view is Page-2, to show that the tab clicked, not the page on view, is the place.
+    run_command(&mut w, "page.select", json!({"id": 2}));
+    right_click_on(&mut w, "page-tab.1");
+    click_on(&mut w, "page-menu.Insert");
+    assert_eq!(w.state().window_state()["pageSetup"], "Page Properties", "Page Setup opens on the new page");
+    assert_eq!(shown_page(&w), 5, "the new page is shown");
+    press(&mut w, "pagesetup.ok");
+    w.rest();
+    assert_eq!(back_of(&mut w, 5), json!(3), "Page-1's background page, which Page Setup showed and OK kept");
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-5", "Page-2", "Page-3", "Page-4"]);
+    assert_eq!(next_undo(&w).as_deref(), Some("Insert Page"));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(tab_names(&mut w), FOUR, "one Undo gives back the four tabs");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A tab's Insert on the last page that is not a background puts the page after it, and on a background page's tab, which has no place among those, after the last of them.
+#[test]
+fn a_tabs_insert_on_the_last_foreground_tab_and_on_a_background_tab() {
+    let mut w = v36_window();
+    right_click_on(&mut w, "page-tab.2");
+    click_on(&mut w, "page-menu.Insert");
+    press(&mut w, "pagesetup.ok");
+    w.rest();
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-2", "Page-5", "Page-3", "Page-4"]);
+    assert_eq!(back_of(&mut w, 5), json!(4), "Page-2's background page");
+    right_click_on(&mut w, "page-tab.3");
+    click_on(&mut w, "page-menu.Insert");
+    press(&mut w, "pagesetup.ok");
+    w.rest();
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-2", "Page-5", "Page-6", "Page-3", "Page-4"]);
+    assert_eq!(back_of(&mut w, 6), serde_json::Value::Null, "a background page gives no background");
+    assert_eq!(next_undo(&w).as_deref(), Some("Insert Page"));
+}
+
+/// Duplicate This Page from Page-1 gives Page-5 with background Page-3 right after Page-1, and "Duplicate Page". The tab menu's Duplicate runs the same command.
+#[test]
+fn duplicate_this_page_and_the_tabs_duplicate_make_page_5_right_after_the_source_in_a_step_called_duplicate_page() {
+    let mut w = v36_window();
+    w.get_by_label("New Page options").click();
+    w.step();
+    w.step();
+    w.get_by_label("Duplicate This Page").click();
+    w.rest();
+    assert_eq!(shown_page(&w), 5, "the copy is shown");
+    assert_eq!(back_of(&mut w, 5), json!(3));
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-5", "Page-2", "Page-3", "Page-4"]);
+    assert_eq!(next_undo(&w).as_deref(), Some("Duplicate Page"));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(tab_names(&mut w), FOUR, "one Undo gives back the four tabs");
+    // The tab menu's Duplicate does the same.
+    right_click_on(&mut w, "page-tab.1");
+    click_on(&mut w, "page-menu.Duplicate");
+    assert_eq!(tab_names(&mut w), ["Page-1", "Page-5", "Page-2", "Page-3", "Page-4"]);
+    assert_eq!(back_of(&mut w, 5), json!(3));
+    assert_eq!(next_undo(&w).as_deref(), Some("Duplicate Page"));
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Pictures of the window with the four tabs of V36 and after a tab's Insert and Duplicate This Page, written to the folder `NEWPAGE_SHOTS` names, for a person to look at. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the page tabs to NEWPAGE_SHOTS, for a person to look at"]
+fn a_look_at_the_page_routes() {
+    let dir = std::path::PathBuf::from(std::env::var_os("NEWPAGE_SHOTS").expect("NEWPAGE_SHOTS names the folder to write to"));
+    let textures = crate::stencils::Textures::default();
+    let app = DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None).with_inline_pictures(bundled_drawer());
+    let mut w = fast_window_with(app, [1280.0_f32, 800.0_f32], textures.clone());
+    w.rest();
+    run_command(&mut w, "page.add", json!({"name": "Page-2"}));
+    run_command(&mut w, "page.add", json!({"name": "Page-3", "background": true}));
+    run_command(&mut w, "page.add", json!({"name": "Page-4", "background": true}));
+    run_command(&mut w, "page.background", json!({"page": 1, "background": 3}));
+    run_command(&mut w, "page.background", json!({"page": 2, "background": 4}));
+    run_command(&mut w, "window.tab", json!({"tab": "Insert"}));
+    let shot = |w: &Window, what: &str| crate::stencils::save_png(&dir.join(format!("{what}.png")), crate::stencils::paint(w, &textures));
+    shot(&w, "1-four-tabs");
+    right_click_on(&mut w, "page-tab.1");
+    shot(&w, "2-tab-menu");
+    click_on(&mut w, "page-menu.Insert");
+    press(&mut w, "pagesetup.ok");
+    w.rest();
+    shot(&w, "3-after-insert-on-page-1");
+    run_command(&mut w, "edit.undo", json!({}));
+    right_click_on(&mut w, "page-tab.1");
+    click_on(&mut w, "page-menu.Duplicate");
+    shot(&w, "4-after-duplicate-of-page-1");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------- the page tab's menu
 
 #[test]
-fn the_page_tab_menu_has_six_rows_and_each_one_works_or_says_why_not() {
+fn the_page_tab_menu_has_its_rows_and_each_one_works_or_says_why_not() {
     let mut w = drawing_window([1280.0, 800.0]);
     right_click_on(&mut w, "page-tab.1");
     let mut rows = elements_named(&w, "page-menu.");
     rows.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
     let listed: Vec<&str> = rows.iter().map(|(n, ..)| n.strip_prefix("page-menu.").unwrap()).collect();
-    assert_eq!(listed, ["Insert", "Delete", "Rename", "Duplicate", "Page Setup...", "Reorder Pages..."]);
+    assert_eq!(listed, ["Insert", "Delete", "Rename", "Duplicate", "Copy Page as Picture", "Page Setup...", "Reorder Pages..."]);
     let enabled: Vec<bool> = rows.iter().map(|(.., e)| *e).collect();
-    assert_eq!(enabled, [true, false, true, true, true, false], "one page: nothing to delete or to put in order, and Duplicate works");
+    assert_eq!(enabled, [true, false, true, true, true, true, false], "one page: nothing to delete or to put in order, and Duplicate works");
     // Duplicate copies the page and shows the copy.
     crate::editing::key(&mut w, egui::Key::Escape, Modifiers::NONE);
     two_shapes(&mut w);
     right_click_on(&mut w, "page-tab.1");
     click_on(&mut w, "page-menu.Duplicate");
-    assert_eq!(names(&w), ["Page-1", "Page-1-2"]);
+    assert_eq!(names(&w), ["Page-1", "Page-2"]);
     assert_eq!(shown_page(&w), 2);
     assert_eq!(w.state().session().document().unwrap().page(2).unwrap().shapes.len(), 2);
     // With two pages the other two rows work.
@@ -181,7 +482,7 @@ fn the_tab_menu_of_a_background_page_and_of_the_only_page_that_is_not_one() {
     // Duplicate of page 1 copies it and shows the copy (page 3: the background page is page 2).
     click_on(&mut w, "page-menu.Duplicate");
     assert_eq!(shown_page(&w), 3);
-    assert_eq!(names(&w), ["VBackground-1", "Page-1", "Page-1-2"], "the copy is right after its source, the background first in the model");
+    assert_eq!(names(&w), ["VBackground-1", "Page-1", "Page-3"], "the copy is right after its source, the background first in the model");
 }
 
 #[test]

@@ -167,6 +167,8 @@ const THE_DOCUMENT: &str = "the document";
 struct Housekeeping<'a> {
     /// DiaCraft's generator in `office:meta`: an edited save writes it, an unedited one does not.
     generator: bool,
+    /// The time of the save, written as `dc:date` beside the generator (`WriteOptions::modified`).
+    modified: Option<&'a str>,
     /// The kind asked for, when the root does not say it.
     media: Option<Variant>,
     /// What the root says now, which [`Head`] found in the document as it was given: where its start tag and its `office:mimetype` value lie, and the
@@ -179,12 +181,12 @@ struct Housekeeping<'a> {
 
 /// The document with the last pass made (see the module documentation): `None` when nothing is to be written.
 fn housekeeping(bytes: &[u8], wants: &Housekeeping<'_>, limits: &Limits, work: &mut WriteWork) -> Result<Option<Vec<u8>>, WriteError> {
-    if !wants.generator && wants.media.is_none() && !wants.write_extension {
+    if !wants.generator && wants.modified.is_none() && wants.media.is_none() && !wants.write_extension {
         return Ok(None);
     }
     let words = "a change to a flat document that cannot be scanned (it is written in UTF-16, or its XML is not well-formed)";
     let FlatPlan { mut splicer, root_open_end, root_close_start, root_bound, extension } =
-        meta::plan_flat(bytes, wants.generator, limits, work)?.ok_or(WriteError::Unsupported(words))?;
+        meta::plan_flat(bytes, wants.generator, wants.modified, limits, work)?.ok_or(WriteError::Unsupported(words))?;
     // The kind asked for, on the root's `office:mimetype`: its value replaced where it lies, or the attribute added to the root's start tag.
     if let Some(variant) = wants.media {
         let media = escape_value(variant.media_type(), b'"');
@@ -229,7 +231,7 @@ fn housekeeping(bytes: &[u8], wants: &Housekeeping<'_>, limits: &Limits, work: &
             if !declared && !known {
                 work.charge_attribute(limits)?;
                 splicer.insert(root_open_end.saturating_sub(1), format!(" xmlns:{prefix}=\"{}\"", diacraft_doc::DIACRAFT_URN));
-            } else if !declared && on_root.is_some_and(|uri| !diacraft_doc::is_diacraft_urn(uri)) {
+            } else if !declared && on_root.is_some_and(|uri| uri != diacraft_doc::DIACRAFT_URN) {
                 return Err(WriteError::Unsupported("DiaCraft's extension in a prefix that the document's root binds to another namespace"));
             }
         }
@@ -320,6 +322,12 @@ fn write_flat(doc: &Document, original: &OriginalPackage<'_>, options: &WriteOpt
     work.memory_cap = limits.max_write_memory;
     let baseline_limits = save_limits(limits, original.index.read_cost(), &beside)?;
     let (baseline, report) = read(bytes, &baseline_limits).map_err(|e| baseline_error(e, &baseline_limits, limits))?;
+    // The markers the file's data gave the drawing read are taken out of it as they are of the model.
+    let (baseline, base_markers) = match crate::delmarkers::take(&baseline) {
+        Some((without, markers)) => (without, std::sync::Arc::new(markers)),
+        None => (baseline, std::sync::Arc::default()),
+    };
+    work.base_del_markers = base_markers;
     let cost = report.work.cost();
     work.estimated_memory = work.estimated_memory.max(beside.holds(&cost));
     check_memory(&cost, &beside, limits)?;
@@ -345,7 +353,9 @@ fn write_flat(doc: &Document, original: &OriginalPackage<'_>, options: &WriteOpt
     drop(baseline);
     if !diff.any() && !extension_changed {
         // The document as given, and only the root's media type changed when a kind was asked for: the model is not edited either way.
-        let wants = Housekeeping { media, head: head.as_ref(), ..Housekeeping::default() };
+        // An unedited Save As writes the save's time all the same.
+        let modified = options.modified.as_deref().filter(|_| options.save_as);
+        let wants = Housekeeping { media, modified, head: head.as_ref(), ..Housekeeping::default() };
         let (out, index) = match housekeeping(bytes, &wants, limits, work)? {
             Some(made) => {
                 if let Some(variant) = media {
@@ -439,7 +449,8 @@ fn edited(
         current = Cow::Owned(part);
         outs.push((kind, out));
     }
-    let wants = Housekeeping { generator: true, media, head, extension: doc.diacraft.as_deref(), write_extension: extension_changed };
+    let modified = options.modified.as_deref();
+    let wants = Housekeeping { generator: true, modified, media, head, extension: doc.diacraft.as_deref(), write_extension: extension_changed };
     if let Some(made) = housekeeping(&current, &wants, limits, work)? {
         current = Cow::Owned(made);
     }
@@ -513,7 +524,7 @@ fn ensure_styles<'a>(bytes: Cow<'a, [u8]>, limits: &Limits, work: &mut WriteWork
 /// model writes as, or there is none when the model has none.
 fn check_extension(bytes: &[u8], wanted: Option<&RawElement>, limits: &Limits, work: &mut WriteWork) -> Result<(), WriteError> {
     let failed = |words: &str| WriteError::SelfCheck(words.to_owned());
-    let plan = meta::plan_flat(bytes, false, limits, work)?.ok_or_else(|| failed("the document made does not scan"))?;
+    let plan = meta::plan_flat(bytes, false, None, limits, work)?.ok_or_else(|| failed("the document made does not scan"))?;
     match (plan.extension, wanted) {
         (None, None) => Ok(()),
         (Some((_, start, end)), Some(el)) => {

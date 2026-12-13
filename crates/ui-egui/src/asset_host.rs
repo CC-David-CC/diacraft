@@ -30,11 +30,13 @@ pub enum Asset {
     EmptyQuickShapes,
     NoStencils,
     ImportedFile,
+    /// The help topics in English, packed in one file (`help/mod.rs`): asked for when the Help pane first draws. The desktop programs carry the topics themselves.
+    Help,
 }
 
 impl Asset {
     /// Every asset.
-    pub const ALL: [Asset; 8] = [
+    pub const ALL: [Asset; 9] = [
         Asset::Splash,
         Asset::Cover,
         Asset::Licenses,
@@ -43,6 +45,7 @@ impl Asset {
         Asset::EmptyQuickShapes,
         Asset::NoStencils,
         Asset::ImportedFile,
+        Asset::Help,
     ];
 
     /// The name the manifest of the web build gives it (`manifest.json` at the app's root, "assets").
@@ -56,6 +59,7 @@ impl Asset {
             Asset::EmptyQuickShapes => "empty-quick-shapes",
             Asset::NoStencils => "no-stencils",
             Asset::ImportedFile => "imported-file",
+            Asset::Help => "help-en",
         }
     }
 
@@ -72,6 +76,8 @@ impl Asset {
             Asset::Cover => 8 << 20,
             Asset::Licenses => 2 << 20,
             Asset::EmptyStart | Asset::EmptySearch | Asset::EmptyQuickShapes | Asset::NoStencils | Asset::ImportedFile => 64 << 10,
+            // The cap of a language's topics together (`diacraft_help::MAX_BUNDLE_BYTES`).
+            Asset::Help => 4 << 20,
         }
     }
 
@@ -82,6 +88,7 @@ impl Asset {
             Asset::Cover => "the cover picture",
             Asset::Licenses => "the list of third-party licences",
             Asset::EmptyStart | Asset::EmptySearch | Asset::EmptyQuickShapes | Asset::NoStencils | Asset::ImportedFile => "the illustration",
+            Asset::Help => "the help",
         }
     }
 }
@@ -201,6 +208,16 @@ fn embedded(asset: Asset) -> Fetch {
         Asset::EmptyQuickShapes => Fetch::Ready(Bytes::Static(include_bytes!("../../../assets/illustrations/empty-quick-shapes.png"))),
         Asset::NoStencils => Fetch::Ready(Bytes::Static(include_bytes!("../../../assets/illustrations/no-stencils.png"))),
         Asset::ImportedFile => Fetch::Ready(Bytes::Static(include_bytes!("../../../assets/illustrations/imported-file.png"))),
+        // The desktop's pane reads the topics as the program embedded them; the packed file is made here for what asks for it as the browser would.
+        Asset::Help => {
+            static PACKED: std::sync::OnceLock<Arc<[u8]>> = std::sync::OnceLock::new();
+            let packed = PACKED.get_or_init(|| {
+                let topics: Vec<(&str, &str)> =
+                    diacraft_help::embedded_topics().iter().map(|(file, text)| (file.strip_suffix(".md").unwrap_or(file), *text)).collect();
+                Arc::from(diacraft_help::catalog::pack(&topics).into_bytes())
+            });
+            Fetch::Ready(Bytes::Shared(packed.clone()))
+        }
     }
 }
 
@@ -222,7 +239,10 @@ mod tests {
         assert_eq!(Asset::from_key(""), None);
         assert_eq!(Asset::from_key("Splash"), None, "the manifest's keys are exact");
         let keys: Vec<_> = Asset::ALL.iter().map(|a| a.key()).collect();
-        assert_eq!(keys, ["splash", "cover", "licenses", "empty-start", "empty-search", "empty-quick-shapes", "no-stencils", "imported-file"]);
+        assert_eq!(
+            keys,
+            ["splash", "cover", "licenses", "empty-start", "empty-search", "empty-quick-shapes", "no-stencils", "imported-file", "help-en"]
+        );
     }
 
     #[test]

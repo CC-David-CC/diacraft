@@ -128,7 +128,7 @@ fn a_new_window_and_a_search_make_only_the_masters_in_view_and_a_drag_drops_the_
     );
 
     // Broad words: five hundred results, and only those in view are drawn.
-    hit(&mut w, "shapes.filter.clear");
+    hit(&mut w, "shapes.search.button");
     work::reset();
     search(&mut w, "synthetic");
     assert_eq!(w.state().window_state()["shapeSearch"]["listed"], 500);
@@ -144,7 +144,7 @@ fn a_new_window_and_a_search_make_only_the_masters_in_view_and_a_drag_drops_the_
     );
 
     // The late match is dragged onto the page.
-    hit(&mut w, "shapes.filter.clear");
+    hit(&mut w, "shapes.search.button");
     search(&mut w, "zephyr");
     work::reset();
     drag_tile_to(&mut w, NEEDLE_NAME, 4.0, 4.0);
@@ -166,6 +166,8 @@ fn a_closed_family_opened_from_more_shapes_shows_its_masters_and_draws_those_in_
     hit(&mut w, "shapes.category.Software and Database");
     hit(&mut w, "shapes.more.Synthetic Family 23");
     assert_eq!(w.state().window_state()["stencil"], synthetic::LAST_FAMILY);
+    // More Shapes stays open after the choice, over the gallery the wheel turns below: Escape closes it.
+    key(&mut w, Key::Escape, Modifiers::NONE);
     let c = work::counts();
     assert!((1..=VIEW).contains(&c.masters), "the tiles in view and no other: {c:?}");
     assert!(w.state().tiles_read() <= VIEW as usize, "{}", w.state().tiles_read());

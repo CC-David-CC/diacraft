@@ -507,8 +507,11 @@ fn a_saved_drawing_reads_back_with_the_same_copy_the_same_rows_and_the_same_pict
     group(&mut s, &[1, 2, 3]);
     let picture = render(&s);
     let path = dir.path("out.vsdx");
+    // Every Save As writes its time: the two saves compared below read one pinned clock.
+    s.pin_clock(Some(crate::native_common::PINNED));
     run(&mut s, "file.save_as", json!({"path": path}));
     let mut t = Session::isolated();
+    t.pin_clock(Some(crate::native_common::PINNED));
     run(&mut t, "file.open", json!({"path": path}));
     for id in 1..=3 {
         assert!(!local_dump(doc(&s), id).is_empty(), "shape {id} holds the copy");

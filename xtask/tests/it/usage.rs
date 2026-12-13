@@ -52,6 +52,28 @@ fn the_docs_line_says_only_the_scored_docs_have_a_status_line_and_it_holds_their
     assert!(!text.contains("status items"), "the usage of `docs` still describes the change items: {text}");
 }
 
+/// The committed stencil index is held to what the generator writes by `ci`, and the usage names the command that writes it again.
+#[test]
+fn ci_checks_the_stencil_index_and_the_usage_names_the_command_that_writes_it() {
+    let text = usage();
+    assert!(entry(&text, "ci").contains("stencils --check"), "ci does not check the stencil index: {text}");
+    let stencils = entry(&text, "stencils");
+    assert!(stencils.contains("crates/engine/stencil-index") && stencils.contains("merge conflict"), "{stencils}");
+}
+
+/// The committed pictures of the templates are held to their recipes by `ci`, and the usage says what writes them and the cap.
+#[test]
+fn ci_checks_the_templates_pictures_and_the_usage_names_the_command_that_writes_them() {
+    let text = usage();
+    assert!(entry(&text, "ci").contains("previews --check"), "ci does not check the pictures of the templates: {text}");
+    let previews = entry(&text, "previews");
+    for words in
+        ["crates/engine/src/template/previews.txt", "crates/ui-egui/previews", "template_previews/table.rs", "no words", "600,000 bytes", "--check"]
+    {
+        assert!(previews.contains(words), "{words}: {previews}");
+    }
+}
+
 /// A helper that finds nothing would make the tests above pass on an empty string.
 #[test]
 fn the_entry_helper_finds_what_it_is_asked_for() {

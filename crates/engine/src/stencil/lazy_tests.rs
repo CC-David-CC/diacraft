@@ -40,6 +40,11 @@ pub(super) fn listings() -> usize {
     stencils().iter().map(|s| if s.members.is_empty() { s.masters().len() } else { s.members.len() }).sum()
 }
 
+/// The masters of the bundled stencils, which a search reads from the stencil index while they are closed.
+pub(super) fn bundled_listings() -> usize {
+    crate::stencil::bundled_rows::rows().iter().map(|row| row.masters).sum()
+}
+
 /// The listings of the hidden masters, which a listing and a search leave out.
 fn hidden_listings() -> usize {
     stencils().iter().flat_map(|s| s.listed()).filter(|m| m.is_hidden()).count()
@@ -113,9 +118,10 @@ fn a_search_finds_the_late_match_of_a_closed_family_making_no_master_and_looking
     let c = work::counts();
     assert_eq!(answer["matches"], 1, "{answer}");
     // A hidden master is not looked at, as before, and a master two stencils list is read under each.
+    // The bundled stencils, closed, are read too: none of theirs is hidden.
     assert_eq!(
         (answer["searched"].as_u64(), answer["total"].as_u64()),
-        (Some((listings() - hidden_listings()) as u64), Some(listings() as u64)),
+        (Some((listings() - hidden_listings() + bundled_listings()) as u64), Some((listings() + bundled_listings()) as u64)),
         "every listing of the catalogue is read"
     );
     assert_eq!(answer["complete"], true);
@@ -128,7 +134,7 @@ fn a_search_finds_the_late_match_of_a_closed_family_making_no_master_and_looking
 }
 
 #[test]
-fn a_search_past_the_listed_cap_lists_five_hundred_in_the_catalogues_order_and_counts_them_all() {
+fn a_search_past_the_listed_cap_lists_five_hundred_in_the_order_of_the_names_and_counts_them_all() {
     let _installed = synthetic::install();
     let mut s = session();
     work::reset();
@@ -143,7 +149,7 @@ fn a_search_past_the_listed_cap_lists_five_hundred_in_the_catalogues_order_and_c
     let ids: Vec<&str> =
         answer["results"].as_array().unwrap().iter().flat_map(|g| g["masters"].as_array().unwrap()).map(|m| m["id"].as_str().unwrap()).collect();
     assert_eq!(ids.len(), MAX_LISTED);
-    // The synthetic families that are open come first, in order, and a closed family's masters only after them.
+    // The families in the order of their names, and each one's masters in the order of theirs.
     assert_eq!((ids[0], ids[1]), ("syn-00.m0000", "syn-00.m0001"));
     assert_eq!(answer["results"][0]["open"], true);
     assert_eq!(c.entries, MAX_LISTED as u64, "entries are made for the listed masters and no other: {c:?}");
@@ -154,7 +160,7 @@ fn a_search_past_the_listed_cap_lists_five_hundred_in_the_catalogues_order_and_c
 }
 
 #[test]
-fn two_masters_of_one_name_are_both_found_the_open_family_first() {
+fn two_masters_of_one_name_are_both_found_in_the_order_of_their_stencils_names() {
     let _installed = synthetic::install();
     let mut s = session();
     let answer = s.execute("stencil.search", &json!({"text": "shared gadget"})).unwrap();
@@ -186,7 +192,9 @@ fn a_search_of_exactly_five_hundred_matches_is_whole_and_one_more_is_truncated()
     let past = search_stencils(&opened(501), &query);
     assert_eq!((past.matches, past.listed, past.stopped), (501, MAX_LISTED, None));
     assert!(past.notes()[0].contains("501 masters match and the first 500 are listed"), "{:?}", past.notes());
-    assert_eq!(past.groups[0].masters.last().unwrap()["name"], "Vexillum 500", "the first five hundred in order");
+    // In the order of their names `Vexillum 99` is the last of the 501, so it is the one left out.
+    assert_eq!(past.groups[0].masters.last().unwrap()["name"], "Vexillum 98", "the first five hundred in the order of the names");
+    assert!(past.groups[0].masters.iter().all(|m| m["name"] != "Vexillum 99"));
 }
 
 #[test]
@@ -359,7 +367,7 @@ fn a_stencil_of_members_is_listed_cold_by_one_walk_that_looks_none_up() {
     let c = work::counts();
     assert_eq!((c.lookups, c.resolved, c.masters, c.geometry), (0, 0, 0, 0), "{c:?}");
     assert_eq!(answer["matches"], listings() - hidden_listings(), "{answer}");
-    assert_eq!(answer["total"], listings());
+    assert_eq!(answer["total"], listings() + bundled_listings());
     let ids: BTreeSet<&str> =
         answer["results"].as_array().unwrap().iter().flat_map(|g| g["masters"].as_array().unwrap()).map(|m| m["id"].as_str().unwrap()).collect();
     assert_eq!(ids.len(), total() - hidden(), "each master once by its id");

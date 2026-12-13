@@ -8,8 +8,8 @@ use std::process::Command;
 
 use crate::TempDir;
 
-const BY_HAND: &str = ".github/workflows/deploy-site.yml";
-const RELEASE: &str = ".github/workflows/release.yml";
+pub(crate) const BY_HAND: &str = ".github/workflows/deploy-site.yml";
+pub(crate) const RELEASE: &str = ".github/workflows/release.yml";
 
 fn read(rel: &str) -> String {
     std::fs::read_to_string(xtask::root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
@@ -33,12 +33,12 @@ fn job(workflow: &str, name: &str) -> String {
 }
 
 /// The lines of a job before its steps.
-fn header(workflow: &str, name: &str) -> String {
+pub(crate) fn header(workflow: &str, name: &str) -> String {
     job(workflow, name).split("\n    steps:\n").next().unwrap_or_default().to_owned()
 }
 
 /// The steps of a job as (the name, the text of the step), in order; a step that only uses an action is named by that line.
-fn steps(workflow: &str, job_name: &str) -> Vec<(String, String)> {
+pub(crate) fn steps(workflow: &str, job_name: &str) -> Vec<(String, String)> {
     let text = job(workflow, job_name);
     let at = text.find("\n    steps:\n").unwrap_or_else(|| panic!("{workflow}: the {job_name} job has steps"));
     let mut steps: Vec<(String, String)> = Vec::new();
@@ -54,7 +54,7 @@ fn steps(workflow: &str, job_name: &str) -> Vec<(String, String)> {
     steps
 }
 
-fn step(workflow: &str, job_name: &str, name: &str) -> String {
+pub(crate) fn step(workflow: &str, job_name: &str, name: &str) -> String {
     let all = steps(workflow, job_name);
     let found: Vec<&(String, String)> = all.iter().filter(|(n, _)| n == name).collect();
     assert_eq!(found.len(), 1, "{workflow}: the {job_name} job has one step `{name}`, it has {:?}", all.iter().map(|(n, _)| n).collect::<Vec<_>>());
@@ -62,14 +62,14 @@ fn step(workflow: &str, job_name: &str, name: &str) -> String {
 }
 
 /// The value of the first `key: value` line of a text, without quotes.
-fn value(text: &str, key: &str) -> String {
+pub(crate) fn value(text: &str, key: &str) -> String {
     let prefix = format!("{key}: ");
     let line = text.lines().map(str::trim).find(|l| l.starts_with(&prefix)).unwrap_or_else(|| panic!("no `{key}:` line in\n{text}"));
     line[prefix.len()..].trim().trim_matches('"').to_owned()
 }
 
 /// The lines of a workflow that are not comments.
-fn live(workflow: &str) -> Vec<String> {
+pub(crate) fn live(workflow: &str) -> Vec<String> {
     read(workflow).lines().filter(|l| !l.trim_start().starts_with('#')).map(str::to_owned).collect()
 }
 
@@ -108,7 +108,7 @@ fn it_builds_the_two_sites_as_the_release_workflows_site_job_does_and_never_a_do
     for (name, command) in [
         ("Install trunk, wasm-bindgen and wasm-opt", "bash packaging/install-site-tools.sh"),
         ("Check the pages", "cargo xtask site"),
-        ("Build the web app and make the two sites", "cargo xtask site --web --out site-dist --app-out app-dist"),
+        ("Build the web app and make the two sites", "cargo xtask site --web --stencils stencil-files --out site-dist --app-out app-dist"),
     ] {
         assert_eq!(value(&by_hand.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("by hand: no `{name}`")).1, "run"), command, "{name}");
         assert_eq!(value(&release.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("release: no `{name}`")).1, "run"), command, "{name}");

@@ -258,8 +258,8 @@ fn assert_face_on_the_group_frame(doc: &Document, id: u32, content: &str, what: 
     }
 }
 
-/// `content` with the element of the figure the first group draws itself taken out (the custom shape whose own style carries `diacraft:face="1"`): `content.xml` as a build before a change
-/// wrote it, the figure riding in the group's entry alone.
+/// `content` with the element of the figure the first group draws itself taken out (the custom shape whose own style carries `diacraft:face="1"`): `content.xml` with the figure
+/// riding in the group's entry alone.
 fn without_the_figure(content: &str) -> String {
     let group = content.find("<draw:g").unwrap();
     let mut at = group;
@@ -292,29 +292,28 @@ fn with_content(bytes: &[u8], content: &str) -> Vec<u8> {
     out.finish().unwrap()
 }
 
-/// **A file an earlier build wrote** (acceptance 5): the figure in the group's entry and no member for it. A face saved, its figure's element taken out of `content.xml` as a build before
-/// wrote the file, is read back as the session had it (the picture, the shapes, their `ID`s and frames); saved with no edit, it is the same bytes; resized and saved, it is
+/// **A group whose figure is in its entry alone**, with no member for it. A face saved and its figure's element taken out of `content.xml`, as another program may take it out, is read back as the session had it (the picture, the shapes, their `ID`s and frames); saved with no edit, it is the same bytes; resized and saved, it is
 /// written with its figure, and read back as the session has it.
 #[test]
-fn a_file_an_earlier_build_wrote_with_the_figure_in_the_entry_alone_reads_back_exactly_and_gains_the_member_once_resized() {
+fn a_group_with_its_figure_in_its_entry_alone_reads_back_exactly_and_gains_the_member_once_resized() {
     for master in ["decorative.smiling-face", "can", "decorative.ribbon"] {
         let dir = Dir::new();
         let mut s = open_drawing(&dir, &four());
         let id = dropped(&mut s, master, 0, (4.0, 2.0));
         run(&mut s, "file.save", json!({}));
         let content = content_of(&dir.read("a.odg"));
-        let old = with_content(&dir.read("a.odg"), &without_the_figure(&content));
-        let mut opened = open_bytes_in(&dir, "old.odg", &old);
-        let what = format!("{master}, as an earlier build wrote it");
+        let bare = with_content(&dir.read("a.odg"), &without_the_figure(&content));
+        let mut opened = open_bytes_in(&dir, "bare.odg", &bare);
+        let what = format!("{master}, with no element for its figure");
         assert_reads_back_as_made(s.document().unwrap(), opened.document().unwrap(), 4, &what);
         assert_same_shapes(s.document().unwrap(), opened.document().unwrap(), &what);
-        assert_saves_again_as_no_edit(&dir, &mut opened, "old.odg");
+        assert_saves_again_as_no_edit(&dir, &mut opened, "bare.odg");
         resize(&mut opened, id);
         let saved = run(&mut opened, "file.save", json!({}));
         assert_eq!(saved["warning_count"], 0, "{what}, resized: {saved}");
-        assert_face_on_the_group_frame(opened.document().unwrap(), id, &content_of(&dir.read("old.odg")), &what);
+        assert_face_on_the_group_frame(opened.document().unwrap(), id, &content_of(&dir.read("bare.odg")), &what);
         let mut again = Session::isolated();
-        run(&mut again, "file.open", json!({"path": dir.path("old.odg")}));
+        run(&mut again, "file.open", json!({"path": dir.path("bare.odg")}));
         assert_reads_back_as_made(opened.document().unwrap(), again.document().unwrap(), 4, &format!("{what}, resized"));
         assert_same_shapes(opened.document().unwrap(), again.document().unwrap(), &format!("{what}, resized"));
     }

@@ -22,9 +22,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use diacraft_doc::{
-    Cell, CellAddr, CellName, Document, FormulaSlot, Resolved, Resolver, Row, RowKey, RowShape, Section, SectionKey, SheetRef, cell_names,
+    Cell, CellAddr, CellName, CellPlace, Document, FormulaSlot, Resolved, Resolver, Row, RowKey, RowShape, Section, SectionKey, SheetRef, cell_names,
     cells_changed, ix_to_row_number,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::Problem;
 use super::sheet_rows::{default_cell, plain};
@@ -151,11 +152,11 @@ pub(super) fn apply_copy(doc: &mut Document, sheet: &SheetRef, key: &SectionKey,
     let mut target = doc.counted_mut(sheet).ok_or_else(|| Problem::failed("the sheet went away"))?;
     let section = target.section_mut(key).map_err(|e| Problem::failed(e.to_string()))?;
     if !plan.flags.is_empty() {
-        let before = cell_names(&section.passthrough, &section.cells);
+        let before = cell_names(&section.passthrough, &section.cells, CellPlace::Section);
         for (name, cell) in &plan.flags {
             section.cells.insert(name.clone(), cell.clone());
         }
-        cells_changed(&mut section.passthrough, &before, &section.cells);
+        cells_changed(&mut section.passthrough, &before, &section.cells, CellPlace::Section);
     }
     let element = key.name.as_str();
     let mut at: HashMap<RowKey, usize> = HashMap::new();
@@ -170,9 +171,7 @@ pub(super) fn apply_copy(doc: &mut Document, sheet: &SheetRef, key: &SectionKey,
         match at.get(&held).copied().and_then(|place| section.rows.get_mut(place)) {
             Some(slot) => {
                 let own = Arc::make_mut(slot);
-                let before = cell_names(&own.passthrough, &own.cells);
-                own.cells = row.cells.clone();
-                cells_changed(&mut own.passthrough, &before, &own.cells);
+                own.replace_cells(row.cells.clone());
                 own.row_type = row.row_type.clone();
             }
             None => added.push(row.clone()),
@@ -195,7 +194,7 @@ fn put_in_order(section: &mut Section, mut added: Vec<Row>) {
     if added.is_empty() {
         return;
     }
-    added.sort_by_key(order_of);
+    added.shared_sort_by_key(order_of);
     section.sort_rows_by_key(order_of);
     let old = std::mem::take(&mut *section.rows);
     let old_len = old.len();
@@ -233,13 +232,13 @@ pub(super) fn mask_leaks(doc: &mut Document, sheet: &SheetRef, key: &SectionKey,
             continue;
         }
         let own = Arc::make_mut(slot);
-        let before = cell_names(&own.passthrough, &own.cells);
+        let before = cell_names(&own.passthrough, &own.cells, CellPlace::Row(element));
         for name in names {
             if !own.cells.contains_key(name) {
                 own.cells.insert(name.clone(), default_cell(element, name.as_str()).unwrap_or_else(|| plain("0")));
             }
         }
-        cells_changed(&mut own.passthrough, &before, &own.cells);
+        cells_changed(&mut own.passthrough, &before, &own.cells, CellPlace::Row(element));
     }
     Ok(())
 }

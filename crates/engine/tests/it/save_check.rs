@@ -175,7 +175,7 @@ fn a_drawing_the_app_made_from_the_network_template_saved_as_an_odg_is_told_no_l
     run(&mut s, "file.new", json!({ "template": "basic_network" }));
     // The demo's drawing had a theme (the shapes follow the `Theme` style, whose cells are `THEMEVAL()`).
     run(&mut s, "theme.apply", json!({ "theme": "fernwood" }));
-    for (master, x) in [("network.router", 2.0), ("network.switch", 5.0), ("computers.desktop", 8.0)] {
+    for (master, x) in [("network.router", 2.0), ("network.switch", 5.0), ("computers.pc", 8.0)] {
         run(&mut s, "shape.drop", json!({ "master": master, "page": 1, "x": x, "y": 5.0 }));
     }
     run(&mut s, "connector.add", json!({ "from": { "id": 1 }, "to": { "id": 2 } }));

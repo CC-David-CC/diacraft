@@ -322,12 +322,8 @@ fn a_file_with_no_theme_part_cannot_answer_and_a_number_that_matches_no_part_tak
     expect("V7", eval_doc(&doc, &at), E::Unsupported);
     // A number no part holds takes the first part.
     expect("E4", eval_in(&ThemeXml { scheme: 41, ..ThemeXml::default() }, on_theme, "THEMEVAL(\"AccentColor3\")"), col("214365"));
-    // A custom colour scheme (65535) is a master's, which is not followed here.
-    expect(
-        "THEMEVAL",
-        eval_in(&ThemeXml::default(), |s| on_theme(s).cell("ColorSchemeIndex", "65535"), "THEMEVAL(\"AccentColor3\")"),
-        E::Unsupported,
-    );
+    // A custom colour scheme (65535) that names no master leaves the theme's own colours.
+    expect("E5", eval_in(&ThemeXml::default(), |s| on_theme(s).cell("ColorSchemeIndex", "65535"), "THEMEVAL(\"AccentColor3\")"), col("214365"));
 }
 
 #[test]
@@ -606,4 +602,45 @@ fn book_c3_a_quick_style_variant_comes_from_the_theme_index_part() {
 #[test]
 fn book_c3_a_quick_style_matrix_entry_names_no_variant() {
     expect("Control", book_c3_eval("3", book_c3_parts()), col("a02040"));
+}
+
+/// A page whose effects or connectors are another scheme's is kept in a copy of its theme's part that carries those lists
+/// The copy answers, though a part of the other scheme comes first in the list.
+#[test]
+fn the_lists_come_from_the_part_of_the_pages_own_theme_when_it_carries_their_number() {
+    // Scheme 41: black colours, and a first fill that names `accent1` itself, so the colour says which part answered.
+    let mut other = ThemeXml { scheme: 41, colours: ["000000"; 12], ..ThemeXml::default() };
+    other.fills[0] = solid(&scheme_clr("accent1", &[]));
+    other.connector_fills[0] = other.fills[0].clone();
+    let other = other.part();
+    // The page's theme, 40, whose `accent1` is `#204060`, and its copy that carries the lists of scheme 41.
+    let own = ThemeXml::default().part();
+    let copy = Arc::new(Theme {
+        theme_scheme_id: own.theme_scheme_id.clone(),
+        color_scheme_id: own.color_scheme_id.clone(),
+        font_scheme_id: own.font_scheme_id.clone(),
+        colors: own.colors.clone(),
+        slots: own.slots,
+        ..(*other).clone()
+    });
+    let eval = |parts: &[&Arc<Theme>], kind: &str| {
+        let shape = |s: ShapeBuilder| {
+            on_theme(s)
+                .cell("EffectSchemeIndex", "41")
+                .cell("ConnectorSchemeIndex", "41")
+                .cell("QuickStyleFillMatrix", "1")
+                .cell("QuickStyleType", kind)
+        };
+        let (mut doc, at) = probe(shape, "THEMEVAL(\"FillColor\")");
+        for part in parts {
+            doc.themes.push(Arc::clone(part));
+        }
+        eval_doc(&doc, &at)
+    };
+    // Type 2 reads the effect scheme's lists and type 3 the connector scheme's.
+    for kind in ["2", "3"] {
+        expect("Copy", eval(&[&other, &own, &copy], kind), col("204060"));
+        // With no copy, the first part that holds the number answers, as before.
+        expect("No copy", eval(&[&other, &own], kind), col("000000"));
+    }
 }

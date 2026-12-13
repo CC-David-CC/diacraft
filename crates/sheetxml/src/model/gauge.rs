@@ -310,6 +310,9 @@ fn document_part_changed(before: &Document, next: &Document) -> bool {
         && same_ext
         && before.passthrough == next.passthrough
         && before.comments == next.comments
+        && before.validation == next.validation
+        && before.shape_data_sets == next.shape_data_sets
+        && Arc::ptr_eq(&before.data_sets, &next.data_sets)
         && before.masters.len() == next.masters.len()
         && (before.pages.is_same_list_as(&next.pages) || ids(before) == ids(next)))
 }

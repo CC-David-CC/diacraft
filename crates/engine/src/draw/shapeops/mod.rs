@@ -49,12 +49,24 @@ mod ties;
 mod trim;
 
 pub use apply::{Made, check, run, run_with};
+
+/// The area each of the top-level shapes of a page covers, in the page's coordinates (inches), for the check of overlapping shapes: see [`operand::fill_areas`].
+pub(crate) fn fill_areas(doc: &diacraft_doc::Document, shapes: &[(u32, diacraft_doc::ShapeRef)]) -> Vec<Option<kurbo::BezPath>> {
+    operand::fill_areas(doc, shapes)
+}
+
+/// The area two fills share, in square inches, or `None` when the path library refuses them (a shape it cannot work on shares nothing a check can measure).
+pub(crate) fn shared_area(a: &kurbo::BezPath, b: &kurbo::BezPath) -> Option<f64> {
+    use kurbo::Shape as _;
+    ops::intersect(&[a.clone(), b.clone()]).ok().map(|common| common.area().abs())
+}
 pub use operand::MAX_OPERANDS;
 
 /// What the drawing tools (`draw/pen.rs`) share with Combine's writer: a row of any kind in absolute coordinates, written as the shares of a box (`carry::row_of`), and read
 /// back from a shape's rows (`carry::carry`).
-pub(crate) use carry::{CRow, NurbsKnots, carry, row_of};
-pub(crate) use rows::{Frame, flagged};
+pub(crate) use carry::{CRow, NurbsKnots, carry, rel_row_of, row_of};
+pub(crate) use operand::why_not;
+pub(crate) use rows::{Frame, flagged, share_of, share_text};
 
 /// The nine operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

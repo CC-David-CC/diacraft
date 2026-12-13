@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::TempDir;
-use crate::packaging::{elf, names, programs, say};
+use crate::packaging::{elf, names, programs, say, stencil_files};
 
 /// A stand-in for `appimagetool`: it writes its environment's ARCH and VERSION and its arguments to `record`, lists the AppDir it was given, and writes the file it was
 /// asked for.
@@ -31,6 +31,7 @@ fn run(dir: &TempDir, name: &str, tool: Option<&Path>, runtime: Option<&Path>) -
     let mut command = Command::new("bash");
     command
         .env("PATH", "/usr/bin:/bin")
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .env_remove("APPIMAGETOOL")
         .env_remove("APPIMAGE_RUNTIME")
         .arg(xtask::root().join("packaging/linux/make-appimage.sh"))
@@ -209,6 +210,7 @@ fn the_tool_and_the_runtime_given_by_relative_paths_are_passed_on_as_absolute_on
     let out = Command::new("bash")
         .current_dir(dir.path())
         .env("PATH", "/usr/bin:/bin")
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .env("APPIMAGETOOL", "tools/appimagetool")
         .env("APPIMAGE_RUNTIME", "tools/runtime")
         .arg(xtask::root().join("packaging/linux/make-appimage.sh"))
@@ -220,4 +222,23 @@ fn the_tool_and_the_runtime_given_by_relative_paths_are_passed_on_as_absolute_on
     let runtime = dir.path().join("tools/runtime");
     assert!(record.contains(&format!("--runtime-file {}", runtime.display())), "the runtime is an absolute path: {record}");
     assert!(dir.path().join("out/diacraft-0.2.0-linux-x86_64.AppImage").is_file());
+}
+
+/// The stencil files go in `usr/share/diacraft/stencils/` of the AppDir: the AppImage mounts it, `AppRun` starts `usr/bin/diacraft`, and the program finds `../share/diacraft/stencils`
+/// beside its own folder (the third folder). Files that are not the build's are no AppImage.
+#[test]
+fn the_appdir_holds_the_stencil_files_beside_the_programs_share_folder() {
+    let (dir, tool, runtime) = setup(0x3e);
+    let out = run(&dir, "0.2.0", Some(&tool), Some(&runtime));
+    assert!(out.status.success(), "{}", say(&out));
+    let record = std::fs::read_to_string(dir.path().join("tools/record")).unwrap();
+    for (name, _) in stencil_files() {
+        let path = format!("./usr/share/diacraft/stencils/{name}");
+        assert!(record.lines().any(|l| l == path), "{path} is not in the AppDir: {record}");
+    }
+    let (dir, tool, runtime) = setup(0x3e);
+    std::fs::write(dir.path().join("bin/stencils").join(&stencil_files()[0].0), b"changed").unwrap();
+    let out = run(&dir, "0.2.0", Some(&tool), Some(&runtime));
+    assert!(!out.status.success() && say(&out).contains("another size or SHA-256 than the index says"), "{}", say(&out));
+    assert!(!dir.path().join("out").exists() || names(&dir.path().join("out")).is_empty(), "no AppImage is written");
 }

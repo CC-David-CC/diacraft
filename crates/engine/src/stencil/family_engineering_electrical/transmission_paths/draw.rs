@@ -4,6 +4,7 @@
 
 use super::super::kit::{Cv, P};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 /// The middle line of the box: from its left side to its right at half its height.
 fn middle(c: &Cv) -> (P, P) {
@@ -124,8 +125,16 @@ fn elbow(c: &mut Cv, a: P, corner: P, b: P, half: f64) {
     c.outline(&out);
 }
 
+/// An elbow bus of a master that drops in the box of its run: from the begin to the end by way of the box's corner (`corner`).
+fn run_elbow(c: &mut Cv, corner: P) {
+    let half = (c.unit() * 0.05).max(0.8);
+    elbow(c, (0.0, 0.0), corner, (c.w, c.h), half);
+}
+
 pub(in crate::stencil) fn elbow_bus_1(c: &mut Cv) {
-    if c.ee.one_d() {
+    if c.of_run {
+        run_elbow(c, (c.w, 0.0));
+    } else if c.ee.one_d() {
         let (l, y) = (c.w, c.h / 2.0);
         let half = (l * 0.05).max(0.8);
         elbow(c, (0.0, y), (l / 2.0, y + l / 2.0), (l, y), half);
@@ -136,7 +145,9 @@ pub(in crate::stencil) fn elbow_bus_1(c: &mut Cv) {
 }
 
 pub(in crate::stencil) fn elbow_bus_2(c: &mut Cv) {
-    if c.ee.one_d() {
+    if c.of_run {
+        run_elbow(c, (0.0, c.h));
+    } else if c.ee.one_d() {
         let (l, y) = (c.w, c.h / 2.0);
         let half = (l * 0.05).max(0.8);
         elbow(c, (0.0, y), (l / 2.0, y - l / 2.0), (l, y), half);
@@ -212,7 +223,7 @@ pub(in crate::stencil) fn m_8_line_bus_elbow(c: &mut Cv) {
 pub(in crate::stencil) fn terminal(c: &mut Cv) {
     let (cx, cy) = c.mid();
     let p = c.pt(2);
-    let r = ((p.0 - cx).hypot(p.1 - cy)).max(c.w.min(c.h) * 0.1);
+    let r = ((p.0 - cx).same_hypot(p.1 - cy)).max(c.w.min(c.h) * 0.1);
     c.circle(cx, cy, r);
 }
 

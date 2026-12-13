@@ -296,9 +296,9 @@ pub fn fit_to_drawing(doc: &mut Document, page: u32) -> Result<Fitted, Problem> 
     if outcomes.contains(&WriteOutcome::KeptGuarded) {
         return Err(Problem::failed("the page's size is protected (GUARD): Fit to Drawing cannot change it"));
     }
-    let cells: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(name, _)| (size.clone(), CellAddr::direct(name))).collect();
-    if !cells.is_empty() {
-        settle_kept(doc, page, &Changes { cells, ..Changes::default() })?;
+    let changed: Vec<(SheetRef, CellAddr)> = writes.iter().map(|(name, _)| (size.clone(), CellAddr::direct(name))).collect();
+    if !changed.is_empty() {
+        settle_kept(doc, page, &Changes { cells: changed, ..Changes::default() })?;
         // A shape whose formula reads the page's size (a title block as wide as the page) is resized by the recalculation, and the connectors glued to it follow
         // As a size chosen does (`page_setup.rs`). This comes before the carry, which moves every shape and must route none again.
         route_recalculated(doc, &was, page)?;
@@ -344,5 +344,34 @@ mod tests {
         let e = fit_to_drawing(&mut doc, 1).unwrap_err();
         assert!(e.message.contains("too many"), "{e:?}");
         assert_eq!(doc, before);
+    }
+
+    /// The line a theme gives a shape is in the box Fit to Drawing measures: half its weight round the shape. The `LinePattern` of a Basic Flowchart
+    /// Process and of a connector, and the connector's `LineWeight`, hold the theme's marker, read as the picture reads it and not as 0 (no line, and no reach).
+    #[test]
+    fn the_line_a_theme_gives_a_shape_is_in_its_reach() {
+        let mut s = crate::Session::new();
+        s.execute("file.new", &serde_json::json!({"template": "basic_flowchart", "units": "us"})).unwrap();
+        let page = s.document().unwrap().first_foreground_page().unwrap().id;
+        let mut drop = |x: f64| {
+            let made =
+                s.execute("shape.drop", &serde_json::json!({"master": "Process", "stencil": "flowchart", "page": page, "x": x, "y": 3.0})).unwrap();
+            u32::try_from(made["id"].as_u64().unwrap()).unwrap()
+        };
+        let (a, b) = (drop(2.0), drop(5.0));
+        let made = s.execute("connector.add", &serde_json::json!({"page": page, "from": {"id": a}, "to": {"id": b}})).unwrap();
+        let connector = u32::try_from(made["id"].as_u64().unwrap()).unwrap();
+        let doc = s.document().unwrap();
+        let reader = Reader::new(doc);
+        for id in [a, connector] {
+            let at = doc.find_shape(Owner::Page(page), id).unwrap();
+            let weight = match diacraft_render::read_cell(doc, &SheetRef::Shape(at.clone()), &CellAddr::direct("LineWeight")) {
+                diacraft_render::CellValue::Num(n) => n,
+                other => panic!("shape {id}'s weight is drawn as {other:?}"),
+            };
+            assert!(weight > 0.0, "shape {id} draws a line of {weight}");
+            let reach = line_reach(&reader, doc, &at);
+            assert!((reach - weight / 2.0).abs() < 1e-12, "shape {id}: a reach of {reach} for a line of {weight}");
+        }
     }
 }

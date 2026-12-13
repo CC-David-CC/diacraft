@@ -3,6 +3,7 @@
 
 use super::build::Figure;
 use crate::stencil::family_general::figure::{Facts, Path, f, h, mm, w};
+use crate::stencil::link_frame;
 
 /// The whole box, outlined only.
 pub(super) fn outline(fig: &mut Figure) {
@@ -33,6 +34,29 @@ pub(super) fn dimension_line(fig: &mut Figure) {
     arrowhead(fig, "Width", &at, 1.0);
 }
 
+/// [`dimension_line`] of a master that drops in the box of its run: the same lines and arrowheads, laid along the line of its ends.
+pub(super) fn run_dimension_line(fig: &mut Figure) {
+    let at = if fig.pen.facts.handles.is_empty() { "Height".to_owned() } else { "Controls.Row_1.Y".to_owned() };
+    let place = |along: &str, across: &str| {
+        let (x, y) = link_frame::on_line(along, across);
+        (f(x), f(y))
+    };
+    let stroke = |fig: &mut Figure, points: &[(&str, &str)]| {
+        let mut points = points.iter().map(|(along, across)| place(along, across));
+        if let Some((x, y)) = points.next() {
+            fig.pen.path(points.fold(Path::from(x, y), |path, (x, y)| path.line(x, y)).open());
+        }
+    };
+    let long = link_frame::LONG;
+    stroke(fig, &[("0", "0"), ("0", &at)]);
+    stroke(fig, &[(long, "0"), (long, &at)]);
+    stroke(fig, &[("0", &at), (long, &at)]);
+    let (up, down) = (format!("{at}+{}", mm(0.6)), format!("{at}-{}", mm(0.6)));
+    let (near, far) = (mm(2.0), format!("{long}-{}", mm(2.0)));
+    stroke(fig, &[(&near, &up), ("0", &at), (&near, &down)]);
+    stroke(fig, &[(&far, &up), (long, &at), (&far, &down)]);
+}
+
 /// What a master draws where its stencil's drawing gives it nothing of its own: its line, or its box.
 pub(super) fn plain(facts: &Facts, fig: &mut Figure) {
     if facts.one_d() { line(fig) } else { outline(fig) }
@@ -54,46 +78,6 @@ pub(super) fn words(fig: &mut Figure, text: &str) {
 /// The words of a master from a stencil's table, by id; `None` where the table has none.
 pub(super) fn find(table: &'static [(&'static str, &'static str)], id: &str) -> Option<&'static str> {
     table.iter().find(|(known, _)| *known == id).map(|(_, text)| *text)
-}
-
-/// A one-dimensional leader from its begin to its end, which bends through its first handle (`bend`), curves through it (`curve`) or runs straight, with the line's own end mark at its
-/// end (the point it describes).
-pub(super) fn leader(fig: &mut Figure, shape: Leader) {
-    let path = Path::from(w(0.0), h(0.0));
-    let path = match shape {
-        Leader::Straight => path.line(w(1.0), h(0.0)),
-        Leader::Bent => path.line(f("Controls.Row_1"), f("Controls.Row_1.Y")).line(w(1.0), h(0.0)),
-        Leader::Curved => path.arc((w(1.0), h(0.0)), (f("Controls.Row_1"), f("Controls.Row_1.Y")), crate::stencil::family_general::figure::E::N(1.0)),
-    };
-    fig.pen.path(path.open());
-    // The arrowhead at the end the leader points to, drawn in the figure.
-    arrowhead(fig, "Width", "0", 1.0);
-    // The text block stands at the begin end (M6: 25 by 18.6 mm), and Show Box frames it while the menu's cell is on.
-    for (cell, text) in [
-        ("TxtWidth", mm(25.0)),
-        ("TxtHeight", mm(18.63)),
-        ("TxtPinX", "0".to_owned()),
-        ("TxtPinY", "0".to_owned()),
-        ("TxtLocPinX", "TxtWidth".to_owned()),
-        ("TxtLocPinY", "TxtHeight*0.5".to_owned()),
-    ] {
-        fig.pen.length(cell, text);
-    }
-    let (x0, x1) = ("TxtPinX-TxtLocPinX", "TxtPinX-TxtLocPinX+TxtWidth");
-    let (y0, y1) = ("TxtPinY-TxtLocPinY", "TxtPinY-TxtLocPinY+TxtHeight");
-    let frame = Path::polygon(vec![(f(x0), f(y0)), (f(x1), f(y0)), (f(x1), f(y1)), (f(x0), f(y1))]).open();
-    let spec_has_box = fig.pen.facts.id.starts_with("annotations.callout-");
-    if spec_has_box {
-        fig.pen.path(frame.hidden_when("User.ShowBox=0"));
-    }
-}
-
-/// How a leader runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Leader {
-    Straight,
-    Bent,
-    Curved,
 }
 
 /// `path`, hidden while `formula` is true where the master holds the `User` row `cell` its menu writes, and always shown where it holds none.

@@ -3,7 +3,7 @@ nextest-version = "0.9.150"
 
 # A test that waits for ever (a socket that is never answered, a child process that never ends) must fail, not hold the
 # gate until someone notices: a test running longer than 30 seconds is reported as slow, and killed and failed after
-# four periods, 120 seconds. Nearly every test takes under a second, and the four that take a minute have a limit of their own
+# four periods, 120 seconds. Nearly every test takes under a second, and the five that take a minute have a limit of their own
 # at the end of this file; raise a test's limit only if it really needs longer, with a comment saying why.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
@@ -402,6 +402,23 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 filter = 'test(=network_classic::every_master_of_the_classic_network_stencils_round_trips_through_vsdx_odg_and_diacraft)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# The two tests of `crates/engine/tests/it/theme_master_links.rs` that save a themed file and the connector masters of a themed page take 116 s and 123 s for the first and 78 s
+# and 81 s for the second under the load of many gates together (measured 2026-12-08), past the default 120 seconds, which timed both out on a gate run that changed nothing they call;
+# each is given 600 seconds like the slow ones above. They assert no time.
+[[profile.default.overrides]]
+filter = '''
+      test(=theme_master_links::an_unedited_save_of_a_themed_file_is_the_same_bytes_and_an_earlier_files_instances_are_left_as_they_are_until_a_theme_is_applied) |
+      test(=theme_master_links::every_connector_master_on_a_themed_page_saved_by_the_model_writer_takes_the_theme_through_its_master)
+'''
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The sweep (`crates/engine/tests/it/drawio_save_theme.rs`) drops every master of every stencil each built-in template opens, saves each template's page as a draw.io file and
+# opens it again, in four parts of the templates that run side by side. It is given 600 seconds like the slow ones above, since a part drops some hundreds of masters under the load of many
+# gates together; it asserts no time.
+[[profile.default.overrides]]
+filter = 'test(/^drawio_save_theme::every_master_of_the_templates_saved_as_drawio_is_drawn_again_in_its_colours_part_/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # The hostile-file sweeps (`door::` in `crates/vsdx`, `odg`, `native` and `mxfile`, each `tests/it/door.rs`). Each makes 300 mutants of a few seeds and puts the ones the reader lets in
 # through the engine's open, a drawn page and three saves, every case on a thread of its own. Alone on beast (2026-11-26, a load of 20 to 60 from other work) the five took 9 s (`.vsdx`),
 # 54 s (the two `.odg` ones, one process), 16 s (`.diacraft`) and 3 s (draw.io) of CPU, the largest 182 MB at the peak: none is in the memory-heavy group. In the run of the five crates by nextest
@@ -410,6 +427,12 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 # `cargo test`, not nextest: docs/development.md, "Hostile-file sweeps".
 [[profile.default.overrides]]
 filter = 'test(/^door::/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The engine test `session::tests::guard_of_an_edit::every_built_in_master_dropped_is_saved_within_its_figures` drops every built-in master and saves it. It takes 84 to 104 s on beast, was
+# killed at 120 s under the load of a gated run on 2026-12-11 and passed alone, so it gets the 600 seconds the other slow tests have.
+[[profile.default.overrides]]
+filter = 'package(diacraft-engine) & test(/every_built_in_master_dropped_is_saved_within_its_figures$/)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # Windows has one clipboard for the whole machine: the two ignored tests that replace what it holds (`windows::` of `diacraft-clipboard`, run by hand on Windows)
@@ -423,3 +446,9 @@ filter = '''
       package(diacraft-clipboard) & test(/^windows::/)
 '''
 test-group = "windows-clipboard"
+
+# The generator's two tests with another maths library in front of the system's (`apps/diacraft-stencil-gen/tests/it/other_maths.rs`) each write all 274 stencil files: 22 s on beast
+# and 59 s under the load of other gates (2026-12-13), so they get the 600 seconds the other slow tests have. They assert no time.
+[[profile.default.overrides]]
+filter = 'package(diacraft-stencil-gen) & test(/^other_maths::/)'
+slow-timeout = { period = "60s", terminate-after = 10 }

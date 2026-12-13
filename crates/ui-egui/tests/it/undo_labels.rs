@@ -1,14 +1,15 @@
 //! The names of the undo steps as the window shows them: the Quick Access Toolbar's Undo and Redo tips and accessible names, and what the
 //! window's own gestures send (the arrow keys, the shortcuts, the Text dialog's OK). The pointer and the keys are given to egui as a person's would be.
 
+use diacraft_engine::doc::{CellAddr, Lookup, Owner, RowKey, TextPart};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
-use crate::editing::{edit_window, key, shape_ids, type_text};
+use crate::editing::{click_at, edit_window, key, shape_ids, type_text};
 use crate::saving::ctrl;
-use crate::support::{Rest, Window, call, click, controlled, move_to, run_command};
+use crate::support::{Rest, Window, call, click, controlled, move_to, press, run_command};
 
 /// The name of the step Undo would take back.
 fn last(w: &Window) -> Option<String> {
@@ -36,6 +37,18 @@ fn painted(w: &Window, words: &str) -> bool {
     w.output().shapes.iter().any(|clipped| walk(&clipped.shape, words))
 }
 
+/// Whether a tip's title is painted: `name`, with the key of its command in brackets.
+fn painted_title(w: &Window, name: &str) -> bool {
+    fn walk(shape: &egui::Shape, name: &str) -> bool {
+        match shape {
+            egui::Shape::Text(t) => t.galley.text().strip_prefix(name).is_some_and(|rest| rest.starts_with(" (Ctrl+")),
+            egui::Shape::Vec(inner) => inner.iter().any(|s| walk(s, name)),
+            _ => false,
+        }
+    }
+    w.output().shapes.iter().any(|clipped| walk(&clipped.shape, name))
+}
+
 /// Moves the pointer onto the element `name` and lets the frames pass that a tooltip waits for.
 fn hover(w: &mut Window, name: &str) {
     let at = w.state().element(name).unwrap_or_else(|| panic!("{name} is not drawn")).rect.center();
@@ -60,17 +73,18 @@ fn the_toolbar_s_undo_and_redo_name_the_step_in_their_tip_and_accessible_name() 
     accessible(&w, "Undo Drop On Page");
     accessible(&w, "Redo");
     hover(&mut w, "qat.Undo");
-    assert!(painted(&w, "Undo Drop On Page"), "the tip");
+    assert!(painted_title(&w, "Undo Drop On Page"), "the tip");
     let undo = w.state().element("qat.Undo").unwrap().rect.center();
     click(&mut w, undo);
     w.rest();
     accessible(&w, "Redo Drop On Page");
     accessible(&w, "Undo");
     hover(&mut w, "qat.Redo");
-    assert!(painted(&w, "Redo Drop On Page"), "the tip of Redo");
-    // With nothing to take back, today's dimmed tip.
+    assert!(painted_title(&w, "Redo Drop On Page"), "the tip of Redo");
+    // With nothing to take back, the dimmed tip says why.
     hover(&mut w, "qat.Undo");
-    assert!(painted(&w, "Undo (not available yet)"), "the dimmed tip");
+    assert!(painted_title(&w, "Undo"), "the dimmed tip");
+    assert!(painted(&w, "Nothing to undo"), "and why");
     assert_eq!(w.state().ui_panics(), 0);
 }
 
@@ -190,6 +204,66 @@ fn the_text_dialog_s_ok_after_a_change_of_the_font_or_paragraph_tab_alone_keeps_
     type_in(&mut w, "textdialog.tabs.position", "1");
     click_on(&mut w, "textdialog.tabs.add");
     assert_eq!(ok(&mut w).as_deref(), Some("Character Properties"), "Font and Tabs");
+}
+
+// ----, census: Capitalize Each Word and Paste Format ------------------------------------------------------------
+
+/// The text the shape holds and the value of `cell` in its first `Character` row.
+fn text_and_cell(w: &Window, id: u32, cell: &str) -> (Option<String>, Option<f64>) {
+    let Some(doc) = w.state().session().document() else { return (None, None) };
+    let Some(page) = doc.pages.get(0).map(|page| page.id) else { return (None, None) };
+    let Some(at) = doc.find_shape(Owner::Page(page), id) else { return (None, None) };
+    let Some(shape) = doc.shape(&at) else { return (None, None) };
+    let value = match shape.sheet.lookup(&CellAddr::in_row("Character", None, RowKey::Ix(0), cell)) {
+        Lookup::Found(found) => found.value.as_ref().and_then(|value| value.number()),
+        _ => None,
+    };
+    let text = shape.text.as_ref().map(|text| {
+        text.parts
+            .iter()
+            .filter_map(|part| match part {
+                TextPart::Chars(chars) => Some(chars.as_ref()),
+                _ => None,
+            })
+            .collect::<String>()
+    });
+    (text, value)
+}
+
+/// Census: Change Case's Capitalize Each Word is one step named **Capitalize Each Word**, and the letters typed are kept.
+#[test]
+fn capitalize_each_word_from_the_change_case_menu_names_its_undo_step() {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "shape.drop", json!({"master": "rectangle", "page": 1, "x": 4.0, "y": 5.0}));
+    let id = shape_ids(&w)[0];
+    run_command(&mut w, "shape.set_text", json!({"id": id, "text": "NASA plan"}));
+    run_command(&mut w, "edit.select", json!({"ids": [id]}));
+    press(&mut w, "ribbon.Home.ChangeCaseDialogClassic");
+    w.rest();
+    press(&mut w, "menu.TextInitialCaps");
+    w.rest();
+    assert_eq!(last(&w).as_deref(), Some("Capitalize Each Word"));
+    accessible(&w, "Undo Capitalize Each Word");
+    let (text, case) = text_and_cell(&w, id, "Case");
+    assert_eq!(text.as_deref(), Some("NASA plan"), "the letters typed are kept");
+    assert_eq!(case, Some(2.0), "`Char.Case` is 2");
+}
+
+/// Census: a Format Painter paint is one step named **Paste Format**.
+#[test]
+fn the_format_painter_paints_as_one_step_named_paste_format() {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "shape.drop", json!({"master": "rectangle", "page": 1, "x": 3.0, "y": 6.0}));
+    run_command(&mut w, "shape.drop", json!({"master": "rectangle", "page": 1, "x": 7.0, "y": 6.0}));
+    let ids = shape_ids(&w);
+    run_command(&mut w, "shape.format", json!({"ids": [ids[0]], "fill": "#ff0000"}));
+    run_command(&mut w, "edit.select", json!({"ids": [ids[0]]}));
+    w.rest();
+    press(&mut w, "ribbon.Home.FormatPainter");
+    w.rest();
+    click_at(&mut w, 7.0, 6.0);
+    assert_eq!(last(&w).as_deref(), Some("Paste Format"));
+    accessible(&w, "Undo Paste Format");
 }
 
 // ----: a program reads what a person sees -------------------------------------------------------------------------------------------------------------------

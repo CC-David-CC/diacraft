@@ -181,6 +181,7 @@ impl DiacraftApp {
             // OK takes counts the card can send; the line says why it does not take others.
             let can = refused(&d.rows, &d.columns).is_ok();
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "repeat_plants", None);
                 for (label, key, is_ok) in [("OK", "repeat.ok", true), ("Cancel", "repeat.cancel", false)] {
                     let enabled = can || !is_ok;
                     let button = egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0));

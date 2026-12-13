@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::edit::{doc, drop_shape, id_of, num};
 use crate::odg_build::Dir;
+use crate::vsdx_string_units::{entry, rewritten};
 use crate::{blank_session, check_session, run, snapshot};
 
 type P = (f64, f64);
@@ -308,4 +309,29 @@ fn the_glue_comes_back_from_each_format_that_holds_it() {
         assert_eq!(glue_of(d, c2, "End"), Some((c1, Some(100), Some("Connections.X1".to_owned()))), "{ext}");
         assert!(near_point(end_of(d, c2, "End"), (3.0, 6.0)), "{ext}");
     }
+}
+
+/// An end glued to a connector is written free in an `.odg`, and DiaCraft's data carries its glue **with the place the end was written at**. A token with no place is not
+/// glue: the end stays free.
+#[test]
+fn an_odg_takes_the_carried_glue_of_a_connector_end_only_with_the_place_of_the_end() {
+    let (mut s, _a, _b, c1, _d, c2) = world();
+    glue_c2_to_c1(&mut s, c2, c1);
+    let dir = Dir::new();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("drawing.odg") }));
+    let saved = dir.read("drawing.odg");
+    let content = entry(&saved, "content.xml");
+    let start = content.find("diacraft:connects=\"").expect("the carried glue") + "diacraft:connects=\"".len();
+    let token = &content[start..start + content[start..].find('"').unwrap()];
+    let fields: Vec<&str> = token.split(':').collect();
+    assert_eq!(fields.len(), 6, "the end's shape, parts and cell, and its place: {token}");
+    let glued = |path: &str| {
+        let mut back = Session::isolated();
+        run(&mut back, "file.open", json!({ "path": path }));
+        glue_of(doc(&back), c2, "End")
+    };
+    assert_eq!(glued(&dir.path("drawing.odg")), Some((c1, Some(100), Some("Connections.X1".to_owned()))), "the control: as written");
+    let bare = fields[..4].join(":");
+    let without = rewritten(&saved, |name, text| if name == "content.xml" { text.replace(token, &bare) } else { text });
+    assert_eq!(glued(&dir.write("bare.odg", &without)), None, "a token with no place is not glue");
 }

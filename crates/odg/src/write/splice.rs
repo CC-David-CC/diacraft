@@ -17,6 +17,7 @@ use super::{WriteError, WriteWork};
 use crate::limits::Limits;
 use crate::read::names::Ns;
 use crate::write::own::static_local;
+use diacraft_sort::SharedSort as _;
 
 // Refuse one edit admission on the calling test's thread without exhausting the allocator.
 #[cfg(test)]
@@ -175,6 +176,12 @@ impl<'a> Splicer<'a> {
         self.push(to, to, What::MoveIn(id));
     }
 
+    /// Takes the bytes from `unit.0` to `unit.1` out, **and the edits made inside them with it**, but for units that are moved out of it: what a removal with [`Splicer::move_unit`]s of
+    /// elements inside it is (an element taken away whose members move elsewhere). [`Splicer::remove`] refuses edits inside the bytes it takes out.
+    pub(crate) fn drop_unit(&mut self, unit: (usize, usize)) {
+        self.push(unit.0, unit.1, What::MoveOut);
+    }
+
     /// A clean, empty plan leaves the original bytes in place. An admission failure is reported even when no edit was retained.
     pub(crate) fn apply_if_changed(self, work: &mut WriteWork, limits: &Limits) -> Result<Option<Vec<u8>>, WriteError> {
         if self.edits.is_empty() && !self.starved {
@@ -194,7 +201,13 @@ impl<'a> Splicer<'a> {
         if self.edits.len() > limits.max_write_edits {
             return Err(WriteError::Limit { what: "edits to one part", max: limits.max_write_edits as u64 });
         }
-        self.edits.sort_by_key(|e| (e.start, e.end, !e.first, e.seq));
+        // At one place: the insertions first, then the unit taken out there, then the edits of its own bytes that start at its first byte (they are its payload's).
+        let rank = |e: &Edit| match e.what {
+            _ if e.end == e.start => 0u8,
+            What::MoveOut => 1,
+            _ => 2,
+        };
+        self.edits.shared_sort_by_key(|e| (e.start, rank(e), e.end, !e.first, e.seq));
         if self.edits.iter().any(|e| e.start > e.end || e.end > self.source.len()) {
             return Err(WriteError::Mismatch("an edit reaches outside the part"));
         }
@@ -216,16 +229,20 @@ struct Sweep<'a> {
 
 impl Sweep<'_> {
     /// Copies the source from `lo` to `hi` into `out` with the edits made in it: those that start at `lo` or `hi` too, unless `inside`, which
-    /// is a unit's payload (its edits start strictly inside it: an edit at its edges is another place's).
+    /// is a unit's payload (its edits are the ones of its own bytes: an insertion at its edges is another place's, and so is the unit's own taking out).
     fn run(&self, lo: usize, hi: usize, inside: bool, depth: usize, out: &mut Vec<u8>, work: &mut WriteWork) -> Result<(), WriteError> {
         if depth > MOST_NESTING {
             return Err(WriteError::Mismatch("moved units nest deeper than elements do"));
         }
         let mut pos = lo;
-        let mut at = if inside { self.edits.partition_point(|e| e.start <= lo) } else { self.edits.partition_point(|e| e.start < lo) };
+        let mut at = self.edits.partition_point(|e| e.start < lo);
         while let Some(edit) = self.edits.get(at) {
             if if inside { edit.start >= hi } else { edit.start > hi } {
                 break;
+            }
+            if inside && edit.start == lo && (edit.end == edit.start || matches!(edit.what, What::MoveOut) && edit.end >= hi) {
+                at += 1;
+                continue;
             }
             if edit.start < pos {
                 return Err(WriteError::Mismatch("two edits change the same bytes"));
@@ -459,6 +476,23 @@ mod tests {
             s.move_unit((1, 9), 12);
         });
         assert_eq!(out, "<[c]{[b][a]}>");
+    }
+
+    /// A replacement that starts at a moved unit's first byte travels with it; a unit dropped takes the edits inside it with it, but for the units moved out of it.
+    #[test]
+    fn a_unit_moves_with_a_replacement_of_its_first_bytes_and_a_dropped_unit_lets_units_move_out_of_it() {
+        let out = run("<[a][b]>", |s| {
+            s.replace(1, 4, "{A}".to_owned());
+            s.move_unit((1, 4), 7);
+        });
+        assert_eq!(out, "<[b]{A}>");
+        let out = run("0123456789", |s| {
+            s.replace(5, 6, "F".to_owned());
+            s.remove(7, 8);
+            s.move_unit((4, 6), 0);
+            s.drop_unit((3, 9));
+        });
+        assert_eq!(out, "4F0129", "the unit 4..6 moved out with its edit, the rest of 3..9 and the edit of it went");
     }
 
     #[test]

@@ -60,10 +60,17 @@ fn with_doc_lang(doc_lang: Option<&str>) -> DocBuilder {
     }
 }
 
-/// `İ` at half an inch is a box of 0.9 inch and `I` one of 0.3, and the measure holds the small term.
+/// The space the end of the text measures as: the probe face's 600 units at half an inch.
+const SPACE: f64 = 0.3;
+
+/// `İ` at half an inch is a box of 0.9 inch and `I` one of 0.3, and the measure holds the space of the text's end and the small term.
 fn is_turkish(width: f64) -> bool {
-    assert!((width - (0.9 + TERM)).abs() < 1e-6 || (width - (0.3 + TERM)).abs() < 1e-6, "the measure is one capital or the other, and was {width}");
-    width > 0.6
+    let capital = width - SPACE;
+    assert!(
+        (capital - (0.9 + TERM)).abs() < 1e-6 || (capital - (0.3 + TERM)).abs() < 1e-6,
+        "the measure is one capital or the other, and was {width}"
+    );
+    capital > 0.6
 }
 
 #[test]

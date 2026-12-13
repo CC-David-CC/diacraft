@@ -43,11 +43,11 @@ fn odg_shapes_an_object_with_no_picture_says_what_it_is_for_the_placeholder() {
         assert!(s.foreign.is_none() && rows(s, 0) == 0, "{what}: no picture and no outline");
         assert_eq!(report.object_placeholders, 1, "{what}");
     }
-    // A custom shape with extrusion or fontwork: the words for them (an extruded shape is the nearest to a 3-D scene).
-    for (what, attr, want) in [("extrusion", "draw:extrusion", "3-D scene"), ("fontwork", "draw:text-path", "Fontwork")] {
+    // A custom shape with fontwork has the words for it; one with an extrusion is an ordinary custom shape (R35 as amended), with no label and no placeholder.
+    for (what, attr, want) in [("extrusion", "draw:extrusion", None), ("fontwork", "draw:text-path", Some("Fontwork"))] {
         let xml = format!(r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry {attr}="true"/></draw:custom-shape>"#);
         let (doc, report) = Drawing::a4().page(&xml).read();
-        assert_eq!((label(only(&doc)).as_deref(), report.object_placeholders), (Some(want), 1), "{what}");
+        assert_eq!((label(only(&doc)).as_deref(), report.object_placeholders), (want, u64::from(want.is_some())), "{what}");
     }
 }
 
@@ -127,7 +127,7 @@ fn odg_shapes_the_placeholders_and_boxes_add_nothing_to_what_was_kept() {
     let table = r#"<draw:frame svg:width="1cm" svg:height="1cm"><table:table table:name="T"/></draw:frame>"#;
     let measure = r#"<draw:measure svg:x1="1cm" svg:y1="1cm" svg:x2="5cm" svg:y2="1cm"/>"#;
     let scene = r#"<dr3d:scene svg:width="1cm" svg:height="1cm"/>"#;
-    let extruded = r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry draw:extrusion="true"/></draw:custom-shape>"#;
+    let extruded = r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry svg:viewBox="0 0 21600 21600" draw:extrusion="true" draw:enhanced-path="M 0 0 L 21600 21600 Z N"/></draw:custom-shape>"#;
     let unknown = r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry draw:type="mso-spt100"/></draw:custom-shape>"#;
     let no_geometry = r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"/>"#;
     let rectangle = r#"<draw:custom-shape svg:width="3cm" svg:height="2cm"><draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape>"#;
@@ -149,7 +149,11 @@ fn odg_shapes_the_placeholders_and_boxes_add_nothing_to_what_was_kept() {
     // Together: the sum of the parts (11 entries), none counted twice.
     let (_, all) = Drawing::a4().page(&[table, measure, scene, extruded, unknown, no_geometry, rectangle].concat()).read();
     assert_eq!(all.kept.values().sum::<u64>(), 11, "{}", kinds(&all));
-    assert_eq!((all.object_placeholders, all.boxed_shapes), (4, 2), "the objects are four and the stand-in boxes two: the rectangle is no stand-in");
+    assert_eq!(
+        (all.object_placeholders, all.boxed_shapes),
+        (3, 2),
+        "the objects are three (an extrusion is none) and the stand-in boxes two: the rectangle is no stand-in"
+    );
 }
 
 /// The file the screenshots of the placeholders are taken from (run by hand: `DIACRAFT_14C_OUT=/absolute/folder cargo test -- --ignored`): one A4 page with

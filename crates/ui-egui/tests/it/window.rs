@@ -4,7 +4,7 @@
 use diacraft_engine::Session;
 use diacraft_ui_egui::{DiacraftApp, WindowButton, WindowButtons};
 use egui::{Rect, Vec2, ViewportCommand};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 use crate::support::{Rest, commands, window};
@@ -41,6 +41,30 @@ fn file_new_changes_status_to_page_count() {
     window.state_mut().execute("edit.undo", &json!({})).unwrap();
     window.step();
     window.get_by_label("Page 1 of 1");
+}
+
+/// The root of the accessibility tree is the window. Assistive technology names the window by it: on Linux it is the AT-SPI
+/// window's name, which a screen reader says and desktop tools match against the title bar's. egui gives the root no name, so
+/// the window gives it the title it sends the desktop, and follows that title as it changes.
+#[test]
+fn the_accessibility_tree_names_the_window_by_its_title() {
+    let root = |window: &crate::support::Window| {
+        let root = window.root();
+        let node = root.accesskit_node();
+        (node.role(), node.label().map(|label| label.to_string()))
+    };
+    let mut window = window(blank_app(), [800.0, 500.0]);
+    assert_eq!(root(&window), (egui::accesskit::Role::Window, Some("DiaCraft".to_owned())));
+
+    window.state_mut().execute("file.new", &json!({})).unwrap();
+    window.step();
+    assert_eq!(root(&window), (egui::accesskit::Role::Window, Some("Drawing1 - DiaCraft".to_owned())));
+
+    window.state_mut().execute("page.add", &json!({})).unwrap();
+    window.step();
+    let title = window.state().window_title();
+    assert!(title.starts_with('*'), "a changed drawing is marked in the title: {title}");
+    assert_eq!(root(&window), (egui::accesskit::Role::Window, Some(title)));
 }
 
 #[test]

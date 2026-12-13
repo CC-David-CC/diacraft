@@ -69,9 +69,9 @@ unused-allowed-source = "allow"
 # run: dropping the egui line makes `cargo deny check sources` fail).
 allow-git = [
     # The fork of storytold/craft-libs, at immutable revisions pinned in Cargo.toml: the shared libraries `craft-atomic`, `craft-pdf`, `craft-print`, `craft-window` and
-    # `craft-settings`, with the patched `krilla` and `hayro-*`; `craft-pathops` (the shape operations) and the `linesweeper` it sweeps with (vendored there,
-    # MIT OR Apache-2.0), from its `pathops` branch until storytold/craft-libs#4286 merges; and `craft-snap` (the snapping), from its `craft-snap` branch until
-    # the crate's pull request, not opened yet, merges.
+    # `craft-settings`, with the patched `krilla`, its `subsetter` and `hayro-*`; `craft-pathops` (the shape operations) and the `linesweeper` it sweeps with (vendored there,
+    # MIT OR Apache-2.0), from its `pathops` branch until storytold/craft-libs#4286 merges; `craft-effects` (the 3-D solids), from its `craft-effects` branch, which
+    # is the `pathops` branch with that crate added; and `craft-snap` (the snapping), from its `craft-snap` branch. The pull requests of the last two are not opened yet.
     "https://github.com/intergrado/craft-libs",
     # `craft-print` (the system's printing) names storytold's winprint fork, which holds its Windows spooler calls, at immutable revisions of its own (BSD-3-Clause,
     # MIT OR Apache-2.0). A patch table for that address in Cargo.toml takes the same revisions from this fork of ArcticLampyrid/winprint.rs.
@@ -84,7 +84,7 @@ allow-git = [
     # (BSL-1.0, unchanged): 5.4.3 plus a safe setter that puts an EMF as a metafile handle and a safe getter that reads the EMF behind one. The entry goes when
     # a clipboard-win release holds both and the patch line is deleted.
     "https://github.com/intergrado/clipboard-win",
-    # The maintained 0.37 suite and the Windows Ctrl+LeftAlt text fix are pinned together in Cargo.toml.
+    # The maintained 0.37 suite, the Windows Ctrl+LeftAlt text fix and epaint on the workspace's font stack are pinned together in Cargo.toml.
     "https://github.com/intergrado/egui",
     # The maintained 0.30.13 branch with Finder document delivery, pinned by revision for storytold/winit#51.
     "https://github.com/intergrado/winit",

@@ -190,6 +190,14 @@ pub struct Tokens {
     /// The background of a cell whose value the last commit changed, until the next commit (no timer).
     pub sheet_changed: Color32,
 
+    // ---- Compare Drawings: the outlines of the marks over the page, drawn by the window and never printed, exported or saved
+    /// The outline of a shape that only the newer drawing holds.
+    pub compare_added: Color32,
+    /// The outline of a shape that only the older drawing holds.
+    pub compare_removed: Color32,
+    /// The outline of a shape that differs between the two drawings.
+    pub compare_changed: Color32,
+
     // ---- the File view (backstage)
     /// The File view's narrow rail.
     pub rail_fill: Color32,
@@ -216,6 +224,10 @@ pub struct Tokens {
     /// The paper of the splash: the cream of the cover, **the same in both themes**. A panel whose picture has not come yet (the web build fetches it) is this colour, so that the text
     /// painted over the picture's lower left corner is read on what it will be read on.
     pub splash_paper: Color32,
+    /// A KeyTip's box and the characters on it (`ribbon/keytips.rs`): a dark box with light characters in both themes. A control
+    /// that cannot be used has its characters in [`Tokens::text_disabled`].
+    pub keytip_fill: Color32,
+    pub keytip_text: Color32,
 }
 
 impl Tokens {
@@ -310,6 +322,10 @@ impl Tokens {
             sheet_error: Color32::from_rgb(255, 150, 140),
             sheet_changed: Color32::from_rgb(70, 58, 20),
 
+            compare_added: Color32::from_rgb(52, 168, 83),
+            compare_removed: Color32::from_rgb(226, 72, 72),
+            compare_changed: Color32::from_rgb(240, 150, 30),
+
             rail_fill: Color32::from_rgb(20, 92, 104),
             rail_text: Color32::from_rgb(236, 247, 249),
             rail_text_disabled: Color32::from_rgb(120, 168, 178),
@@ -321,6 +337,8 @@ impl Tokens {
             splash_ink: Color32::from_rgb(10, 10, 12),
             splash_link: Color32::from_rgb(0, 115, 131),
             splash_paper: Color32::from_rgb(244, 235, 220),
+            keytip_fill: Color32::from_gray(10),
+            keytip_text: Color32::from_gray(245),
         }
     }
 
@@ -415,6 +433,10 @@ impl Tokens {
             sheet_error: Color32::from_rgb(178, 34, 34),
             sheet_changed: Color32::from_rgb(255, 242, 190),
 
+            compare_added: Color32::from_rgb(26, 127, 55),
+            compare_removed: Color32::from_rgb(194, 36, 46),
+            compare_changed: Color32::from_rgb(196, 98, 0),
+
             rail_fill: Color32::from_rgb(0, 106, 122),
             rail_text: Color32::from_rgb(240, 249, 250),
             rail_text_disabled: Color32::from_rgb(126, 184, 194),
@@ -426,6 +448,8 @@ impl Tokens {
             splash_ink: Color32::from_rgb(10, 10, 12),
             splash_link: Color32::from_rgb(0, 115, 131),
             splash_paper: Color32::from_rgb(244, 235, 220),
+            keytip_fill: Color32::from_gray(48),
+            keytip_text: Color32::from_gray(250),
         }
     }
 
@@ -451,6 +475,11 @@ impl Tokens {
     pub fn grid_share(&self, level: usize, share: f32) -> Color32 {
         let share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 };
         self.grid_tone(level).gamma_multiply(share)
+    }
+
+    /// The accent's faint wash: the page's new outline while a Ctrl drag of its edge or corner resizes it.
+    pub fn accent_wash(&self) -> Color32 {
+        self.accent.gamma_multiply(0.06)
     }
 
     /// The tokens of the theme `ctx` is showing now.
@@ -583,6 +612,34 @@ pub mod folio {
     pub const MIST: Color32 = Color32::from_rgb(0xC3, 0xDC, 0xD6);
     /// The one warm shape of a diagram.
     pub const RUST: Color32 = Color32::from_rgb(0xAE, 0x65, 0x49);
+    /// The tint a template's picture file is shown with (`template_previews.rs`): white, so that the file's own colours are shown as they are.
+    pub const PICTURE: Color32 = Color32::WHITE;
+}
+
+/// The inks of the pictures of the 3-D Format galleries (a ball lit as a material or a light says). A picture of a lit surface is the same in a light window and a dark
+/// one, so these are no token of a theme; they stand here, in the one file that spells a colour. The pictures are DiaCraft's own.
+pub mod effect_art {
+    use egui::Color32;
+
+    /// The surface a material's ball has.
+    pub const MATERIAL: [u8; 3] = [0x5E, 0x92, 0xC8];
+    /// The surface a light's ball has.
+    pub const LIT: [u8; 3] = [0xC9, 0xCD, 0xD4];
+    /// A white light.
+    pub const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
+    /// The warm materials and lights, each a shade of its own.
+    pub const WARM: [u8; 3] = [0xFF, 0xE3, 0xBC];
+    pub const MORNING: [u8; 3] = [0xFF, 0xF0, 0xC8];
+    pub const SUNRISE: [u8; 3] = [0xFF, 0xD2, 0x8C];
+    pub const SUNSET: [u8; 3] = [0xFF, 0xA8, 0x74];
+    /// The cool lights.
+    pub const CHILLY: [u8; 3] = [0xCF, 0xE4, 0xFF];
+    pub const FREEZING: [u8; 3] = [0x9C, 0xC2, 0xFF];
+
+    /// A colour of a lit ball from its red, green and blue and its opacity.
+    pub fn pixel(rgb: [u8; 3], alpha: u8) -> Color32 {
+        Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], alpha)
+    }
 }
 
 /// A proportional font of `size` points.

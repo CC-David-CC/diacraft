@@ -1,17 +1,20 @@
 //! A page as a list of drawing steps, to be drawn later and on other threads.
 //!
 //! The walk of a page ([`crate::frame`]) says what to draw to a [`Target`]. A [`Recorder`] is a target that only writes the steps down: a
-//! [`Recording`] is the list, nested as the walk nested it (a clip or a blur holds the steps drawn inside it), each step with the box it can
+//! [`Recording`] is the list, nested as the walk nested it (a clip, a blur or a transform holds the steps drawn inside it), each step with the box it can
 //! reach in the target's pixels. Drawing a recording onto a target ([`replay`]) makes the very calls the walk would have made, in the same
 //! order, so the pixels are the same ones; what it adds is that the steps can be read many times, and the ones that cannot reach a part of
-//! the picture left out of that part's drawing ([`replay_within`], which `par.rs` uses to draw the bands of a frame on separate threads).
+//! the picture left out of that part's drawing (`replay_within`, which `par.rs` uses to draw the bands of a frame on separate threads).
+//!
+//! A writer that cannot say a blur or a layer as it is told one (the PDF writer) records what is drawn inside it, and then writes the steps,
+//! making pictures of the blurs (`soft.rs`).
 
 use std::sync::Arc;
 
 use kurbo::{Affine, BezPath, Rect, Stroke};
 use vello_cpu::Pixmap;
 
-use crate::target::{Paint, Target};
+use crate::target::{Layer, Paint, Target};
 
 /// Pixels past a shape's geometry that anti-aliasing can still colour. A step's box is widened by this much so that a step is never left
 /// out of a part of the picture it touches.
@@ -21,7 +24,7 @@ const AA_SLOP_PX: f64 = 2.0;
 const BLUR_TILE_SLOP_PX: f64 = 8.0;
 
 /// A step of the drawing: what a [`Target`] is told, with the same arguments.
-pub(crate) enum Op {
+pub enum Op {
     Fill {
         path: BezPath,
         paint: Paint,
@@ -42,6 +45,11 @@ pub(crate) enum Op {
         image: Arc<Pixmap>,
         place: Affine,
     },
+    /// What is drawn inside it is moved by `transform` ([`Target::push_transform`]).
+    Transform {
+        transform: Affine,
+        inner: Vec<Node>,
+    },
     /// What is drawn inside it is cut by `path`.
     Clip {
         path: BezPath,
@@ -52,16 +60,22 @@ pub(crate) enum Op {
         sigma: f64,
         inner: Vec<Node>,
     },
+    /// A masked layer ([`Target::push_mask`]): the steps of its mask and of its content, drawn on surfaces of their own.
+    Masked {
+        layer: Layer,
+        mask: Vec<Node>,
+        content: Vec<Node>,
+    },
 }
 
 /// A step and the box it can reach, in the target's pixels (with the slop of anti-aliasing and, for a blur, its reach).
-pub(crate) struct Node {
+pub struct Node {
     pub bbox: Rect,
     pub op: Op,
 }
 
 /// The steps of a frame, in drawing order, and the surface they were made for.
-pub(crate) struct Recording {
+pub struct Recording {
     pub width: u16,
     pub height: u16,
     pub to_px: Affine,
@@ -75,7 +89,7 @@ impl Recording {
         fn reach(nodes: &[Node], most: &mut f64) {
             for node in nodes {
                 match &node.op {
-                    Op::Clip { inner, .. } => reach(inner, most),
+                    Op::Clip { inner, .. } | Op::Transform { inner, .. } => reach(inner, most),
                     Op::Blur { inner, .. } => {
                         // The box is the inner union plus the reach on every side, so the reach is what the box has over the union.
                         let union = union_of(inner);
@@ -102,7 +116,7 @@ impl Recording {
         fn collect(nodes: &[Node], out: &mut Vec<Rect>) {
             for node in nodes {
                 match &node.op {
-                    Op::Clip { inner, .. } => collect(inner, out),
+                    Op::Clip { inner, .. } | Op::Transform { inner, .. } => collect(inner, out),
                     Op::Blur { .. } => out.push(node.bbox),
                     _ => {}
                 }
@@ -110,6 +124,31 @@ impl Recording {
         }
         let mut out = Vec::new();
         collect(&self.nodes, &mut out);
+        out
+    }
+
+    /// The masked layers in the recording: the box each reaches, in pixels, and the pixels it holds until the frame is drawn, which a band that
+    /// meets it holds whole. A layer inside a blur or inside another layer is counted too, with the box of what holds it.
+    pub(crate) fn masked_layers(&self) -> Vec<(Rect, u64)> {
+        fn collect(nodes: &[Node], to_px: Affine, size: (f64, f64), held: Option<Rect>, out: &mut Vec<(Rect, u64)>) {
+            for node in nodes {
+                // What is drawn whole with a blur or a layer is drawn by every band that meets that one.
+                let met = held.unwrap_or(node.bbox);
+                match &node.op {
+                    Op::Clip { inner, .. } => collect(inner, to_px, size, held, out),
+                    Op::Transform { transform, inner } => collect(inner, to_px * *transform, size, held, out),
+                    Op::Blur { inner, .. } => collect(inner, to_px, size, Some(met), out),
+                    Op::Masked { layer, mask, content } => {
+                        out.push((met, layer.pixels(to_px, size).map_or(0, |p| p.count())));
+                        collect(mask, to_px, size, Some(met), out);
+                        collect(content, to_px, size, Some(met), out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(&self.nodes, self.to_px, (f64::from(self.width), f64::from(self.height)), None, &mut out);
         out
     }
 }
@@ -126,13 +165,29 @@ struct Open {
 }
 
 enum Kind {
+    /// A transform, with the view and the scale as they were before it.
+    Transform {
+        transform: Affine,
+        before: (Affine, f64),
+    },
     Clip(BezPath),
     Blur(f64),
+    /// The mask of a masked layer.
+    Mask(Layer),
+    /// Its content, with the steps of the mask.
+    Content(Layer, Vec<Node>),
+}
+
+/// The Frobenius norm of a view's scale: never less than the largest stretch the transform makes, so a reach counted with it is never short.
+fn reach_scale(to_px: Affine) -> f64 {
+    let [a, b, c, d, ..] = to_px.as_coeffs();
+    let scale = (a * a + b * b + c * c + d * d).sqrt();
+    if scale.is_finite() { scale } else { 0.0 }
 }
 
 /// A [`Target`] that writes the steps down. It answers the questions the walk asks (size, transform, the narrowest stroke, whether it
 /// blurs) as a raster canvas of the same size does, so the walk makes the same choices.
-pub(crate) struct Recorder {
+pub struct Recorder {
     width: u16,
     height: u16,
     to_px: Affine,
@@ -146,11 +201,8 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
-    pub(crate) fn new(width: u16, height: u16, to_px: Affine) -> Recorder {
-        let [a, b, c, d, ..] = to_px.as_coeffs();
-        // The Frobenius norm is never less than the largest stretch the transform makes, so a reach counted with it is never short.
-        let scale = (a * a + b * b + c * c + d * d).sqrt();
-        Recorder { width, height, to_px, nodes: Vec::new(), open: Vec::new(), scale: if scale.is_finite() { scale } else { 0.0 }, count: 0 }
+    pub fn new(width: u16, height: u16, to_px: Affine) -> Recorder {
+        Recorder { width, height, to_px, nodes: Vec::new(), open: Vec::new(), scale: reach_scale(to_px), count: 0 }
     }
 
     pub(crate) fn width(&self) -> u16 {
@@ -175,7 +227,8 @@ impl Recorder {
     }
 
     /// Closes what is still open, and gives the recording.
-    pub(crate) fn finish(mut self) -> Recording {
+    pub fn finish(mut self) -> Recording {
+        // Closing the transforms puts the view back first.
         self.rewind(0);
         Recording { width: self.width, height: self.height, to_px: self.to_px, nodes: self.nodes }
     }
@@ -201,6 +254,11 @@ impl Recorder {
     fn close(&mut self) {
         let Some(open) = self.open.pop() else { return };
         let (bbox, op) = match open.kind {
+            Kind::Transform { transform, before } => {
+                (self.to_px, self.scale) = before;
+                // The boxes inside are in pixels already.
+                (open.union.unwrap_or(Rect::ZERO), Op::Transform { transform, inner: open.nodes })
+            }
             Kind::Clip(path) => {
                 let clip_box = self.bbox_of(&path, 0.0);
                 // Only what lies inside the clip shows, so the scope reaches no farther than the clip does.
@@ -212,6 +270,8 @@ impl Recorder {
                 let bbox = open.union.map_or(Rect::ZERO, |u| u.inflate(reach, reach));
                 (bbox, Op::Blur { sigma, inner: open.nodes })
             }
+            // A masked layer cut short is dropped whole, as the canvas drops it: `pop_mask` closes one that is whole.
+            Kind::Mask(_) | Kind::Content(..) => return,
         };
         // An empty scope draws nothing: it has no box to meet.
         let bbox = if bbox.x0.is_nan() { Rect::ZERO } else { bbox };
@@ -265,11 +325,64 @@ impl Target for Recorder {
 
     fn blurred<F: FnOnce(&mut Self)>(&mut self, sigma: f64, draw: F) {
         let depth = self.open.len();
-        self.open.push(Open { kind: Kind::Blur(sigma), nodes: Vec::new(), union: None });
+        self.push_blur(sigma);
         draw(self);
         // The scope this call opened, if what was drawn inside it left the others as it found them.
         if self.open.len() > depth {
             self.rewind(depth + 1);
+            self.close();
+        }
+    }
+
+    fn push_blur(&mut self, sigma: f64) {
+        self.open.push(Open { kind: Kind::Blur(sigma), nodes: Vec::new(), union: None });
+    }
+
+    fn pop_blur(&mut self) {
+        if matches!(self.open.last(), Some(Open { kind: Kind::Blur(_), .. })) {
+            self.close();
+        }
+    }
+
+    fn can_mask(&self) -> bool {
+        true
+    }
+
+    fn push_mask(&mut self, layer: &Layer) {
+        self.open.push(Open { kind: Kind::Mask(*layer), nodes: Vec::new(), union: None });
+    }
+
+    fn mask_content(&mut self) {
+        match self.open.pop() {
+            Some(Open { kind: Kind::Mask(layer), nodes, .. }) => {
+                self.open.push(Open { kind: Kind::Content(layer, nodes), nodes: Vec::new(), union: None });
+            }
+            Some(other) => self.open.push(other),
+            None => {}
+        }
+    }
+
+    fn pop_mask(&mut self) {
+        match self.open.pop() {
+            Some(Open { kind: Kind::Content(layer, mask), nodes, .. }) => {
+                // The layer is drawn within its area and nowhere else.
+                let bbox = self.to_px.transform_rect_bbox(layer.area).inflate(AA_SLOP_PX, AA_SLOP_PX);
+                self.put(Node { bbox, op: Op::Masked { layer, mask, content: nodes } });
+            }
+            Some(other) => self.open.push(other),
+            None => {}
+        }
+    }
+
+    fn push_transform(&mut self, transform: Affine) {
+        let before = (self.to_px, self.scale);
+        self.to_px *= transform;
+        self.scale = reach_scale(self.to_px);
+        self.open.push(Open { kind: Kind::Transform { transform, before }, nodes: Vec::new(), union: None });
+    }
+
+    fn pop_transform(&mut self) {
+        if matches!(self.open.last(), Some(Open { kind: Kind::Transform { .. }, .. })) {
             self.close();
         }
     }
@@ -312,6 +425,11 @@ pub(crate) fn replay_within<T: Target>(nodes: &[Node], within: Option<Rect>, tar
             }
             Op::Stroke { path, stroke, paint } => target.stroke(path, stroke, paint),
             Op::Image { image, place } => target.image(image, *place),
+            Op::Transform { transform, inner } => {
+                target.push_transform(*transform);
+                replay_within(inner, within, target);
+                target.pop_transform();
+            }
             Op::Clip { path, inner } => {
                 if within.is_some_and(|w| !inner.iter().any(|n| touches(&n.bbox, &w))) {
                     continue;
@@ -322,6 +440,14 @@ pub(crate) fn replay_within<T: Target>(nodes: &[Node], within: Option<Rect>, tar
             }
             Op::Blur { sigma, inner } => {
                 target.blurred(*sigma, |t| replay_within(inner, None, t));
+            }
+            // Whole, as a blur is: the layer is the one the whole frame makes.
+            Op::Masked { layer, mask, content } => {
+                target.push_mask(layer);
+                replay_within(mask, None, target);
+                target.mask_content();
+                replay_within(content, None, target);
+                target.pop_mask();
             }
         }
     }

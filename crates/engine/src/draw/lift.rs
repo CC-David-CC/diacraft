@@ -71,6 +71,15 @@ impl Affine {
         self.flip_x != self.flip_y
     }
 
+    /// The map that takes each point back to where this one took it from.
+    pub fn inverse(&self) -> Affine {
+        // A turn is undone by the opposite turn. A turn after one mirror is its own opposite: `F R(-a) = R(a) F`.
+        let angle = if self.reflects() { self.angle } else { -self.angle };
+        let turn = Affine { angle, flip_x: self.flip_x, flip_y: self.flip_y, t: (0.0, 0.0) };
+        let back = turn.apply(self.t);
+        Affine { t: (-back.0, -back.1), ..turn }
+    }
+
     /// The map that does `self` and then `outer`.
     pub fn then(&self, outer: &Affine) -> Affine {
         let sign = if outer.reflects() { -1.0 } else { 1.0 };
@@ -160,8 +169,22 @@ fn plan_one(reader: &Reader<'_>, item: &Lift, glued: &HashSet<(u32, bool)>, plan
         return Ok(());
     }
     let (pin, angle, flip_x, flip_y) = item.by.lift(&pose);
-    push_length(writes, &sheet, "PinX", pose.pin.0, pin.0);
-    push_length(writes, &sheet, "PinY", pose.pin.1, pin.1);
+    // Frame-aware pins (including attached text) recalculate in their new parent.
+    // Carry their caches exactly as for glued connector ends, retaining the formulas.
+    for (name, was, now) in [("PinX", pose.pin.0, pin.0), ("PinY", pose.pin.1, pin.1)] {
+        let frame_aware = reader
+            .resolver()
+            .resolve(&sheet, &CellAddr::direct(name))
+            .and_then(|found| found.formula.cell)
+            .is_some_and(|cell| parent_coordinate_pin(&cell.formula, name));
+        if frame_aware {
+            if (now - was).abs() > SAME_PLACE {
+                plan.cached.push((sheet.clone(), name, now));
+            }
+        } else {
+            push_length(writes, &sheet, name, was, now);
+        }
+    }
     let angle = tidy_angle(angle);
     if !same_angle(angle, pose.angle) {
         writes.push(Write { sheet: sheet.clone(), name: "Angle", kind: Kind::Angle, value: angle });
@@ -172,6 +195,43 @@ fn plan_one(reader: &Reader<'_>, item: &Lift, glued: &HashSet<(u32, bool)>, plan
         }
     }
     Ok(())
+}
+
+/// Only a known parent-coordinate projection adjusts itself when reparented. A frame call in
+/// an inactive IF arm, a string or arbitrary scalar arithmetic says nothing about the result's frame.
+fn parent_coordinate_pin(formula: &FormulaSlot, name: &str) -> bool {
+    parent_coordinate_point(formula, name).is_some()
+}
+
+pub(super) fn parent_coordinate_point<'a>(formula: &'a FormulaSlot, name: &str) -> Option<&'a diacraft_formula::Expr> {
+    use diacraft_formula::{BinaryOp, Expr};
+    let FormulaSlot::Local(formula) = formula else {
+        return None;
+    };
+    let Ok(expr) = &formula.ast else {
+        return None;
+    };
+    let literal = |e: &Expr| matches!(e, Expr::Number(_)) || matches!(e, Expr::Unary(_, v) if matches!(v.as_ref(), Expr::Number(_)));
+    let expr = match expr {
+        Expr::Binary(BinaryOp::Add | BinaryOp::Sub, point, offset) if literal(offset) => point.as_ref(),
+        other => other,
+    };
+    let Expr::Call(component) = expr else {
+        return None;
+    };
+    if !component.qualifiers.is_empty() || !component.is(if name == "PinX" { "PNTX" } else { "PNTY" }) {
+        return None;
+    }
+    let [Some(Expr::Call(parent))] = component.args.as_slice() else {
+        return None;
+    };
+    if !parent.qualifiers.is_empty() || !parent.is("PAR") {
+        return None;
+    }
+    let [Some(point)] = parent.args.as_slice() else {
+        return None;
+    };
+    Some(point)
 }
 
 /// Carries shapes to the frames they are to be in: writes the cells that change, as a drag writes them. `glued` says which
@@ -276,6 +336,18 @@ mod tests {
                 for p in [(0.0, 0.0), (2.0, 1.0), (-3.5, 7.25), (0.3, 0.9)] {
                     assert!(near(lifted.up(p), map.apply(own.up(p))), "{own:?} lifted by {outer:?} at {p:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_inverse_of_a_map_takes_every_point_back_whatever_the_map_turns_and_flips() {
+        for pose in poses() {
+            let map = Affine::of_pose(&pose);
+            let back = map.inverse();
+            assert_eq!(back.reflects(), map.reflects(), "{pose:?}");
+            for p in [(0.0, 0.0), (2.0, 1.0), (-3.5, 7.25)] {
+                assert!(near(back.apply(map.apply(p)), p) && near(map.apply(back.apply(p)), p), "{pose:?} {p:?}");
             }
         }
     }

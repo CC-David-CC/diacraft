@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 use crate::TempDir;
-use crate::packaging::{elf, names, pe, say};
+use crate::packaging::{STAND_IN_RUN, elf, index_of, names, pe, say, stencil_files};
 
 fn have_zip() -> bool {
     ["zip", "unzip"].iter().all(|tool| Command::new(tool).arg("-v").output().is_ok())
@@ -27,7 +27,7 @@ fn make(platform: &str, name: &str, out: &Path, bin: &Path, tools: Option<&Path>
         None => "/usr/bin:/bin".to_owned(),
     };
     let mut command = Command::new("bash");
-    command.env("PATH", path).env_remove("MACOS_SIGN_IDENTITY").env_remove("DIACRAFT_REPOSITORY");
+    command.env("PATH", path).env("DIACRAFT_STENCIL_INDEX", index_of(bin)).env_remove("MACOS_SIGN_IDENTITY").env_remove("DIACRAFT_REPOSITORY");
     for (key, value) in env {
         command.env(key, value);
     }
@@ -37,6 +37,7 @@ fn make(platform: &str, name: &str, out: &Path, bin: &Path, tools: Option<&Path>
 /// A folder `bin` with the command line, as `bytes`, named `diacraft-cli` and `exe`.
 fn program(dir: &TempDir, bytes: &[u8], exe: &str) {
     dir.write_bytes(&format!("bin/diacraft-cli{exe}"), bytes);
+    crate::packaging::stencils(dir);
 }
 
 /// The names in a bundle, in the order of the archive, and the text of one of its files.
@@ -82,6 +83,9 @@ fn a_linux_bundle_is_named_for_the_cpu_of_its_program_and_holds_the_program_the_
         held.sort();
         let mut wanted: Vec<String> = ["manifest.json", "icon.png", "server/", "server/diacraft-cli"].iter().map(|s| (*s).to_owned()).collect();
         wanted.extend(LICENCES.iter().map(|s| (*s).to_owned()));
+        // The stencil files beside the program, where the program looks for them: `server/stencils/`.
+        wanted.push("server/stencils/".to_owned());
+        wanted.extend(stencil_files().iter().map(|(name, _)| format!("server/stencils/{name}")));
         wanted.sort();
         assert_eq!(held, wanted, "{cpu}");
         // The program is runnable as it is unpacked: a bundle's archive keeps the mode.
@@ -253,6 +257,7 @@ fn a_bundle_is_not_made_of_what_is_not_a_program_of_the_system_nor_of_a_name_tha
     ] {
         let out = Command::new("bash")
             .env("PATH", "/usr/bin:/bin")
+            .env("DIACRAFT_STENCIL_INDEX", index_of(&bin))
             .arg(xtask::root().join("packaging/mcp-bundle.sh"))
             .args(&args)
             .arg(&out_dir)
@@ -384,7 +389,7 @@ const SIX: [&str; 6] = ["command_list", "command_run", "command_batch", "doc_ins
 /// A shell script that answers as the command line does: `--version`, and `mcp` on its standard input.
 fn stand_in(version: &str, initialize: &str, tools: &str) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in\n--version) echo 'diacraft-cli {version}' ;;\nmcp)\n  while read -r line; do\n    case \"$line\" in\n      *'\"initialize\"'*) echo '{initialize}' ;;\n      *'\"tools/list\"'*) echo '{tools}' ;;\n    esac\n  done ;;\nesac\n"
+        "#!/bin/sh\ncase \"$1\" in\n--version) echo 'diacraft-cli {version}' ;;\nmcp)\n  while read -r line; do\n    case \"$line\" in\n      *'\"initialize\"'*) echo '{initialize}' ;;\n      *'\"tools/list\"'*) echo '{tools}' ;;\n    esac\n  done ;;\n{STAND_IN_RUN}esac\n"
     )
 }
 
@@ -420,7 +425,7 @@ fn program_for_make(dir: &TempDir) {
 /// Runs `packaging/mcp-bundle-check.sh [FLAGS] BUNDLE [TAG]`, with `env` set.
 fn check(flags: &[&str], bundle: &Path, tag: Option<&str>, env: &[(&str, &str)]) -> Output {
     let mut command = Command::new("bash");
-    command.env("PATH", "/usr/bin:/bin").env_remove("RUN_WITH");
+    command.env("PATH", "/usr/bin:/bin").env("DIACRAFT_STENCIL_INDEX", index_of(bundle.parent().unwrap_or(bundle))).env_remove("RUN_WITH");
     for (key, value) in env {
         command.env(key, value);
     }
@@ -458,6 +463,7 @@ fn the_check_refuses_a_bundle_that_is_not_what_the_manifest_says_it_is() {
     let version = workspace_version();
     let good = stand_in(&version, INITIALIZE, &tools_reply(&SIX));
     let five = tools_reply(&SIX[..5]);
+    let (gone, changed) = (format!("server/stencils/{}", stencil_files()[1].0), format!("server/stencils/{}", stencil_files()[0].0));
     let seven = tools_reply(&[&SIX[..], &["file_open"]].concat());
     for (what, program, changes, said) in [
         ("a program that says another version", stand_in("0.0.1", INITIALIZE, &tools_reply(&SIX)), vec![], "the program says"),
@@ -469,6 +475,9 @@ fn the_check_refuses_a_bundle_that_is_not_what_the_manifest_says_it_is() {
         ("no icon", good.clone(), vec![("icon.png", None)], "icon.png"),
         ("an icon that is no picture", good.clone(), vec![("icon.png", Some("not a picture"))], "icon.png"),
         ("no manifest", good.clone(), vec![("manifest.json", None)], "manifest.json"),
+        // The stencil files beside the program are the build's own, all of them: the same words as the package scripts' say.
+        ("a stencil file gone", good.clone(), vec![(gone.as_str(), None)], "1 missing:"),
+        ("a stencil file changed", good.clone(), vec![(changed.as_str(), Some("changed"))], "another size or SHA-256 than the index says"),
     ] {
         let dir = TempDir::new("mcp-check-bad");
         let bundle = bundle_with(&dir, &program, &changes);

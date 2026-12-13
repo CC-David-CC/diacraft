@@ -34,6 +34,7 @@ mod text;
 
 pub use drawio::{MAX_DRAWIO_BYTES, WORK_PER_BYTE};
 pub use files::{FileSet, MAX_FILE_BYTES, MAX_FILES, MAX_LIST_BYTES, PastedFile, list_paths};
+pub use svg::{PAGE_PICTURE_ATTRIBUTE, is_page_picture, mark_page_picture};
 
 /// The most bytes of an HTML or RTF document a paste reads.
 pub const MAX_MARKUP_BYTES: usize = 16 * 1024 * 1024;

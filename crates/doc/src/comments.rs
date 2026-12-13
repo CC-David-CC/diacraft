@@ -460,6 +460,11 @@ impl Comments {
     /// Puts each comment on a shape of the page `page` that `moved` names, replies included, on the shape `moved` gives for it, and says how many moved (Change Shape gives the shape
     /// it changes a new id, and its comments go with it). One pass of the list; a chunk is copied only when it holds such a comment.
     pub fn move_shapes(&mut self, page: u32, moved: &HashMap<u32, u32>) -> usize {
+        self.transfer_shapes(page, page, moved)
+    }
+
+    /// Moves a shape's comments and replies to the transferred shape's page and id.
+    pub fn transfer_shapes(&mut self, source: u32, target: u32, moved: &HashMap<u32, u32>) -> usize {
         if moved.is_empty() {
             return 0;
         }
@@ -467,12 +472,13 @@ impl Comments {
             .items
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.page == page)
+            .filter(|(_, c)| c.page == source)
             .filter_map(|(at, c)| c.shape.and_then(|s| moved.get(&s)).map(|now| (at, *now)))
             .collect();
         for (at, now) in &places {
             if let Some(slot) = self.items.get_mut(*at) {
                 let mut next = Comment::clone(slot);
+                next.page = target;
                 next.shape = Some(*now);
                 *slot = Arc::new(next);
             }

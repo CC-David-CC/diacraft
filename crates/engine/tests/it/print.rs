@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use diacraft_engine::print::{Pages, plan};
 use diacraft_engine::{EngineError, Session};
-use diacraft_testkit::package::{PageSpec, VsdxBuilder};
+use diacraft_testkit::package::{DIR, PageSpec, VsdxBuilder};
 use serde_json::{Value, json};
 
 use crate::{blank_session, check_session, run, snapshot};
@@ -479,4 +479,377 @@ fn a_selection_print_keeps_the_sheets_the_selections_outline_reaches_past_its_bo
         run(&mut s, "sheet.set_cell", json!({"id": id, "page": 1, "cell": cell, "formula": "Width+12 in"}));
     }
     assert!(sheets(&s) > 1, "the sheet the outline reaches is printed: {}", sheets(&s));
+}
+
+#[test]
+fn print_header_and_footer_are_partial_one_step_document_settings() {
+    let mut s = blank_session();
+    let before = run(&mut s, "file.print_header_footer", json!({}));
+    assert_eq!(before["header"], json!(["", "", ""]));
+    assert_eq!(before["footer"], json!(["", "", ""]));
+    let n = snapshot(&s).undo_steps;
+    let settings = run(
+        &mut s,
+        "file.set_print_header_footer",
+        json!({
+            "header_left": "Field notes",
+            "header_center": "&n",
+            "footer_right": "&p / &P",
+            "header_margin": 0.125,
+            "footer_margin": 0.2,
+            "font_family": "Moss Sans",
+            "font_points": 12,
+            "color": "#274268"
+        }),
+    );
+    assert_eq!(settings["header"], json!(["Field notes", "&n", ""]));
+    assert_eq!(settings["footer"], json!(["", "", "&p / &P"]));
+    assert_eq!(settings["font_family"], "Moss Sans");
+    assert_eq!(settings["font_points"], 12);
+    assert_eq!(settings["color"], "#274268");
+    assert_eq!(settings["header_margin"], 0.125);
+    assert_eq!(settings["footer_margin"], 0.2);
+    assert_eq!(snapshot(&s).undo_steps, n + 1);
+    let unchanged = run(&mut s, "file.set_print_header_footer", json!({"header_left": "Field notes"}));
+    assert_eq!(unchanged, settings);
+    assert_eq!(snapshot(&s).undo_steps, n + 1);
+    let refused = fails(&mut s, "file.set_print_header_footer", json!({"header_left": "changes nothing", "footer_margin": -1}));
+    assert!(refused.to_string().contains("footer_margin"), "{refused}");
+    assert_eq!(run(&mut s, "file.print_header_footer", json!({})), settings);
+    let refused = fails(&mut s, "file.set_print_header_footer", json!({"header_left": "\u{fffe}"}));
+    assert!(refused.to_string().contains("not allowed in document XML"), "{refused}");
+    assert_eq!(snapshot(&s).undo_steps, n + 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(run(&mut s, "file.print_header_footer", json!({})), before);
+}
+
+#[test]
+fn print_header_and_footer_reopen_in_native_vsdx_and_packaged_odg() {
+    let dir = Dir::new();
+    for extension in ["diacraft", "vsdx", "odg"] {
+        let path = dir.path(&format!("field-notes.{extension}"));
+        let mut s = blank_session();
+        let wanted = run(
+            &mut s,
+            "file.set_print_header_footer",
+            json!({
+                "header_left": "Mûre & olive",
+                "header_right": "&n",
+                "footer_center": "&p / &P",
+                "header_margin": 0.125,
+                "font_family": "Moss Sans",
+                "font_points": 11,
+                "color": "#274268"
+            }),
+        );
+        run(&mut s, "file.save_as", json!({"path": path}));
+        run(&mut s, "file.open", json!({"path": path}));
+        assert_eq!(run(&mut s, "file.print_header_footer", json!({})), wanted, "{extension}");
+        let updated = run(&mut s, "file.set_print_header_footer", json!({"footer_center": "Checked &d"}));
+        run(&mut s, "file.save", json!({}));
+        run(&mut s, "file.open", json!({"path": path}));
+        assert_eq!(run(&mut s, "file.print_header_footer", json!({})), updated, "{extension} save in place");
+    }
+}
+
+#[test]
+fn print_header_and_footer_import_does_not_replace_untouched_vsdx_markup() {
+    use diacraft_doc::RawNode;
+    let dir = Dir::new();
+    let path = dir.path("header-import.vsdx");
+    let header = r#"<HeaderFooter xmlns:vendor="urn:fixture" vendor:key="a">
+          <HeaderLeft vendor:keep="yes"> Original &amp;p </HeaderLeft>
+          <HeaderFooterFont FaceName="Moss Sans" Height="-11" Quality="4"/>
+          <vendor:FooterRight vendor:keep="yes"> Foreign </vendor:FooterRight>
+          <FooterCenter>Previous</FooterCenter>
+        </HeaderFooter>"#;
+    let fake = r#"<q:HeaderFooter><q:HeaderLeft>foreign root</q:HeaderLeft></q:HeaderFooter>"#;
+    let bytes = VsdxBuilder::new()
+        .document_extra(&format!("{fake}{header}"))
+        .page(PageSpec::new(1, "Notes"))
+        .pkg()
+        .map_parts(|name, bytes| {
+            // The document part's root binds the prefix `q`, beside the relationships prefix it declares.
+            if name == format!("{DIR}/document.xml") {
+                let xml = std::str::from_utf8(bytes).unwrap();
+                *bytes = xml.replacen(" xmlns:r=", " xmlns:q=\"urn:fixture-root\" xmlns:r=", 1).into_bytes();
+            }
+        })
+        .build();
+    std::fs::write(&path, bytes).unwrap();
+    let mut s = Session::isolated();
+    let raw = |s: &Session| {
+        s.document()
+            .unwrap()
+            .passthrough
+            .iter()
+            .find_map(|p| match &p.node {
+                RawNode::Element(el) if el.name.as_ref() == "HeaderFooter" => Some(el.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    run(&mut s, "file.open", json!({"path": path}));
+    let before = raw(&s);
+    let read = run(&mut s, "file.print_header_footer", json!({}));
+    assert_eq!(read["header"][0], " Original &p ");
+    assert_eq!(read["footer"][2], "", "foreign element is not a value");
+    let new = run(&mut s, "file.set_print_header_footer", json!({"footer_center": "Changed &P"}));
+    assert_eq!(new["footer"][1], "Changed &P");
+    run(&mut s, "file.save", json!({}));
+    run(&mut s, "file.open", json!({"path": path}));
+    let after = raw(&s);
+    let especially = |node: &RawNode| matches!(node, RawNode::Element(el) if el.name.as_ref() != "FooterCenter");
+    assert_eq!(before.attrs, after.attrs);
+    assert!(before.children.iter().filter(|n| especially(n)).eq(after.children.iter().filter(|n| especially(n))));
+    assert_eq!(run(&mut s, "file.print_header_footer", json!({})), new);
+}
+
+/// The element names of the document's kept children, and of the `HeaderFooter` element's children.
+fn header_order(s: &Session) -> (Vec<String>, Vec<String>) {
+    use diacraft_doc::RawNode;
+    let doc = s.document().unwrap();
+    let element = |node: &RawNode| match node {
+        RawNode::Element(el) => Some(el.name.to_string()),
+        _ => None,
+    };
+    let names: Vec<String> = doc.passthrough.iter().filter_map(|p| element(&p.node)).collect();
+    let children = doc
+        .passthrough
+        .iter()
+        .find_map(|p| match &p.node {
+            RawNode::Element(el) if el.name.as_ref() == "HeaderFooter" => Some(el.children.iter().filter_map(element).collect()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    (names, children)
+}
+
+/// The root's children are in the order DocumentSettings, Colors, FaceNames, StyleSheets, DocumentSheet, EventList, HeaderFooter,
+/// DataTransferInfo, PublishSettings, then other namespaces' elements. A HeaderFooter an edit adds stands in its place among those the file holds, and its own
+/// children in the order (margins, the six texts, the font), in the model and through a save into the file and a reopen.
+#[test]
+fn a_new_header_footer_stands_in_its_place_among_the_document_parts_children() {
+    let dir = Dir::new();
+    let path = dir.path("order.vsdx");
+    let extra = r#"<EventList/><PublishSettings/><x:Note xmlns:x="urn:fixture">kept</x:Note>"#;
+    std::fs::write(&path, VsdxBuilder::new().document_extra(extra).page(PageSpec::new(1, "Notes")).build()).unwrap();
+    let mut s = Session::isolated();
+    run(&mut s, "file.open", json!({"path": path}));
+    run(
+        &mut s,
+        "file.set_print_header_footer",
+        json!({"footer_right": "&p", "header_left": "Left", "bold": true, "footer_margin": 0.3, "header_margin": 0.2}),
+    );
+    let wanted = |names: Vec<String>| names.into_iter().filter(|n| n != "DocumentSettings").collect::<Vec<_>>();
+    let order = ["EventList", "HeaderFooter", "PublishSettings", "x:Note"].map(str::to_owned).to_vec();
+    let children = ["HeaderMargin", "FooterMargin", "HeaderLeft", "FooterRight", "HeaderFooterFont"].map(str::to_owned).to_vec();
+    let (names, inside) = header_order(&s);
+    assert_eq!((wanted(names), inside), (order.clone(), children.clone()), "in the model");
+    run(&mut s, "file.save", json!({}));
+    run(&mut s, "file.open", json!({"path": path}));
+    let (names, inside) = header_order(&s);
+    assert_eq!((wanted(names), inside), (order, children), "reopened");
+}
+
+/// `xml` with the prefix `v` before the name of every element, its default namespace bound to `v` and another application's in its place.
+fn under_a_prefix(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len() * 2);
+    let mut chars = xml.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c == '<' {
+            if chars.next_if_eq(&'/').is_some() {
+                out.push('/');
+            }
+            if chars.peek() != Some(&'?') {
+                out.push_str("v:");
+            }
+        }
+    }
+    out.replacen(" xmlns=", " xmlns=\"urn:fixture-default\" xmlns:v=", 1)
+}
+
+/// A document part may write its elements under a prefix and give the default namespace to another application. A HeaderFooter an edit adds there is still the format's own: it
+/// is read back, the next edit changes it and adds no second one, and so through a save into the file and a reopen.
+#[test]
+fn a_new_header_footer_is_the_formats_own_in_a_document_part_under_a_prefix() {
+    let dir = Dir::new();
+    let path = dir.path("prefixed.vsdx");
+    let bytes = VsdxBuilder::new()
+        .page(PageSpec::new(1, "Notes"))
+        .pkg()
+        .map_parts(|name, bytes| {
+            if name == format!("{DIR}/document.xml") {
+                *bytes = under_a_prefix(std::str::from_utf8(bytes).unwrap()).into_bytes();
+            }
+        })
+        .build();
+    std::fs::write(&path, bytes).unwrap();
+    let mut s = Session::isolated();
+    run(&mut s, "file.open", json!({"path": path}));
+    let count = |s: &Session| header_order(s).0.iter().filter(|name| name.rsplit(':').next() == Some("HeaderFooter")).count();
+    assert_eq!(count(&s), 0);
+    let first = run(&mut s, "file.set_print_header_footer", json!({"header_left": "Field notes"}));
+    assert_eq!((first["header"][0].as_str(), count(&s)), (Some("Field notes"), 1), "read back as it was set");
+    let second = run(&mut s, "file.set_print_header_footer", json!({"footer_right": "&p", "bold": true}));
+    assert_eq!((second["header"][0].as_str(), second["footer"][2].as_str(), count(&s)), (Some("Field notes"), Some("&p"), 1), "one element");
+    run(&mut s, "file.save", json!({}));
+    run(&mut s, "file.open", json!({"path": path}));
+    assert_eq!((run(&mut s, "file.print_header_footer", json!({})), count(&s)), (second, 1), "reopened");
+    let third = run(&mut s, "file.set_print_header_footer", json!({"header_left": ""}));
+    assert_eq!((third["header"][0].as_str(), count(&s)), (Some(""), 1), "and changed after the reopen");
+    run(&mut s, "file.save", json!({}));
+}
+
+/// Each setting is refused in words past its bound, the drawing unchanged: a text of 129 characters, a font name of 129, a size of 0 or 145 points, a margin
+/// past 10 inches, a colour not written #rrggbb, a value of the wrong type.
+#[test]
+fn print_header_and_footer_settings_past_their_bounds_are_refused_in_words() {
+    let mut s = blank_session();
+    let before = run(&mut s, "file.print_header_footer", json!({}));
+    let steps = snapshot(&s).undo_steps;
+    let long = "x".repeat(129);
+    for (params, words) in [
+        (json!({"footer_center": long}), "at most 128 characters"),
+        (json!({"font_family": long}), "at most 128 characters"),
+        (json!({"font_points": 0}), "font_points"),
+        (json!({"font_points": 145}), "font_points"),
+        (json!({"header_margin": 10.5}), "header_margin"),
+        (json!({"color": "274268"}), "#rrggbb"),
+        (json!({"color": "#2742"}), "#rrggbb"),
+        (json!({"color": "#27426g"}), "#rrggbb"),
+        (json!({"bold": "yes"}), "bold"),
+        (json!({"header_left": "a\u{7}b"}), "not allowed in document XML"),
+    ] {
+        let refused = fails(&mut s, "file.set_print_header_footer", params.clone());
+        assert!(refused.to_string().contains(words), "{params}: {refused}");
+    }
+    assert_eq!(run(&mut s, "file.print_header_footer", json!({})), before);
+    assert_eq!(snapshot(&s).undo_steps, steps);
+    // The bounds themselves are taken: 128 characters, 1 and 144 points, 0 and 10 inches.
+    let edge = run(
+        &mut s,
+        "file.set_print_header_footer",
+        json!({"header_left": "y".repeat(128), "font_points": 144, "header_margin": 0, "footer_margin": 10}),
+    );
+    assert_eq!(edge["font_points"], 144);
+    assert_eq!(edge["footer_margin"], 10.0);
+    assert_eq!(run(&mut s, "file.set_print_header_footer", json!({"font_points": 1}))["font_points"], 1);
+}
+
+/// Undo takes an edit back and Redo makes it again, as one step each.
+#[test]
+fn print_header_and_footer_edits_undo_and_redo_as_one_step() {
+    let mut s = blank_session();
+    let before = run(&mut s, "file.print_header_footer", json!({}));
+    let after = run(&mut s, "file.set_print_header_footer", json!({"header_center": "&n", "italic": true, "color": "#336699"}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(run(&mut s, "file.print_header_footer", json!({})), before);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(run(&mut s, "file.print_header_footer", json!({})), after);
+}
+
+/// A file's header is read within its bounds and never refused: a text longer than 128 characters is read as its first 128, and a margin, a size or a colour
+/// that cannot be read is the default, while the file's own markup is kept.
+#[test]
+fn a_hostile_header_footer_in_a_file_is_read_within_its_bounds() {
+    let dir = Dir::new();
+    let path = dir.path("hostile.vsdx");
+    let header = format!(
+        r#"<HeaderFooter HeaderFooterColor="not a colour"><HeaderMargin>-3</HeaderMargin><FooterMargin>NaN</FooterMargin><HeaderLeft>{}</HeaderLeft><HeaderFooterFont FaceName="{}" Height="-99999" Weight="x" Italic="7"/></HeaderFooter>"#,
+        "L".repeat(5_000),
+        "F".repeat(400)
+    );
+    std::fs::write(&path, VsdxBuilder::new().document_extra(&header).page(PageSpec::new(1, "Notes")).build()).unwrap();
+    let mut s = Session::isolated();
+    run(&mut s, "file.open", json!({"path": path}));
+    let read = run(&mut s, "file.print_header_footer", json!({}));
+    assert_eq!(read["header"][0].as_str().unwrap().chars().count(), 128);
+    assert_eq!(read["font_family"].as_str().unwrap().chars().count(), 128);
+    assert_eq!((read["header_margin"].clone(), read["footer_margin"].clone()), (json!(0.25), json!(0.25)));
+    assert_eq!((read["font_points"].clone(), read["bold"].clone(), read["italic"].clone()), (json!(10), json!(false), json!(true)));
+    assert_eq!(read["color"], "#000000");
+    // An edit of another position keeps the long text the file holds.
+    run(&mut s, "file.set_print_header_footer", json!({"footer_left": "Mine"}));
+    let doc = s.document().unwrap();
+    let kept = doc.passthrough.iter().any(|p| {
+        matches!(&p.node, diacraft_doc::RawNode::Element(el) if el.name.as_ref() == "HeaderFooter"
+        && el.children.iter().any(|c| matches!(c, diacraft_doc::RawNode::Element(h) if h.name.as_ref() == "HeaderLeft"
+            && h.children.iter().any(|t| matches!(t, diacraft_doc::RawNode::Text(text) if text.len() == 5_000)))))
+    });
+    assert!(kept, "the file's own text is kept whole");
+}
+
+/// A margin's text and its `Unit` as the model holds them: `(text, unit)` of `HeaderMargin` or `FooterMargin`, `None` when the element is not there.
+fn margin_markup(s: &Session, name: &str) -> Option<(String, Option<String>)> {
+    use diacraft_doc::RawNode;
+    let doc = s.document().unwrap();
+    doc.passthrough.iter().find_map(|p| match &p.node {
+        RawNode::Element(el) if el.name.as_ref() == "HeaderFooter" => el.children.iter().find_map(|c| match c {
+            RawNode::Element(m) if m.name.as_ref() == name => {
+                let text: String = m.children.iter().filter_map(|t| if let RawNode::Text(t) = t { Some(t.to_string()) } else { None }).collect();
+                Some((text, m.attrs.get("Unit").map(str::to_owned)))
+            }
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+
+/// A margin's number is in inches whatever its `Unit` says, which only names the unit a dialog shows. A margin DiaCraft sets
+/// keeps a `Unit` the file gave (`MM` on a drawing in inches), and a margin not changed is written back as read, through a save into the file and a reopen. A `HeaderFooter` DiaCraft
+/// makes holds both margins, in inches, each with the drawing's measurement unit as `Unit` (as the reference does: a metric drawing writes `MM` on both, the
+/// margin left as shown included).
+#[test]
+fn a_margin_is_read_in_inches_and_a_new_header_writes_both_margins_in_the_drawings_unit() {
+    let dir = Dir::new();
+    let path = dir.path("margins.vsdx");
+    let header =
+        r#"<HeaderFooter><HeaderMargin Unit="MM">0.5</HeaderMargin><FooterMargin>0.30</FooterMargin><HeaderLeft>Top</HeaderLeft></HeaderFooter>"#;
+    std::fs::write(&path, VsdxBuilder::new().document_extra(header).page(PageSpec::new(1, "Notes")).build()).unwrap();
+    let mut s = Session::isolated();
+    run(&mut s, "file.open", json!({"path": path}));
+    let read = run(&mut s, "file.print_header_footer", json!({}));
+    assert_eq!((read["header_margin"].clone(), read["footer_margin"].clone()), (json!(0.5), json!(0.3)), "inches whatever Unit says");
+    run(&mut s, "file.set_print_header_footer", json!({"header_margin": 0.25}));
+    for _ in 0..2 {
+        assert_eq!(margin_markup(&s, "HeaderMargin"), Some(("0.25".to_owned(), Some("MM".to_owned()))), "the file's Unit is kept");
+        assert_eq!(margin_markup(&s, "FooterMargin"), Some(("0.30".to_owned(), None)), "a margin not changed stays as read");
+        run(&mut s, "file.save", json!({}));
+        run(&mut s, "file.open", json!({"path": path}));
+    }
+    // A HeaderFooter DiaCraft makes: both margins, in inches, with the drawing's unit, on an inch page and on a millimetre page.
+    for (units, unit) in [("IN", "IN"), ("MM", "MM")] {
+        let mut s = blank_session();
+        run(&mut s, "page.units", json!({"units": units}));
+        run(&mut s, "file.set_print_header_footer", json!({"header_margin": 10.0 / 25.4, "footer_left": "&p"}));
+        let tenth = (10.0_f64 / 25.4).to_string();
+        assert_eq!(margin_markup(&s, "HeaderMargin"), Some((tenth, Some(unit.to_owned()))), "{units}: the margin set");
+        assert_eq!(margin_markup(&s, "FooterMargin"), Some(("0.25".to_owned(), Some(unit.to_owned()))), "{units}: the margin left as shown");
+    }
+}
+
+/// As in the reference, a new drawing that nobody set a header or footer on holds no `HeaderFooter`, and an OK of the dialog with nothing changed writes none.
+/// The margins it shows are a quarter of an inch.
+#[test]
+fn a_drawing_holds_no_header_footer_until_one_is_set() {
+    let dir = Dir::new();
+    let path = dir.path("untouched.vsdx");
+    let mut s = blank_session();
+    let shown = run(&mut s, "file.print_header_footer", json!({}));
+    assert_eq!((shown["header_margin"].clone(), shown["footer_margin"].clone()), (json!(0.25), json!(0.25)));
+    let mut ok = shown.as_object().unwrap().clone();
+    let (header, footer) = (ok.remove("header").unwrap(), ok.remove("footer").unwrap());
+    for (row, keys) in [(header, ["header_left", "header_center", "header_right"]), (footer, ["footer_left", "footer_center", "footer_right"])] {
+        for (key, text) in keys.into_iter().zip(row.as_array().unwrap()) {
+            ok.insert(key.to_owned(), text.clone());
+        }
+    }
+    let n = snapshot(&s).undo_steps;
+    assert_eq!(run(&mut s, "file.set_print_header_footer", Value::Object(ok)), shown);
+    assert_eq!(snapshot(&s).undo_steps, n, "an OK with nothing changed is no step");
+    run(&mut s, "file.save_as", json!({"path": path}));
+    run(&mut s, "file.open", json!({"path": path}));
+    assert_eq!(header_order(&s).0.iter().filter(|name| name.as_str() == "HeaderFooter").count(), 0, "no HeaderFooter in the file");
 }

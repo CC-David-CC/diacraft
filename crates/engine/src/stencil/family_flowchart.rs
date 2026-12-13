@@ -8,19 +8,31 @@ use diacraft_doc::{Cell, Row, Section, Shape, Value};
 
 use super::family::{Alias, Family};
 use super::meta::{Catalog, Units};
-use super::{MasterSpec, StencilSpec, bpmn, flowchart, names, number_text, put, tree, xfunc};
+use super::{MasterSpec, StencilSpec, flowchart, number_text, put};
+#[cfg(feature = "stencil-tables")]
+use super::{bpmn, names, tree, xfunc};
 
+#[cfg(feature = "stencil-tables")]
 mod arrow_figures;
 pub(super) mod basic;
 pub(super) mod controls;
+#[cfg(feature = "stencil-tables")]
 pub(super) mod draw;
+#[cfg(feature = "stencil-tables")]
 mod groups;
+#[cfg(feature = "stencil-tables")]
 mod idef0_figures;
+#[cfg(feature = "stencil-tables")]
 pub(super) mod looks;
+#[cfg(feature = "stencil-tables")]
 mod misc_figures;
+#[cfg(feature = "stencil-tables")]
 mod pin_figures;
+#[cfg(feature = "stencil-tables")]
 mod sdl_figures;
+#[cfg(feature = "stencil-tables")]
 mod step_figures;
+#[cfg(feature = "stencil-tables")]
 pub(super) mod tables;
 #[cfg(test)]
 mod tests;
@@ -50,6 +62,10 @@ pub(super) struct Extra {
     pub span: Option<(f64, f64)>,
     /// Menu rows whose tick follows a formula (a toggle's cell, or the rows a handler sets): the row and the `Checked` formula (M11).
     pub checks: &'static [(&'static str, &'static str)],
+    /// Menu rows whose place in a flyout, or whose start of a group, follows a formula, in place of [`Extra::flyout`] or [`Extra::begins`]: the row and the `FlyoutChild` or `BeginGroup`
+    /// formula (an activity's Call item, which stands in Boundary's flyout while the activity is a collapsed sub-process).
+    pub flyout_when: &'static [(&'static str, &'static str)],
+    pub begins_when: &'static [(&'static str, &'static str)],
 }
 
 impl Extra {
@@ -65,10 +81,13 @@ impl Extra {
         hidden_data: &[],
         span: None,
         checks: &[],
+        flyout_when: &[],
+        begins_when: &[],
     };
 }
 
 /// The Cross-Functional Flowchart masters' text margins (4 pt on every side), by identity.
+#[cfg(feature = "stencil-tables")]
 static XFUNC_EXTRAS: [Extra; 7] = {
     const fn at(ordinal: u16) -> Extra {
         Extra { identity: (7, ordinal), margin_pt: 4.0, ..Extra::NONE }
@@ -78,9 +97,18 @@ static XFUNC_EXTRAS: [Extra; 7] = {
 
 /// The extras of a master, by its identity: each table is in the order of its identities, so a master costs a binary search of each.
 fn extra_of(spec: &MasterSpec) -> Option<&'static Extra> {
+    extra_tables().into_iter().find_map(|table| table.binary_search_by_key(&spec.identity, |e| e.identity).ok().and_then(|at| table.get(at)))
+}
+
+#[cfg(feature = "stencil-tables")]
+fn extra_tables() -> [&'static [Extra]; 4] {
     [&basic::EXTRAS[..], &XFUNC_EXTRAS[..], &bpmn::tables::EXTRAS[..], &tables::GENERATED_EXTRAS[..]]
-        .into_iter()
-        .find_map(|table| table.binary_search_by_key(&spec.identity, |e| e.identity).ok().and_then(|at| table.get(at)))
+}
+
+/// The extras of Basic Flowchart, which every program has.
+#[cfg(not(feature = "stencil-tables"))]
+fn extra_tables() -> [&'static [Extra]; 1] {
+    [&basic::EXTRAS[..]]
 }
 
 fn constant(text: &str) -> Cell {
@@ -157,8 +185,10 @@ fn mark_rows(shape: &mut Shape, section: &str, names: &[&str], cell: &str, value
 fn menu_cells(extra: &Extra, shape: &mut Shape) {
     mark_rows(shape, "Actions", extra.flyout, "FlyoutChild", &constant("1").with_unit("BOOL"));
     mark_rows(shape, "Actions", extra.begins, "BeginGroup", &constant("1").with_unit("BOOL"));
-    for (row, formula) in extra.checks {
-        mark_rows(shape, "Actions", &[row], "Checked", &Cell::with_formula(formula, None).with_unit("BOOL"));
+    for (cell, formulas) in [("Checked", extra.checks), ("FlyoutChild", extra.flyout_when), ("BeginGroup", extra.begins_when)] {
+        for (row, formula) in formulas {
+            mark_rows(shape, "Actions", &[row], cell, &Cell::with_formula(formula, None).with_unit("BOOL"));
+        }
     }
 }
 
@@ -168,7 +198,9 @@ fn hide_data(extra: &Extra, shape: &mut Shape) {
 
 /// `a` followed by `b`, as one table made when the program is built (`N` is `A + B`).
 const fn joined<T: Copy, const A: usize, const B: usize, const N: usize>(a: [T; A], b: [T; B]) -> [T; N] {
-    const { assert!(N == A + B && A > 0) };
+    const {
+        assert!(N == A + B && A > 0);
+    };
     let mut out = [a[0]; N];
     let mut at = 0;
     while at < A {
@@ -183,19 +215,32 @@ const fn joined<T: Copy, const A: usize, const B: usize, const N: usize>(a: [T; 
     out
 }
 
+#[cfg(feature = "stencil-tables")]
 const CORE_NAMES_HELD: usize = basic::NAMES.len() + xfunc::NAMES.len();
+#[cfg(feature = "stencil-tables")]
 const CORE_NAMES: [(&str, &str); CORE_NAMES_HELD] = joined(basic::NAMES, xfunc::NAMES);
+#[cfg(feature = "stencil-tables")]
 const NAMES_HELD: usize = CORE_NAMES_HELD + tables::NAMES.len();
+#[cfg(feature = "stencil-tables")]
 static MASTER_NAMES: [(&str, &str); NAMES_HELD] = joined(CORE_NAMES, tables::NAMES);
+#[cfg(feature = "stencil-tables")]
 const CORE_CATALOG_HELD: usize = flowchart::CATALOGS.len() + xfunc::CATALOGS.len();
+#[cfg(feature = "stencil-tables")]
 static CORE_CATALOG: [((u16, u16), &Catalog); CORE_CATALOG_HELD] = joined(flowchart::CATALOGS, xfunc::CATALOGS);
+#[cfg(feature = "stencil-tables")]
 const OLDER_CATALOG_HELD: usize = CORE_CATALOG_HELD + bpmn::tables::CATALOGS.len();
+#[cfg(feature = "stencil-tables")]
 static OLDER_CATALOG: [((u16, u16), &Catalog); OLDER_CATALOG_HELD] = joined(CORE_CATALOG, bpmn::tables::CATALOGS);
+#[cfg(feature = "stencil-tables")]
 const CATALOG_HELD: usize = OLDER_CATALOG_HELD + tables::GENERATED_CATALOG.len();
+#[cfg(feature = "stencil-tables")]
 static CATALOG: [((u16, u16), &Catalog); CATALOG_HELD] = joined(OLDER_CATALOG, tables::GENERATED_CATALOG);
+#[cfg(feature = "stencil-tables")]
 const ALIASES_HELD: usize = basic::ALIASES.len() + tables::GENERATED_ALIASES.len();
+#[cfg(feature = "stencil-tables")]
 static ALIASES: [Alias; ALIASES_HELD] = joined(basic::ALIASES, tables::GENERATED_ALIASES);
 
+#[cfg(feature = "stencil-tables")]
 /// The search words of a master of this family, by id.
 fn keywords(id: &str) -> &'static str {
     match basic::keywords(id) {
@@ -205,6 +250,7 @@ fn keywords(id: &str) -> &'static str {
 }
 
 /// The stencils this family adds, closed in a new session, in the Flowchart folder.
+#[cfg(feature = "stencil-tables")]
 static STENCILS: [StencilSpec; 5] = [
     StencilSpec::closed("flowchart-misc", names::in_table(&tables::STENCIL_NAMES, "flowchart-misc"), &tree::FLOWCHART, &tables::FLOWCHART_MISC)
         .quick(&tables::QUICK_FLOWCHART_MISC),
@@ -216,7 +262,13 @@ static STENCILS: [StencilSpec; 5] = [
         .quick(&tables::QUICK_PROCESS_STEPS),
 ];
 
+/// What every program has of the core Flowchart family: what the catalogue knows of the masters of Basic Flowchart Shapes, and their finishing. Names, aliases and search words are
+/// the stencil index's.
+#[cfg(not(feature = "stencil-tables"))]
+pub(super) static FAMILY: Family = Family { catalog: &flowchart::CATALOGS, finish: Some(finish), ..Family::EMPTY };
+
 /// The core Flowchart family.
+#[cfg(feature = "stencil-tables")]
 pub(super) static FAMILY: Family = Family {
     stencils: &STENCILS,
     stencil_names: &tables::STENCIL_NAMES,

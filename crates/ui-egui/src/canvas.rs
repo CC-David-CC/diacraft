@@ -16,6 +16,7 @@ use crate::theme::{self, Tokens, size};
 pub mod grid;
 mod magnifier;
 pub mod page_drawing;
+mod page_resize;
 pub mod picture;
 pub mod view;
 
@@ -46,22 +47,29 @@ impl DiacraftApp {
                 ui.painter().text(rect.center(), Align2::CENTER_CENTER, message, theme::font(size::TAB), t.text_dim);
                 return;
             };
-            let settings = self.page_settings_now(page).unwrap_or_default();
+            let mut settings = self.page_settings_now(page).unwrap_or_default();
             let rulers = if self.ui.show_rulers { grid::RULER_THICKNESS } else { 0.0 };
             let area = Rect::from_min_max(bounds.min + vec2(rulers, rulers), bounds.max);
             let area =
                 if area.width() < MIN_AREA || area.height() < MIN_AREA { Rect::from_min_size(area.min, vec2(MIN_AREA, MIN_AREA)) } else { area };
             self.ui.canvas_rect = Some(area);
             let mut view = self.ui.views.get(&page).copied().unwrap_or_else(|| View::fit_page(area, settings.size));
-            // A view made by Fit follows the window as it is resized.
-            if view.fitted {
+            let resizing = page_resize::active(ui.ctx());
+            // A view made by Fit follows the window as it is resized, except during an active paper drag.
+            if view.fitted && !resizing {
                 view = View::fit_page(area, settings.size);
             }
             let response = ui.interact(area, ui.scope_id().with("canvas"), Sense::click_and_drag());
             self.note("canvas", area, true);
-            self.canvas_input(ui, &response, area, &mut view);
-            // With Ctrl and Shift held a press is the magnifier's, not the drawing's: what it starts is neither a selection nor the menu.
-            let magnifying = self.magnifier_input(ui, &t, &response, page, area, &mut view);
+            if !resizing {
+                self.canvas_input(ui, &response, area, &mut view);
+            }
+            // Ctrl+Shift belongs to the magnifier; Ctrl on a paper edge belongs to the page only with the Pointer Tool.
+            let magnifying = !resizing && self.magnifier_input(ui, &t, &response, page, area, &mut view);
+            let resize = if magnifying { page_resize::Input::default() } else { self.resize_page_input(&response, page, area, settings, &mut view) };
+            if resize.committed {
+                settings = self.page_settings_now(page).unwrap_or(settings);
+            }
             self.ui.views.insert(page, view);
             let cx = crate::edit::Cx { area, view, page, settings };
             // A guide is dragged out of a ruler (`edit/guides.rs`).
@@ -70,14 +78,35 @@ impl DiacraftApp {
             } else {
                 self.ui.edit.forget_ruler_drag();
             }
-            if !magnifying {
+            if !magnifying && !resize.captured {
                 self.edit_canvas(ui, &response, &cx);
                 // The menu a right click opens: Cut, Copy, Paste (at the click), Duplicate, a Group submenu, Container, Hyperlink..., Add Comment and the rest (`ribbon/spec.rs`, `CANVAS_MENU`); a click on no shape opens the short `EMPTY_CANVAS_MENU`.
-                egui::Popup::context_menu(&response).show(|ui| self.canvas_menu_rows(ui));
+                // Shift+F10 and the Menu key open the same menu, at the shape selected (`edit/keyboard_menu.rs`).
+                self.drawing_menu_popup(&response).show(|ui| self.canvas_menu_rows(ui));
             }
             magnifier::cursor(ui, &response);
-            self.paint_canvas(ui, &t, Where { bounds, area, page }, &view, &settings);
+            if let Some(cursor) = resize.cursor {
+                ui.ctx().set_cursor_icon(cursor);
+            }
+            let (shown, view, settings) = self.page_shown(area, page, view, settings);
+            self.paint_canvas(ui, &t, Where { bounds, area, page: shown }, &view, &settings);
+            if let Some(preview) = resize.preview {
+                self.paint_page_resize(ui, area, &t, preview);
+            }
         });
+    }
+
+    /// The page the drawing area draws, with its view and settings: the page on view, or, while shapes being moved rest over another page's tab, that page (`page_tabs.rs`), which is only
+    /// looked at: its edit marks and text editor are not drawn.
+    fn page_shown(&self, area: Rect, page: u32, view: View, settings: PageSettings) -> (u32, View, PageSettings) {
+        if self.is_moving_shapes(None)
+            && let Some(target) = self.ui.tabs.transfer_preview(self.clock.now())
+            && let Some(settings) = self.page_settings_now(target)
+        {
+            let view = self.ui.views.get(&target).copied().filter(|view| !view.fitted).unwrap_or_else(|| View::fit_page(area, settings.size));
+            return (target, view, settings);
+        }
+        (page, view, settings)
     }
 
     fn canvas_input(&mut self, ui: &Ui, response: &egui::Response, area: Rect, view: &mut View) {
@@ -148,10 +177,14 @@ impl DiacraftApp {
         }
         let cx = crate::edit::Cx { area, view: *view, page, settings: *settings };
         // The text edited in place, or just committed, over the picture and under every mark (`edit/text_view.rs`).
-        self.paint_text_editor(&in_area, t, &cx, PageFrame { id: page, rect: frame.rect, scale: frame.scale }, settings);
+        if self.current_page() == Some(page) {
+            self.paint_text_editor(&in_area, t, &cx, PageFrame { id: page, rect: frame.rect, scale: frame.scale }, settings);
+        }
         // The guides over the picture (they are never in it: the renderer leaves them out), and the editing layer over them.
         self.paint_guides(&in_area, t, &cx);
-        self.paint_edit(&in_area, t, &cx);
+        if self.current_page() == Some(page) {
+            self.paint_edit(&in_area, t, &cx);
+        }
         // A page that lost everything says so on the page, in words: a small mark in the status bar is not enough.
         let lost = self.ui.pictures.lost(page).map(str::to_owned);
         if let Some(words) = &lost {

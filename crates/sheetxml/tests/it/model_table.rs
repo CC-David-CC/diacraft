@@ -56,6 +56,12 @@ pub(super) fn context(name: &str, attrs: &str) -> Option<(Root, String)> {
     };
     let in_odf = |inner: &str| doc(&format!("<QD:ext><QD:odf>{inner}</QD:odf></QD:ext>"));
     let el_child = "<QD:el name=\"x\"/>";
+    // A data set of one column called `x`, with `inner` in it.
+    let data_set = |inner: &str| {
+        doc(&format!(
+            "<QD:data-recordsets><QD:data-set id=\"1\"><QD:data-columns><QD:data-column name=\"x\" field=\"x\" label=\"x\"/></QD:data-columns>{inner}</QD:data-set></QD:data-recordsets>"
+        ))
+    };
     let out = match name {
         "document" => (Root::Document, format!("<QD:document xmlns:QD=\"{URN}\" {attrs}>{blob_record}</QD:document>")),
         "page-ref" => doc(&format!("<QD:page-ref {attrs}/>")),
@@ -66,6 +72,30 @@ pub(super) fn context(name: &str, attrs: &str) -> Option<(Root, String)> {
         "comment-list" => doc(&format!("<QD:comment-list {attrs}/>")),
         "comment-author" => doc(&format!("<QD:comment-list><QD:comment-author {attrs}/></QD:comment-list>")),
         "comment-entry" => doc(&format!("<QD:comment-list><QD:comment-entry {attrs}/></QD:comment-list>")),
+        "validation" => doc(&format!("<QD:validation {attrs}/>")),
+        "rule-set" => doc(&format!("<QD:validation><QD:rule-set {attrs}/></QD:validation>")),
+        "rule" => doc(&format!("<QD:validation><QD:rule-set id=\"1\"><QD:rule {attrs}/></QD:rule-set></QD:validation>")),
+        "issue" => doc(&format!("<QD:validation><QD:issue {attrs}/></QD:validation>")),
+        "data-recordsets" => doc(&format!("<QD:data-recordsets {attrs}/>")),
+        "data-connections" => doc(&format!("<QD:data-recordsets><QD:data-connections {attrs}/></QD:data-recordsets>")),
+        "data-connection" => {
+            doc(&format!("<QD:data-recordsets><QD:data-connections><QD:data-connection {attrs}/></QD:data-connections></QD:data-recordsets>"))
+        }
+        "data-sort" => doc(&format!("<QD:data-recordsets><QD:data-sort {attrs}/></QD:data-recordsets>")),
+        "data-set" => doc(&format!(
+            "<QD:data-recordsets><QD:data-set {attrs}><QD:data-columns><QD:data-column name=\"x\" field=\"x\" label=\"x\"/></QD:data-columns></QD:data-set></QD:data-recordsets>"
+        )),
+        "data-source" => data_set(&format!("<QD:data-source {attrs}/>")),
+        "data-kept" => data_set(&format!("<QD:data-source kind=\"csv\" path=\"p\"><QD:data-kept {attrs}/></QD:data-source>")),
+        "data-left-out" => data_set(&format!("<QD:data-source kind=\"csv\" path=\"p\"><QD:data-left-out {attrs}/></QD:data-source>")),
+        "data-column" => doc(&format!(
+            "<QD:data-recordsets><QD:data-set id=\"1\"><QD:data-columns><QD:data-column {attrs}/></QD:data-columns></QD:data-set></QD:data-recordsets>"
+        )),
+        "data-row" => data_set(&format!("<QD:data-row {attrs}/>")),
+        // A link names a row: the data set has one of number 0, which a link with no attribute names.
+        "data-link" => data_set(&format!("<QD:data-row id=\"0\"/><QD:data-link {attrs}/>")),
+        "data-conflict" => data_set(&format!("<QD:data-conflict {attrs}/>")),
+        "data-rule" => data_set(&format!("<QD:data-rule {attrs}/>")),
         "color" => doc(&format!("<QD:color {attrs}/>")),
         "font" => doc(&format!("<QD:font {attrs}/>")),
         "style" => doc(&format!("<QD:style {attrs}/>")),
@@ -125,6 +155,12 @@ pub(super) fn sample(element: &str, a: &AttrDef) -> String {
         ("held", "group") => "fill",
         ("held-style", "group") => diacraft_doc::TextGroup::ALL[0].id(),
         ("shape", "type") => "Shape",
+        ("data-recordsets", "tabs") => "1;",
+        ("data-set", "replace-links") => "never",
+        ("data-set", "read-only") => "query",
+        ("data-set", "rowset") => "eA==",
+        ("data-source", "kind") => "csv",
+        ("data-rule", "target") => "text",
         // The ID the document's list gives a page or a master with no ID of its own.
         ("page" | "master", "id") => "0",
         _ => match a.kind {

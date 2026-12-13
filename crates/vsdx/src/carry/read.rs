@@ -25,6 +25,7 @@ use diacraft_sheetxml::model::{
     BlobId, BlobSource, Budget, CodecError, DecodeNote, decode, decode_master, decode_page, decode_shape, decode_style, part_lists, stamp_of_bytes,
 };
 use diacraft_sheetxml::price::arc_str;
+use diacraft_sort::SharedSort as _;
 
 use super::stamp::{self, SheetStamps};
 use super::{Kind, get_text, shell};
@@ -99,7 +100,7 @@ pub(crate) fn known_items<'e>(data: &'e El, scope: &crate::ns::Scope) -> Vec<(us
     let mut out = Vec::new();
     for (at, node) in data.children.iter().enumerate() {
         let diacraft_opc::xml::Node::El(child) = node else { continue };
-        if !child.is(super::ITEM) || !scope.enter(child).uri_of_element(child).as_deref().is_some_and(diacraft_doc::is_diacraft_urn) {
+        if !child.is(super::ITEM) || scope.enter(child).uri_of_element(child).as_deref() != Some(diacraft_doc::DIACRAFT_URN) {
             continue;
         }
         let Some(kind) = child.attr("kind").and_then(Kind::of) else { continue };
@@ -185,7 +186,7 @@ impl<'p> Reader<'p> {
             by_id: rels
                 .items
                 .iter()
-                .filter(|r| super::is_blob_rel_type(&r.ty) && r.target.as_deref().is_some_and(super::is_blob_target))
+                .filter(|r| r.ty == super::BLOB_REL_TYPE && r.target.as_deref().is_some_and(super::is_blob_target))
                 .map(|r| (r.id.as_str(), r))
                 .collect(),
             copies: HashMap::new(),
@@ -207,6 +208,7 @@ impl<'p> Reader<'p> {
         // The pictures first: a shape's stamp is of the picture it shows, which is the original once it is read back.
         self.judge_pictures(doc, items, &mut parts, &mut state);
         self.judge_comments(doc, items, &mut state);
+        self.judge_data_sources(doc, items, &mut state);
         self.judge_masters(doc, items, &mut state);
         self.judge_styles(doc, items, &mut state);
         self.judge_pages(doc, items, &mut state);
@@ -553,21 +555,13 @@ impl<'p> Reader<'p> {
 
     // ------------------------------------------------------------------------------------------------------------ pages, masters, styles
 
-    /// Check the classic entries before thread inference or reordering. Both stamps visit the same fields once per entry.
+    /// Check the classic entries against the record's stamp, before thread inference or reordering; `None` when the read's steps ran out.
     fn comments_stamp_matches(&mut self, state: &mut State, comments: &Comments, fp: Stamp) -> Option<bool> {
         let before = stamp::steps();
-        let canonical = stamp::comments_stamp(comments);
+        let found = stamp::comments_stamp(comments);
         let cost = stamp::steps().saturating_sub(before).max(1);
         self.spend(state, cost);
-        if state.stopped {
-            return None;
-        }
-        if canonical == fp || comments.iter().is_sorted_by_key(|c| c.id) {
-            return Some(canonical == fp);
-        }
-        // Only an out-of-order part can have a different 0.2.4 stamp. Pay for that pass before doing it.
-        self.spend(state, cost);
-        (!state.stopped).then(|| stamp::comments_stamp_in_file_order(comments) == fp)
+        (!state.stopped).then_some(found == fp)
     }
 
     /// Use the threads of a single, matching, fully valid record. A damaged record leaves the classic entries untouched for grouping by anchor.
@@ -626,6 +620,49 @@ impl<'p> Reader<'p> {
         comments.threads_recorded = true;
         doc.comments = comments;
         self.kept_item(Vec::new());
+    }
+
+    /// Where each data set's rows came from, put back while the file's connection says what it said when the item was written.
+    fn judge_data_sources(&mut self, doc: &mut Document, items: &[Item<'_>], state: &mut State) {
+        for item in items.iter().filter(|i| i.kind == Kind::DataSource) {
+            crate::work::carry_judged(1);
+            self.spend(state, 1);
+            if state.stopped {
+                return;
+            }
+            let id = item.wrapper.attr("id").and_then(|t| t.parse::<u32>().ok());
+            let (Some(id), Some(fp)) = (id, item.wrapper.attr("fp").and_then(Stamp::parse)) else {
+                self.left_out(state, Decoded::Damaged, "a data set");
+                continue;
+            };
+            let Some(set) = doc.data_sets.get(id) else {
+                self.drop_item(Drop::Gone);
+                continue;
+            };
+            if crate::data_parts::connection_texts(set).map(|texts| stamp::data_source_stamp(&texts)) != Some(fp) {
+                self.drop_item(Drop::Stale);
+                continue;
+            }
+            match self.decode_in(|budget, notes| diacraft_sheetxml::model::decode_data_source(item.fragment, budget, notes)) {
+                Decoded::Made(source, notes) => {
+                    let rule = item.wrapper.attr("replace-links").and_then(diacraft_doc::data_sets::LinkReplace::from_word);
+                    let sets = Arc::make_mut(&mut doc.data_sets);
+                    if let Some(set) = sets.get_mut(id) {
+                        set.set_source(Some(source));
+                        if let Some(rule) = rule {
+                            set.settings_mut().replace_links = rule;
+                        }
+                    }
+                    if item.wrapper.attr("refresh-on-open") == Some("1") && !sets.window().refresh_on_open {
+                        let window = diacraft_doc::data_sets::WindowState { refresh_on_open: true, ..sets.window().clone() };
+                        sets.set_window(window);
+                    }
+                    self.kept_item(notes);
+                }
+                Decoded::Damaged => self.left_out(state, Decoded::Damaged, "a data set"),
+                Decoded::Unaffordable => state.stopped = true,
+            }
+        }
     }
 
     fn judge_pages(&mut self, doc: &mut Document, items: &[Item<'_>], state: &mut State) {
@@ -1017,7 +1054,7 @@ impl<'p> Reader<'p> {
         }
         // In a fixed order, so that two reads of one file say the same.
         let mut containers: Vec<((bool, u32), Vec<&Item<'_>>)> = by_container.into_iter().collect();
-        containers.sort_by_key(|(key, _)| *key);
+        containers.shared_sort_by_key(|(key, _)| *key);
         for ((in_master, of), list) in containers {
             let table = if in_master { &masters } else { &pages };
             let at = match table.get(&of) {

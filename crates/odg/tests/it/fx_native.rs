@@ -13,6 +13,7 @@ use crate::model_safe::rect;
 use crate::model_safe::{part, schema_errors};
 use crate::model_write::blank;
 use crate::write_core::{num_of, real, shape_mut};
+use crate::write_new::{push_shape, rectangle};
 
 /// A new drawing with one rectangle (id 1), A4 portrait, as the engine makes one.
 fn one_shape() -> Document {
@@ -274,6 +275,184 @@ fn a_shadow_set_on_a_shape_of_a_file_is_written_into_its_style_and_reads_back() 
     // (The schema is asked of what the model writer makes; a file made by hand keeps its own version and parts, and the schema of ODF 1.4 refuses a version of 1.3.)
 }
 
+/// The same shares set on the shape of a file whose style says a solid fill: the splice writes `draw:opacity`, and the ground's cell of a solid fill is carried ((a)).
+#[test]
+fn the_shares_of_a_solid_fill_set_on_a_shape_of_a_file_come_back_as_the_cells_they_were() {
+    for shares in SHARES {
+        let (_bytes, mut o) = a_file();
+        let s = the_shape(&mut o);
+        with_shares(s, shares);
+        let want = lines(&*s, &SHARES_OF_A_FILL);
+        let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("shares {shares:?}: the save was refused: {e}"));
+        let (back, _) = read(&saved.bytes, &Limits::default()).unwrap();
+        assert_eq!(lines(first(&back), &SHARES_OF_A_FILL), want, "shares {shares:?}");
+        // Saved again with the ground changed alone, and then the marks alone.
+        let mut next = crate::write_core::open_bytes(saved.bytes.clone());
+        number(the_shape(&mut next), "FillBkgndTrans", 0.75);
+        let want = lines(&*the_shape(&mut next), &SHARES_OF_A_FILL);
+        let again = real(&next.doc, &next.bytes, &next.index).unwrap_or_else(|e| panic!("shares {shares:?}: the second save was refused: {e}"));
+        let (back, _) = read(&again.bytes, &Limits::default()).unwrap();
+        assert_eq!(lines(first(&back), &SHARES_OF_A_FILL), want, "shares {shares:?}, the ground changed");
+        let mut last = crate::write_core::open_bytes(again.bytes.clone());
+        number(the_shape(&mut last), "FillForegndTrans", 0.1);
+        let want = lines(&*the_shape(&mut last), &SHARES_OF_A_FILL);
+        let third = real(&last.doc, &last.bytes, &last.index).unwrap_or_else(|e| panic!("shares {shares:?}: the third save was refused: {e}"));
+        let (back, _) = read(&third.bytes, &Limits::default()).unwrap();
+        assert_eq!(lines(first(&back), &SHARES_OF_A_FILL), want, "shares {shares:?}, the marks changed");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ inner shadows
+
+/// An inner shadow DiaCraft holds: the cells of a shadow with `ShapeShdwType` 3 (the offsets of 4 pt right and down, and a blur).
+fn with_inner_shadow(doc: &mut Document, id: u32) {
+    with_shadow(doc, id, (4.0 / 72.0, -4.0 / 72.0), 0.06, 0.2, "#204060");
+    number(shape_mut(doc, 0, id), "ShapeShdwType", 3.0);
+}
+
+/// Whether the style says the shadow is hidden and says none is visible, with no blur for a program to draw.
+fn assert_hidden_inner(bytes: &[u8], what: &str) {
+    let props = graphic_props(bytes);
+    assert!(props.contains("draw:shadow=\"hidden\""), "{what}: {props}");
+    assert!(!props.contains("draw:shadow=\"visible\""), "{what}: {props}");
+    assert!(!props.contains("loext:shadow-blur"), "{what}: {props}");
+}
+
+/// **And the owner's ruling (a)**: ODF has no inner shadow, so the file says no shadow, and the cells ride in DiaCraft's data.
+#[test]
+fn an_inner_shadow_is_written_hidden_and_reads_back_with_its_type_and_offsets() {
+    let mut doc = one_shape();
+    with_inner_shadow(&mut doc, 1);
+    let want = lines(first(&doc), &SHADOW);
+    let (bytes, back) = through_the_model_writer(&doc);
+    assert_hidden_inner(&bytes, "a new drawing");
+    assert_eq!(lines(first(&back), &SHADOW), want, "type 3, the offsets, the blur and the pattern come back");
+    assert_eq!(cell_num(first(&back), "ShapeShdwType"), Some(3.0));
+    assert_eq!(cell_num(first(&back), "ShdwPattern"), Some(1.0));
+    assert!((cell_num(first(&back), "ShapeShdwOffsetY").unwrap() + 4.0 / 72.0).abs() < 1e-9);
+    valid(&bytes, "an inner shadow");
+}
+
+/// A type held by a formula is the type its value says, and the formula comes back.
+#[test]
+fn an_inner_shadow_whose_type_is_a_formula_is_hidden_too_and_the_formula_comes_back() {
+    let mut doc = one_shape();
+    with_inner_shadow(&mut doc, 1);
+    put(shape_mut(&mut doc, 0, 1), "ShapeShdwType", Cell::with_formula("GUARD(3)", Some(Value::from_number(3.0).unwrap())));
+    let (bytes, back) = through_the_model_writer(&doc);
+    assert_hidden_inner(&bytes, "a formula");
+    assert_eq!(first(&back).sheet.cell("ShapeShdwType").and_then(|c| c.formula.text()), Some("GUARD(3)"));
+    assert_eq!(cell_num(first(&back), "ShdwPattern"), Some(1.0));
+}
+
+/// A shadow that is off is hidden whatever its type, and its type comes back.
+#[test]
+fn an_inner_shadow_that_is_off_reads_back_off_and_inner() {
+    let mut doc = one_shape();
+    with_inner_shadow(&mut doc, 1);
+    number(shape_mut(&mut doc, 0, 1), "ShdwPattern", 0.0);
+    let want = lines(first(&doc), &SHADOW);
+    let (bytes, back) = through_the_model_writer(&doc);
+    assert_hidden_inner(&bytes, "off");
+    assert_eq!(lines(first(&back), &SHADOW), want);
+}
+
+/// The splice: an inner shadow set on a shape of a file is written hidden into its style.
+#[test]
+fn an_inner_shadow_set_on_a_shape_of_a_file_is_written_hidden_and_reads_back() {
+    let (_bytes, mut o) = a_file();
+    let id = o.doc.pages.iter().find(|p| !p.background).unwrap().shapes.iter().next().unwrap().id;
+    with_inner_shadow(&mut o.doc, id);
+    let want = lines(first(&o.doc), &SHADOW);
+    let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("the save was refused: {e}"));
+    assert_hidden_inner(&saved.bytes, "a shape of a file");
+    let (back, _) = read(&saved.bytes, &Limits::default()).unwrap();
+    assert_eq!(lines(first(&back), &SHADOW), want);
+}
+
+/// A file that DiaCraft wrote with a shape of an outer shadow, opened: the splice writes into it.
+fn a_file_with(with: impl FnOnce(&mut Document, u32)) -> crate::write_core::Open {
+    let mut doc = one_shape();
+    with(&mut doc, 1);
+    let written = write_with(&doc, None, &WriteOptions::default()).unwrap();
+    crate::write_core::open_bytes(written.bytes)
+}
+
+/// The splice: a change of the type alone turns the shadow of the file hidden, and a change back turns it visible.
+#[test]
+fn a_change_of_the_type_alone_hides_and_shows_the_shadow_of_a_file() {
+    let mut o = a_file_with(|doc, id| with_shadow(doc, id, (0.05, -0.05), 0.0, 0.2, "#204060"));
+    assert!(graphic_props(&o.bytes).contains("draw:shadow=\"visible\""));
+    number(the_shape(&mut o), "ShapeShdwType", 3.0);
+    let want = lines(first(&o.doc), &SHADOW);
+    let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("the save was refused: {e}"));
+    assert_hidden_inner(&saved.bytes, "outer to inner");
+    let (back, _) = read(&saved.bytes, &Limits::default()).unwrap();
+    assert_eq!(lines(first(&back), &SHADOW), want, "outer to inner");
+
+    // And back: the file now holds the inner shadow, which DiaCraft reads whole; its type alone goes back to 1.
+    let mut o = crate::write_core::open_bytes(saved.bytes);
+    assert_eq!(cell_num(the_shape(&mut o), "ShapeShdwType"), Some(3.0));
+    number(the_shape(&mut o), "ShapeShdwType", 1.0);
+    let want = lines(first(&o.doc), &SHADOW);
+    let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("the save was refused: {e}"));
+    assert!(graphic_props(&saved.bytes).contains("draw:shadow=\"visible\""), "{}", graphic_props(&saved.bytes));
+    let (back, _) = read(&saved.bytes, &Limits::default()).unwrap();
+    assert_eq!(lines(first(&back), &SHADOW), want, "inner to outer");
+}
+
+/// The splice: an edit of another cell of an inner shadow keeps it hidden, and an edit that turns it off and on again does too.
+#[test]
+fn edits_of_an_inner_shadow_of_a_file_keep_it_hidden() {
+    let mut o = a_file_with(with_inner_shadow);
+    length(the_shape(&mut o), "ShapeShdwOffsetX", 0.2);
+    colour(the_shape(&mut o), "ShdwForegnd", "#802020");
+    let want = lines(first(&o.doc), &SHADOW);
+    let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("the save was refused: {e}"));
+    assert_hidden_inner(&saved.bytes, "offset and colour");
+    let (back, _) = read(&saved.bytes, &Limits::default()).unwrap();
+    assert_eq!(lines(first(&back), &SHADOW), want, "offset and colour");
+
+    // Off, then on again, each saved into the file the last save made.
+    let mut bytes = saved.bytes;
+    for on in [0.0, 1.0] {
+        let mut o = crate::write_core::open_bytes(bytes);
+        number(the_shape(&mut o), "ShdwPattern", on);
+        let want = lines(first(&o.doc), &SHADOW);
+        let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("the save was refused: {e}"));
+        assert_hidden_inner(&saved.bytes, "off or on");
+        let (back, _) = read(&saved.bytes, &Limits::default()).unwrap();
+        assert_eq!(lines(first(&back), &SHADOW), want, "pattern {on}");
+        bytes = saved.bytes;
+    }
+}
+
+/// A style sheet with an inner shadow is a common style that says no shadow, and the sheet comes back as it was.
+#[test]
+fn a_style_sheet_with_an_inner_shadow_says_no_visible_shadow_and_comes_back() {
+    let mut doc = one_shape();
+    let mut sheet =
+        diacraft_doc::Sheet { links: diacraft_doc::Links { line: Some(0), fill: Some(0), text: Some(0) }, ..diacraft_doc::Sheet::default() };
+    for (name, value) in [("ShdwPattern", "1"), ("ShapeShdwType", "3"), ("ShapeShdwOffsetX", "0.05")] {
+        sheet.cells.insert(CellName::new(name), Cell::constant(Value::from_text(value)));
+    }
+    let name: Arc<str> = Arc::from("Inner");
+    doc.styles.push(Arc::new(diacraft_doc::Style {
+        id: 4,
+        name: Some(Arc::clone(&name)),
+        name_u: Some(name),
+        sheet: Arc::new(sheet),
+        ..diacraft_doc::Style::default()
+    }));
+    let (bytes, back) = through_the_model_writer(&doc);
+    let styles = part(&bytes, "styles.xml").unwrap();
+    assert!(!styles.contains("draw:shadow=\"visible\""), "{styles}");
+    let style = back.styles.iter().find(|s| s.name_u.as_deref() == Some("Inner")).expect("the style sheet is back");
+    for (name, value) in [("ShdwPattern", 1.0), ("ShapeShdwType", 3.0), ("ShapeShdwOffsetX", 0.05)] {
+        assert_eq!(style.sheet.cell(name).and_then(|c| c.value.as_ref()?.number()), Some(value), "{name}");
+    }
+}
+
 // ------------------------------------------------------------------------------------------------------------------ gradients
 
 /// The `FillGradient` section of the stops: each a colour, a transparency and a place, in rows from `IX` 0 (the cells `shape.gradient` writes).
@@ -366,18 +545,29 @@ fn a_linear_gradient_is_written_as_a_gradient_of_its_own_and_reads_back_as_the_s
     valid(&bytes, "a linear gradient");
 }
 
+/// On a square box the angle written is 90 degrees less the cell's, and a stop at 0.4 sits at `0.5 - 0.1 / (|cos a| + |sin a|)`.
 #[test]
-fn the_angle_of_a_gradient_is_ninety_degrees_less_the_cells_and_a_stop_beyond_two_is_a_stop_of_the_file() {
-    for (degrees, written) in
-        [(0.0, "90deg"), (45.0, "45deg"), (90.0, "0deg"), (180.0, "270deg"), (270.0, "180deg"), (-45.0, "135deg"), (30.5, "59.5deg")]
-    {
+fn the_angle_of_a_gradient_on_a_square_box_is_ninety_degrees_less_the_cells_and_a_stop_beyond_two_is_a_stop_of_the_file() {
+    for (degrees, written, middle) in [
+        (0.0, "90deg", "0.4"),
+        (45.0, "45deg", "0.429"),
+        (90.0, "0deg", "0.4"),
+        (180.0, "270deg", "0.4"),
+        (270.0, "180deg", "0.4"),
+        (-45.0, "135deg", "0.429"),
+        (30.5, "59.5deg", "0.427"),
+    ] {
         let mut doc = one_shape();
         with_gradient(&mut doc, 1, 0.0, degrees, &[("#ff0000", 0.0, 0.0), ("#00ff00", 0.0, 0.4), ("#0000ff", 0.0, 1.0)]);
         let (bytes, back) = through_the_model_writer(&doc);
         let defs = gradient_defs(&bytes);
         assert_eq!(defs.len(), 1);
         assert!(defs[0].contains(&format!("draw:angle=\"{written}\"")), "{degrees}: {}", defs[0]);
-        assert!(defs[0].contains("<loext:gradient-stop svg:offset=\"0.4\" loext:color-type=\"rgb\" loext:color-value=\"#00ff00\"/>"), "{}", defs[0]);
+        assert!(
+            defs[0].contains(&format!("<loext:gradient-stop svg:offset=\"{middle}\" loext:color-type=\"rgb\" loext:color-value=\"#00ff00\"/>")),
+            "{degrees}: {}",
+            defs[0]
+        );
         let want = lines(first(&back), &["FillGradientAngle"]);
         assert!(want[0].contains("Some"), "{want:?}");
         // The exact angle comes back, to the precision a cell holds it.
@@ -475,6 +665,43 @@ fn a_hatch_that_is_turned_into_a_solid_fill_reads_back_with_the_marks_as_the_col
     assert!(hatch_defs(&bytes).is_empty());
 }
 
+/// The cells of a fill's transparencies.
+const SHARES_OF_A_FILL: [&str; 4] = ["FillPattern", "FillGradientEnabled", "FillForegndTrans", "FillBkgndTrans"];
+
+/// The marks' share and the ground's, as a look may hold them: one, the other, both equal and both apart.
+const SHARES: [(Option<f64>, Option<f64>); 6] =
+    [(Some(0.5), None), (Some(0.5), Some(0.5)), (Some(0.5), Some(0.25)), (None, Some(0.5)), (Some(0.25), Some(0.5)), (Some(0.0), Some(0.0))];
+
+fn with_shares(shape: &mut Shape, (marks, ground): (Option<f64>, Option<f64>)) {
+    if let Some(share) = marks {
+        number(shape, "FillForegndTrans", share);
+    }
+    if let Some(share) = ground {
+        number(shape, "FillBkgndTrans", share);
+    }
+}
+
+/// R13, the owner's ruling (a): one `draw:opacity` is the marks' share, and the reader gives the ground the same share only where the fill is a hatch over its ground. The ground's cell
+/// of any other fill, equal to the marks' share or not, is DiaCraft's data and comes back; a model with no such cell reads back with none.
+#[test]
+fn the_shares_of_a_fill_come_back_as_the_cells_they_were_for_a_solid_an_empty_and_a_hatch_fill() {
+    for pattern in [0u8, 1, 4, 13] {
+        for shares in SHARES {
+            // A hatch whose ground has no cell of its own is the reader's to give: the marks' share, which the model then has too (its own share is the marks').
+            if pattern >= 2 && shares.1.is_none() {
+                continue;
+            }
+            let mut doc = one_shape();
+            with_pattern(&mut doc, 1, pattern, "#a02010", "#fff0c0");
+            with_shares(shape_mut(&mut doc, 0, 1), shares);
+            let want = lines(first(&doc), &SHARES_OF_A_FILL);
+            let (bytes, back) = through_the_model_writer(&doc);
+            assert_eq!(lines(first(&back), &SHARES_OF_A_FILL), want, "pattern {pattern}, shares {shares:?}");
+            valid(&bytes, &format!("pattern {pattern}, shares {shares:?}"));
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------------------------------------ the splice
 
 /// A rectangle of the model, as a new shape of the file (`id` the next one the file's index gives).
@@ -511,6 +738,66 @@ fn a_new_shape_with_a_gradient_a_hatch_and_a_shadow_is_written_into_a_file_and_t
     }
 }
 
+/// A drawing of one rectangle for each of `boxes` (width and height in inches), each filled by a linear gradient at `degrees` of `stops`.
+fn boxes(boxes: &[(f64, f64)], degrees: f64, stops: &[(&str, f64, f64)]) -> Document {
+    let mut doc = blank(0);
+    for (k, (w, h)) in boxes.iter().enumerate() {
+        let id = k as u32 + 1;
+        push_shape(&mut doc, rectangle(id, &format!("Rectangle.{id}"), (1.0 + 1.5 * k as f64, 3.0, *w, *h)));
+        with_gradient(&mut doc, id, 0.0, degrees, stops);
+    }
+    doc
+}
+
+/// The names of the gradients the model writer's file defines, sorted.
+fn names_defined(doc: &Document) -> Vec<String> {
+    let (bytes, _) = through_the_model_writer(doc);
+    let mut names: Vec<String> = gradient_defs(&bytes)
+        .iter()
+        .map(|d| d.split("draw:name=\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+const RED_BLUE: [(&str, f64, f64); 2] = [("#ff0000", 0.0, 0.0), ("#0000ff", 0.0, 1.0)];
+
+/// The name of a linear gradient of `RED_BLUE` written with the angle (tenths of a degree) and the places (thousandths).
+fn named(angle: u32, from: u32, to: u32) -> String {
+    format!("DiaCraft_20_gradient_20_0_20_{angle}_20_ff0000p{from}_20_0000ffp{to}")
+}
+
+/// A linear gradient is written with the angle and the places at which a program whose bands are square to the angle, from corner to
+/// corner, draws DiaCraft's unit box: the name depends on the box's proportions, and a 3 by 1 box and a 6 by 2 box share one.
+#[test]
+fn fx_box_1_a_linear_gradient_is_written_for_the_box_of_its_shape() {
+    let doc = boxes(&[(3.0, 1.0), (1.0, 1.0), (1.0, 3.0), (6.0, 2.0)], 45.0, &RED_BLUE);
+    let mut want = vec![named(184, 146, 854), named(450, 146, 854), named(716, 146, 854)];
+    want.sort();
+    assert_eq!(names_defined(&doc), want);
+    let (bytes, back) = through_the_model_writer(&boxes(&[(3.0, 1.0)], 45.0, &RED_BLUE));
+    let def = &gradient_defs(&bytes)[0];
+    assert!(
+        def.contains("draw:angle=\"18.4deg\"")
+            && def.contains("draw:start-color=\"#ff0000\"")
+            && def.contains("draw:end-color=\"#0000ff\"")
+            && def.contains("svg:offset=\"0.146\" loext:color-type=\"rgb\" loext:color-value=\"#ff0000\"")
+            && def.contains("svg:offset=\"0.854\" loext:color-type=\"rgb\" loext:color-value=\"#0000ff\""),
+        "{def}"
+    );
+    // The cells come back exact, from DiaCraft's data.
+    assert!((cell_num(first(&back), "FillGradientAngle").unwrap() - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
+    assert_eq!(rows_of(first(&back)), rows_of(first(&boxes(&[(3.0, 1.0)], 45.0, &RED_BLUE))));
+    valid(&bytes, ", a 3 by 1 box");
+    // 135 and 30 degrees on the same box; three stops; 0 and 90 degrees as before on any box.
+    assert_eq!(names_defined(&boxes(&[(3.0, 1.0)], 135.0, &RED_BLUE)), [named(3416, 146, 854)]);
+    assert_eq!(names_defined(&boxes(&[(3.0, 1.0)], 30.0, &RED_BLUE)), [named(300, 134, 866)]);
+    let three = [("#ff0000", 0.0, 0.0), ("#00ff00", 0.0, 0.25), ("#0000ff", 0.0, 1.0)];
+    assert_eq!(names_defined(&boxes(&[(3.0, 1.0)], 45.0, &three)), ["DiaCraft_20_gradient_20_0_20_184_20_ff0000p146_20_00ff00p323_20_0000ffp854"]);
+    assert_eq!(names_defined(&boxes(&[(3.0, 1.0), (1.0, 3.0)], 0.0, &RED_BLUE)), [named(900, 0, 1000)]);
+    assert_eq!(names_defined(&boxes(&[(3.0, 1.0), (1.0, 3.0)], 90.0, &RED_BLUE)), [named(0, 0, 1000)]);
+}
+
 #[test]
 fn a_gradient_set_on_a_shape_of_a_file_is_written_into_its_style_and_changed_later_it_leaves_one_definition() {
     let (_bytes, mut o) = a_file();
@@ -521,7 +808,8 @@ fn a_gradient_set_on_a_shape_of_a_file_is_written_into_its_style_and_changed_lat
     let props = graphic_props(&first_save.bytes);
     assert!(
         props.contains("draw:fill=\"gradient\"")
-            && props.contains("draw:fill-gradient-name=\"DiaCraft_20_gradient_20_0_20_600_20_ff0000p0_20_0000ffp1000\""),
+            // The shape's frame is 4 by 2 cm, so 30 degrees is written as 40.9 and the stops at 0.134 and 0.866.
+            && props.contains("draw:fill-gradient-name=\"DiaCraft_20_gradient_20_0_20_409_20_ff0000p134_20_0000ffp866\""),
         "{props}"
     );
     assert_eq!(gradient_defs(&first_save.bytes).len(), 1);

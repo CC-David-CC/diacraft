@@ -38,6 +38,7 @@ pub(super) struct Duct {
     /// Whether it shows its size as a label (its `User.HideTB2Text` says when it is hidden).
     pub label: bool,
     /// Whether a drop or a move of it onto another duct's connection point joins them.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the join reads the hooks' own list (`hooks::duct_join`), which a test holds to this field"))]
     pub joins: bool,
 }
 

@@ -3,7 +3,7 @@
 //! A page is printed on **sheets** of paper. The paper is the page's own setting, apart from the page's size:
 //! `PaperKind` names it, `PrintPageOrientation` turns it, and the four margins are blank strips on the sheet. A page larger than the
 //! printable part of a sheet is cut into **tiles**, one to a sheet, left to right and then down; a smaller one takes a single sheet.
-//! [`plan_page`] works all of that out from the page's `Print Properties` cells and nothing else, and [`plan_job`] does it for the pages of
+//! [`plan_page`] works all of that out from the page's `Print Properties` cells and the drawing's header and footer, and [`plan_job`] does it for the pages of
 //! a print. [`Renderer::render_sheet`] and [`draw_sheet`] then draw one sheet: the preview takes the pixels and a PDF writer takes the
 //! vectors, from the same plan and through the same walk, so a preview shows what the printer is given.
 //!
@@ -17,7 +17,8 @@
 //!   drawing, whose page holds no such cell, therefore prints on one landscape sheet. The page is never turned to fit the sheet once the cell
 //!   says 1: a landscape page on upright paper takes two sheets across.
 //! * **Margins** (`PageLeftMargin` and the three others, 0.25 inch in the root style) are inches on the sheet as it comes out of the printer, at
-//!   whatever scale the page prints. Ink lands only inside them: what lies in a margin is cut off.
+//!   whatever scale the page prints. Drawing ink stops at these margins; a header or footer may
+//!   reserve a wider strip for its own ink.
 //! * **Scale.** `OnPage` off: the page prints at `ScaleX` (**ours**: `ScaleY` is not read, as Learn says the two are always equal and no file
 //!   differs). `OnPage` on: `PagesX` by `PagesY` sheets are filled, the page enlarged or reduced to the largest size that fits them,
 //!   and only the sheets its proportions need are used. A count of 0 is read as 1 (**ours**). A scale that is not above
@@ -33,7 +34,8 @@
 //! differences: the paper is the printer's, so none is drawn, and a **non-printing shape** (`NonPrinting` 1) and a shape whose listed layers
 //! all have `Print` 0 are left off. On paper a
 //! layer's `Visible` does not count: a hidden layer with `Print` 1 prints. A group with `NonPrinting` 1 is left off whole, with
-//! its members (**ours**: the cell is the group's). `PrintGrid`, headers and footers are not printed yet.
+//! its members (**ours**: the cell is the group's). `PrintGrid` is not printed yet. Headers and footers use physical paper offsets, not
+//! drawing coordinates.
 //!
 //! **A part of a page, or some of its shapes**. [`plan_view`] plans **Current View**: the
 //! part of a page the window shows, cut to the page, tiled at the page's scale from the printable corner, and nothing outside it drawn
@@ -42,6 +44,10 @@
 //!
 //! **Colour or black and white** ([`PrintColor`], [`Renderer::set_print_color`]): in black and white every colour a sheet draws is the grey of its
 //! luma, by BT.601's weights (`gray.rs`; **ours**), the same in the preview's pixels and in the PDF.
+
+mod header_footer;
+
+pub use header_footer::PrintFields;
 
 use std::fmt;
 use std::sync::Arc;
@@ -358,9 +364,15 @@ pub struct Sheet {
     /// the background pages behind it are left off. `None`: every shape. A list that names a shape the page does not have draws nothing for
     /// it.
     pub shapes: Option<Arc<[u32]>>,
+    labels: Option<Arc<header_footer::Labels>>,
 }
 
 impl Sheet {
+    fn sheet_to_page(&self) -> Option<Affine> {
+        let area_scale = self.to_sheet.determinant().abs();
+        (area_scale.is_finite() && area_scale > 1.0e-18).then(|| self.to_sheet.inverse())
+    }
+
     /// The printable part of the sheet in page paper inches: the clip that cuts off what the margins and the neighbouring tiles own, and
     /// what lies outside the part in view of a print of a view.
     pub fn clip_in_page(&self) -> BezPath {
@@ -416,18 +428,24 @@ fn tiles(size: f64, printable: f64) -> u64 {
 
 /// Works out how `page` prints. See the module documentation for the rules.
 pub fn plan_page(doc: &Document, page: PageId) -> Result<PagePlan, PrintError> {
-    let mut plan = untiled(doc, page)?;
+    plan_page_with_gutters(doc, page, header_footer::gutters(doc))
+}
+
+fn plan_page_with_gutters(doc: &Document, page: PageId, gutters: [f64; 2]) -> Result<PagePlan, PrintError> {
+    let mut plan = untiled(doc, page, gutters)?;
     let (pw, ph) = plan.page_size;
     tile(&mut plan, Rect::new(0.0, 0.0, pw, ph))?;
     Ok(plan)
 }
 
 /// The plan of `page`'s paper, margins and scale, with no sheets yet: what [`tile`] cuts into sheets.
-fn untiled(doc: &Document, page: PageId) -> Result<PagePlan, PrintError> {
+fn untiled(doc: &Document, page: PageId, [top, bottom]: [f64; 2]) -> Result<PagePlan, PrintError> {
     let found = doc.page(page).ok_or(PrintError::NoSuchPage(page))?;
     let name = Arc::clone(&found.name);
     let (pw, ph) = page_paper_size(doc, page).ok_or_else(|| PrintError::NoPageSize { name: name.to_string() })?;
-    let setup = PrintSetup::of(doc, page).ok_or(PrintError::NoSuchPage(page))?;
+    let mut setup = PrintSetup::of(doc, page).ok_or(PrintError::NoSuchPage(page))?;
+    setup.top = setup.top.max(top);
+    setup.bottom = setup.bottom.max(bottom);
     let known = paper(setup.paper_kind);
     let paper = known.unwrap_or(&LETTER);
     let orientation = setup.orientation((pw, ph));
@@ -508,6 +526,7 @@ fn tile(plan: &mut PagePlan, extent: Rect) -> Result<(), PrintError> {
                 to_sheet: Affine::new([scale, 0.0, 0.0, -scale, tx, ty]),
                 area,
                 shapes: None,
+                labels: None,
             });
         }
     }
@@ -525,7 +544,7 @@ fn tile(plan: &mut PagePlan, extent: Rect) -> Result<(), PrintError> {
 /// ([`Sheet::area`]). A part that shows none of the page, or is not a rectangle of numbers, is refused in words.
 pub fn plan_view(doc: &Document, page: PageId, area: Rect) -> Result<PagePlan, PrintError> {
     // Only the part in view is cut into sheets: a page too large to print whole prints its part.
-    let mut plan = untiled(doc, page)?;
+    let mut plan = untiled(doc, page, header_footer::gutters(doc))?;
     let (pw, ph) = plan.page_size;
     let finite = [area.x0, area.y0, area.x1, area.y1].iter().all(|n| n.is_finite());
     let cut = area.abs().intersect(Rect::new(0.0, 0.0, pw, ph));
@@ -566,10 +585,11 @@ pub fn plan_job(doc: &Document, pages: &[PageId]) -> Result<JobPlan, PrintError>
     if pages.len() > MAX_PAGES_PER_JOB {
         return Err(PrintError::TooLarge(format!("it has more than {MAX_PAGES_PER_JOB} pages")));
     }
+    let gutters = header_footer::gutters(doc);
     let mut plans = Vec::with_capacity(pages.len());
     let mut total = 0usize;
     for page in pages {
-        let plan = plan_page(doc, *page)?;
+        let plan = plan_page_with_gutters(doc, *page, gutters)?;
         total = total.saturating_add(plan.sheets.len());
         if total > MAX_SHEETS_PER_JOB {
             return Err(PrintError::TooLarge(format!("it would take more than {MAX_SHEETS_PER_JOB} sheets of paper")));
@@ -684,15 +704,39 @@ pub fn draw_sheet_within<T: Target>(
     let kept_only = std::mem::replace(&mut renderer.only, only_of(sheet));
     let mark = target.mark();
     target.push_clip(&sheet.clip_in_page());
-    let skipped = match renderer.print_color {
+    let mut skipped = match renderer.print_color {
         PrintColor::Color => renderer.draw_onto(doc, sheet.page, target),
         PrintColor::Grayscale => renderer.draw_onto(doc, sheet.page, &mut Grayed::new(target)),
     };
     target.rewind(mark);
+    let labels = if sheet.labels.is_some()
+        && !skipped.iter().any(|skip| matches!(skip.kind, SkipKind::Recovered | SkipKind::NoSuchPage | SkipKind::Cancelled))
+        && let Some(back) = sheet.sheet_to_page()
+    {
+        target.print_ink_bounds(back.transform_rect_bbox(Rect::new(0.0, 0.0, sheet.width, sheet.height)));
+        let labels = match renderer.print_color {
+            PrintColor::Color => renderer.paint_sheet_labels(doc, sheet, target),
+            PrintColor::Grayscale => renderer.paint_sheet_labels(doc, sheet, &mut Grayed::new(target)),
+        };
+        target.rewind(mark);
+        target.print_ink_bounds(sheet.clip_rect_in_page());
+        Some(labels)
+    } else {
+        None
+    };
     renderer.set_limits(kept_limits);
     renderer.set_paper(kept_paper);
     renderer.print = kept_print;
     renderer.only = kept_only;
+    if let Some(labels) = labels {
+        for note in labels.into_list() {
+            if let Some(prior) = skipped.iter_mut().find(|prior| prior.kind == note.kind) {
+                prior.count = prior.count.saturating_add(note.count);
+            } else {
+                skipped.push(note);
+            }
+        }
+    }
     if let Some(bug) = skipped.iter().find(|s| s.kind == SkipKind::Recovered) {
         return Err(ExportError::Bug(bug.first.clone()));
     }
@@ -761,8 +805,7 @@ impl Renderer {
             let (kept_paper, kept_print) = (self.paper, self.print);
             self.paper = None;
             self.print = true;
-            let clip = sheet.clip_in_page();
-            let drawn = self.rasterise(doc, sheet.page, pw, ph, to_px, Some(&clip));
+            let drawn = self.rasterise(doc, sheet.page, pw, ph, to_px, Some(sheet));
             self.paper = kept_paper;
             self.print = kept_print;
             drawn.map(|(mut pixels, skips)| {

@@ -2,11 +2,12 @@
 //!
 //! Our rule. The name is the one the renderer sets the run in:
 //! `diacraft_render::FaceReader::named_font` reads it by the function the renderer's own layout uses (the `Font` cell of the run's `Character` row
-//! through the shape, its master and the style chain; the theme's font where the cell holds the marker; the root style's `Font` where the cell is
-//! 0 or empty), so the two cannot read different cells. The name is **the document's or the theme's, as written**: Calibri stays Calibri where
-//! Carlito draws it (keeps the cell and the font table as they are). When no cell names a face, the renderer draws the font database's
-//! default for an unnamed run (`FontDb::resolve("")`) and this names that face's family (`FontDb::default_family`), which depends on the faces
-//! the machine has: it is the name of what is drawn, since nothing in the document names one.
+//! through the shape, its master and the style chain; the theme's font where the cell holds the marker), so the two cannot read different cells.
+//! The name is **the document's or the theme's, as written**: Calibri stays Calibri where Carlito draws it (keeps the cell and the font
+//! table as they are). When no cell names a face (a `Font` of 0 or empty names none, whatever the root style, the font table or the theme holds),
+//! the renderer draws the font database's default for an unnamed run (`FontDb::resolve("")`) and this names that face's
+//! family (`FontDb::default_family`), which depends on the faces the machine has: it is the name of what is drawn, since nothing in the document
+//! names one.
 //!
 //! **Which database.** The default is the database's, and the renderer's database is the application's. The query asks the database the application
 //! shared with the engine (`measure::set_measure_fonts`, `start_system_fonts`: the one its renderer draws in) **if it is in hand, and never waits for

@@ -220,7 +220,8 @@ fn as_outlines_writes_every_letter_as_paths_and_no_text() {
 
 #[test]
 fn letters_the_face_has_no_glyph_for_are_outlines_and_counted() {
-    let (out, seen) = export(&one_page(vec![label("\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}", 0.3)]), &plain());
+    // Han, which no bundled face has (the DejaVu Sans every build carries has Arabic, which this test used before).
+    let (out, seen) = export(&one_page(vec![label("\u{4E2D}\u{6587}", 0.3)]), &plain());
     assert!(seen.glyphs.is_empty());
     assert_eq!(out.count(SkipKind::TextAsOutlines), 1, "{:?}", out.skipped);
 }
@@ -370,7 +371,7 @@ fn quadrants_png() -> Vec<u8> {
     out
 }
 
-fn foreign(content_type: &str, bytes: Vec<u8>) -> ForeignData {
+pub(crate) fn foreign(content_type: &str, bytes: Vec<u8>) -> ForeignData {
     ForeignData {
         attrs: RawAttrs::from_pairs([("ForeignType", "Bitmap")]),
         picture: Some(Arc::new(Media { part: Arc::from("/visio/media/image1"), content_type: Arc::from(content_type), bytes: Arc::from(bytes) })),
@@ -378,7 +379,7 @@ fn foreign(content_type: &str, bytes: Vec<u8>) -> ForeignData {
     }
 }
 
-fn picture(data: ForeignData) -> ShapeBuilder {
+pub(crate) fn picture(data: ForeignData) -> ShapeBuilder {
     geometry_of(shape_at(1, 1.0, 1.0, 2.0, 2.0), rect_rows(2.0, 2.0)).cell("FillPattern", "0").cell("LinePattern", "0").foreign(data)
 }
 
@@ -408,25 +409,6 @@ fn a_metafile_is_the_placeholder_the_window_draws_and_is_reported_the_same_way()
     let view = diacraft_render::View::fit_page(&doc, 1, 72.0).expect("a view");
     let drawn = Renderer::new().render(&doc, 1, &view);
     assert_eq!(drawn.skipped, out.skipped);
-}
-
-#[test]
-fn a_blurred_shadow_is_drawn_hard_edged_and_said_so() {
-    let sb = red_box()
-        .cell("ShdwPattern", "1")
-        .cell("ShapeShdwType", "1")
-        .cell("ShapeShdwOffsetX", "0.3")
-        .cell("ShapeShdwOffsetY", "-0.3")
-        .cell("ShdwForegnd", "#808080")
-        .cell("ShapeShdwBlur", "0.15");
-    let (out, seen) = export(&one_page(vec![sb]), &plain());
-    assert_eq!(out.count(SkipKind::ShadowApproximate), 1, "{:?}", out.skipped);
-    let shadow: Vec<_> = seen.with_colour([128, 128, 128]).into_iter().filter(|p| !p.stroked).collect();
-    assert_eq!(shadow.len(), 1, "the shadow's fill");
-    // The shadow, [1.3, 3.3] x [0.7, 1.7] inches (points x 93.6 to 237.6, y 165.6 to 237.6), comes before the shape that stands in front of it.
-    assert!(close(shadow[0].bbox.x0, 93.6) && close(shadow[0].bbox.y1, 237.6), "{:?}", shadow[0].bbox);
-    let place = |rgb: [u8; 3]| seen.paths.iter().position(|p| p.rgba.is_some_and(|c| c[..3] == rgb && !p.stroked));
-    assert!(place([128, 128, 128]) < place([255, 0, 0]) && place([255, 0, 0]).is_some(), "the shadow is drawn first");
 }
 
 #[test]

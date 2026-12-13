@@ -140,6 +140,8 @@ fn an_odg_with_each_field_kind_saved_as_vsdx_writes_the_type_the_picture_and_the
 fn and_through_a_diacraft_file_the_drawing_is_given_the_same() {
     let dir = Dir::new();
     let mut s = open_bytes_in(&dir, "fields.odg", &odg_bytes());
+    // The `.diacraft` Save As gives the drawing its time, which a field that shows no date of its own takes: here the file's own, 2026-03-04 10:30.
+    s.pin_clock(Some(1_772_620_200));
     run(&mut s, "file.save_as", json!({ "path": dir.path("between.diacraft") }));
     let mut again = Session::isolated();
     run(&mut again, "file.open", json!({ "path": dir.path("between.diacraft") }));

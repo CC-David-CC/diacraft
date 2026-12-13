@@ -13,10 +13,10 @@
 //!
 //! A cell that says a unit already is never changed, and a cell with no value is not a text.
 //!
-//! **Whose cells they are**. A writer that writes from the model gives the unit to such a cell only in a drawing whose units are DiaCraft's to state
-//! ([`units_are_ours_to_state`]): one that came from no VSDX package, or from one whose extended properties name DiaCraft. The text of the `User` and `Field` rows of a file of another program is that
-//! program's, and every route writes it as it was read: a file of the corpus that a program wrote with a text and no unit in a `User` row came out of the trip through `.diacraft` with `STR`, a
-//! difference of the content in a file that was never DiaCraft's.
+//! **Whose cells they are**. A save into a file gives the unit only to a text the file does not hold (owner, 2026-12-07), so a text the file holds with no unit stays so, whoever
+//! wrote the file. A writer that writes from the model has no file to compare with: it gives the unit only in a drawing whose units are DiaCraft's to state ([`units_are_ours_to_state`]), one that
+//! came from no VSDX package or from one whose extended properties name DiaCraft. The text of the `User` and `Field` rows of another program's package is written as it was read: a file of the corpus
+//! that a program wrote with a text and no unit in a `User` row came out of the trip through `.diacraft` with `STR`, a difference of the content in a file that was never DiaCraft's.
 //!
 //! **The cells a unit alone tells the application how to read**: a pass for the cells that **pass through** a writer as they are held, which gives the unit to the `Value` of a
 //! `User` or a `Field` row that holds a text and nothing else ([`Cell::lacks_untyped_string_unit`], [`Sheet::fit_untyped_string_units`]). The application warns of such a cell once for each ("an
@@ -50,10 +50,8 @@ const UNTYPED_VALUE_SECTIONS: [&str; 2] = ["User", "Field"];
 /// The cell of those rows that holds the value.
 const VALUE_CELL: &str = "Value";
 
-/// What says whether a cell lacks the unit, given its section (`None` under a sheet), its name and the row it is in (`None` when it is in none): [`Cell::lacks_string_unit`] for every cell of a
-/// text, [`Cell::lacks_untyped_string_unit`] for the cells a unit alone tells the application how to read.
-type Lacks = fn(&Cell, Option<&str>, &str, Option<&Row>) -> bool;
-
+// What says whether a cell lacks the unit is given its section (`None` under a sheet), its name and the row it is in (`None` when it is in none): [`Cell::lacks_string_unit`] for every cell of a
+// text, [`Cell::lacks_untyped_string_unit`] for the cells a unit alone tells the application how to read.
 fn lacks_any(cell: &Cell, section: Option<&str>, name: &str, _row: Option<&Row>) -> bool {
     cell.lacks_string_unit(section, name)
 }
@@ -69,8 +67,8 @@ fn row_is_typed_not_a_string(row: &Row) -> bool {
 
 /// Whether the units of the text a VSDX file holds are **DiaCraft's to state** when `doc` is written from the model: the drawing came from no VSDX package (a new one, one read
 /// from an `.odg`, one read from a `.diacraft` file that holds no VSDX package: [`came_from_a_vsdx_package`]), or came from one whose extended properties name DiaCraft ([`crate::VsdxHeld::names_diacraft`]:
-/// a file an earlier build wrote, or a template of DiaCraft's own). **A drawing that came from the package of another program holds that program's cells**, which a writer says as they were read on
-/// every route, as a save into the file does: the text of its `User` and `Field` rows that says no unit is no cell to be given one. A package that names no program is another program's.
+/// a file DiaCraft wrote or has saved, or a template of DiaCraft's own). **A drawing that came from the package of another program holds that program's cells**, which a writer says as they were read on
+/// every save from the model, as a save into the file does: the text of its `User` and `Field` rows that says no unit is no cell to be given one. A package that names no program is another program's.
 #[must_use]
 pub fn units_are_ours_to_state(doc: &Document) -> bool {
     !came_from_a_vsdx_package(doc) || doc.vsdx.as_deref().is_some_and(|held| held.names_diacraft())
@@ -148,7 +146,34 @@ impl Sheet {
         self.fit_with(lacks_untyped)
     }
 
-    fn fit_with(&mut self, lacks: Lacks) -> bool {
+    /// Gives `see` the section and the text of each cell that is the `Value` of a `User` or `Field` row and [lacks](Cell::lacks_untyped_string_unit) `STR`.
+    pub fn each_unitless_text<'a>(&'a self, mut see: impl FnMut(&'a str, &'a str)) {
+        for section in &self.sections {
+            let key = section.name.as_str();
+            let under = section.cells.iter().map(|(name, cell)| (name, cell, None));
+            let in_rows = section.rows.iter().flat_map(|row| row.cells.iter().map(move |(name, cell)| (name, cell, Some(&**row))));
+            for (name, cell, row) in under.chain(in_rows) {
+                if cell.lacks_untyped_string_unit(Some(key), name.as_str(), row)
+                    && let Some(value) = &cell.value
+                {
+                    see(key, value.text());
+                }
+            }
+        }
+    }
+
+    /// [`Sheet::lacks_untyped_string_units`], leaving out the texts `held` says (by section and text) are to stay as they are.
+    #[must_use]
+    pub fn lacks_untyped_string_units_beyond(&self, held: impl Fn(&str, &str) -> bool) -> bool {
+        sheet_lacks_with(self, |cell, section, name, row| lacks_untyped(cell, section, name, row) && !is_held(cell, section, &held))
+    }
+
+    /// [`Sheet::fit_untyped_string_units`], leaving out the texts `held` says (by section and text) are to stay as they are. → whether any cell was given the unit.
+    pub fn fit_untyped_string_units_beyond(&mut self, held: impl Fn(&str, &str) -> bool) -> bool {
+        self.fit_with(|cell, section, name, row| lacks_untyped(cell, section, name, row) && !is_held(cell, section, &held))
+    }
+
+    fn fit_with(&mut self, lacks: impl Fn(&Cell, Option<&str>, &str, Option<&Row>) -> bool) -> bool {
         let mut any = false;
         for (name, cell) in &mut self.cells {
             if lacks(cell, None, name.as_str(), None) {
@@ -219,8 +244,13 @@ fn shape_lacks(shape: &Shape, depth: usize) -> bool {
     sheet_lacks_with(&shape.sheet, lacks_any) || (depth < MAX_SHAPE_DEPTH && shape.children.iter().any(|member| shape_lacks(member, depth + 1)))
 }
 
+/// Whether `held` says the text of `cell`, in the section `section`, is to stay as it is.
+fn is_held(cell: &Cell, section: Option<&str>, held: &impl Fn(&str, &str) -> bool) -> bool {
+    section.zip(cell.value.as_ref()).is_some_and(|(section, value)| held(section, value.text()))
+}
+
 /// Whether the sheet holds a cell that `lacks` says lacks the unit, under it, under a section or in a row.
-fn sheet_lacks_with(sheet: &Sheet, lacks: Lacks) -> bool {
+fn sheet_lacks_with(sheet: &Sheet, lacks: impl Fn(&Cell, Option<&str>, &str, Option<&Row>) -> bool) -> bool {
     sheet.cells.iter().any(|(name, cell)| lacks(cell, None, name.as_str(), None))
         || sheet.sections.iter().any(|section| {
             let key = section.name.as_str();

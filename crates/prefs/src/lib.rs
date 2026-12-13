@@ -60,7 +60,7 @@ pub use recent_disk::{Os, RecentOptions, RecentPlace, RecentReport, RecentRule, 
 pub(crate) use safe::shown;
 pub use sections::{
     ALL_LANGUAGES, AutoCorrectExceptions, AutoCorrectPrefs, DEFAULT_LANGUAGE, DictionaryEntry, EnginePrefs, LanguagePrefs, MAX_DICTIONARIES,
-    MAX_DICTIONARY_NAME_CHARS, MAX_EDITING_LANGUAGES, MAX_EXCEPTION_CHARS, MAX_EXCEPTIONS, Prefs, ProofingPrefs,
+    MAX_DICTIONARY_NAME_CHARS, MAX_EDITING_LANGUAGES, MAX_EXCEPTION_CHARS, MAX_EXCEPTIONS, Prefs, ProofingPrefs, ThemesPrefs,
 };
 pub use words::{MAX_DICT_FILE_BYTES, MAX_WORD_CHARS, MAX_WORDS, WordError, WordFile};
 

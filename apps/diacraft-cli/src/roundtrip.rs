@@ -25,6 +25,7 @@
 
 mod native;
 mod odg;
+mod save_time;
 
 /// For the Kani harnesses of the crate (`crate::kani_proofs`).
 #[cfg(kani)]
@@ -62,13 +63,38 @@ fn engine_error(e: &EngineError) -> (&'static str, Option<&'static str>) {
         EngineError::CannotOpen { problem, .. } => ("cannot_open", Some(problem.word())),
         EngineError::ChangedOnDisk { .. } => ("changed_on_disk", None),
         EngineError::MacrosNotAllowed { .. } => ("macros_not_allowed", None),
+        EngineError::StencilUnavailable { .. } => ("stencil_unavailable", None),
+        EngineError::NotLoaded { .. } => ("not_loaded", None),
         EngineError::Internal { .. } => ("internal", None),
     }
 }
 
-/// `compare`: the part-by-part comparison of two OpenDocument drawings, or with `--content` the content check of two files of one format.
+/// `compare`: the part-by-part comparison of two OpenDocument drawings, with `--content` the content check of two files of one format, or with `--changes` the changes between two
+/// drawings of any type.
 pub fn compare(args: &CompareArgs) -> Result<(), Failure> {
-    if args.content { native::compare_content(args) } else { odg::compare(args) }
+    if args.changes {
+        changes(args)
+    } else if args.content {
+        native::compare_content(args)
+    } else {
+        odg::compare(args)
+    }
+}
+
+/// `compare --changes OLDER NEWER`: the second file is opened as the drawing on view, the first as the other, and `drawing.compare` lists what changed from the first
+/// to the second, as one JSON line. **The line carries the files' texts and values**: these are a person's own files, which the harness forms of `compare` never print. A file that cannot be
+/// read is status 1.
+fn changes(args: &CompareArgs) -> Result<(), Failure> {
+    let mut session = crate::new_session();
+    session
+        .execute("file.open", &json!({ "path": args.second, "edit_template": true }))
+        .map_err(|e| Failure::Message(format!("cannot open the second drawing: {e}")))?;
+    let mut params = json!({ "other": args.first, "this_is": "newer" });
+    if let (Some(results), Some(map)) = (&args.results, params.as_object_mut()) {
+        map.insert("results".to_owned(), json!(results));
+    }
+    let answer = session.execute("drawing.compare", &params).map_err(|e| Failure::Message(e.to_string()))?;
+    write_line(&line(&answer)?)
 }
 
 pub fn run(args: RoundtripArgs) -> Result<(), Failure> {
@@ -138,6 +164,11 @@ pub fn run(args: RoundtripArgs) -> Result<(), Failure> {
         read_file(Path::new(&args.out), package_file_cap(&limits)).map_err(|e| Failure::Message(format!("cannot read what was saved: {e}")))?;
     report["out_bytes"] = json!(after_bytes.len());
     report["parts"] = compare_packages(&bytes, &after_bytes);
+    // The time of the Save As is a change of `docProps/core.xml` that every round trip has: it is named among the parts as expected.
+    if let Ok(diff) = diacraft_vsdx::compare_content(&bytes, &after_bytes, &Limits::default()) {
+        let (_, expected) = save_time::split(native::Format::Vsdx, diff, &after_bytes);
+        report["parts"]["expected"] = save_time::told(native::Format::Vsdx, &expected);
+    }
     // The read of what was saved leaves room for the model that was read, the file, and the session's drawing, and holds what it is given while it runs (`diacraft_engine::memory`).
     let reading = memory::reserve_read();
     match diacraft_vsdx::read(&after_bytes, &reading.limits()) {
@@ -510,6 +541,8 @@ mod tests {
             (EngineError::CannotOpen { cmd: cmd.clone(), problem: OpenProblem::TooBig, msg: msg.clone() }, "cannot_open", Some("too_big")),
             (EngineError::ChangedOnDisk { cmd: cmd.clone(), msg: msg.clone() }, "changed_on_disk", None),
             (EngineError::MacrosNotAllowed { cmd: cmd.clone(), msg: msg.clone() }, "macros_not_allowed", None),
+            (EngineError::StencilUnavailable { cmd: cmd.clone(), stencil: "arrows".to_owned(), msg: msg.clone() }, "stencil_unavailable", None),
+            (EngineError::NotLoaded { cmd: cmd.clone(), stencil: "arrows".to_owned(), msg: msg.clone() }, "not_loaded", None),
             (EngineError::Internal { cmd: cmd.clone(), msg: msg.clone() }, "internal", None),
         ] {
             assert_eq!(engine_error(&error), (word, problem));

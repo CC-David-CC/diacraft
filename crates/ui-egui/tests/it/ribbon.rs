@@ -1,16 +1,41 @@
 //! The tab row and the ribbon: the order of the tabs and of the groups on each tab (test vectors),
 //! what is enabled and what is not, and how the ribbon fits a window of any width.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use diacraft_ui_egui::DiacraftApp;
 use diacraft_ui_egui::commands::known;
+use diacraft_ui_egui::prefs_host::{LocaleSource, MemoryHost, PrefsHost, Profile, WindowPrefs};
 use diacraft_ui_egui::ribbon::spec::{self, Ctl, TabContext, all_tabs, tab_names, visible_tabs};
-use egui::Rect;
+use egui::{Key, Modifiers, Rect};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
+use crate::keytips::{WIDE, alt_tap, keys_shown, linux_window, linux_window_with, typed};
 use crate::support::{Rest, drawing_window, elements_named, press, run_command};
 
 fn default_names() -> Vec<&'static str> {
     tab_names(TabContext::default())
+}
+
+/// A ribbon id names one thing: a control shown in two places is the same control there, and no id names two controls that differ in what they show or run,
+/// nor is a group id used twice, so a tip or a map row for one never reaches another.
+#[test]
+fn the_ribbon_spec_holds_no_id_for_two_different_controls() {
+    let mut controls: HashMap<&str, (&str, Option<&str>, &str, spec::Kind)> = HashMap::new();
+    let mut groups = HashSet::new();
+    for tab in all_tabs() {
+        for group in tab.groups {
+            assert!(groups.insert(group.id), "the group id {} is used twice", group.id);
+            group.walk(&mut |ctl| {
+                let what = (ctl.label, ctl.command, ctl.args, ctl.kind);
+                if let Some(before) = controls.insert(ctl.id, what) {
+                    assert_eq!(before, what, "the control id {} names two different controls", ctl.id);
+                }
+            });
+        }
+    }
 }
 
 /// V2 (window-layout): the tabs of a default window, in order.
@@ -42,6 +67,147 @@ fn the_drawn_tab_row_follows_the_table() {
     assert!(drawn.iter().all(|(_, r, _)| (r.center().y - y).abs() < 1.0));
 }
 
+#[test]
+fn ribbon_tab_labels_follow_the_interface_language_without_renaming_controls() {
+    let host = Arc::new(MemoryHost::default());
+    host.write_config("schema_version = 1\n[interface]\ndisplay_language = \"de-DE\"\n").unwrap();
+    let (profile, _) = Profile::<WindowPrefs>::open_host(host, LocaleSource::Fixed(None));
+    let app = DiacraftApp::new(diacraft_engine::Session::new(), None).with_prefs(profile);
+    let mut w = crate::support::window(app, [1280.0, 720.0]);
+
+    w.get_by_label("Datei");
+    w.get_by_label("Einfügen");
+    assert!(w.state().element("tab.File").is_some());
+    assert!(w.state().element("tab.Insert").is_some());
+    w.get_by_label("Einfügen").click();
+    w.step();
+    assert_eq!(w.state().window_state()["tab"], "Insert");
+}
+
+/// A profile on a host of its own whose interface language is `language`; the file needs no note.
+fn profile_in(language: &str) -> (Arc<MemoryHost>, Profile<WindowPrefs>) {
+    let host = Arc::new(MemoryHost::default());
+    host.set_config(&format!("schema_version = 1\n[interface]\ndisplay_language = \"{language}\"\n"));
+    let (profile, report) = Profile::<WindowPrefs>::open_host(host.clone(), LocaleSource::Fixed(None));
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+    (host, profile)
+}
+
+/// In German the controls at the ends of the row show German words too, while the names a program, the KeyTips and the help read stay the English ones:
+/// Alt shows the boxes it shows in English, N opens Insert, and a folded ribbon's control that unfolds it has its German name and its English note.
+#[test]
+fn a_translated_row_keeps_its_keytips_and_the_names_programs_read() {
+    let first_level = |w: &mut crate::support::Window| {
+        alt_tap(w);
+        let keys = keys_shown(w);
+        typed(w, Key::N, "n");
+        keys
+    };
+    let mut english = linux_window(WIDE);
+    let mut german = linux_window_with(WIDE, |app| app.with_prefs(profile_in("de").1));
+    for label in ["Datei", "Einfügen", "Kommentare", "Teilen"] {
+        german.get_by_label(label);
+    }
+    for name in ["tab.File", "tab.Insert", "tab_end.Comments", "tab_end.Share"] {
+        assert!(german.state().element(name).is_some(), "{name}");
+    }
+    assert_eq!(first_level(&mut german), first_level(&mut english));
+    assert_eq!(german.state().window_state()["tab"], "Insert");
+    let mut folded = linux_window_with(WIDE, |app| app.with_prefs(profile_in("de").1));
+    run_command(&mut folded, "window.ribbon", serde_json::json!({"collapsed": true}));
+    folded.get_by_label("Menüband ausklappen");
+    assert!(folded.state().element("ribbon.expand").is_some());
+}
+
+/// A row too narrow for the German names puts the last ones behind the overflow button, which has the German name for more tabs; the menu lists the hidden
+/// tabs by their German names, and one chosen there opens by its English name.
+#[test]
+fn the_overflow_menu_lists_the_hidden_tabs_in_the_profiles_language() {
+    let session = diacraft_testkit::fixtures::landscape_session();
+    let mut w = crate::support::window(DiacraftApp::new(session, None).with_prefs(profile_in("de").1), [480.0, 600.0]);
+    w.rest();
+    w.get_by_label("Weitere Registerkarten");
+    let menu = w.state().element("tab.overflow").expect("a menu for the tabs that do not fit").rect;
+    crate::support::click(&mut w, menu.center());
+    w.step();
+    w.step();
+    let help = w.state().element("tab.overflow.Help").expect("Help, the last tab, is in the menu").rect;
+    w.get_by_label("Hilfe");
+    crate::support::click(&mut w, help.center());
+    w.step();
+    w.step();
+    assert_eq!(w.state().window_state()["tab"], "Help");
+}
+
+/// The language is the person's setting: a change of another setting saves it as it was written, and the next window opens in it.
+#[test]
+fn the_display_language_is_kept_when_the_settings_are_saved() {
+    let (host, profile) = profile_in("sv");
+    let mut w = crate::support::window(DiacraftApp::new(diacraft_engine::Session::new(), None).with_prefs(profile), [1280.0, 720.0]);
+    w.get_by_label("Arkiv");
+    w.state_mut().set_search_collapsed(true);
+    w.state_mut().prefs_mut().expect("the window has its settings").flush().unwrap();
+    let text = host.config_text().unwrap();
+    assert!(text.contains("display_language = \"sv\"") && text.contains("collapse_search = true"), "{text}");
+    let (again, report) = Profile::<WindowPrefs>::open_host(host, LocaleSource::Fixed(None));
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+    let next = crate::support::window(DiacraftApp::new(diacraft_engine::Session::new(), None).with_prefs(again), [1280.0, 720.0]);
+    next.get_by_label("Arkiv");
+    next.get_by_label("Infoga");
+}
+
+/// Pictures of the tab row in each language, written to the folder `RIBBON_LANGUAGE_DUMP` names, for a person to look at: wide, narrow (the overflow menu
+/// open), folded, and German with Developer and the Cross-Functional Flowchart tab showing. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the translated tab row to RIBBON_LANGUAGE_DUMP, for a person to look at"]
+fn a_look_at_the_translated_tab_row() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("RIBBON_LANGUAGE_DUMP").expect("RIBBON_LANGUAGE_DUMP names the folder to write to"));
+    let shots: &[(&str, f32, &str)] = &[
+        ("de", 1280.0, "wide"),
+        ("de", 640.0, "menu"),
+        ("de", 1280.0, "folded"),
+        ("de", 1920.0, "all-tabs"),
+        ("da", 1280.0, "wide"),
+        ("es", 1280.0, "wide"),
+        ("fr", 1280.0, "wide"),
+        ("it", 1280.0, "wide"),
+        ("sv", 1280.0, "wide"),
+        ("en", 1280.0, "wide"),
+    ];
+    for &(language, width, what) in shots {
+        let textures = Textures::default();
+        let session = diacraft_testkit::fixtures::landscape_session();
+        let app = DiacraftApp::new(session, None)
+            .with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer())
+            .with_prefs(profile_in(language).1);
+        let mut w: crate::support::Window = egui_kittest::Harness::builder()
+            .with_size([width, 400.0])
+            .with_pixels_per_point(1.0)
+            .with_step_dt(1.0 / 60.0)
+            .renderer(textures.clone())
+            .build_eframe(|_| app.with_clock(diacraft_ui_egui::clock::Clock::manual()));
+        w.rest();
+        match what {
+            "menu" => {
+                if let Some(menu) = w.state().element("tab.overflow").map(|e| e.rect) {
+                    crate::support::click(&mut w, menu.center());
+                    w.rest();
+                }
+            }
+            "folded" => run_command(&mut w, "window.ribbon", serde_json::json!({"collapsed": true})),
+            "all-tabs" => {
+                run_command(&mut w, "window.developer", serde_json::json!({"on": true}));
+                let lanes = serde_json::json!({"x": 1.0, "y": 8.0, "length": 6.0, "thickness": 1.5, "lanes": 2, "phases": 2});
+                w.state_mut().execute("swimlane.create", &lanes).unwrap();
+            }
+            _ => {}
+        }
+        w.rest();
+        save_png(&dir.join(format!("{language}-{width}-{what}.png")), paint(&w, &textures));
+    }
+}
+
 /// A search box in the title bar and none on the tab row; Comments, Share (disabled) at the right end of the row.
 #[test]
 fn search_is_in_the_title_bar_and_comments_and_share_end_the_tab_row() {
@@ -49,7 +215,7 @@ fn search_is_in_the_title_bar_and_comments_and_share_end_the_tab_row() {
     let search = window.state().element("titlebar.search").expect("a search box in the title bar").clone();
     let tab_y = window.state().element("tab.Home").unwrap().rect.center().y;
     assert!(search.rect.center().y < tab_y, "the search box is above the tab row");
-    assert!(!search.enabled, "it does nothing yet, so it is drawn quiet");
+    assert!(search.enabled, "it finds commands");
     let last_tab = window.state().element("tab.Help").unwrap().rect;
     let (comments, share) = (window.state().element("tab_end.Comments").unwrap().clone(), window.state().element("tab_end.Share").unwrap().clone());
     assert!(last_tab.right() < comments.rect.left() && comments.rect.right() <= share.rect.left(), "Comments, then Share, after the tabs");
@@ -74,10 +240,10 @@ fn each_tab_draws_its_groups_in_the_spec_order() {
         ("Insert", &["Pages", "Illustrations", "Diagram Parts", "Links", "Text"]),
         ("Design", &["Page Setup", "Themes", "Variants", "Backgrounds", "Layout"]),
         ("Data", &["Create from Data", "External Data", "Data Graphics", "Display Data", "Show/Hide", "Advanced Data Linking"]),
-        ("Review", &["Proofing", "Accessibility", "Language", "Comments", "Reports"]),
+        ("Review", &["Proofing", "Accessibility", "Language", "Comments", "Reports", "Compare"]),
         ("View", &["Export", "Views", "Show", "Zoom", "Visual Aids", "Window", "Macros"]),
         ("Process", &["Subprocess", "Diagram Validation", "SharePoint Workflow", "Export"]),
-        ("Help", &["Help"]),
+        ("Help", &["Help & Support"]),
     ];
     let mut window = drawing_window([2400.0, 800.0]);
     for (tab, groups) in vectors {
@@ -152,6 +318,11 @@ fn a_control_is_enabled_only_if_a_command_is_wired_to_it() {
                     assert!(!drawn.enabled, "{name}: the launcher waits for a selection");
                     continue;
                 }
+                // The Data Graphics gallery waits for a page with shapes, which its command alone cannot say: `data_graphic_fields.rs` holds it.
+                if ctl.id == "DataGraphicCalloutsGallery" {
+                    assert!(!drawn.enabled, "{name}: the gallery waits for a shape");
+                    continue;
+                }
                 let wired = |c: &spec::Ctl| {
                     // A gallery follows its own command: its strip is its main action, and a menu row inside it may be about
                     // something else (the Variants menu's colour sets wait with the variants for a theme).
@@ -218,17 +389,34 @@ fn a_control_is_enabled_only_if_a_command_is_wired_to_it() {
         "CalloutGallery",
         // The Data tab's Shape Data Window box opens the pane wherever there is a drawing.
         "ShapeDataWindow",
-        // The Data tab's Data Graphics gallery opens wherever there is a drawing; its tiles wait for a selection.
-        "DataGraphicCalloutsGallery",
-        // The Review tab's Comments group: New Comment and the split button of the Comments pane, Show Markup, Previous and Next.
+        // The Data tab's Data Graphic Fields box opens the pane wherever there is a drawing.
+        "DataOptionsPane",
+        // The Data tab's Advanced Data Graphics menu: Create New Data Graphic... and Apply after Linking Data to Shapes work wherever there is a drawing.
+        "DataGraphicsGallery",
+        // The Data tab's Insert Legend menu: Horizontal and Vertical work wherever there is a drawing.
+        "LegendInsertGallery",
+        // The Data tab's External Data Window box opens that window wherever there is a drawing, with data or without.
+        "ExternalDataWindow",
+        // The Review tab's Comments group: New Comment and the split button of the Comments pane.
         "ReviewNewComment",
         "CommentsPaneSplitButton",
         // Review, Accessibility, Check Accessibility opens the Accessibility pane wherever there is a drawing.
         "AccessibilityChecker",
+        // Process, Diagram Validation, Check Diagram and Issues Window work wherever there is a drawing; the Ignore menu waits for an issue.
+        "DiagramCheckMenu",
+        "IssuesWindow",
         // View, Show, Page Breaks is a box of the drawing; the Position menu and Re-Layout Page wait for a shape.
         "ShowPageBreaks",
         // Review, Reports, Shape Reports opens the Reports dialog wherever there is a drawing.
         "ShapeReports",
+        // Review, Compare, Compare Drawings opens the dialog of Compare Drawings wherever there is a drawing.
+        "CompareDrawings",
+        // Data, External Data, Quick Import and Custom Import open their dialogs wherever there is a drawing.
+        "QuickDataLinkDataToShapes",
+        "DataLinkDataToShapes",
+        // Data, External Data, Refresh All: its own part waits for a data set, but the menu's check item Autolink After Refresh is live wherever there is a drawing, as the census read it
+        // with no data set, so the split button is live.
+        "RefreshMenu",
         // View, Show's launcher opens the Ruler & Grid dialog wherever there is a drawing.
         "RulerAndGridDialog",
         // View, Views, Presentation Mode starts the mode wherever there is a drawing.
@@ -260,13 +448,18 @@ fn a_control_is_enabled_only_if_a_command_is_wired_to_it() {
         "IndentIncreaseWord",
         "FillColorGallery",
         "LineColorGallery",
+        // Help, Help opens the Help pane, with or without a drawing.
+        "Help",
     ] {
         assert!(enabled_seen.contains(&id), "{id} should work: {enabled_seen:?}");
     }
     // 44 at the merge base 708a66fa8: took one away (43) and main added two (45 on its line); WAVE1's Ruler & Grid launcher makes 46,
     // View, Views, Presentation Mode 47, the 25 controls makes live with nothing selected 72, and the Variants
-    // gallery, which waits for a theme, 71.
-    assert_eq!(enabled_seen.len(), 71, "{enabled_seen:?}");
+    // gallery, which waits for a theme, 71, the Help tab's Help button 72, its Contact Support, Feedback, Show Training, What's New and About DiaCraft
+    // 77, the Review tab's Compare Drawings 78, Process, Check Diagram and Issues Window 80, the Data tab's External Data
+    // Window box 81, its Quick Import and Custom Import 83, Refresh All, whose menu holds Autolink After Refresh
+    // 84, its Advanced Data Graphics menu 85, and Data, Display Data, Insert Legend 86.
+    assert_eq!(enabled_seen.len(), 86, "{enabled_seen:?}");
 }
 
 /// A disabled control says so to assistive technology too, and an enabled one does not.
@@ -345,6 +538,17 @@ fn a_tab_opens_by_a_click_and_the_ribbon_folds_to_the_tab_row() {
     window.step();
     assert!(!window.state().window_state()["ribbonCollapsed"].as_bool().unwrap());
     assert!(window.state().element("ribbon.Insert.BlankPageInsertMenu").is_some());
+}
+
+/// Ctrl+F1 folds the ribbon to the tab row, and pressing it again unfolds it, as the ribbon's own control does.
+#[test]
+fn ctrl_f1_folds_the_ribbon_and_unfolds_it() {
+    let mut window = drawing_window([1280.0, 720.0]);
+    assert_eq!(window.state().window_state()["ribbonCollapsed"], false, "the ribbon starts unfolded");
+    crate::editing::key(&mut window, Key::F1, Modifiers::COMMAND);
+    assert_eq!(window.state().window_state()["ribbonCollapsed"], true, "Ctrl+F1 folds the ribbon");
+    crate::editing::key(&mut window, Key::F1, Modifiers::COMMAND);
+    assert_eq!(window.state().window_state()["ribbonCollapsed"], false, "Ctrl+F1 unfolds it again");
 }
 
 /// The ribbon never clips a group: at every width, every group of every tab is on screen, folded if it must be.
@@ -539,6 +743,18 @@ fn the_horizontal_text_box_is_captioned_draw_horizontal_text_box() {
     assert!(item.confirmed, "the census confirms Draw Horizontal Text Box");
 }
 
+// The four captions of the Change Case menu.
+#[test]
+fn the_change_case_items_take_the_census_captions() {
+    for (id, label) in
+        [("TextNormalCase", "Normal"), ("TextAllCaps", "All Caps"), ("TextInitialCaps", "Capitalize Each Word"), ("TextSmallCaps", "Small Caps")]
+    {
+        let item = find_ctl(id);
+        assert_eq!(item.label, label, "{id}");
+        assert!(item.confirmed, "the census confirms {label}");
+    }
+}
+
 // The census confirms Object and Symbol.
 #[test]
 fn object_and_symbol_are_confirmed() {
@@ -624,6 +840,23 @@ fn the_process_confirmed_captions_are_confirmed() {
     }
 }
 
+// Refresh All is a split button. Its own part refreshes every data set, and its menu holds Refresh All, Refresh Data... and the check item Autolink After Refresh.
+#[test]
+fn refresh_all_is_a_split_button_with_two_commands_and_a_check_item() {
+    let menu = find_ctl("RefreshMenu");
+    assert_eq!((menu.kind, menu.command), (spec::Kind::Split, Some("window.refreshAll")));
+    let items: Vec<(&str, spec::Kind, Option<&str>)> = menu.items.iter().map(|c| (c.id, c.kind, c.command)).collect();
+    assert_eq!(
+        items,
+        [
+            ("DataRefreshAllDialog", spec::Kind::Button, Some("window.refreshAll")),
+            ("DataRefreshDialog", spec::Kind::Button, Some("window.refreshData")),
+            ("DataAutolinkAfterRefresh", spec::Kind::Check, Some("window.autolinkAfterRefresh")),
+        ]
+    );
+    assert_eq!(find_ctl("DataAutolinkAfterRefresh").label, "Autolink After Refresh");
+}
+
 // The Language items and Refresh Data keep their dots, and the census confirms them.
 #[test]
 fn the_review_and_refresh_captions_follow_the_census() {
@@ -688,6 +921,16 @@ fn the_swimlane_orientation_rows_take_the_census_captions() {
     }
 }
 
+// The Cross-Functional Flowchart Direction control and its two rows take the census captions (census F43).
+#[test]
+fn the_swimlane_direction_rows_take_the_census_captions() {
+    for (id, label) in [("SwimlaneDirection", "Direction"), ("SwimlaneLeftToRight", "Left to Right"), ("SwimlaneRightToLeft", "Right to Left")] {
+        let control = find_ctl(id);
+        assert_eq!(control.label, label, "{id}");
+        assert!(control.confirmed, "{id} is confirmed");
+    }
+}
+
 // The Draw tab's groups take the census labels, with Tools, Pens and Convert confirmed.
 #[test]
 fn the_draw_tabs_groups_take_the_census_labels() {
@@ -730,28 +973,24 @@ fn the_draw_tabs_captions_are_the_census_captions() {
     }
 }
 
-// The Comments group shows a Comments Pane split button in place of the Show Comments menu.
+// The Comments group shows a Comments Pane split button in place of the Show Comments menu. The group
+// holds New Comment and the split button, and the split's menu holds Comments Pane and Reveal Tags.
 #[test]
 fn the_comments_group_has_a_comments_pane_split_button_that_toggles_the_pane() {
     let review = spec::tab_by_label("Review").expect("the Review tab");
     let group = review.groups.iter().find(|g| g.id == "GroupComments").expect("the Comments group");
     let tops = group.top_level();
     let ids: Vec<&str> = tops.iter().map(|c| c.id).collect();
-    assert_eq!(ids, ["ReviewNewComment", "CommentsPaneSplitButton", "InkTool"]);
+    assert_eq!(ids, ["ReviewNewComment", "CommentsPaneSplitButton"]);
     let split = tops.iter().find(|c| c.id == "CommentsPaneSplitButton").expect("the split button");
     assert_eq!(split.label, "Comments Pane");
     assert_eq!(split.kind, spec::Kind::Split);
     assert_eq!(split.command, Some("window.pane"));
     let items: Vec<(&str, &str)> = split.items.iter().map(|c| (c.id, c.label)).collect();
-    assert_eq!(
-        items,
-        [
-            ("CommentingPane", "Commenting Pane"),
-            ("ReviewPreviousComment", "Previous Comment"),
-            ("ReviewNextComment", "Next Comment"),
-            ("ShowTags", "Show Markup")
-        ]
-    );
+    assert_eq!(items, [("CommentingPane", "Comments Pane"), ("ShowTags", "Reveal Tags")]);
+    let runs: Vec<(Option<&str>, &str, spec::Kind)> = split.items.iter().map(|c| (c.command, c.args, c.kind)).collect();
+    assert_eq!(runs, [(Some("window.pane"), r#"{"pane":"comments"}"#, spec::Kind::Check), (Some("comment.markers"), "", spec::Kind::Check)]);
+    assert!(split.items.iter().all(|c| c.confirmed), "the census gives both captions");
     let mut seen = Vec::new();
     group.walk(&mut |c| seen.push(c.id));
     assert!(!seen.contains(&"ShowCommentsMenu"), "the Show Comments menu is gone: {seen:?}");
@@ -970,7 +1209,7 @@ fn the_shape_styles_launcher_waits_for_a_selection() {
     let mut window = drawing_window([1280.0, 720.0]);
     let launcher = |window: &crate::support::Window| window.state().element("ribbon.Home.ObjectFormatDialog").expect("the launcher is drawn").enabled;
     assert!(!launcher(&window), "the Shape Styles launcher is greyed in a blank drawing, with nothing selected");
-    let words = crate::operations::hovered_words_where(&mut window, "ribbon.Home.ObjectFormatDialog", |v| v.contains("nothing is selected"));
+    let words = crate::operations::hovered_words_where(&mut window, "ribbon.Home.ObjectFormatDialog", |v| v.contains("Nothing is selected"));
     assert!(!words.is_empty(), "the quiet launcher says why: {words:?}");
     let id = window.state_mut().execute("shape.drop", &json!({ "master": "rectangle", "page": 1, "x": 2.0, "y": 2.0 })).expect("a rectangle")["id"]
         .as_u64()

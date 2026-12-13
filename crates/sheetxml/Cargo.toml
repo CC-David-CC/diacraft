@@ -13,6 +13,7 @@ workspace = true
 # Layer 2. The document model (layer 1) and the bounded XML tree of the container (layer 0, standalone). Nothing of either package format:
 # which part holds a sheet, and which namespace its elements are in, are the caller's.
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-container = { workspace = true }
 diacraft-doc = { workspace = true }
 # The formula parser, for a formula read back with the budget of a decode (a formula whose text is a marker's is a formula and no marker).

@@ -75,9 +75,9 @@ fn the_review_is_advice_and_never_blocks_a_merge() {
     // Calm, as the owner asked.
     assert!(has("poem: false"));
     assert!(has("profile: chill") || has("profile: quiet"));
-    // Non-draft pull requests are reviewed on their own (the default branch is always one of them).
+    // No review runs on pull requests on its own: `auto_review` is off (owner, 2026-12-13), and drafts stay out.
     let at = all.iter().position(|l| l.trim() == "auto_review:").expect("auto_review is set");
-    assert_eq!((all[at + 1].trim(), all[at + 2].trim()), ("enabled: true", "drafts: false"));
+    assert_eq!((all[at + 1].trim(), all[at + 2].trim()), ("enabled: false", "drafts: false"));
     assert!(has("language: en-US"));
 }
 

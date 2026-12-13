@@ -190,7 +190,9 @@ fn a_master_whose_every_shape_needs_a_style_or_colour_rewritten_copies_in_time()
     // The stencil's own master is as it was: the copy did not write through a shared shape.
     let again = run(&mut s, "shape.drop", json!({"master": "Heavy", "stencil": "file-1", "page": 1, "x": 6, "y": 3}));
     assert_eq!(again["master_added"], false);
-    let stencil = s.stencils().get("file-1").unwrap().document().masters.get(0).unwrap().shapes.get(0).unwrap().children.get(39_999).unwrap().clone();
+    let opened = s.stencils().get("file-1").unwrap();
+    let master = opened.master(opened.entries().first().unwrap()).unwrap();
+    let stencil = master.shapes.get(0).unwrap().children.get(39_999).unwrap().clone();
     assert_eq!(stencil.sheet.links.line, Some(3), "the stencil's shapes keep their links");
     // The drawing saves and reads back with the 40,000 members of the master and its styles.
     let path = dir.path("heavy-out.vsdx");

@@ -62,6 +62,28 @@ fn initialize_then_tools_list() {
     assert!(list["result"]["tools"].as_array().is_some_and(|t| !t.is_empty()), "{list}");
 }
 
+/// In-app help design §10: the instructions name `help.search` and `help.topic` as the way to learn what DiaCraft can do, and `command_run` answers them.
+#[test]
+fn the_instructions_name_the_help_queries_and_command_run_answers_them() {
+    let replies = talk(&[
+        initialize(1, json!(PROTOCOL_VERSION)),
+        call(2, "command_run", json!({"id": "help.search", "params": {"query": "theme colour set"}})),
+        call(3, "command_run", json!({"id": "help.topic", "params": {"id": "use-help"}})),
+        call(4, "command_run", json!({"id": "help.topics"})),
+        call(5, "command_run", json!({"id": "help.topic", "params": {"id": "nope"}})),
+    ]);
+    let words = replies[0]["result"]["instructions"].as_str().unwrap();
+    assert!(words.contains("help.search") && words.contains("help.topic"), "{words}");
+    let found: Value = serde_json::from_str(&tool_text(&replies[1])).unwrap();
+    assert_eq!(found["topics"][0]["id"], "theme-colour-sets", "{found}");
+    let topic: Value = serde_json::from_str(&tool_text(&replies[2])).unwrap();
+    assert_eq!(topic["title"], "Use help");
+    let topics: Value = serde_json::from_str(&tool_text(&replies[3])).unwrap();
+    assert!(topics.as_array().is_some_and(|t| t.len() > 1), "{topics}");
+    assert_eq!(replies[4]["result"]["isError"], true, "{}", replies[4]);
+    assert!(tool_text(&replies[4]).contains("no help topic `nope`"), "{}", replies[4]);
+}
+
 #[test]
 fn the_three_protocol_revisions_are_accepted_and_others_get_the_newest() {
     for version in ["2025-06-18", "2025-03-26", "2024-11-05"] {
@@ -145,8 +167,9 @@ fn command_list_narrows_by_filter_enabled_and_brief() {
     // The filter ignores case and matches the id or the label: every page command, and nothing else (the page setup commands came).
     let page_commands = ids(&replies[0]);
     assert!(page_commands.starts_with(&["page.add".to_owned(), "page.rename".to_owned()]), "{page_commands:?}");
-    // The label counts too: Move off Page Breaks and the Page Breaks box are named for the page and are not `page.` commands.
-    let by_label = ["shape.move_off_page_breaks", "page_breaks.settings", "page_breaks.set"];
+    // The label counts too: Move off Page Breaks, the Page Breaks box and Move Shapes to Page are named for the page and are not
+    // `page.` commands.
+    let by_label = ["shape.move_off_page_breaks", "page_breaks.settings", "page_breaks.set", "shape.transfer_page"];
     assert!(
         page_commands.iter().all(|id| id.starts_with("page.") || by_label.contains(&id.as_str())) && page_commands.contains(&"page.size".to_owned()),
         "{page_commands:?}"

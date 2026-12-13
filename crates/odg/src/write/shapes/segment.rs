@@ -41,10 +41,12 @@ impl Editor<'_, '_> {
         let (paragraphs, holds_text, read, plain, text_native) = self.paragraphs_sized(n, pfx, asread.is_some())?;
         let (paragraphs, read) =
             if !holds_text && asread.as_ref().is_some_and(|r| !r.bare_text) { (String::new(), Vec::new()) } else { (paragraphs, read) };
-        let (_, mut ops, mut style_names) = super::native_style_as(sheet, &[], asread.is_some(), true);
+        let look = crate::write::shadow::shown(&self.resolver, &n.at, sheet);
+        let (_, mut ops, mut style_names) = super::native_style_as(&look, &[], asread.is_some(), true);
         crate::write::held::graphic_ops_said(&n.shape, &mut ops, &mut style_names);
         let ops = if asread.is_some() { self.in_cell_units(ops, sheet) } else { ops };
-        let display = crate::write::fx::display_of(sheet, &ops);
+        let mut display = crate::write::fx::display_of(sheet, &ops);
+        crate::write::shadow::unsay(sheet, &look, &ops, &mut style_names, &mut display);
         let layer = diff.layers.of_shape(sheet);
         let (layer_text, layer_row) = match &asread {
             Some(r) => (r.layer.clone(), r.layer.as_deref().and_then(|name| diff.layers.row_named(name))),

@@ -1,28 +1,6 @@
-//! The document file's version, the depth it is parsed at, the namespace a master declares, the memory a save holds for its trees, and the depth of the file
-//! it makes.
+//! The depth the document file is parsed at, the namespace a master declares, the memory a save holds for its trees, and the depth of the file it makes.
 
 use super::*;
-
-fn root(version: Option<&str>) -> El {
-    El {
-        name: "diacraft:document".to_owned(),
-        attrs: version.map(|v| ("version".to_owned(), v.to_owned())).into_iter().collect(),
-        children: Vec::new(),
-    }
-}
-
-/// The age of a document file's version: the one this build writes is current, a canonical number below it is old, and anything else (a higher number, a word, a number that
-/// is not written canonically, none at all) is another, which is read for the names this build knows.
-#[test]
-fn a_files_version_is_current_old_or_another() {
-    assert_eq!(VERSION, "2", "the version this build writes");
-    assert_eq!(Age::of(&root(Some("2"))), Age::Current);
-    assert_eq!(Age::of(&root(Some("1"))), Age::Old(1));
-    assert_eq!(Age::of(&root(Some("0"))), Age::Old(0));
-    for other in [Some("3"), Some("9"), Some("02"), Some("+1"), Some("1.0"), Some(""), Some("x"), Some("-1"), Some("4294967296"), None] {
-        assert_eq!(Age::of(&root(other)), Age::Other, "{other:?}");
-    }
-}
 
 /// The document file is parsed at the container's ceiling whatever the caller's default depth says, and a caller's own higher depth stays; no other limit moves.
 #[test]

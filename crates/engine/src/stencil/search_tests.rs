@@ -147,7 +147,7 @@ fn a_stencil_of_more_masters_than_the_search_takes_is_read_to_the_limit_and_the_
     let outcome = search(&opened, &query("nothing"));
     assert_eq!(outcome.searched, MAX_SEARCHED_MASTERS);
     assert_eq!(outcome.stopped, Some(Stop::Masters));
-    let built_in = crate::stencil::lazy_tests::listings();
+    let built_in = crate::stencil::lazy_tests::listings() + crate::stencil::lazy_tests::bundled_listings();
     assert_eq!(outcome.total, 120_000 + built_in);
     assert_eq!(outcome.matches, 0);
     let v = answer("nothing", &query("nothing"), &outcome);
@@ -205,9 +205,11 @@ fn a_search_that_runs_out_of_bytes_stops_and_never_passes_its_budget() {
     assert_eq!(outcome.stopped, Some(Stop::Bytes), "{outcome:?}");
     assert!(outcome.bytes <= MAX_SEARCHED_BYTES, "{}", outcome.bytes);
     assert!(outcome.searched < outcome.total);
-    // Each master read costs its name and 4,096 bytes of words: the stop comes at the master that would pass the budget. Before the file, each listing of a built-in master is read.
+    // Each master read costs its name and 4,096 bytes of words: the stop comes at the master that would pass the budget. Before the file, each listing of a built-in master and
+    // each master of a closed bundled stencil is read.
     let most = MAX_SEARCHED_BYTES / MAX_KEYWORD_BYTES;
-    assert!(outcome.searched <= most + crate::stencil::lazy_tests::listings(), "{}", outcome.searched);
+    let shipped = crate::stencil::lazy_tests::listings() + crate::stencil::lazy_tests::bundled_listings();
+    assert!(outcome.searched <= most + shipped, "{}", outcome.searched);
     assert!(outcome.searched + 8 >= most, "{}: the budget was used", outcome.searched);
     assert!(answer("zzz", &query("zzz"), &outcome)["notes"][0].as_str().unwrap().contains("16 MiB"));
 }

@@ -46,6 +46,9 @@ fn local(name: &str) -> &str {
 const NS_2012: &str = "http://schemas.microsoft.com/office/visio/2012/main"; // brand-ok: a namespace the format defines
 const NS_2011: &str = "http://schemas.microsoft.com/office/visio/2011/1/core"; // brand-ok: a namespace the format defines
 
+/// The namespace a new element of the document part is written in (the 2012 one).
+pub(crate) const MAIN_NAMESPACE: &str = NS_2012;
+
 /// The name of the attribute that binds the prefix of an element name (`xmlns` for a name with none, `xmlns:p` for `p:name`).
 pub fn namespace_attribute(name: &str) -> String {
     name.split_once(':').map_or_else(|| "xmlns".to_owned(), |(prefix, _)| format!("xmlns:{prefix}"))
@@ -215,8 +218,20 @@ impl Document {
     /// writer asks this of the two models at every save, and a document's unknown nodes may be many). A `DocumentSettings` that
     /// holds the words alone (no attribute, no other child) is not counted, as in [`Document::passthrough_but_snap_words`].
     pub fn same_but_snap_words(&self, other: &Document) -> bool {
-        let counted = |p: &&Placed| !words_only(&p.node);
-        let (mut a, mut b) = (self.passthrough.iter().filter(counted), other.passthrough.iter().filter(counted));
+        self.same_document_nodes(other, false)
+    }
+
+    /// The document nodes except the settings the packaged drawing's document extension carries on its own.
+    pub fn same_but_snap_and_print_settings(&self, other: &Document) -> bool {
+        self.same_document_nodes(other, true)
+    }
+
+    fn same_document_nodes(&self, other: &Document, print_settings: bool) -> bool {
+        let left_root = self.header_root_attrs();
+        let right_root = other.header_root_attrs();
+        let keep = |p: &&Placed, root| !(words_only(&p.node) || print_settings && crate::print_header_footer::is_header_footer(&p.node, root));
+        let mut a = self.passthrough.iter().filter(|p| keep(p, left_root));
+        let mut b = other.passthrough.iter().filter(|p| keep(p, right_root));
         loop {
             match (a.next(), b.next()) {
                 (None, None) => return true,

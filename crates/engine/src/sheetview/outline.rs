@@ -18,6 +18,7 @@
 use std::collections::HashSet;
 
 use diacraft_doc::{DISPLAY_ORDER, DisplaySection, Resolver, RowKey, SectionKey, SectionKind, SheetKind, SheetRef, display_group, section_spelling};
+use diacraft_sort::SharedSort as _;
 
 use super::MAX_OUTLINE_LINES;
 use super::show::{Facts, group_shown};
@@ -262,7 +263,7 @@ impl Outline {
                 None => extension.extend(keys),
             }
         }
-        extension.sort_by(|a, b| a.name.cmp(&b.name).then(a.ix.cmp(&b.ix)));
+        extension.shared_sort_by(|a, b| a.name.cmp(&b.name).then(a.ix.cmp(&b.ix)));
 
         let mut planned: Vec<Planned> = Vec::new();
         for (d, keys) in DISPLAY_ORDER.iter().zip(by_entry) {

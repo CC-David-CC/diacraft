@@ -23,6 +23,7 @@ mod objects;
 mod segment;
 
 pub(crate) use asread::entry_name_ok;
+use diacraft_sort::SharedSort as _;
 
 use std::collections::{HashMap, HashSet};
 
@@ -89,6 +90,11 @@ pub(crate) struct KeptMarkup {
     after: String,
     /// A custom shape's own `draw:enhanced-geometry`, as text, while its stamp matches and its namespaces are known.
     geometry: Option<String>,
+    /// The colour of the sides of an extrusion the element written says, for the shape's style, and the fingerprints of its cells for DiaCraft's data.
+    sides: Option<String>,
+    extruded: Vec<crate::extrusion::Stamped>,
+    /// The record of an extrusion that takes values from a theme, a master or a style sheet, for DiaCraft's data.
+    record: Option<String>,
     /// A custom shape's kept words (`text:p`, `text:list`, `table:table`), written before its geometry, where ODF puts a custom shape's text.
     words: String,
     /// What a custom shape kept that ODF allows a custom shape nowhere (the markup of an object a stand-in is written for): carried in DiaCraft's data.
@@ -209,12 +215,12 @@ fn placed_new_targets(placed: &mut HashMap<u32, Placed>, news: &[NewShape], prep
 }
 
 /// The number of glue points a geometry element lists **that the reader makes rows of**: the pairs of numbers of its `draw:glue-points`, but none for a geometry the reader stops at before
-/// it reads them (an extrusion or a fontwork, a view box with no width or height: [`crate::read::reads_no_glue_points`]). The shape then has the four standard rows and the points it lists
+/// it reads them (a fontwork, a view box with no width or height: [`crate::read::reads_no_glue_points`]). The shape then has the four standard rows and the points it lists
 /// make no row, so the rows a file's `draw:glue-point` elements did not make are not "the listed points from row 0" (the rows were counted as if they were, the marker was
 /// written and a connector's end went 4 on).
 fn listed_glue_points(el: &diacraft_doc::RawElement) -> Listed {
     let value = |local: &str| el.attrs.iter().find(|(name, _)| local_of(name) == local).map(|(_, value)| value);
-    if crate::read::reads_no_glue_points(value("extrusion"), value("text-path"), value("viewBox")) {
+    if crate::read::reads_no_glue_points(value("text-path"), value("viewBox")) {
         return Listed { count: 0, shares: None };
     }
     let Some(points) = value("glue-points") else { return Listed { count: 0, shares: None } };
@@ -391,6 +397,11 @@ pub(crate) const WORDS_PIN_DISAGREES: &str = "a new shape whose pin is not where
 /// Cells a new connector may hold besides its pose and style: the route's kind and its triggers, which the reader gives every connector.
 const CONNECTOR_CELLS: [&str; 4] = ["ShapeRouteStyle", "ConLineRouteExt", "BegTrigger", "EndTrigger"];
 
+/// The namespace scope a new shape is written under: a shape put into a group of the file is a child of that element, under what it binds, and any other of the page.
+fn scope_of_new(n: &NewShape, scan: &ScanPage) -> u32 {
+    n.in_group.and_then(|g| scan.shape(g)).map_or(scan.scope, |g| g.scope)
+}
+
 /// What the save wrote of a new shape, for the check of the bytes made: the attributes on its start tag, the paragraphs with the text each reads as,
 /// and the attributes on its `draw:enhanced-geometry`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -405,6 +416,9 @@ pub(crate) struct NewWrote {
     pub tier2: Option<std::sync::Arc<payload::Tier2>>,
     /// For a new group: the figure it draws itself was written as one more member of it (`groups::Face`), its first when `true` (behind the members) and its last when `false`.
     pub face: Option<bool>,
+    /// For a new group with elements of the file in it: its end, after its members (its figure over them and its end tag). The text given for the shape is then its start
+    /// tag and what goes before its members, and the plan puts the members between the two.
+    pub tail: Option<String>,
 }
 
 /// A new shape's paragraphs: their text as the file holds it, whether the shape holds text, what each paragraph reads as, and the plain characters.
@@ -436,6 +450,33 @@ fn is_fixed_figure(sheet: &Sheet) -> bool {
     sheet.cell("BeginX").is_some()
         && number("ShapeRouteStyle") == Some(16.0)
         && sheet.cell("ConLineRouteExt").is_none_or(|_| number("ConLineRouteExt") == Some(1.0))
+}
+
+/// The flags a `Geometry` section may hold beside its rows.
+const SECTION_FLAGS: [&str; 5] = ["NoFill", "NoLine", "NoShow", "NoSnap", "NoQuickDrag"];
+
+/// Whether the `Geometry` of a line is the line between its ends as a drawn line writes it (the reference's own rows): one section of its
+/// flags, with a move to `Width*0` and `Y` 0 and a line to `Width*1` and `Y` 0. It is written as a `draw:line` at any angle; the reader's form for that
+/// element ([`is_line_outline`]) has the value 0 for the first `X`, so the rows ride in DiaCraft's data.
+fn is_drawn_line_outline(sheet: &Sheet) -> bool {
+    let sections: Vec<&std::sync::Arc<diacraft_doc::Section>> = sheet.sections.iter().filter(|s| s.name.as_str() == "Geometry").collect();
+    let [section] = sections.as_slice() else { return false };
+    if section.ix != Some(0) || section.cells.keys().any(|name| !SECTION_FLAGS.contains(&name.as_str())) || section.rows.len() != 2 {
+        return false;
+    }
+    let (Some(a), Some(b)) = (section.rows.first(), section.rows.get(1)) else { return false };
+    let formula = |row: &diacraft_doc::Row, cell: &str| row.cells.get(cell).and_then(|c| c.formula.text()).map(str::to_owned);
+    let zero = |row: &diacraft_doc::Row, cell: &str| {
+        row.cells.get(cell).is_some_and(|c| c.formula.text().is_none() && c.value.as_ref().and_then(|v| v.number()) == Some(0.0))
+    };
+    a.row_type.as_deref() == Some("MoveTo")
+        && b.row_type.as_deref() == Some("LineTo")
+        && formula(a, "X").as_deref() == Some("Width*0")
+        && zero(a, "Y")
+        && formula(b, "X").as_deref() == Some("Width*1")
+        && zero(b, "Y")
+        && a.cells.len() == 2
+        && b.cells.len() == 2
 }
 
 /// Whether the `Geometry` of a line is what the reader gives a `draw:line`: one section with a move to the origin and a line along the frame.
@@ -747,6 +788,13 @@ pub(crate) fn native_style_as(sheet: &Sheet, allowed: &[&str], read: bool, fx: b
     // A size beside no end is no attribute: the markers say how big an end is, and a file with no end says nothing of its size, so the reader gives the cell back as none. It is
     // tier 2, as every cell the markup cannot say is (the review: it was counted as written and dropped without a word).
     edit.changes.retain(|(c, _)| !sizes_nothing(sheet, c));
+    // An inner shadow is written hidden, since ODF has none: the pattern the model holds is carried.
+    if super::fx::inner_shadow(sheet) && super::fx::shadow_on(sheet) {
+        for (cell, value) in edit.changes.iter_mut().filter(|(c, _)| *c == "ShdwPattern") {
+            *value = Some(super::fx::hidden_shadow());
+            carried.push(*cell);
+        }
+    }
     // The shadow is visible in the file when the cell that says so is written natively as 1: only then does the reader give `ShapeShdwType` 1 (`stylemap`).
     edit.shadow_visible = Some(edit.changes.iter().any(|(c, v)| *c == "ShdwPattern" && v.as_ref().and_then(|v| v.number) == Some(1.0)));
     // A new shape holds every cell it has (the engine's save gives it constants), so a line end is worked out from its own cells.
@@ -820,6 +868,28 @@ fn is_new_connector(t: &NewShape, poly: bool, linked: bool) -> bool {
     sheet.cell("BeginX").is_some() && !poly && (sheet.cell("ShapeRouteStyle").is_some() || sheet.cell("ConLineRouteExt").is_some() || linked)
 }
 
+/// Whether a new shape is a line a drawing tool made: a 1-D shape of its own, of no master, whose rows are a drawn line's.
+fn is_drawn_line(t: &NewShape) -> bool {
+    let sheet = &*t.shape.sheet;
+    sheet.cell("BeginX").is_some() && t.shape.master.is_none() && t.shape.children.is_empty() && is_drawn_line_outline(sheet)
+}
+
+/// The points a drawn line writes as its `draw:glue-point` elements, and the frame LibreOffice measures them in (the owner's ruling (b1) of 2026-12-10): one
+/// for each row of its `Connection` section, row r with the id r + 4. The line's style then says its rows are its own (`diacraft:glue="own"`), so that the reader gives it no standard rows.
+/// `Some` with none for a line with no row: it is marked too, so that a point added to it later, in a save into the file, is numbered the same way. `None` for any other shape, and for a
+/// drawn line whose rows no element can say (the four side middles every line is read with among them): an end glued to such a line is written free.
+fn drawn_line_glue(n: &NewShape) -> Option<(Vec<super::geometry::GluePoint>, super::geometry::GlueFrame)> {
+    let sheet = &*n.shape.sheet;
+    if !is_drawn_line(n) || standard_connection(sheet) {
+        return None;
+    }
+    let frame = super::geometry::GlueFrame::of_line(sheet, n.outer_turn.then(sheet)?)?;
+    let has_rows = sheet.sections.iter().any(|s| s.name.as_str() == "Connection" && !s.rows.is_empty());
+    let points = if has_rows { super::geometry::glue_points_of(sheet)? } else { Vec::new() };
+    let said = points.iter().enumerate().all(|(row, p)| super::geometry::glue_point_attributes(row.saturating_add(4), p, &frame).is_some());
+    said.then_some((points, frame))
+}
+
 /// Where the new connector `shape` has its begin or its end, on the page in millionths of an inch: what the markup says of an end that is written free is judged by it when the file is read.
 fn written_place(shape: &NewShape, begin: bool) -> Option<(i64, i64)> {
     let sheet = &*shape.shape.sheet;
@@ -840,13 +910,15 @@ fn glue_onto_connectors(
         for c in list.iter().filter(|c| c.to_part.is_some_and(|p| p >= 100) && is_target(c.to_sheet)) {
             let Some(to_cell) = c.to_cell.as_deref().filter(|cell| !cell.is_empty()) else { continue };
             let begin = c.from_cell.as_deref().is_some_and(|f| f.starts_with("Begin"));
+            // The place is what the reader judges the glue by: an end with none is not carried.
+            let Some(at) = new_at.get(from).and_then(|i| news.get(*i)).and_then(|n| written_place(n, begin)) else { continue };
             onto.entry(*from).or_default().push(payload::Glue {
                 begin,
                 to_sheet: c.to_sheet,
                 to_part: c.to_part,
                 from_part: c.from_part,
                 to_cell: to_cell.to_owned(),
-                at: new_at.get(from).and_then(|i| news.get(*i)).and_then(|n| written_place(n, begin)),
+                at,
             });
         }
     }
@@ -889,7 +961,7 @@ impl Editor<'_, '_> {
     }
 
     /// The shapes a new connector is glued to at a point whose rows are their own glue points, so that row *r* is glue id *r* + 4 (`diacraft:glue="own"`): a new custom
-    /// shape written so, and a shape of the file whose style says so (a drawing DiaCraft wrote); one look at the style of each shape of the file a new connector names. And the new custom
+    /// shape or drawn line written so, and a shape of the file whose style says so (a drawing DiaCraft wrote); one look at the style of each shape of the file a new connector names. And the new custom
     /// shapes a connector is glued to, made ahead of their turn ([`Self::prepare_custom`]), by their place among the new shapes: whether one writes the geometry element its file
     /// held decides how its glue points are numbered, and the connector may stand before it in the page.
     fn glue_numbering(
@@ -920,7 +992,9 @@ impl Editor<'_, '_> {
                         prepared.insert(i, made);
                         own
                     }
-                    _ => false,
+                    // A line a drawing tool made says its rows as its own glue points.
+                    Some(t) => drawn_line_glue(t).is_some(),
+                    None => false,
                 },
                 Target::Ord(o) => self.file_glue_own(scan, o)?,
             };
@@ -941,11 +1015,11 @@ impl Editor<'_, '_> {
         Ok(Prepared { read, refused, kind, made })
     }
 
-    /// Whether the shape element `ord` of the file is a custom shape whose automatic style says its rows start at 0 with its first listed glue point (`diacraft:glue="own"`):
+    /// Whether the shape element `ord` of the file is a custom shape or a line whose automatic style says its rows start at 0 with its first glue point of its own (`diacraft:glue="own"`):
     /// a shape DiaCraft wrote so, read back. One look at its start tag and at its style's graphic properties.
     pub(super) fn file_glue_own(&mut self, scan: &ScanPage, ord: u32) -> Result<bool, WriteError> {
         let Some(shape) = scan.shape(ord) else { return Ok(false) };
-        if shape.kind != super::scan::Kind::Custom {
+        if !matches!(shape.kind, super::scan::Kind::Custom | super::scan::Kind::Line) {
             return Ok(false);
         }
         let tag = TagEdit::new(self.bytes, shape.open, shape.scope, self.work)?;
@@ -1160,8 +1234,18 @@ impl Editor<'_, '_> {
         // **A connector another connector's end is glued to** (the owner's ruling Q-CG1 of 2026-12-05): LibreOffice cannot hold such glue (it puts the end at the connector's own end
         // or middle), so the end is written free where DiaCraft draws it, and the glue rides in DiaCraft's data.
         // A connector of the file keeps the glue its markup says (a formula of a new connector may name no shape of the file): not built for it.
+        // **So is a drawn line whose points no `draw:glue-point` can say** ([`drawn_line_glue`]): there is no point for the end to name.
+        let mut unnamed_lines: HashSet<usize> = HashSet::new();
+        for (i, n) in news.iter().enumerate().filter(|(_, n)| is_drawn_line(n)) {
+            match drawn_line_glue(n) {
+                Some((points, _)) => self.work.charge_steps(points.len())?,
+                None => {
+                    unnamed_lines.insert(i);
+                }
+            }
+        }
         let is_connector_target = |id: u32| -> bool {
-            matches!(target_of(id), Ok(Target::New(i)) if news.get(i).is_some_and(|t| {
+            matches!(target_of(id), Ok(Target::New(i)) if unnamed_lines.contains(&i) || news.get(i).is_some_and(|t| {
                 is_new_connector(t, polys.get(i).is_some_and(Option::is_some), by_connector.contains_key(&t.shape.id))
             }))
         };
@@ -1180,7 +1264,7 @@ impl Editor<'_, '_> {
         let mut names = Names { next_id: self.max_id, ..Names::default() };
         for n in news.iter().filter(|n| n.shape.sheet.cell("BeginX").is_some()) {
             let mut glued: Vec<&Connect> = by_connector.get(&n.shape.id).cloned().unwrap_or_default();
-            glued.sort_by_key(|c| c.from_cell.as_deref().is_some_and(|f| f.starts_with("End")));
+            glued.shared_sort_by_key(|c| c.from_cell.as_deref().is_some_and(|f| f.starts_with("End")));
             for c in glued {
                 let target = target_of(c.to_sheet)?;
                 self.name_target(scan, news, target, &mut names)?;
@@ -1275,7 +1359,7 @@ impl Editor<'_, '_> {
         for (k, n) in news.iter().enumerate() {
             // The element is a child of the page, whatever it follows: its prefixes are those the page binds, and not those a shape it follows
             // declares on its own start tag.
-            let pfx = super::emit::Pfx::of(&mut self.scopes, scan.scope, self.work);
+            let pfx = super::emit::Pfx::of(&mut self.scopes, scope_of_new(n, scan), self.work);
             // A shape that holds the ids it was read with writes them as they were (`kept_markup`), and is not given one.
             let id = if self.work.model_path && held_name(&n.shape, self.legacy).is_some() { None } else { ids.get(&Target::New(k)).cloned() };
             let z = zs.get(k).copied().flatten();
@@ -1377,8 +1461,20 @@ impl Editor<'_, '_> {
             texts.push(text);
             wrote_all.push(wrote);
         }
-        // A new group's element holds its members: the members come after it in the list, so from the last to the first each group takes the text of its own members
-        // (which are made by then, a member that is a group having taken its own), and they have none of their own to put.
+        self.close_new_groups((news, &members_of), (&mut texts, &mut wrote_all), (diff, scan))?;
+        Ok((texts, wrote_all))
+    }
+
+    /// A new group's element holds its members: the members come after it in the list, so from the last to the first each group takes the text of its own members
+    /// (which are made by then, a member that is a group having taken its own), and they have none of their own to put. **A group with elements of the file in it** (a member of
+    /// the file, or a new group in it that has one) keeps its start and its end apart ([`NewWrote::tail`]), and the plan puts its members between them.
+    fn close_new_groups(
+        &mut self,
+        (news, members_of): (&[NewShape], &[Vec<usize>]),
+        (texts, wrote_all): (&mut [String], &mut [NewWrote]),
+        (diff, scan): (&PageDiff, &ScanPage),
+    ) -> Result<(), WriteError> {
+        let mut split = vec![false; news.len()];
         for (k, n) in news.iter().enumerate().rev() {
             if n.shape.children.is_empty() {
                 continue;
@@ -1386,22 +1482,39 @@ impl Editor<'_, '_> {
             let mut inside = String::new();
             let own = members_of.get(k).map_or(&[][..], Vec::as_slice);
             self.work.group_members = self.work.group_members.saturating_add(own.len() as u64);
-            for &m in own {
-                inside.push_str(&std::mem::take(texts.get_mut(m).ok_or(WriteError::Mismatch("a new group has a member that is not made"))?));
+            let held_members = own.len() != n.shape.children.len() || own.iter().any(|m| split.get(*m).copied().unwrap_or(false));
+            if let Some(slot) = split.get_mut(k) {
+                *slot = held_members;
+            }
+            if !held_members {
+                for &m in own {
+                    inside.push_str(&std::mem::take(texts.get_mut(m).ok_or(WriteError::Mismatch("a new group has a member that is not made"))?));
+                }
             }
             let open = std::mem::take(texts.get_mut(k).ok_or(WriteError::Mismatch("a new group is not made"))?);
-            let pfx = super::emit::Pfx::of(&mut self.scopes, scan.scope, self.work);
+            let pfx = super::emit::Pfx::of(&mut self.scopes, scope_of_new(n, scan), self.work);
             // A group's title and description are its first children, before its members; its rows are carried by the document file's entry of it.
             let (alt, _) = self.alt_elements(n, &pfx)?;
             // **The figure the group draws itself is one more member**: first behind the members, last over them.
             let (before, after) = self.new_face(n, (diff, scan), &pfx, wrote_all.get_mut(k))?;
-            let whole = format!("{open}{alt}{before}{inside}{after}</{}:g>", pfx.draw);
-            self.work.charge_copy(whole.len().saturating_sub(inside.len()), self.limits)?;
+            let end = format!("{after}</{}:g>", pfx.draw);
+            let whole = if held_members {
+                let head = format!("{open}{alt}{before}");
+                self.work.charge_copy(head.len().saturating_add(end.len()), self.limits)?;
+                if let Some(wrote) = wrote_all.get_mut(k) {
+                    wrote.tail = Some(end);
+                }
+                head
+            } else {
+                let whole = format!("{open}{alt}{before}{inside}{end}");
+                self.work.charge_copy(whole.len().saturating_sub(inside.len()), self.limits)?;
+                whole
+            };
             if let Some(slot) = texts.get_mut(k) {
                 *slot = whole;
             }
         }
-        Ok((texts, wrote_all))
+        Ok(())
     }
 
     /// **A callout, a dimension line, a 3-D scene or a form control written as the custom shape or the line that stands in its place says so** (item 4 of the bullet on
@@ -1443,8 +1556,8 @@ impl Editor<'_, '_> {
             (Some(_), other) => number("ShapeRouteStyle") == Some(16.0) && other.is_none_or(|_| number("ConLineRouteExt") == Some(1.0)),
             (None, Some(_)) => false,
         };
-        if !fixed_or_unrouted || sheet.cell("BeginX").is_none() || !n.shape.children.is_empty() || is_new_picture(&n.shape) || is_line_outline(sheet)
-        {
+        let plain = is_line_outline(sheet) || is_drawn_line_outline(sheet);
+        if !fixed_or_unrouted || sheet.cell("BeginX").is_none() || !n.shape.children.is_empty() || is_new_picture(&n.shape) || plain {
             return Ok(None);
         }
         let mut steps: u64 = 0;
@@ -1457,7 +1570,7 @@ impl Editor<'_, '_> {
     /// written as before. **A segment of [`Self::own_route`] that is on the page's top level** (a member of a group is measured from the group) **and is glued at no end** (the caller leaves a
     /// glued one out, a polyline has no glue another program keeps, so it is a connector).
     fn poly_of(&mut self, n: &NewShape, diff: &PageDiff) -> Result<Option<super::poly::Placed>, WriteError> {
-        if n.parent.is_some() || n.outer != Affine::IDENTITY {
+        if n.parent.is_some() || n.in_group.is_some() || n.outer != Affine::IDENTITY {
             return Ok(None);
         }
         Ok(self.own_route(n)?.and_then(|outline| super::poly::placed(&outline.segs, outline.filled, diff.height)))
@@ -1724,7 +1837,7 @@ impl Editor<'_, '_> {
         if let Some(el) = held_geometry
             && super::model::bounded_element(el, MOST_KEPT_PER_SHAPE)
         {
-            held_first = self.held_geometry_markup(el, n, page, pfx, &mut out)?;
+            held_first = self.held_geometry_markup(el, (n, read.and_then(|r| r.style.as_deref())), page, pfx, &mut out)?;
         }
         // The outline of a shape the file's element still says is made again from the rows when the element cannot be written (a prefix nothing binds, markup XML cannot hold, or more than
         // a shape may keep): the file's own markup of it is not written, and the save says so.
@@ -1733,6 +1846,7 @@ impl Editor<'_, '_> {
         }
         // **A custom shape written from its rows that lists them as its own glue points keeps no `draw:glue-point` element of its file**: a rectangle or an ellipse that was flipped is
         // written as a custom shape, whose geometry lists every row; an element beside the list is a point more, with an id the list already holds.
+        // A drawn line that writes its rows as glue points of its own keeps none either ([`drawn_line_glue`]).
         // Worked out when the first such element is met, and once: a shape with none pays nothing.
         // A frame puts its title, listeners and glue points after its content; a custom shape written for a frame puts them where a custom shape does.
         let after_content = frame && kind != Kind::Custom;
@@ -1769,8 +1883,9 @@ impl Editor<'_, '_> {
                     // An element of a row that was taken away or edited is taken out; the row is given its own, below.
                     let is_point = uri.as_deref() == Some(super::scan::DRAW_URI) && local_of(&el.name) == "glue-point";
                     let stale = is_point
-                        && (*lists_rows.get_or_insert_with(|| written_from_rows && rows_are_own(&n.shape.sheet, None))
-                            || points.as_ref().is_some_and(|p| !p.keeps(&el.attrs)));
+                        && (*lists_rows.get_or_insert_with(|| {
+                            (written_from_rows && rows_are_own(&n.shape.sheet, None)) || (kind == Kind::Line && drawn_line_glue(n).is_some())
+                        }) || points.as_ref().is_some_and(|p| !p.keeps(&el.attrs)));
                     if stale {
                         continue;
                     }
@@ -1852,7 +1967,7 @@ impl Editor<'_, '_> {
     fn held_geometry_markup(
         &mut self,
         el: &diacraft_doc::RawElement,
-        n: &NewShape,
+        (n, style): (&NewShape, Option<&str>),
         page: &ScanPage,
         pfx: &super::emit::Pfx,
         out: &mut KeptMarkup,
@@ -1868,12 +1983,18 @@ impl Editor<'_, '_> {
         // since the file was read, which the reader gives back from the mirrors the element says.
         let flipped = self.mirrors_made(el, n)?;
         let el = flipped.as_ref().unwrap_or(el);
+        // **And the extrusion its effect cells make now**: an element whose cells did not change is written as it was.
+        let extruded = self.held_extrusion(el, n, style, page, pfx)?;
+        let el = extruded.element.as_ref().unwrap_or(el);
         out.geometry = match self.kept_element(el, page, pfx) {
             Ok(found) => found.map(|(text, _)| text),
             Err(WriteError::Unsupported(_)) => None,
             Err(other) => return Err(other),
         };
         out.glue_own = Some(own);
+        if out.geometry.is_some() {
+            (out.sides, out.extruded, out.record) = (extruded.colour, extruded.stamped, extruded.record);
+        }
         Ok((!own && out.geometry.is_some()).then_some(listed.count.saturating_add(4)))
     }
 
@@ -1888,7 +2009,7 @@ impl Editor<'_, '_> {
 
     /// The held geometry element `el` with the mirrors and the turn of its text that `shape` has now ([`super::mirrors::mirrored`]), `None` when it says them already. The
     /// copy is charged by the nodes it holds. A shape whose flips are not numbers is refused as every new shape of the model path is, and **so is a text on an object geometry the reader
-    /// does not draw** (a 3-D extrusion, a fontwork), since it reads none from the shape. Its mirrors are written and read like any other's; its text turn is left as it is.
+    /// does not draw** (a fontwork), since it reads none from the shape. Its mirrors are written and read like any other's; its text turn is left as it is.
     fn mirrors_made(&mut self, el: &diacraft_doc::RawElement, n: &NewShape) -> Result<Option<diacraft_doc::RawElement>, WriteError> {
         let shape = &*n.shape;
         let sheet = &*shape.sheet;
@@ -1914,7 +2035,8 @@ impl Editor<'_, '_> {
 
     /// The glue point elements the model writer writes of a shape the `.odg` reader made, for the rows the session changed ([`ModelPoints`]): of a custom shape that writes the
     /// geometry its file held, from the row the geometry's own points end at (`held_first`, `None` when the shape's rows are its own glue points, which the geometry lists), and of a rectangle,
-    /// an ellipse or a circle, from row 4. `None` for any other shape, and when the rows are not a list the elements can say.
+    /// an ellipse, a circle or a line of another program, from row 4. `None` for any other shape (a drawn line writes all its rows itself, [`drawn_line_glue`]), and when the rows are not a
+    /// list the elements can say.
     /// What the pose a shape of the model path has now says against the one its file gave it, by the two rules a save into the file has too:
     ///
     /// * whether its `Connection` rows are carried in DiaCraft's data, its markup giving them back elsewhere ([`rows_ride`]);
@@ -1967,17 +2089,29 @@ impl Editor<'_, '_> {
                 let draw_kind = read.outline.iter().find(|(name, _)| local_of(name) == "kind").map(|(_, value)| value.as_str());
                 (4, glue_box(if element == "ellipse" { Kindof::Ellipse } else { Kindof::Circle }, draw_kind))
             }
+            (Kind::Line, "line") if drawn_line_glue(n).is_none() => (4, glue_box(Kindof::Line, None)),
             _ => return Ok(None),
         };
         // The elements are in the page's axes: from the turn and flips the page shows the shape with.
         let page = n.outer_turn.then(&n.shape.sheet).ok_or(WriteError::Unsupported("a new shape whose frame is not numbers"))?;
-        let Some(frame) = super::geometry::GlueFrame::on_page(&n.shape.sheet, page, boxed) else { return Ok(None) };
+        let line = kind == Kind::Line;
+        let frame = if line {
+            super::geometry::GlueFrame::of_line(&n.shape.sheet, page)
+        } else {
+            super::geometry::GlueFrame::on_page(&n.shape.sheet, page, boxed)
+        };
+        let Some(frame) = frame else { return Ok(None) };
         let rows: usize = n.shape.sheet.sections.iter().filter(|s| s.name.as_str() == "Connection").map(|s| s.rows.len()).sum();
         self.work.charge_steps(rows)?;
-        // A turn or a flip made since the file was read leaves the elements it held in the old page axes: they are written again.
-        let (was_turn, was_flip) = asread::place_as_read(read, read_mirrors);
-        let turned = frame.place.angle - was_turn;
-        let moved = frame.place.flip != was_flip || turned.sin().abs() > 1e-9 || turned.cos() < 0.0;
+        // A turn or a flip made since the file was read leaves the elements it held in the old page axes: they are written again. A line holds no turn of its own:
+        // its ends say it, and its elements are the file's while they are where the file had them.
+        let moved = if line {
+            !own::ends(&n.shape.sheet, &n.outer).is_some_and(|ends| self.ends_as_read(read, ends))
+        } else {
+            let (was_turn, was_flip) = asread::place_as_read(read, read_mirrors);
+            let turned = frame.place.angle - was_turn;
+            frame.place.flip != was_flip || turned.sin().abs() > 1e-9 || turned.cos() < 0.0
+        };
         let Some(points) = ModelPoints::of(&n.shape.sheet, first, &frame, moved, pfx) else { return Ok(None) };
         self.work.charge_copy(points.made.len(), self.limits)?;
         Ok(Some(points))
@@ -2154,7 +2288,7 @@ impl Editor<'_, '_> {
     ///
     /// `local` is the namespace the reader kept for the prefix beside the attribute that uses it, when an element above the shape declared the prefix on its own start tag: the
     /// markup was read in that namespace, whatever the element that holds the pages binds the prefix to.
-    fn need(&self, page: &ScanPage, prefix: &str, pfx: &super::emit::Pfx, (on_tag, local): (bool, Option<&str>)) -> Need {
+    pub(super) fn need(&self, page: &ScanPage, prefix: &str, pfx: &super::emit::Pfx, (on_tag, local): (bool, Option<&str>)) -> Need {
         if prefix == "xml" {
             return Need::Bound(super::kept::XML_URI.to_owned());
         }
@@ -2478,7 +2612,7 @@ impl Editor<'_, '_> {
             None,
             None,
             None,
-            crate::ext::tier3::Written { native: &[], display: &[], unjudged: &[] },
+            crate::ext::tier3::Written { native: &[], display: &[], unjudged: &[], shadow: None },
         );
         let attrs = match payload::encode(&t) {
             Ok(Some(attrs)) => attrs,
@@ -2697,7 +2831,14 @@ impl Editor<'_, '_> {
         if !n.shape.sheet.sections.iter().all(|s| keys.insert((s.name.as_str(), s.ix))) {
             return refuse("a new shape with two sections of one name (the file carries a section by its name)");
         }
-        let mut tier2 = native::tier2(&n.shape, native, tc.referenced.contains(&n.shape.id));
+        // The markers of a shape written as one element, whose members are all markers: its style's shell holds them. (A group's are in the document file's entry.)
+        let markers = std::sync::Arc::clone(&self.work.del_markers);
+        let page_id = match n.at.owner {
+            diacraft_doc::Owner::Page(id) => Some(id),
+            _ => None,
+        };
+        let own = page_id.filter(|_| n.shape.children.is_empty()).map_or(&[][..], |page| markers.of(page, Some(n.shape.id)));
+        let mut tier2 = native::tier2_with(&n.shape, native, tc.referenced.contains(&n.shape.id), own);
         // The glue of an end the markup cannot say, glued to a connector: a `Connect` row the reader takes again while the markup still puts the end where the glue does.
         if let Some(glue) = tc.onto.get(&n.shape.id) {
             tier2.connects.clone_from(glue);
@@ -2705,9 +2846,23 @@ impl Editor<'_, '_> {
                 tier2.id = Some(n.shape.id);
             }
         }
+        // The fingerprints of the cells an extrusion was written from, each for a cell the data carries.
+        for (cell, fp) in std::mem::take(&mut self.kept.extruded) {
+            let key = crate::ext::fingerprint::Key::Cell(cell.to_owned()).attr();
+            match fp.filter(|_| tier2.cells.contains_key(cell)) {
+                Some(fp) => {
+                    tier2.fps.insert(key, fp.text());
+                }
+                None => {
+                    tier2.fps.remove(&key);
+                }
+            }
+        }
+        // The record of an extrusion made from values the shape takes from elsewhere, which a read needs to leave the shape taking them.
+        super::extrude::give_record(&mut tier2, self.kept.record.take(), n.shape.id);
         // What the element written takes nowhere rides beside the rest (a stand-in custom shape alone has any).
         tier2.markup = Some(std::mem::take(&mut self.kept.carried)).filter(|kept| *kept != diacraft_doc::Kept::default());
-        if n.parent.is_some() && crate::ext::member_positions::any_formula(&tier2.cells) {
+        if (n.parent.is_some() || n.in_group.is_some()) && crate::ext::member_positions::any_formula(&tier2.cells) {
             self.work.member_positions = true;
         }
         // The style cells the engine's copy holds as inherited are none of the shape's own, or its cached values.
@@ -2785,6 +2940,17 @@ impl Editor<'_, '_> {
         // (Found by `kept_markup`, by its namespace, with the declarations it needs where it is written.)
         let held_geometry: Option<String> = self.kept.geometry.take();
         let held_own = held_geometry.as_ref().and_then(|_| self.kept.glue_own.take());
+        // **A geometry element made from the rows says the extrusion the effect cells make**. A guide's, and a 1-D shape's, says none: their cells are DiaCraft's data only.
+        let shown = self.shown_effects(n).0;
+        let extrusion = (held_geometry.is_none() && n.shape.kind != diacraft_doc::ShapeType::Guide && sheet.cell("BeginX").is_none())
+            .then(|| crate::extrusion::Extrusion::of(shown.as_deref().unwrap_or(sheet), None))
+            .flatten();
+        let mut sides = self.kept.sides.take();
+        if let Some(made) = &extrusion {
+            sides.clone_from(&made.colour);
+            self.kept.extruded = super::extrude::stamped_of(made);
+            self.kept.record = shown.as_deref().map(|shown| super::extrude::record_of_whole(made, shown));
+        }
         let outline_native = outline_native || held_geometry.is_some();
         if over_budget && held_geometry.is_none() {
             self.work.outline_rectangles = self.work.outline_rectangles.saturating_add(1);
@@ -2801,10 +2967,14 @@ impl Editor<'_, '_> {
         } else {
             (paragraphs, read)
         };
-        let (_, mut ops, mut style_names) = native_style_as(sheet, &[], asread.is_some(), true);
+        // The style is made from the shadow the shape shows: `shadow::unsay` then has the shape's own cells carried.
+        let look = super::shadow::shown(&self.resolver, &n.at, sheet);
+        let (_, mut ops, mut style_names) = native_style_as(&look, &[], asread.is_some(), true);
         super::held::graphic_ops_said(&n.shape, &mut ops, &mut style_names);
-        let ops = if asread.is_some() { self.in_cell_units(ops, sheet) } else { ops };
-        let display = super::fx::display_of(sheet, &ops);
+        let mut ops = if asread.is_some() { self.in_cell_units(ops, sheet) } else { ops };
+        let mut display = super::fx::display_of(sheet, &ops);
+        super::shadow::unsay(sheet, &look, &ops, &mut style_names, &mut display);
+        ops.extend(sides.map(super::stylemap::secondary_colour));
         let (w, h) = pose.size;
         // Where the shape is in its own parent's frame, which is where the reader rebuilds it (for a member of a group, measured from the group's box): the shape's
         // own cells, and not the page's.
@@ -2903,6 +3073,9 @@ impl Editor<'_, '_> {
                 kid.push((Ns::Draw, "glue-point-leaving-directions"));
             }
         }
+        if let Some(made) = &extrusion {
+            super::extrude::new_attributes(made, pfx, &mut mirrors, &mut kid);
+        }
         let geometry = match held_geometry {
             Some(held) => {
                 kid.clear();
@@ -2931,6 +3104,7 @@ impl Editor<'_, '_> {
                 outline_approximated: !outline_native && n.shape.kind != diacraft_doc::ShapeType::Guide,
                 tier2: tier2_written,
                 face: None,
+                tail: None,
             },
         ))
     }
@@ -2989,10 +3163,12 @@ impl Editor<'_, '_> {
         // The paragraphs the picture's `draw:image` held, for the `draw:image` written.
         let in_image = std::mem::take(&mut self.kept.in_image);
         let asread = self.kept.read.take();
-        let (_, mut ops, mut style_names) = native_style_as(sheet, &[], asread.is_some(), true);
+        let look = super::shadow::shown(&self.resolver, &n.at, sheet);
+        let (_, mut ops, mut style_names) = native_style_as(&look, &[], asread.is_some(), true);
         super::held::graphic_ops_said(&n.shape, &mut ops, &mut style_names);
         let mut ops = if asread.is_some() { self.in_cell_units(ops, sheet) } else { ops };
-        let display = super::fx::display_of(sheet, &ops);
+        let mut display = super::fx::display_of(sheet, &ops);
+        super::shadow::unsay(sheet, &look, &ops, &mut style_names, &mut display);
         let held_mirror = self.held_style_mirrors(asread.as_ref())?;
         ops.extend(super::picture::mirror_op(flip, held_mirror));
         let (w, h) = pose.size;
@@ -3175,10 +3351,12 @@ impl Editor<'_, '_> {
         let (paragraphs, holds_text, read, plain, text_native) = self.paragraphs_sized(n, pfx, asread.is_some())?;
         let (paragraphs, read) =
             if !holds_text && asread.as_ref().is_some_and(|r| !r.bare_text) { (String::new(), Vec::new()) } else { (paragraphs, read) };
-        let (_, mut ops, mut style_names) = native_style_as(sheet, &[], asread.is_some(), true);
+        let look = super::shadow::shown(&self.resolver, &n.at, sheet);
+        let (_, mut ops, mut style_names) = native_style_as(&look, &[], asread.is_some(), true);
         super::held::graphic_ops_said(&n.shape, &mut ops, &mut style_names);
         let ops = if asread.is_some() { self.in_cell_units(ops, sheet) } else { ops };
-        let display = super::fx::display_of(sheet, &ops);
+        let mut display = super::fx::display_of(sheet, &ops);
+        super::shadow::unsay(sheet, &look, &ops, &mut style_names, &mut display);
         let layer = diff.layers.of_shape(sheet);
         let (layer_text, layer_row) = match &asread {
             Some(r) => (r.layer.clone(), r.layer.as_deref().and_then(|name| diff.layers.row_named(name))),
@@ -3207,7 +3385,15 @@ impl Editor<'_, '_> {
             outline: None,
             object: false,
         };
-        let (tier2, dia) = self.extension_of(n, &native, tc)?;
+        let (tier2, mut dia) = self.extension_of(n, &native, tc)?;
+        // A drawn line says its connection points as its `draw:glue-point` elements, and its style that they are its own ([`drawn_line_glue`]).
+        let glue = match drawn_line_glue(n) {
+            Some((points, frame)) => {
+                dia.push(("glue".to_owned(), "own".to_owned()));
+                self.line_glue_elements(&points, &frame, pfx)?
+            }
+            None => String::new(),
+        };
         let (graphic, paragraph) = match &asread {
             Some(_) => (self.graphic_style((asread.as_ref(), &n.shape), ops, &dia, parent.as_deref())?, None),
             None => {
@@ -3232,9 +3418,27 @@ impl Editor<'_, '_> {
         self.text_style_element()?;
         self.kept_tag(&mut tag, pfx)?;
         Ok((
-            format!("{tag}>{kept_before}{paragraphs}{kept_body}</{}:line>", pfx.draw),
+            format!("{tag}>{kept_before}{glue}{paragraphs}{kept_body}</{}:line>", pfx.draw),
             NewWrote { attrs: wrote, paras: read, tier2, ..NewWrote::default() },
         ))
+    }
+
+    /// The `draw:glue-point` elements of a drawn line's points ([`drawn_line_glue`]), row r with the id r + 4: they go after the title and the description and before the text.
+    fn line_glue_elements(
+        &mut self,
+        points: &[super::geometry::GluePoint],
+        frame: &super::geometry::GlueFrame,
+        pfx: &super::emit::Pfx,
+    ) -> Result<String, WriteError> {
+        let mut out = String::new();
+        for (row, point) in points.iter().enumerate() {
+            let element = super::glue::element_text(pfx, false, row.saturating_add(4), point, frame)
+                .ok_or(WriteError::Unsupported("a connection point of a line past the places a glue point can say"))?;
+            self.work.charge_attribute(self.limits)?;
+            out.push_str(&element);
+        }
+        self.work.charge_copy(out.len(), self.limits)?;
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3279,7 +3483,8 @@ impl Editor<'_, '_> {
         // **So is a fixed figure whose geometry is the plain line between its ends** (an arrow of the Extras, glued, was a `standard` connector, which another program
         // routes in right angles): its route cells are the fixed geometry's, which a reroute leaves alone, and the straight line between the glue points is what it draws.
         let own = self.own_route(n)?.map(|outline| outline.segs);
-        let draw_type = if own.is_some() || is_fixed_figure(sheet) { Some("line".to_owned()) } else { draw_type };
+        // A drawn line that is glued is straight between its glue points too (the glued bullet): another program routes a connector of no type in right angles.
+        let draw_type = if own.is_some() || is_fixed_figure(sheet) || is_drawn_line_outline(sheet) { Some("line".to_owned()) } else { draw_type };
         // The cells the reader makes of the type that is written, which the model's are carried against.
         let route = Some(asread::route_of_type(draw_type.as_deref()));
         let ends = own::ends(sheet, &n.outer).ok_or(WriteError::Unsupported("a new connector whose ends are not numbers"))?;
@@ -3316,10 +3521,12 @@ impl Editor<'_, '_> {
         let (paragraphs, holds_text, read, plain, text_native) = self.paragraphs_sized(n, pfx, asread.is_some())?;
         let (paragraphs, read) =
             if !holds_text && asread.as_ref().is_some_and(|r| !r.bare_text) { (String::new(), Vec::new()) } else { (paragraphs, read) };
-        let (_, mut ops, mut style_names) = native_style_as(sheet, &CONNECTOR_CELLS, asread.is_some(), true);
+        let look = super::shadow::shown(&self.resolver, &n.at, sheet);
+        let (_, mut ops, mut style_names) = native_style_as(&look, &CONNECTOR_CELLS, asread.is_some(), true);
         super::held::graphic_ops_said(&n.shape, &mut ops, &mut style_names);
         let mut ops = if asread.is_some() { self.in_cell_units(ops, sheet) } else { ops };
         let mut display = super::fx::display_of(sheet, &ops);
+        super::shadow::unsay(sheet, &look, &ops, &mut style_names, &mut display);
         if holds_text && parent.is_none() {
             let new_style = asread.is_none();
             if new_style {
@@ -3357,8 +3564,8 @@ impl Editor<'_, '_> {
             frame: native::Frame::OneD,
             style: &style_names,
             display: Some(&display),
-            // (The figure's own rows are carried: the reader makes rows of the path, which is in a coarser unit.)
-            geometry: !hops && own.is_none(),
+            // (The figure's own rows are carried: the reader makes rows of the path, which is in a coarser unit. So are a drawn line's, whose rows are formulas that no path says.)
+            geometry: !hops && own.is_none() && !is_drawn_line_outline(sheet),
             outline_sections: 1,
             picture: false,
             connection: !sheet.sections.iter().any(|s| s.name.as_str() == "Connection") || standard_connection(sheet),
@@ -3962,6 +4169,40 @@ mod tests {
         assert!(!is_line_outline(&flagged), "a flag of the section");
     }
 
+    /// A drawn line's rows are the line between its ends as well, whatever flags its section holds: `Width*0` for the first `X`, and nothing else of them may differ.
+    #[test]
+    fn the_rows_of_a_drawn_line_are_the_line_between_its_ends_and_each_part_of_them_by_itself_makes_another_outline() {
+        let start = || row("MoveTo", &[("X", Some("Width*0"), "0"), ("Y", None, "0")]);
+        let end = || row("LineTo", &[("X", Some("Width*1"), "1"), ("Y", None, "0")]);
+        let flagged = |name: &str| {
+            let mut sheet = sheet_of(vec![(Some(0), vec![start(), end()])]);
+            if let Some(section) = sheet.sections.first_mut() {
+                std::sync::Arc::make_mut(section)
+                    .cells
+                    .insert(diacraft_doc::CellName::new(name), diacraft_doc::Cell::constant(diacraft_doc::Value::from_text("1")));
+            }
+            sheet
+        };
+        assert!(is_drawn_line_outline(&sheet_of(vec![(Some(0), vec![start(), end()])])));
+        assert!(is_drawn_line_outline(&flagged("NoFill")));
+        assert!(!is_drawn_line_outline(&flagged("Width")), "a cell that is no flag");
+        let not_it: Vec<(&str, Sheet)> = vec![
+            ("two sections", sheet_of(vec![(Some(0), vec![start(), end()]), (Some(1), vec![start(), end()])])),
+            ("three rows", sheet_of(vec![(Some(0), vec![start(), end(), end()])])),
+            ("the reader's own start", sheet_of(vec![(Some(0), vec![row("MoveTo", &[("X", None, "0"), ("Y", None, "0")]), end()])])),
+            ("a start along the frame", sheet_of(vec![(Some(0), vec![row("MoveTo", &[("X", Some("Width*0.5"), "1"), ("Y", None, "0")]), end()])])),
+            ("a start off the chord", sheet_of(vec![(Some(0), vec![row("MoveTo", &[("X", Some("Width*0"), "0"), ("Y", None, "1")]), end()])])),
+            (
+                "a Y that is a formula",
+                sheet_of(vec![(Some(0), vec![row("MoveTo", &[("X", Some("Width*0"), "0"), ("Y", Some("Height*0"), "0")]), end()])]),
+            ),
+            ("an arc", sheet_of(vec![(Some(0), vec![start(), row("ArcTo", &[("X", Some("Width*1"), "1"), ("Y", None, "0")])])])),
+        ];
+        for (what, sheet) in not_it {
+            assert!(!is_drawn_line_outline(&sheet), "{what}");
+        }
+    }
+
     /// A new picture is a foreign shape that holds a picture: a foreign shape with no picture (an object that shows none), a foreign shape with no foreign data and a
     /// shape of another kind that holds one are none.
     #[test]
@@ -4098,7 +4339,7 @@ mod tests {
         assert_eq!(listed_glue_points(&geometry(&[])), 0);
     }
 
-    /// **The points a geometry lists that the reader makes rows of**: none for a geometry the reader stops at before it reads them, an extrusion, a fontwork or a view box with no
+    /// **The points a geometry lists that the reader makes rows of**: none for a geometry the reader stops at before it reads them, a fontwork or a view box with no
     /// width or height (the shape has the four standard rows, and the points it lists make none, so the rows are not "the listed points from row 0"); the pairs of numbers for any other.
     #[test]
     fn the_points_of_a_geometry_the_reader_stops_at_before_its_glue_points_are_none() {
@@ -4108,9 +4349,9 @@ mod tests {
             children: Vec::new(),
         };
         let points = ("draw:glue-points", "10800 0 0 10800 10800 21600 21600 10800");
-        assert_eq!(listed_glue_points(&geometry(&[points, ("draw:extrusion", "true")])), 0, "an extrusion");
+        assert_eq!(listed_glue_points(&geometry(&[points, ("draw:extrusion", "true")])), 4, "an extrusion is read whole");
         assert_eq!(listed_glue_points(&geometry(&[points, ("draw:text-path", "true")])), 0, "a fontwork");
-        assert_eq!(listed_glue_points(&geometry(&[points, ("x:extrusion", "true")])), 0, "by the local name, as the glue points are told");
+        assert_eq!(listed_glue_points(&geometry(&[points, ("x:text-path", "true")])), 0, "by the local name, as the glue points are told");
         assert_eq!(listed_glue_points(&geometry(&[points, ("svg:viewBox", "0 0 0 21600")])), 0, "a view box with no width");
         assert_eq!(listed_glue_points(&geometry(&[points, ("svg:viewBox", "0 0 21600 -1")])), 0, "a view box with no height");
         assert_eq!(listed_glue_points(&geometry(&[points, ("draw:extrusion", "false")])), 4, "an extrusion switched off");

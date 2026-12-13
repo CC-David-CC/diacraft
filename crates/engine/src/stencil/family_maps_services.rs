@@ -8,12 +8,11 @@
 //! each its scale (MAPSCALE), and a master's size is the spec's, on paper or in drawing units as the table's row reads it.
 //!
 //! * M7: connection points where the specs observe them, with their kind and direction ([`finish`]); a pipe's or a duct's ends glue to them.
-//! * Item 6: ducts' size rows follow their size, show it as a label, and join ([`join`]).
+//! * Item 6: ducts' size rows follow their size, show it as a label, and join (`hooks::duct_join`).
 //! * The corner letters of the security symbols are drawn from their Shape Data: the mount type at the top right, the technology at the
 //!   bottom right and the function at the bottom left, each the letters before " - " of the row's value, so that a change of the row changes the letter at once.
 
 mod finish;
-pub(crate) mod join;
 mod looks;
 mod spec;
 mod tables;
@@ -49,9 +48,11 @@ fn finish_master(spec: &MasterSpec, units: Units, shape: &mut Shape) {
     }
 }
 
-/// Whether the master `spec` is a duct that joins another duct's connection point.
-pub(crate) fn joins(spec: &MasterSpec) -> bool {
-    extra_of(spec).and_then(|extra| extra.duct).is_some_and(|duct| duct.joins)
+/// The size rows of the master `spec` that follow its height, when the facts say it is a duct that joins: what `hooks::duct_join`'s own table must hold.
+#[cfg(test)]
+pub(in crate::stencil) fn joining_ties(spec: &MasterSpec) -> Option<Vec<&'static str>> {
+    let duct = extra_of(spec)?.duct.filter(|duct| duct.joins)?;
+    Some(duct.ties.iter().filter(|(_, cell)| *cell == "Height").map(|(row, _)| *row).collect())
 }
 
 /// Whether `id` is a master of this family.

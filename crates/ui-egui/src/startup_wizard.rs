@@ -1,5 +1,9 @@
 //! File > New keeps the selected template and units until the person finishes. The drawing
 //! behind setup remains usable after Back, Cancel or an error. Command callers never enter here.
+//!
+//! In the browser, Finish waits for the files of the stencils the drawing needs, with the card of
+//! File > New (`stencil_wait.rs`): the setup is hidden while it waits, and Cancel brings it back
+//! as it was.
 
 use std::sync::{
     Arc,
@@ -7,6 +11,7 @@ use std::sync::{
 };
 
 use diacraft_engine::{
+    EngineError,
     startup_wizard::{Prepared, Progress, StartupWizard},
     stencil::Units,
     template,
@@ -22,6 +27,8 @@ pub(crate) struct Setup {
     units: Units,
     pub(super) error: Option<String>,
     job: Option<Job>,
+    /// The stencils the last wait could not get, and their words: a setup whose drawing needs one says so.
+    failed: Vec<(String, String)>,
     /// Ribbon imports are one undoable edit to the original page and drawing.
     existing: Option<(u32, u64)>,
     scope: diacraft_engine::file_access::ScopeHandle,
@@ -31,6 +38,9 @@ struct Job {
     progress: Arc<Progress>,
     revision: u64,
     done: Receiver<diacraft_engine::Result<Prepared>>,
+    /// The parameters it runs with, to run it again once a stencil's file it needs has come, and how many times it has waited.
+    params: Arc<Value>,
+    waits: u8,
 }
 
 impl Drop for Job {
@@ -55,6 +65,7 @@ impl Setup {
             units: spec.start(units).units,
             error: None,
             job: None,
+            failed: Vec::new(),
             existing,
             scope: diacraft_engine::file_access::ScopeHandle::capture(),
         })
@@ -120,11 +131,13 @@ impl DiacraftApp {
             self.saving.after = None;
         }
         self.cancel_background("diacraft-wizard");
+        self.forget_setup_wait();
     }
 
     pub(crate) fn wizard_dialog(&mut self, ctx: &Context, t: Tokens) {
-        // The save flow has its own modal controls (including Escape) and asynchronous pickers.
-        if self.prompt_open() || self.saving.after.is_some() || self.name_card_open() || self.opening_now().is_some() {
+        // The save flow has its own modal controls (including Escape) and asynchronous pickers; so has the card of a wait for stencils' files.
+        if self.prompt_open() || self.saving.after.is_some() || self.name_card_open() || self.opening_now().is_some() || self.is_gathering_stencils()
+        {
             return;
         }
         let Some(mut setup) = self.ui.new_page.wizard.take() else { return };
@@ -162,6 +175,7 @@ impl DiacraftApp {
             }
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
+                crate::widgets::dialog_help(ui, "template_setup", None);
                 for (key, label, pressed) in [
                     ("wizard.back", "Back", &mut back),
                     ("wizard.cancel", "Cancel", &mut cancel),
@@ -222,33 +236,70 @@ impl DiacraftApp {
                 }
             }
         } else {
-            if let Some(job) = &setup.job {
-                let outcome = match job.done.try_recv() {
-                    Ok(_) if self.session.revision() != job.revision => {
-                        Some(Err("The current drawing changed. Choose Finish to try again.".to_owned()))
-                    }
-                    Ok(done) => Some(done.and_then(|ready| self.session.accept_wizard(ready)).map_err(|error| error.to_string())),
-                    Err(TryRecvError::Disconnected) => Some(Err("Drawing creation stopped. Choose Finish to try again.".to_owned())),
-                    Err(TryRecvError::Empty) => None,
-                };
-                match outcome {
-                    Some(Ok(result)) => {
-                        self.began_new_drawing(&result);
-                        return;
-                    }
-                    Some(Err(error)) => {
-                        setup.job = None;
-                        setup.error = Some(error);
-                        ctx.request_repaint();
-                    }
-                    None => {}
-                }
-            }
-            self.ui.new_page.wizard = Some(setup);
+            self.poll_setup(ctx, setup);
         }
     }
 
+    /// Takes the answer of the setup's drawing, if it has come: the drawing is made, or the setup says why not, or it waits for a stencil's file the drawing needs.
+    fn poll_setup(&mut self, ctx: &Context, mut setup: Setup) {
+        let Some(job) = &setup.job else {
+            self.ui.new_page.wizard = Some(setup);
+            return;
+        };
+        let outcome = match job.done.try_recv() {
+            Ok(_) if self.session.revision() != job.revision => Err("The current drawing changed. Choose Finish to try again.".to_owned()),
+            // The drawing needs a stencil's file that has not come.
+            Ok(Err(EngineError::NotLoaded { stencil, .. })) if self.has_stencil_host() => {
+                let (params, waits) = (Arc::clone(&job.params), job.waits);
+                self.wait_in_setup(ctx, setup, params, &stencil, waits);
+                return;
+            }
+            Ok(done) => done.and_then(|ready| self.session.accept_wizard(ready)).map_err(|error| error.to_string()),
+            Err(TryRecvError::Disconnected) => Err("Drawing creation stopped. Choose Finish to try again.".to_owned()),
+            Err(TryRecvError::Empty) => {
+                self.ui.new_page.wizard = Some(setup);
+                return;
+            }
+        };
+        match outcome {
+            Ok(result) => self.began_new_drawing(&result),
+            Err(error) => {
+                setup.job = None;
+                setup.error = Some(error);
+                self.ui.new_page.wizard = Some(setup);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// The setup's drawing needs `stencil`, whose file has not come (`waits` waits so far): it waits for it with the card, unless a wait before could not get it, which the setup then says.
+    fn wait_in_setup(&mut self, ctx: &Context, mut setup: Setup, params: Arc<Value>, stencil: &str, waits: u8) {
+        setup.job = None;
+        let said = setup.failed.iter().find(|(id, _)| id == stencil).map(|(_, words)| words.clone());
+        let give_up = said.is_some() || waits >= crate::stencil_host::MOST_RERUNS;
+        if give_up {
+            setup.error = Some(said.unwrap_or_else(|| format!("{} is not loaded yet.", diacraft_engine::stencil::store::title_of(stencil))));
+        }
+        self.ui.new_page.wizard = Some(setup);
+        if !give_up {
+            self.gather_for_setup(params, stencil, waits);
+        }
+        ctx.request_repaint();
+    }
+
     pub(crate) fn finish_wizard(&mut self, ctx: &Context, params: Arc<Value>) {
+        let Some(setup) = &mut self.ui.new_page.wizard else { return };
+        setup.error = None;
+        setup.failed.clear();
+        // In the browser the files of the stencils the template needs come first (`stencil_wait.rs`).
+        if !self.wait_for_setup(&params) {
+            self.run_setup(ctx, params, Vec::new(), 0);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Makes the setup's drawing in the background: `failed` are the stencils a wait before it could not get, and `waits` how many waits there were.
+    pub(crate) fn run_setup(&mut self, ctx: &Context, params: Arc<Value>, failed: Vec<(String, String)>, waits: u8) {
         let Some(setup) = &mut self.ui.new_page.wizard else { return };
         if self.ui.new_page.wizard_worker.upgrade().is_some() {
             setup.error = Some("An earlier setup is still stopping. Choose Finish to try again.".to_owned());
@@ -260,8 +311,9 @@ impl DiacraftApp {
         let (send, done) = mpsc::channel();
         let wake = ctx.clone();
         setup.error = None;
+        setup.failed = failed;
         let progress = Arc::new(Progress::default());
-        setup.job = Some(Job { progress: Arc::clone(&progress), revision: self.session.revision(), done });
+        setup.job = Some(Job { progress: Arc::clone(&progress), revision: self.session.revision(), done, params: Arc::clone(&params), waits });
         ctx.request_repaint();
         let scope = setup.scope.clone();
         if let Err(error) = self.run_in_background("diacraft-wizard", move || {
@@ -293,7 +345,7 @@ mod tests {
         let progress = Arc::new(Progress::default());
         progress.report("Scanning a controlled source", true);
         let (send, done) = mpsc::channel();
-        setup.job = Some(Job { progress: progress.clone(), revision: app.session.revision(), done });
+        setup.job = Some(Job { progress: progress.clone(), revision: app.session.revision(), done, params: Arc::new(json!({})), waits: 0 });
         app.ui.new_page.wizard = Some(setup);
         let mut w = egui_kittest::Harness::builder().with_size([800.0, 600.0]).build_eframe(|_| app);
         w.step();

@@ -1,8 +1,8 @@
 ---
 id: page-backgrounds-and-borders
 title: Page backgrounds, borders and titles
-summary: Put one of 24 backgrounds and one of 24 borders with titles on a page, colour the background, type a title, and change or remove the design.
-keywords: background, border, title, frame, page design, header, banner, watermark, decoration, footer, page number, date, hide footer, background colour, ground, background page, new page
+summary: Put one of 25 backgrounds and one of 24 borders with titles on a page, colour the background, type a title, and change or remove the design.
+keywords: background, border, title, frame, page design, header, banner, watermark, decoration, footer, page number, date, hide footer, background colour, ground, background page, new page, paper, sketch paper, texture, fibres, hand-drawn
 site: no
 ---
 A page design is a background, a border with a title area, or both. DiaCraft draws it as ordinary shapes, grouped as one shape as large as the page, on a background page that your page shows behind its own shapes. You can edit those shapes on the background page.
@@ -18,6 +18,14 @@ A background is locked: it does not move, resize, turn or take typing. A border 
 With the keyboard, Down moves through the tiles and Enter chooses the tile that has the focus. The focused tile is outlined, and the design the page shows keeps its own mark while the focus is on another tile.
 
 Each choice is one step that [Cmd+Z](key:Cmd+Z) takes back. A page can have one background and one border. They share one background page.
+
+## Sketch Paper {#sketch-paper}
+
+The last tile of [Backgrounds](ctl:BackgroundsGallery) is Sketch Paper: a warm off-white sheet with faint fibres and fine specks, made to go under a hand-drawn look. You put it on a page and remove it as you do any other background design, and it resizes with the page.
+
+The paper itself is never sketched. Each of its shapes holds `SketchEnabled` 0, so its fibres and specks stay as they are when the shapes over it are drawn hand-drawn. Every page of one size gets the same paper, and a save keeps it as ordinary shapes.
+
+A program or a script can add the paper to the page on view, or take it off, with [format.paper](cmd:format.paper).
 
 ## Change or remove a design
 
@@ -64,7 +72,7 @@ If the page already shows a background page that you made, the design page keeps
 
 1. On the Insert tab, choose [New Page](ctl:BlankPageInsertMenu), then [Background Page...](ctl:BackgroundPageInsert).
 2. Page Setup opens on Page Properties for the new page. Type is Background, the name is `Background-1` (or the next number that no page has), and Background is None. The page takes the size, scale and units of the page you were looking at.
-3. Change the name, the Measurement units (see [the units a page measures in](topic:page-measurement-units)), or anything on the other tabs, if you like.
+3. Change the name, the Measurement units (see [the units a page measures in](topic:page-measurement-units)), or anything on the other tabs, if you like. The name stays as it is when you choose Foreground or Background for Type: only typing in the Name box changes it.
 4. Choose OK to add the page. DiaCraft shows it, so what you draw next goes on it. Choose Cancel, or press [Escape](key:Escape), to add nothing.
 
 The new page and everything you set in the dialog are one step that [Cmd+Z](key:Cmd+Z) takes back. Open page in new window is greyed: DiaCraft shows a drawing in one window.

@@ -20,11 +20,13 @@
 //!   the box says: a route made by hand for places that are no more is not one a layout can keep.
 //! * Our rule. A connector glued at both ends to two shapes of the scope is **glued again at the pair of connection points that face each other**, as a new connector between
 //!   the shapes would be, so that a flow down the page leaves a shape by its bottom and comes to the next by its top (one walk of the page and one pass over its glue for all of them).
+//!   Rotate Diagram and Flip Diagram glue no end again (`turn.rs`): an end keeps the point or the whole shape it is glued to, as the reference application's readings of them
+//!   say. A layout glues as above: the reference application's case of a layout is not read.
 //! * A page with more than [`MAX_NODES`] shapes to lay out, [`MAX_CONNECTORS`] connectors to route, [`MAX_PAGE_SHAPES`] shapes at its top or [`MAX_GLUE_ROWS`]
 //!   glued ends is **refused in words**, naming the count and the limit and saying to select part of the diagram; nothing is made before the counts are checked. A layout whose
 //!   places would pass `MAX_COORD` is refused too.
 //!
-//! Auto Space and the page breaks are in [`spacing`] and [`breaks`].
+//! Auto Space and the page breaks are in [`spacing`] and [`breaks`], Rotate Diagram in `turn.rs`.
 
 use std::collections::HashSet;
 
@@ -55,6 +57,7 @@ mod scope;
 mod spacing;
 #[cfg(test)]
 mod tests;
+mod turn;
 
 pub use breaks::{Breaks, MovedOff, move_off_breaks, page_breaks};
 /// For the Kani harnesses of the crate (`crate::kani_proofs`).
@@ -62,6 +65,7 @@ pub use breaks::{Breaks, MovedOff, move_off_breaks, page_breaks};
 pub(crate) use breaks::{TOUCH as BREAK_TOUCH, off_breaks};
 pub use scope::{MAX_CONNECTORS, MAX_GLUE_ROWS, MAX_LISTED, MAX_NODES, MAX_PAGE_SHAPES};
 pub use spacing::{Spaced, autospace, set_spacing, spacing_of};
+pub use turn::{DiagramTurned, Way, rotate_diagram};
 
 use scope::Scope;
 
@@ -395,7 +399,8 @@ pub fn relayout(doc: &mut Document, page: u32, ids: Option<&[u32]>, req: &Reques
     // The connectors: their style, a hand edit taken off, and both ends glued again at the points that face each other; then every connector of the scope is routed
     // again, whatever its own setting. A route is made once.
     if req.apply_routing || !wires.is_empty() {
-        done.not_reglued = write_connectors(doc, page, &scope.wires, req, plan.as_ref())?;
+        done.not_reglued =
+            write_connectors(doc, page, &scope.wires, req.route.filter(|_| req.apply_routing), plan.as_ref(), Some(connectors::reglue_all))?;
     }
     if !touched.is_empty() || !wires.is_empty() || done.cells > 0 {
         settle_forced(doc, &before, page, &touched, &[], &wires)?;
@@ -488,11 +493,22 @@ fn write_settings(doc: &mut Document, page: u32, req: &Request) -> Result<usize,
     Ok(n)
 }
 
-/// The connectors' own cells: the style and appearance when the request applies them, the hand edit taken off a route that has one (`ConFixedCode` 3 becomes 0), as the Connectors menu
-/// does (`style.rs`), and ours: a connector glued at both ends to two shapes of the scope is **glued again at the pair of connection points that face each other**, as
-/// a new connector between them would be, so that a flow down the page leaves a shape by its bottom and comes to the next by its top (the reference application's connectors choose their
-/// sides again when a page is laid out again).
-fn write_connectors(doc: &mut Document, page: u32, wires: &[scope::Wire], req: &Request, plan: Option<&org::Plan>) -> Result<usize, Problem> {
+/// How the connectors of a layout are glued again: a function of the document, the page and the connectors ([`connectors::reglue_all`]).
+type GlueFn = fn(&mut Document, u32, &[connectors::Reglue]) -> Result<connectors::Reglued, Problem>;
+
+/// The connectors' own cells: the style and appearance `routing` gives them (Apply routing style to connectors), the hand edit taken off a route that has one (`ConFixedCode` 3 becomes 0), as
+/// the Connectors menu does (`style.rs`), and ours: a connector glued at both ends to two shapes of the scope is **glued again at the pair of connection points that face
+/// each other**, as a new connector between them would be, so that a flow down the page leaves a shape by its bottom and comes to the next by its top (the reference application's
+/// connectors choose their sides again when a page is laid out again). Rotate Diagram gives it the connectors whose shapes turned about each other, with `glue` `None`: **it glues no end
+/// again**, and only the hand edit is taken off. `glue` is how the others are glued: [`connectors::reglue_all`] for a layout. → how many were not glued again.
+fn write_connectors(
+    doc: &mut Document,
+    page: u32,
+    wires: &[scope::Wire],
+    routing: Option<(f64, f64)>,
+    plan: Option<&org::Plan>,
+    glue: Option<GlueFn>,
+) -> Result<usize, Problem> {
     if wires.is_empty() {
         return Ok(0);
     }
@@ -504,7 +520,7 @@ fn write_connectors(doc: &mut Document, page: u32, wires: &[scope::Wire], req: &
         for at in found.values() {
             let sheet = SheetRef::Shape(at.clone());
             let held = |name: &str| reader.number(&sheet, name);
-            if let (true, Some((style, appearance))) = (req.apply_routing, req.route) {
+            if let Some((style, appearance)) = routing {
                 for (name, v) in [("ShapeRouteStyle", style), ("ConLineRouteExt", appearance)] {
                     if (held(name) - v).abs() > 0.5 || held(name) == 0.0 {
                         writes.push((sheet.clone(), CellAddr::direct(name), number_edit(v)));
@@ -517,14 +533,17 @@ fn write_connectors(doc: &mut Document, page: u32, wires: &[scope::Wire], req: &
         write_cells(doc, writes)?;
     }
     let mut plans: Vec<connectors::Reglue> = Vec::new();
-    for wire in wires {
+    for wire in wires.iter().filter(|_| glue.is_some()) {
         let (Some(at), [Some(from), Some(to)]) = (found.get(&wire.id), wire.raw) else { continue };
         if matches!(wire.ends, [Some(_), Some(_)]) && from != to {
             let sides = plan.zip(wire.ends[0]).map(|(plan, manager)| org::sides(plan, manager));
             plans.push(connectors::Reglue { id: wire.id, at: at.clone(), from, to, sides });
         }
     }
-    let reglued = connectors::reglue_all(doc, page, &plans)?;
+    let reglued = match glue {
+        Some(glue) => glue(doc, page, &plans)?,
+        None => connectors::Reglued::default(),
+    };
     // A hand edit of a route that was not glued again is taken off too: a route made by hand for places that are no more cannot be kept.
     let mut resets: Vec<(SheetRef, CellAddr, CellEdit)> = Vec::new();
     {

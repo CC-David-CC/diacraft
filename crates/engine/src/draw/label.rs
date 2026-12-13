@@ -8,8 +8,11 @@
 //! * has a **text background that hides the line under it**: `TextBkgnd` white (`#FFFFFF`) where the connector has none, painted as a rectangle
 //!   hugging the text. White is the page colour of a new drawing; a background of another colour that the file chose is left.
 //!
-//! An explicit imported anchor replaces the middle-leg position with its share of the new route, signed distance and page offsets.
-//! A file connector with a text-angle formula or a nonzero local angle keeps that setting when its route changes.
+//! An explicit imported anchor replaces the middle-leg position with its share of the new route, signed distance and page offsets. A draw.io file's label has one
+//! always, half along the route where the file says nothing else, so that it stays where the file put it; a drag of its text writes the anchor again, at the place it was dragged to.
+//! A file connector with a text-angle formula or a nonzero local angle keeps that setting when its route changes, and so does a connector that holds an imported
+//! anchor: a label a draw.io file laid along its line keeps its `ANGLEALONGPATH` formula, which follows the route by itself, and a turn a person gave it
+//! afterwards is kept.
 //!
 //! **A pin that a formula drives keeps the formula**.
 //! The number for `TxtPinX` or `TxtPinY` goes to the cell a `SETATREF` names, or to the control cell a plain reference reads (a connector master drives the pin from
@@ -25,7 +28,8 @@
 use std::sync::Arc;
 
 use diacraft_doc::{
-    CellAddr, CellEdit, CellWrite, Document, FormulaSlot, Lookup, OdfShape, Owner, RowKey, SectionKey, ShapeRef, Sheet, SheetRef, Value, WriteOrigin,
+    CellAddr, CellEdit, CellWrite, Document, FormulaSlot, Lookup, OdfShape, Owner, RowKey, SectionKey, Shape, ShapeRef, Sheet, SheetRef, Value,
+    WriteOrigin,
 };
 use diacraft_formula::{Expr, Formula};
 pub(crate) use diacraft_mxfile::Anchor as Anchored;
@@ -74,13 +78,33 @@ fn upright(angle: f64, flipped_once: bool) -> f64 {
     wrapped(if flipped_once { angle } else { -angle })
 }
 
-/// The `TxtAngle` to request on reroute. The importer's page-angle formula follows the connector by itself.
+/// The `TxtAngle` to request on reroute. The importer's page-angle formula and the formula that lays a label along its line follow the connector by themselves.
 fn routed_label_angle(formula: Option<&str>, angle: f64, flipped_once: bool) -> Option<f64> {
     let page_angle = formula
         .and_then(|source| source.strip_prefix("IF(FlipX=FlipY,1,-1)*("))
         .and_then(|source| source.strip_suffix(" deg-Angle)"))
         .is_some_and(|degrees| degrees.parse::<f64>().is_ok_and(f64::is_finite));
-    (!page_angle).then(|| upright(angle, flipped_once))
+    (!page_angle && formula.and_then(along_path).is_none()).then(|| upright(angle, flipped_once))
+}
+
+/// The share of the path and the half turn, degrees, of the `TxtAngle` formula that lays a label along its line.
+fn along_path(formula: &str) -> Option<(f64, f64)> {
+    let rest = formula.strip_prefix(ALONG_PATH)?.strip_suffix(" deg")?;
+    let (share, half) = rest.rsplit_once(")+")?;
+    let number = |text: &str| text.parse::<f64>().ok().filter(|n| n.is_finite());
+    Some((number(share)?, number(half)?))
+}
+
+/// The formula of a label laid along its line, up to its share of the path.
+const ALONG_PATH: &str = "IF(FlipX=FlipY,0 deg,180 deg)+ANGLEALONGPATH(Geometry1.Path,";
+
+/// The formula of a laid-along label after the connector's ends are swapped: the label is at the share `1 - f` of the path, which runs the other
+/// way there, so it takes the other half turn to look as it did. `None` for any other formula.
+pub(super) fn reversed_along_path(formula: &str) -> Option<String> {
+    let (share, half) = along_path(formula)?;
+    let share = ((1.0 - share) * 1e9).round() / 1e9;
+    let half = (half + 180.0).rem_euclid(360.0);
+    Some(format!("{ALONG_PATH}{share})+{half} deg"))
 }
 
 /// A file's explicit text angle belongs to the text block. Its formula can cancel the shape's turn
@@ -107,7 +131,7 @@ fn angle_edit(formula: Option<&str>, held: f64, routed: &Routed, ours: bool) -> 
 enum NativeAngle {
     Automatic,
     Authored,
-    /// A numeric angle from before the local-angle marker existed. Record its intent once.
+    /// A numeric angle with no local-angle marker, such as one another program wrote. Record its intent once.
     LegacyLocal,
 }
 
@@ -147,9 +171,9 @@ pub(crate) fn place(
         let Some(at) = reader.find(page, id) else { return Ok(Vec::new()) };
         writes_for(&reader, &at, routed, ours, Some(&Reader::new(before)))
     };
-    let cells = writes.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
+    let changed = writes.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
     write(doc, writes)?;
-    Ok(cells)
+    Ok(changed)
 }
 
 /// The cells the label of the connector at `at` is to be given for its route `routed`: none for a connector of a file without text, and none a cell holds
@@ -209,8 +233,10 @@ pub(crate) fn writes_for(reader: &Reader<'_>, at: &ShapeRef, routed: &Routed, ou
         writes.push((sheet.clone(), CellWrite { addr, edit, origin: WriteOrigin::Drawing }));
     };
     // A native Text Block turn installs either a live heading formula or an explicitly local angle.
+    // A connector of a draw.io file holds the route marker, so `ours` says nothing of its label: an imported anchor does, and what its text angle holds is kept.
+    let from_file = !native && Anchored::from_sheet(&shape.sheet).is_some();
     if angle == NativeAngle::Automatic
-        && let Some(edit) = angle_edit(formula, reader.number(&sheet, "TxtAngle"), routed, ours)
+        && let Some(edit) = angle_edit(formula, reader.number(&sheet, "TxtAngle"), routed, ours && !from_file)
     {
         put(CellAddr::direct("TxtAngle"), edit);
     }
@@ -318,8 +344,14 @@ fn user_write(name: &str, n: f64) -> CellWrite {
     CellWrite { addr: user_value(name), edit: CellEdit::Value(Value::from_text(&n.to_string())), origin: WriteOrigin::Drawing }
 }
 
-/// Older native files contain the pin but no drag inputs. A pin at either automatic position
-/// has no distinguishable manual offset. Otherwise project the saved pin on the pre-edit route.
+/// The writes of an imported anchor's four rows, the default one too, for a label laid along its line.
+pub(super) fn anchor_writes(sheet: &SheetRef, anchor: &Anchored) -> impl Iterator<Item = (SheetRef, CellWrite)> {
+    let values = [anchor.t, anchor.d, anchor.offset.0, anchor.offset.1];
+    Anchored::ROWS.into_iter().zip(values).map(move |(row, value)| (sheet.clone(), user_write(row, value)))
+}
+
+/// A label can have its pin set with no drag inputs: its block resized by the handle, or moved by another program.
+/// A pin at either automatic position has no distinguishable manual offset. Otherwise project the pin on the pre-edit route.
 fn legacy_position(old: &Reader<'_>, sheet: &SheetRef) -> Option<(f64, f64)> {
     let pose = old.pose(sheet);
     let pin = pose.up((old.number(sheet, "TxtPinX"), old.number(sheet, "TxtPinY")));
@@ -367,14 +399,31 @@ fn native_position_on_reroute(saved: Option<P>, has_text: bool, legacy: impl FnO
     if has_text { (legacy().unwrap_or(MIDPOINT), true) } else { (MIDPOINT, false) }
 }
 
-/// The connector.add chord frame, including drawings saved before native label anchors existed.
+/// Whether the shape is in a frame DiaCraft gives a routed connector of its own: the Connector tool's chord in its own cells, or a frame that does not turn (the run of the ends, their rise,
+/// or level), which an instance of a routed stencil master of that frame reads from its master (`stencil/link_frame.rs`).
+fn own_frame(doc: &Document, shape: &Shape) -> bool {
+    let angle = shape.sheet.cell("Angle").filter(|cell| cell.unit.is_none());
+    let chord = angle.is_some_and(|cell| cell.formula.text() == Some("ATAN2(EndY-BeginY,EndX-BeginX)"));
+    chord
+        || shape
+            .master
+            .and_then(|master| doc.master(master))
+            .and_then(|master| crate::stencil::builtin_of_master(master))
+            .and_then(|spec| crate::stencil::link_frame::of(spec.id))
+            .is_some_and(|link| {
+                use crate::stencil::link_frame::Frame;
+                matches!(link.frame, Frame::Run | Frame::Level(_) | Frame::Rise(_))
+            })
+}
+
+/// The connector.add chord frame, with or without recorded label inputs, or the run, level or rise frame of a routed stencil master.
 /// The draw.io chord has a degree unit and ODF connectors carry their source description.
 /// The route marker alone also occurs on both kinds of imported connector.
 pub(super) fn native_text(reader: &Reader<'_>, at: &ShapeRef, sheet: &SheetRef) -> bool {
     let Owner::Page(page) = at.owner else { return false };
     let Some(shape) = reader.doc().shape(at) else { return false };
     reader.is_routed(sheet)
-        && shape.sheet.cell("Angle").is_some_and(|cell| cell.unit.is_none() && cell.formula.text() == Some("ATAN2(EndY-BeginY,EndX-BeginX)"))
+        && own_frame(reader.doc(), shape)
         && !shape.ext.get().is_some_and(|ext| ext.odf != OdfShape::default())
         && super::style::path_style(reader, page, sheet) != super::style::PathStyle::Curved
 }
@@ -407,6 +456,27 @@ fn project_pin(points: &[P], pin: P) -> Option<(f64, f64)> {
     }
     let (along, left) = projection?;
     (walked.is_finite() && left.is_finite()).then_some((along / walked, left))
+}
+
+/// The imported anchor of a connector of a draw.io file after its text was dragged to `pin`, a point of the connector's own frame, so that the next route keeps the text where it
+/// was put: the share of the route nearest the pin, the distance to its left, and what is left over, past an end of the route say, as an offset on the page.
+/// `None` for a connector with no imported anchor, for a native one (whose own rows [`position_after_drag`] gives) and for a route that is not read as lines.
+pub(super) fn anchor_after_drag(reader: &Reader<'_>, at: &ShapeRef, sheet: &SheetRef, pin: P) -> Option<Anchored> {
+    let shape = reader.doc().shape(at)?;
+    if Anchored::from_sheet(&shape.sheet).is_none() || native_text(reader, at, sheet) {
+        return None;
+    }
+    let pose = reader.pose(sheet);
+    let Ok(Some(route)) = super::hand::base_route_within(reader, sheet, &pose, super::hand::MAX_ROWS) else { return None };
+    let target = pose.up(pin);
+    let (t, left) = project_pin(&route, target)?;
+    // `anchored_point` measures the share in whole px, so what the rounding moves is in the offset too.
+    let found = anchored_point(&route, &Anchored { t, d: left, offset: (0.0, 0.0) })?;
+    let over = reader.parent_vector_to_page(at, (target.0 - found.0, target.1 - found.1));
+    let (flip_x, flip_y) = reader.group_flips(at);
+    let d = if flip_x != flip_y { -left } else { left };
+    let tidy = |v: f64| if v.abs() < SAME { 0.0 } else { v };
+    Some(Anchored { t, d: tidy(d), offset: (tidy(over.0), tidy(over.1)) }).filter(|anchor| anchor.offset.0.is_finite() && anchor.offset.1.is_finite())
 }
 
 pub(super) fn position_after_drag(reader: &Reader<'_>, at: &ShapeRef, sheet: &SheetRef, pin: P) -> Option<[(CellAddr, f64); 2]> {

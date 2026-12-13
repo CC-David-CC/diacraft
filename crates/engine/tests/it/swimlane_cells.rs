@@ -284,6 +284,41 @@ fn the_samples_frame_with_its_two_lists_is_told_apart_by_the_masters_names_and_k
     assert_no_rows_of_ours(&s, &[1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
+/// A file's phase list that says it runs from right to left (`User.msvSDListDirection` 1) is laid out from the right: the first phase stays on the right, and
+/// the file's own shapes are given no row of DiaCraft's. The Direction command refuses such a structure, whose labels are drawn by its own cells.
+#[test]
+fn a_files_phase_list_that_runs_from_right_to_left_is_laid_out_from_the_right_and_its_flowchart_is_not_mirrored() {
+    let mut d = sample(true);
+    let page = Arc::make_mut(d.pages.get_mut(0).unwrap());
+    for index in 0..page.shapes.len() {
+        let shape = Arc::make_mut(page.shapes.get_mut(index).unwrap());
+        let sheet = Arc::make_mut(&mut shape.sheet);
+        match shape.id {
+            3 => {
+                sheet
+                    .set_cell(&CellAddr::in_row("User", None, RowKey::name("msvSDListDirection"), "Value"), Cell::constant(Value::from_text("1")))
+                    .unwrap();
+            }
+            // The first phase stands on the right, the second on the left.
+            7 => {
+                sheet.cells.insert(CellName::new("PinX"), length(5.5));
+            }
+            8 => {
+                sheet.cells.insert(CellName::new("PinX"), length(2.5));
+            }
+            _ => {}
+        }
+    }
+    let (mut s, _dir, _path) = opened(&d);
+    assert_eq!(structure(&mut s)["direction"], "right_to_left");
+    run(&mut s, "swimlane.resize", json!({"id": 7, "size": 2.0}));
+    assert_box("the first phase keeps its right edge", boxed(doc(&s), 7), (5.0, 5.0, 7.0, 8.5));
+    assert_box("the second takes the room to its left", boxed(doc(&s), 8), (1.0, 5.0, 5.0, 8.5));
+    assert_no_rows_of_ours(&s, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    let e = s.execute("swimlane.direction", &json!({"direction": "left_to_right"})).unwrap_err().to_string();
+    assert!(e.contains("drawn by another program") && e.contains("Direction mirrors the swimlanes DiaCraft made"), "{e}");
+}
+
 /// **A frame of a file keeps the room it had round its lists** when a lane of the structure is deleted or cut. The samples' frame stands half an inch
 /// to the left of the lists and half an inch above them and has none at the right and below, so after any one of its lanes goes the lanes close the gap and the frame is the lists'
 /// box with that room: it does not take the 0.25 in margin that a container with no margin of its own has by default, which a new frame of DiaCraft's takes from alone.

@@ -35,7 +35,9 @@ const SETTING_COMMANDS: &[(&str, &str, &str)] = &[
     ("window.shapesTips", r#"{"shown": false}"#, "shapes_window_tips = false"),
     ("window.recentNumber", r#"{"count": 7}"#, "recent_count = 7"),
     ("window.newScreenOnLaunch", r#"{"on": true}"#, "new_screen_on_launch = true"),
+    ("window.developerMode", r#"{"on": true}"#, "developer_mode = true"),
     ("window.statusBar", r#"{"item": "zoom", "shown": false}"#, "zoom = false"),
+    ("window.externalData", r#"{"dock": "right"}"#, "external_data_dock = \"right\""),
 ];
 
 /// The calls that write a word list or another file of the settings. No code of the window, the engine or the web app has one.
@@ -48,12 +50,24 @@ const WAYS_TO_CHANGE_SETTINGS: &[&str] = &["prefs_mut(", ".prefs.as_mut()"];
 const FILES_THAT_CHANGE_SETTINGS: &[&str] = &[
     // File, Options, Advanced: the minimum distance between doubled connection points.
     "edit/conn_edges.rs",
+    // The External Data window's header menu: where it docks.
+    "external_data/mod.rs",
+    // The title bar's Search box: the ids of the last five commands run from it, newest first. The words typed are not kept.
+    "help/search.rs",
+    // File, Options, General and Advanced: the ScreenTip style, Show other ScreenTips and Show shortcut keys in ScreenTips.
+    "help/tips.rs",
+    // The version last started, so that the status bar says once that DiaCraft was updated. The browser version records it only where settings are stored already.
+    "help/update.rs",
     // File, Options, Advanced: Show New screen on launch.
     "launch.rs",
     // Where the way is made.
     "prefs_host.rs",
     // File, Options, Advanced: the number of recent drawings.
     "recent_menu.rs",
+    // File, Options, Save on the desktop: how many minutes pass between the recovery copies. The browser version has no such page and writes no copies.
+    "recovery.rs",
+    // File, Options, Advanced on a Mac desktop: the key that shows KeyTips. The browser version cannot change it.
+    "ribbon/keytips.rs",
     // File, Options, Advanced: the Shapes window's tips.
     "shapes_window.rs",
     // The status bar's menu.
@@ -208,7 +222,7 @@ fn only_the_known_places_change_a_setting() {
     let known: BTreeSet<String> = FILES_THAT_CHANGE_SETTINGS.iter().map(|file| (*file).to_owned()).collect();
     assert_eq!(
         found, known,
-        "another place changes a kept setting: is it File, Options, Advanced or the status bar's menu? If not, the privacy page must name it"
+        "another place changes a kept setting: is it File, Options (General or Advanced) or the status bar's menu? If not, the privacy page must name it"
     );
 }
 
@@ -287,7 +301,15 @@ fn the_program_has_one_way_to_the_network_and_it_is_its_own_folder() {
     let web = sources("apps/diacraft-web/src");
     let requests: Vec<(&str, usize)> =
         web.iter().map(|(file, text)| (file.as_str(), text.matches("fetch_with_str").count())).filter(|(_, count)| *count > 0).collect();
-    assert_eq!(requests, [("web_assets.rs", 1)], "the program has one request");
+    // Two requests: the files the module does not carry, and the stencil files a person opens, both of the page's own folder.
+    assert_eq!(requests, [("web_assets.rs", 1), ("web_stencils.rs", 1)], "the program has two requests");
+    let stencils = &web.iter().find(|(file, _)| file == "web_stencils.rs").unwrap().1;
+    assert!(stencils.contains("fetch_with_str(&format!(\"./{address}\"))"), "the stencil request is not for a file of the page's own folder");
+    let named = &web.iter().find(|(file, _)| file == "stencils.rs").unwrap().1;
+    assert!(
+        named.contains("pub const STENCIL_DIR: &str = \"stencils/\";") && named.contains("format!(\"{STENCIL_DIR}{}\", want.name)"),
+        "the stencil address is not `stencils/<name>` of the page's own folder"
+    );
     let assets = &web.iter().find(|(file, _)| file == "web_assets.rs").unwrap().1;
     let (before, _) = assets.split_once("fetch_with_str(&url)").expect("the request asks for `url`");
     let (_, address) = before.rsplit_once("let url = ").expect("`url` is made before it is asked for");

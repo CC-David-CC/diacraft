@@ -2,7 +2,8 @@
 //!
 //! **Where the font allows.** An SVG file cannot carry a font the way a PDF does, so `<text>` names the face (`font-family`, its weight and
 //! slant) and a viewer that has it draws the face we laid the text out in; one that has not draws another, and the letters keep the places
-//! the layout gave them, since every one has its own x. A run where a letter and a glyph are not one for one is not written so, and is drawn
+//! the layout gave them, since every one has its own x. The letters are the ones DiaCraft draws, after `Case` and small capitals,
+//! not the stored ones a viewer would otherwise show. A run where a letter and a glyph are not one for one is not written so, and is drawn
 //! as outlines (the walk does that when this answers `false`, and counts it as `TextAsOutlines`): a ligature, a letter with its marks, a joined
 //! script, text that runs right to left (its glyphs are in visual order, so a `<text>` would be read backwards), or a letter the face has no
 //! glyph for.
@@ -48,17 +49,14 @@ pub(crate) fn write_run(target: &mut SvgTarget, run: &TextRun<'_>) -> bool {
         return false;
     }
     let color = run.color;
-    // One glyph for one letter, in the order of the text.
+    // One glyph for one letter, in the order of the text: the letter each glyph draws after `Case` and small capitals, so the element
+    // shows what DiaCraft draws ("NASA Plan", not the stored "NASA plan").
     let mut letters = String::with_capacity(run.glyphs.len());
     let mut previous_end = 0usize;
     for (i, g) in run.glyphs.iter().enumerate() {
         let one = g.chars.end.checked_sub(g.chars.start) == Some(1);
         let in_order = i == 0 || g.chars.start >= previous_end;
-        let Some(text) = run.source.slice(&g.chars) else {
-            return false;
-        };
-        let mut chars = text.chars();
-        let (Some(c), None) = (chars.next(), chars.next()) else {
+        let Some(c) = g.drawn else {
             return false;
         };
         if g.gid == 0 || !one || !in_order || !g.x.is_finite() || !g.y.is_finite() {

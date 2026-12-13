@@ -796,7 +796,7 @@ fn the_arrows_are_four_blue_triangles_with_no_circle_handle_beside_them_in_eithe
 
 // ----: a drag from an arrow let go on a line the Line tool drew, away from its connection points, joins the whole of that line
 
-/// A window with a rectangle centred at (3, 6) and a line the Line tool draws from `from` to `to`, a two-dimensional open shape with no connection point. → the window, the
+/// A window with a rectangle centred at (3, 6) and a line the Line tool draws from `from` to `to`, a one-dimensional shape with no connection point. → the window, the
 /// rectangle and the line.
 fn rectangle_and_line(from: (f64, f64), to: (f64, f64)) -> (Window, u32, u32) {
     let mut w = edit_window([1100.0, 800.0]);
@@ -851,7 +851,7 @@ fn a_drag_from_an_arrow_let_go_on_the_middle_of_a_line_the_line_tool_drew_joins_
     assert_eq!(ids.len(), 3, "a connector was added: {ids:?}");
     let made = ids[2];
     assert_eq!(glued(&w, made), (Some(a), Some(line)));
-    assert_eq!(end_glue(&w, made).and_then(|(_, _, part)| part), Some(3), "glued to the whole of the line");
+    assert_eq!(end_glue(&w, made).and_then(|(_, _, part)| part), Some(100), "glued to a place of the line, a connection point added there");
     // The end of the connector is on the line.
     let end = w.state().connector_end_point(made, true).expect("the new connector is selected");
     let (x, y) = w.state().page_point_at(end).unwrap();
@@ -860,11 +860,17 @@ fn a_drag_from_an_arrow_let_go_on_the_middle_of_a_line_the_line_tool_drew_joins_
 }
 
 #[test]
-fn a_drag_from_an_arrow_let_go_on_the_words_of_a_line_away_from_its_path_joins_the_line() {
-    // The text block of a slanting line is its box: (5.5, 3.6) is in it and more than an inch from the path.
+fn a_drag_from_an_arrow_let_go_on_the_words_of_a_slanting_line_joins_it_and_beside_them_joins_nothing() {
+    // The words of a line sit on its middle, in the line's own box: a place of the page's box that is more than an inch from the path is no place of the line.
     let (mut w, a, line) = rectangle_and_line((5.0, 2.0), (8.0, 4.0));
     run_command(&mut w, "shape.set_text", json!({"id": line, "text": "A label"}));
-    let onto = drag_down_arrow(&mut w, (5.5, 3.6));
+    let off = drag_down_arrow(&mut w, (5.5, 3.6));
+    assert_eq!(w.state().autoconnect_drag_target(), None, "nothing is there");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    button(&mut w, off, false);
+    w.rest();
+    assert_eq!(shape_ids(&w).len(), 2, "no connector was made");
+    let onto = drag_down_arrow(&mut w, (6.5, 3.0));
     assert_eq!(w.state().autoconnect_drag_target(), Some(line), "the drag would join the line");
     button(&mut w, onto, false);
     w.rest();

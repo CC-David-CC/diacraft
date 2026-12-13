@@ -78,7 +78,7 @@ fn catalogue_identity_and_process_lookup_remain_compatible() {
     for (ordinal, master) in stencils()[1].masters().iter().enumerate() {
         assert_eq!(declared(master), format!("{{D1AC0002-0000-4000-8000-{:012X}}}", ordinal + 1));
     }
-    // The masters Basic and Decorative Shapes had keep their identities wherever they stand now; one drawn anew since 0.2.5 writes a new identity and keeps this one as its old one.
+    // The masters Basic and Decorative Shapes had keep the ordinals their descriptors declare wherever they stand now; one drawn anew since 0.2.5 writes a new identity (below).
     let basic = [
         "rectangle",
         "square",
@@ -105,14 +105,14 @@ fn catalogue_identity_and_process_lookup_remain_compatible() {
     for (series, ids) in [(1, &basic[..]), (4, &decorative[..])] {
         for (ordinal, id) in ids.iter().enumerate() {
             let master = find_master(id).unwrap();
-            assert_eq!(
-                master.old_guid().unwrap_or_else(|| declared(master)),
-                format!("{{D1AC000{series}-0000-4000-8000-{:012X}}}", ordinal + 1),
-                "{id}"
-            );
+            if matches!(*id, "pentagon" | "decorative.star-6" | "decorative.heart" | "decorative.cross") {
+                continue;
+            }
+            assert_eq!(declared(master), format!("{{D1AC000{series}-0000-4000-8000-{:012X}}}", ordinal + 1), "{id}");
         }
     }
-    // So do Pentagon (ordinal 56 of series 1), the 6-Point Star, Heart and Cross (24 to 26 of series 4), drawn anew since 0.2.5 (S-R8, S-R10).
+    // Pentagon (ordinal 56 of series 1), the 6-Point Star, Heart and Cross (24 to 26 of series 4), drawn anew since 0.2.5 (S-R8, S-R10), each have
+    // that identity alone.
     for (id, now) in [
         ("pentagon", "{D1AC0001-0000-4000-8000-000000000038}"),
         ("decorative.star-6", "{D1AC0004-0000-4000-8000-000000000018}"),
@@ -121,12 +121,12 @@ fn catalogue_identity_and_process_lookup_remain_compatible() {
     ] {
         let master = find_master(id).unwrap();
         assert_eq!(master.guid(), now, "{id}");
-        assert_eq!(master.identities().len(), 2, "{id}");
+        assert_eq!(master.identities(), [now], "{id}");
     }
-    // Up Ribbon, the generic Ribbon rebuilt, writes an identity of its own (ordinal 23) and keeps the Ribbon's (ordinal 8) among its identities (S-R10).
+    // Up Ribbon, the generic Ribbon rebuilt, has an identity of its own (ordinal 23) and not the Ribbon's (ordinal 8) of 0.2.5.
     let up_ribbon = find_master("decorative.ribbon").unwrap();
     assert_eq!(up_ribbon.guid(), "{D1AC0004-0000-4000-8000-000000000017}");
-    assert_eq!(up_ribbon.identities(), [up_ribbon.guid(), "{D1AC0004-0000-4000-8000-000000000008}".to_owned()]);
+    assert_eq!(up_ribbon.identities(), [up_ribbon.guid()]);
     assert_eq!(find_master("Process").unwrap().id, "process");
     assert_eq!(find_master("gane-sarson.process").unwrap().identity, (6, 2));
     assert_eq!(find_master_in(&stencils()[4], "Process").unwrap().id, "gane-sarson.process");

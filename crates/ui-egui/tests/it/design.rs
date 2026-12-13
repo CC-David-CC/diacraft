@@ -322,7 +322,7 @@ fn the_themes_gallery_lists_every_theme_and_no_theme_takes_it_away() {
         assert!(is_enabled(&w, &format!("menu.theme.{id}")), "{id} is in the gallery");
     }
     assert!(is_enabled(&w, "menu.ThemeNone"), "No Theme is a row of the gallery");
-    assert!(!is_enabled(&w, "menu.ThemeApplyToNewShapes"), "the engine has no setting for new shapes yet");
+    assert!(is_enabled(&w, "menu.ThemeApplyToNewShapes"), "the setting for new shapes (theme_menus.rs)");
     click_on(&mut w, &format!("menu.theme.{}", ids[4]));
     assert_eq!(page_theme(&mut w), ids[4]);
     open_gallery(&mut w, "ThemesGallery");
@@ -422,7 +422,7 @@ fn the_variants_strip_needs_a_theme_and_picks_a_variant() {
     assert_eq!(theme_list(&mut w)["page"]["colors"].as_u64(), Some(0));
 }
 
-/// The Colors menu of the Variants gallery sets the colours' variant alone; the menus of the other three have no engine behind them yet.
+/// The Colors menu of the Variants gallery sets the colours' variant alone; the other three open on a page with a theme (theme_menus.rs).
 #[test]
 fn the_colors_menu_sets_the_colours_variant_alone() {
     let mut w = design_window();
@@ -440,13 +440,13 @@ fn the_colors_menu_sets_the_colours_variant_alone() {
     open_gallery(&mut w, "ThemeVariantsGallery");
     assert!(is_enabled(&w, "menu.ThemeColorsGallery"));
     for row in ["ThemeEffectsGallery", "ThemeConnectorsGallery", "EmbellishmentGallery"] {
-        assert!(!is_enabled(&w, &format!("menu.{row}")), "{row} has no engine behind it yet");
+        assert!(is_enabled(&w, &format!("menu.{row}")), "{row} works on a page with a theme");
     }
     click_on(&mut w, "menu.ThemeColorsGallery");
     for n in 0..4 {
         assert!(is_enabled(&w, &format!("menu.variant.colors.{n}")), "colour variant {n}");
     }
-    assert!(!is_enabled(&w, "menu.ThemeColorsCreateNew"), "custom colours have no engine behind them yet");
+    assert!(is_enabled(&w, "menu.ThemeColorsCreateNew"), "New Theme Colors opens on a themed page");
     let before = revision(&w);
     click_on(&mut w, "menu.variant.colors.1");
     let page = theme_list(&mut w)["page"].clone();

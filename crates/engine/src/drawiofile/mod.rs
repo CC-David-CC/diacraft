@@ -20,6 +20,7 @@
 //! * `paper` (`paper.rs`): which family of paper a page's size is, which decides the units of a page that says none.
 
 pub mod finish;
+pub(crate) mod library;
 pub(crate) mod paper;
 pub(crate) mod room;
 pub mod words;
@@ -38,6 +39,7 @@ use crate::stencil::Units;
 use crate::{HeldMemory, Session, shown};
 
 pub use finish::{Finished, finish, finish_within};
+pub use library::swap_library_shapes;
 pub use words::{CASES_KEPT, Imported, MAX_NOTES, Note, what_changed, words};
 pub use written::Written;
 
@@ -47,7 +49,7 @@ const NAME_ENDS: [&str; 5] = [".drawio.png", ".drawio.svg", ".drawio", ".dio", "
 /// The longest the drawing's name is, in characters.
 const NAME_CHARS: usize = 128;
 
-/// What the open of a file by this reader was.
+/// What the open of a file by this reader, or by the scene reader (`scenejsonfile`), was.
 pub(crate) enum Outcome {
     /// The file was a drawing, and the session has it now.
     Done(Done),
@@ -55,11 +57,11 @@ pub(crate) enum Outcome {
     NotMine(Vec<u8>),
 }
 
-/// What the open of a draw.io file did, for the result `file.open` gives.
+/// What the open of a draw.io file or a scene did, for the result `file.open` gives.
 pub(crate) struct Done {
     /// What the reader and the finish said.
     pub imported: Imported,
-    /// How the file stored its drawing: `plain`, `compressed`, `svg`, `png` or `page`.
+    /// How the file stored its drawing: `plain`, `compressed`, `svg`, `png` or `page` for draw.io, `scene` or `clipboard` for a scene.
     pub form: &'static str,
     /// The pages the drawing has.
     pub pages: usize,
@@ -77,21 +79,40 @@ pub(crate) fn open(s: &mut Session, cmd: &str, path: &str, bytes: Vec<u8>, reser
         Err(e) if e.kind == ErrorKind::NotMine => return Ok(Outcome::NotMine(bytes)),
         Err(e) => return Err(cannot_open(cmd, problem(&e, &held), refused(&e, &held, reservation.beside_reads()))),
     };
+    // **In the browser, a library shape whose master's stencil has not come waits for it**: the stencil is asked for, nothing is changed, and the answer is `not_loaded`, so
+    // that the window opens the file again when the file of the stencil is here. The file is kept for that: one the read took out of the engine's memory is put back. A stencil that
+    // failed does not wait: its shapes stay stand-ins.
+    if let Some(stencil) = library::stencils_not_loaded(&read.doc).first().copied()
+        && keep_to_open_again(path, &bytes)
+    {
+        return Err(crate::error::not_loaded(cmd, stencil, format!("{} is not loaded yet.", crate::stencil::store::title_of(stencil))));
+    }
     // A new drawing keeps no file's bytes (NP10): the file is let go before the drawing is finished and made.
     drop(bytes);
-    let Read { mut doc, report } = read;
+    let Read { mut doc, mut report } = read;
     show_in(&mut doc, &report.page_units, crate::template::system_units());
-    let finished = finish_reserved(&mut doc, &report, reservation.bytes())
+    let finished = finish_reserved(&mut doc, &mut report, reservation.bytes())
         .map_err(|e| cannot_open(cmd, problem(&e, &held), refused(&e, &held, reservation.beside_reads())))?;
     let file_name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let stem = stem_for(file_name, report.form);
     if !stem.is_empty() {
         doc.title = Arc::from(shown(stem, NAME_CHARS));
     }
-    let imported = Imported::from_report(file_name, &report, &finished);
+    let mut imported = Imported::from_report(file_name, &report, &finished);
+    crate::import::note_no_visible_pixels(&mut imported, &doc);
     let pages = doc.pages.len();
     s.replace_document(cmd, doc)?;
     Ok(Outcome::Done(Done { imported, form: report.form.as_str(), pages, bytes: size }))
+}
+
+/// Whether the file at `path` can be read again when the window opens it once more: a file on a disk can, and so can one the engine's memory holds; one the read took out of that memory
+/// (the browser's file, read once) is put back as it was. `false` when it cannot be put back (no room): the open then goes on, and the shapes that waited stay stand-ins.
+fn keep_to_open_again(path: &str, bytes: &[u8]) -> bool {
+    let path = Path::new(path);
+    if !crate::memfs::active() || crate::memfs::contains(path) {
+        return true;
+    }
+    crate::memfs::put_copy(path, bytes, crate::memfs::Keep::Once).is_ok()
 }
 
 /// A draw.io file read and finished with no session, for the command line's `export` and `convert` to a picture, which draw the drawing and keep nothing: `Ok(None)` when the bytes are not
@@ -118,10 +139,11 @@ fn read_unattended_with(
         return Ok(None);
     }
     match diacraft_mxfile::read(bytes, limits) {
-        Ok(Read { mut doc, report }) => {
+        Ok(Read { mut doc, mut report }) => {
             show_in(&mut doc, &report.page_units, crate::template::system_units());
-            let finished = finish_reserved(&mut doc, &report, live_room)?;
-            let imported = Imported::from_report(name, &report, &finished);
+            let finished = finish_reserved(&mut doc, &mut report, live_room)?;
+            let mut imported = Imported::from_report(name, &report, &finished);
+            crate::import::note_no_visible_pixels(&mut imported, &doc);
             Ok(Some((doc, imported)))
         }
         Err(e) if e.kind == ErrorKind::NotMine => Ok(None),
@@ -130,8 +152,14 @@ fn read_unattended_with(
 }
 
 /// The reader's own model cap applies during decoding. During the finish, the session's measure of the live model and the simultaneous
-/// evaluator charges share the reservation that remains. The caller retains the old session until the finished drawing is admitted.
-fn finish_reserved(doc: &mut diacraft_doc::Document, report: &diacraft_mxfile::Report, live_room: u64) -> std::result::Result<Finished, DrawioError> {
+/// evaluator charges share the reservation that remains. The caller retains the old session until the finished drawing is admitted. **The library shapes the reader marked are made
+/// instances of their masters first** ([`swap_library_shapes`], S-R50), within the same reservation, and `report` says what was made.
+fn finish_reserved(
+    doc: &mut diacraft_doc::Document,
+    report: &mut diacraft_mxfile::Report,
+    live_room: u64,
+) -> std::result::Result<Finished, DrawioError> {
+    swap_library_shapes(doc, report, live_room);
     let short = || DrawioError {
         kind: ErrorKind::TooBig,
         class: class::OUT_OF_MEMORY,
@@ -142,7 +170,7 @@ fn finish_reserved(doc: &mut diacraft_doc::Document, report: &diacraft_mxfile::R
     if !room.finish_fits(doc) {
         return Err(short());
     }
-    let finished = room.enter(|| finish(doc, report));
+    let finished = room.enter(|| finish(doc, &*report));
     if room.accepted(doc) { Ok(finished) } else { Err(short()) }
 }
 
@@ -156,7 +184,7 @@ const PAGE_LENGTHS: [&str; 8] =
 /// `file.new` does. The units are given as `page.units` gives them: `DrawingScale` holds the code as its unit, and the size, the scale and
 /// the margins of the page sheet are shown in millimetres for a metric unit and in the reader's inches for any other. **Only what the cells are shown in changes, never a
 /// value**, so the pages are as large as they were. The rulers follow `DrawingScale`'s unit.
-fn show_in(doc: &mut diacraft_doc::Document, pages: &[PageUnits], region: Units) {
+pub(crate) fn show_in(doc: &mut diacraft_doc::Document, pages: &[PageUnits], region: Units) {
     let changed: Vec<(u32, &str, diacraft_doc::Cell)> = doc
         .pages
         .iter()
@@ -257,15 +285,7 @@ fn problem(e: &DrawioError, held: &HeldMemory) -> OpenProblem {
 /// refused for memory beside what is held, what is held and what to do.
 fn refused(e: &DrawioError, held: &HeldMemory, reads: u64) -> String {
     if e.class == class::OUT_OF_MEMORY && held.total() > 0 {
-        let head = shown(&format!("not enough memory beside what is open ({}): {}", e.class, e.words), 300);
-        return if reads > 0 {
-            format!(
-                "{head}: another file is being read, and holds {reads} of the {} bytes that reading a file may use at once until it has been read: wait for it to finish, and open this file again",
-                crate::nativefile::open::READ_BUDGET
-            )
-        } else {
-            format!("{head}: {}", held.words_of(crate::nativefile::open::READ_BUDGET))
-        };
+        return crate::nativefile::open::memory_beside(e.class, &e.words, held, reads);
     }
     match e.kind {
         // The reader's words are a sentence of their own: a library of shapes, a text encoding it does not read.
@@ -466,10 +486,10 @@ mod tests {
 
         let cell = r#"<mxCell id="a" vertex="1" parent="1"><mxGeometry x="2" y="3" width="20" height="10" as="geometry"/></mxCell>"#;
         let pages: Vec<_> = (0..6).map(|i| plain_page(&format!("p{i}"), cell)).collect();
-        let read = diacraft_mxfile::read(mxfile(&pages).as_bytes(), &Limits::default()).unwrap();
+        let mut read = diacraft_mxfile::read(mxfile(&pages).as_bytes(), &Limits::default()).unwrap();
         let mut doc = read.doc.clone();
         let walks = whole_walks();
-        let normal = finish_reserved(&mut doc, &read.report, u64::MAX).unwrap();
+        let normal = finish_reserved(&mut doc, &mut read.report, u64::MAX).unwrap();
         assert_eq!(whole_walks() - walks, 1, "one initial model count for all six pages");
         let mut reference = read.doc.clone();
         assert_eq!(normal, finish(&mut reference, &read.report));

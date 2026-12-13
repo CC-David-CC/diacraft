@@ -185,8 +185,8 @@ pub(crate) fn masters_are_named(doc: &Document) -> bool {
 }
 
 /// Whether a sheet no page holds can read one of `cells`, written on such sheets (`diacraft_calc::read_off_the_pages`), asked as [`ask`] asks.
-pub(crate) fn read_off_the_pages(doc: &Document, cells: &[(SheetRef, CellAddr)]) -> bool {
-    ask(|index, budget, options| diacraft_calc::read_off_the_pages(index, doc, cells, budget, options))
+pub(crate) fn read_off_the_pages(doc: &Document, changed: &[(SheetRef, CellAddr)]) -> bool {
+    ask(|index, budget, options| diacraft_calc::read_off_the_pages(index, doc, changed, budget, options))
 }
 
 /// `diacraft_calc::changes_between` for what an editing command changed: with the index of the session that is editing, if one is, which remembers the page it compared last.

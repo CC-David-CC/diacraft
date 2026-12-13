@@ -1,17 +1,20 @@
 //! Search for shapes and Quick Shapes in the Shapes window.
 //!
 //! The box at the top of the window narrows the stencil on view as words are typed, and Enter or the magnifier searches every stencil: the results are a stencil of their own, each
-//! stencil's matches under its name. The Quick Shapes of each stencil stand above a thin divider, the Quick Shapes stencil gathers them, a master is added or taken away with its
-//! right-click menu or by dragging it across the divider, and the AutoConnect flyout offers them.
+//! stencil's matches under its name, the headings and their shapes in the order of the names, four shapes to a heading until More results shows more, and Stop search in the
+//! magnifier's place while they are on view (to -6). The Quick Shapes of each stencil stand above a thin divider, the Quick Shapes
+//! stencil gathers them, a master is added or taken away with its right-click menu or by dragging it across the divider, and the AutoConnect flyout offers them.
 
 use diacraft_ui_egui::edit::autoconnect::{ARROWS_DELAY, FLYOUT_DELAY};
 use diacraft_ui_egui::theme::Tokens;
+use egui::accesskit::Role;
 use egui::epaint::{ClippedPrimitive, Primitive, Vertex};
 use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, Rect, Shape, TouchPhase, vec2};
+use egui_kittest::kittest::{By, Queryable};
 use serde_json::{Value, json};
 
 use crate::editing::{drag_tile_to, edit_window, key, type_text};
-use crate::support::{Rest, Window, click, drag, elements_named, input, move_to, run_command};
+use crate::support::{Rest, TempDir, Window, click, drag, elements_named, input, move_to, run_command};
 
 fn window() -> Window {
     edit_window([1280.0, 900.0])
@@ -88,7 +91,8 @@ fn quick_names(w: &mut Window, stencil: &str) -> Vec<String> {
 
 // ------------------------------------------------------------------------------------------------------------------------------- search
 
-/// Typing narrows the stencil on view as before; Enter searches every stencil, and the results are a stencil of their own, each stencil's matches under its name.
+/// Typing narrows the stencil on view as before; Enter searches every stencil, and the results are a stencil of their own, each stencil's matches under its name: the headings in
+/// the order of the names, four shapes under each until More results shows more.
 #[test]
 fn enter_in_the_box_searches_every_stencil_and_shows_the_results_under_the_stencils_names() {
     let mut w = window();
@@ -106,19 +110,26 @@ fn enter_in_the_box_searches_every_stencil_and_shows_the_results_under_the_stenc
     assert_eq!(s["stencil"], "search", "{s}");
     assert_eq!((s["shapeSearch"]["text"].as_str(), s["shapeSearch"]["mode"].as_str()), (Some("arrow"), Some("all")));
     assert_eq!(s["shapeFilter"], "arrow", "the box keeps the words");
-    let tiles = tile_names(&w);
-    for name in ["Right Arrow", "Bent Arrow", "Four-Way Arrow", "Data Flow"] {
+    // The headings stand in the order of the stencils' names, whether or not a stencil is open.
+    let first =
+        ["Annotations", "Arrow Shapes", "Basic Flowchart", "Basic Shapes", "Blocks", "Blocks Raised", "Blocks With Perspective", "BPMN Shapes"]
+            .map(str::to_owned);
+    assert!(headings(&w).starts_with(&first), "{:?}", headings(&w));
+    // Under a heading, its first four shapes in the order of their names.
+    let tiles = every_tile_name(&w);
+    for name in ["North arrow 1", "North arrow 4", "Arced Line Arrow", "Bent Arrow", "Off-Page Reference"] {
         assert!(tiles.contains(&name.to_owned()), "{name} in {tiles:?}");
     }
-    assert!(!tiles.contains(&"Rectangle".to_owned()));
-    // The matches stand under the name of the stencil that holds them, in the order of the stencils.
-    // (A stencil of the second batch that ships holds matches too: its words come after, in the order of the stencils.)
-    // Basic Shapes' figures and the Off-Page Reference of Basic Flowchart hold "arrow" in their search words, so those stencils come first.
-    let first = ["Basic Shapes".to_owned(), "Basic Flowchart".to_owned(), "Arrow Shapes".to_owned(), "Gane-Sarson".to_owned()];
-    assert!(headings(&w).starts_with(&first), "{:?} {tiles:?}", headings(&w));
-    assert!(rect_of(&w, "shapes.tile.Off-Page Reference").min.y < rect_of(&w, "shapes.group.Arrow Shapes").min.y);
-    assert!(rect_of(&w, "shapes.group.Arrow Shapes").min.y < rect_of(&w, "shapes.tile.Right Arrow").min.y);
-    assert!(rect_of(&w, "shapes.tile.Right Arrow").min.y < rect_of(&w, "shapes.group.Gane-Sarson").min.y);
+    for past in ["Rectangle", "Right Arrow"] {
+        assert!(!tiles.contains(&past.to_owned()), "{past} in {tiles:?}");
+    }
+    assert!(rect_of(&w, "shapes.group.Basic Flowchart").min.y < rect_of(&w, "shapes.tile.Off-Page Reference").min.y);
+    assert!(rect_of(&w, "shapes.tile.Off-Page Reference").max.y < rect_of(&w, "shapes.group.Basic Shapes").min.y);
+    // A heading that holds more than four has More results under its tiles, and one that holds fewer has none.
+    let more = rect_of(&w, "shapes.moreResults.arrows");
+    assert!(rect_of(&w, "shapes.tile.Bent Arrow").max.y <= more.min.y + 1.0);
+    assert!(more.max.y <= rect_of(&w, "shapes.group.Basic Flowchart").min.y + 1.0);
+    assert!(w.state().element("shapes.moreResults.flowchart").is_none());
     // A master of the results drops as any does.
     drag_tile_to(&mut w, "Bent Arrow", 4.0, 4.0);
     let doc = w.state().session().document().unwrap();
@@ -143,38 +154,34 @@ fn the_magnifier_searches_too_and_the_words_are_whole_words() {
     assert!(w.state().element("shapes.empty").is_some(), "the window says so");
     // The whole word finds it, with the box left as it is and searched again.
     run_command(&mut w, "shapes.search", json!({"text": "rectangle"}));
-    // Basic Shapes' rectangles, then Process and the rectangles of Miscellaneous Flowchart, whose search words hold "rectangle" too. Basic Shapes'
-    // Rectangle shares its name with Marketing Diagrams': two tiles of one name are each named by their key.
+    // The stencils in the order of their names, four shapes under each in the order of theirs. Basic Shapes' Rectangle shares its name with Drawing Tool Shapes' and Marketing
+    // Diagrams': tiles of one name are each named by their key.
     let keyed: Vec<String> = elements_named(&w, "shapes.tileId.").into_iter().map(|(name, ..)| name).collect();
     assert!(keyed.iter().any(|k| k == "shapes.tileId.rectangle") && keyed.iter().any(|k| k == "shapes.tileId.marketing.rectangle"), "{keyed:?}");
     assert_eq!(
         tile_names(&w),
         [
-            "Rounded Rectangle",
-            "Round Corner Rectangle",
-            "Single Round Corner Rectangle",
-            "Round Same Side Corner Rectangle",
-            "Round Diagonal Corner Rectangle",
-            "Snip Corner Rectangle",
-            "Single Snip Corner Rectangle",
-            "Snip Same Side Corner Rectangle",
-            "Snip Diagonal Corner Rectangle",
-            "Snip and Round Single Corner Rectangle",
-            "Snip and Round Corner Rectangle",
-            "Process",
-            "Bordered rectangle",
-            "Framed rectangle",
-            "Open rectangle",
-            "Data store 3",
-            // The Drawing Aids masters whose names hold the word: Annotations', Banners' and Drawing Tool Shapes'.
             "Reference rectangle",
             "Rounded Rectangle Banner 1",
             "Rounded Rectangle Banner 2",
-            "Rounded rectangle",
+            "Process",
+            "Round Corner Rectangle",
+            "Round Diagonal Corner Rectangle",
+            "Round Same Side Corner Rectangle",
+            "Chamfered rectangle",
             "Diagonal rectangle",
-            "Chamfered rectangle"
+            "Rounded rectangle",
+            "Bordered rectangle",
+            "Data store 3",
+            "Framed rectangle",
+            "Open rectangle",
         ]
     );
+    // Basic Shapes holds twelve: a press of its More results shows them all.
+    assert!(w.state().element("shapes.moreResults.basic").is_some());
+    run_command(&mut w, "shapes.moreResults", json!({"stencil": "basic"}));
+    assert!(w.state().element("shapes.moreResults.basic").is_none());
+    assert!(tile_names(&w).contains(&"Snip Corner Rectangle".to_owned()));
 }
 
 #[test]
@@ -225,6 +232,10 @@ fn all_of_the_words_is_the_default_and_any_is_a_mode() {
     run_command(&mut w, "shapes.search", json!({"text": "arrow decision"}));
     assert!(every_tile_name(&w).is_empty(), "no master is both");
     run_command(&mut w, "shapes.search", json!({"mode": "any"}));
+    // Right Arrow is past the first four of Arrow Shapes' heading: two presses of its More results show all of them.
+    for _ in 0..2 {
+        run_command(&mut w, "shapes.moreResults", json!({"stencil": "arrows"}));
+    }
     // Basic Flowchart's Decision and UML Activity's, Audit's and Process Improvement's share the name: all are found, each a
     // tile of its own, noted by its master key when its name repeats.
     let tiles = every_tile_name(&w);
@@ -242,10 +253,12 @@ fn clearing_the_words_clears_the_search_and_the_stencil_before_it_is_shown_again
     run_command(&mut w, "window.stencil", json!({"stencil": "flowchart"}));
     search_for(&mut w, "arrow");
     assert_eq!(state(&w)["stencil"], "search");
-    // The cross in the box takes the words out, which resets the search.
-    let clear = rect_of(&w, "shapes.filter.clear").center();
-    click(&mut w, clear);
+    // Taking the words out of the box, so that its prompt shows, resets the search (the box has no cross of its own while Stop search shows).
+    let at = rect_of(&w, "shapes.filter").center();
+    click(&mut w, at);
     w.rest();
+    key(&mut w, Key::A, Modifiers::COMMAND);
+    key(&mut w, Key::Backspace, Modifiers::NONE);
     let s = state(&w);
     assert!(s["shapeSearch"].is_null(), "{s}");
     assert_eq!(s["stencil"], "flowchart", "the stencil that was shown before the search");
@@ -258,23 +271,32 @@ fn clearing_the_words_clears_the_search_and_the_stencil_before_it_is_shown_again
     run_command(&mut w, "shapes.search", json!({"text": ""}));
 }
 
+/// Census, owner ruling (a): the results are no stencil among the others. Putting another stencil on view (a command, More Shapes opening one, a template
+/// that opens others) ends the search; nothing leaves the results in the title list or lets a stencil be on view beside them.
 #[test]
-fn the_results_are_a_title_row_after_quick_shapes_that_close_clears() {
+fn another_stencil_put_on_view_ends_the_search_and_the_results_have_no_title_row() {
     let mut w = window();
     run_command(&mut w, "shapes.search", json!({"text": "arrow"}));
-    run_command(&mut w, "window.stencil", json!({"stencil": "basic"}));
-    assert!(!state(&w)["shapeSearch"].is_null(), "going to another stencil keeps the results");
-    let row = rect_of(&w, "shapes.stencil.Search Results");
-    assert!(rect_of(&w, "shapes.stencil.Quick Shapes").min.y < row.min.y, "Quick Shapes stays first");
-    assert!(row.min.y < rect_of(&w, "shapes.stencil.Basic Shapes").min.y, "then the results");
-    click(&mut w, row.center());
-    w.rest();
+    assert!(w.state().element("shapes.stencil.Search Results").is_none(), "no Search Results title row");
     assert_eq!(state(&w)["stencil"], "search");
     run_command(&mut w, "window.stencil", json!({"stencil": "basic"}));
-    crate::stencil_files::title_menu(&mut w, "Search Results", "close");
-    assert!(state(&w)["shapeSearch"].is_null());
+    let s = state(&w);
+    assert!(s["shapeSearch"].is_null(), "another stencil on view ends the search: {s}");
+    assert_eq!((s["stencil"].as_str(), s["shapeFilter"].as_str()), (Some("basic"), Some("")));
     assert!(w.state().element("shapes.stencil.Search Results").is_none());
-    assert_eq!(state(&w)["stencil"], "basic");
+    assert!(w.state().element("shapes.stencil.Basic Shapes").is_some(), "the title list is back");
+    // What More Shapes does for a stencil that is not open: opens it and shows it.
+    run_command(&mut w, "shapes.search", json!({"text": "arrow"}));
+    run_command(&mut w, "stencil.open", json!({"id": "plumbing"}));
+    run_command(&mut w, "window.stencil", json!({"stencil": "plumbing"}));
+    let s = state(&w);
+    assert!(s["shapeSearch"].is_null(), "{s}");
+    assert_eq!((s["stencil"].as_str(), s["shapeFilter"].as_str()), (Some("plumbing"), Some("")));
+    // A template that opens other stencils shows the first of them, and a search before it is over.
+    run_command(&mut w, "shapes.search", json!({"text": "arrow"}));
+    run_command(&mut w, "file.new", json!({"template": "c4_diagram"}));
+    assert!(state(&w)["shapeSearch"].is_null());
+    assert_ne!(state(&w)["stencil"], "search");
 }
 
 #[test]
@@ -294,16 +316,330 @@ fn a_query_that_is_refused_says_so_in_the_status_bar_and_the_results_stay() {
 }
 
 #[test]
-fn the_results_follow_the_stencils_the_session_has_open() {
+fn the_results_are_in_the_order_of_the_names_whichever_stencils_are_open() {
     let mut w = window();
     run_command(&mut w, "shapes.search", json!({"text": "process"}));
-    // (A stencil of the second batch that ships holds matches too: its words come after, in the order of the stencils.)
-    let first = ["Basic Shapes".to_owned(), "Basic Flowchart".to_owned(), "Gane-Sarson".to_owned()];
+    let first = ["Audit Diagram Shapes", "Basic Flowchart", "Basic Shapes", "BPMN Shapes"].map(str::to_owned);
     assert!(headings(&w).starts_with(&first), "{:?} {:?}", headings(&w), tile_names(&w));
-    // A template that closes the flowchart still finds it: a stencil DiaCraft ships is searched whether or not it is open.
+    // A template that closes the flowchart still finds it, in the same place: a stencil DiaCraft ships is searched whether or not it is open.
     run_command(&mut w, "file.new", json!({"template": "c4_diagram"}));
     run_command(&mut w, "shapes.search", json!({"text": "process"}));
     assert!(headings(&w).starts_with(&first), "{:?}", headings(&w));
+}
+
+// ------------------------------------------------------------------------------------------------------------------------- More results and Stop search
+
+/// A stencil file of a master for each of `names`, written in `dir` and opened in the window.
+fn open_stencil_of(w: &mut Window, dir: &TempDir, file: &str, names: &[String]) {
+    let path = dir.file(file);
+    std::fs::write(&path, crate::stencil_files::masters_named(names)).unwrap();
+    run_command(w, "stencil.open", json!({"path": path.to_str().unwrap()}));
+}
+
+/// A click in the middle of the element, and the window settled.
+fn hit(w: &mut Window, name: &str) {
+    let at = rect_of(w, name).center();
+    click(w, at);
+    w.rest();
+}
+
+/// Whether the window has a button of that accessible name.
+fn has_button(w: &Window, label: &'static str) -> bool {
+    w.query_all(By::new().role(Role::Button).label(label)).next().is_some()
+}
+
+/// A shape of a stencil that is not open is found by its own search words, under its stencil's name (public issue #40): Plumbing's Pump is a `circulator`.
+#[test]
+fn a_word_of_a_shapes_own_finds_it_under_its_stencils_name() {
+    let mut w = window();
+    search_for(&mut w, "circulator");
+    let s = state(&w);
+    assert_eq!(s["stencil"], "search", "{s}");
+    assert_eq!(s["shapeSearch"]["matches"], 3, "{s}");
+    assert_eq!(headings(&w), ["Plumbing", "VHF-UHF-SHF"]);
+    assert_eq!(tile_names(&w), ["Pump", "Circulator fixed", "Circulator reversible"]);
+    // A shape of them drops as any does.
+    drag_tile_to(&mut w, "Pump", 4.0, 4.0);
+    let doc = w.state().session().document().unwrap();
+    let page = doc.pages.get(0).unwrap();
+    assert_eq!(page.shapes.len(), 1);
+    assert_eq!(doc.master(page.shapes.get(0).unwrap().master.unwrap()).unwrap().name.as_deref(), Some("Pump"));
+}
+
+/// A shape of a bundled stencil that is closed (a crop, the electrical clipart) is found by its own name, listed under its stencil's heading with its own picture, and dragged to the
+/// page. The stencil stays closed.
+#[test]
+fn a_shape_of_a_closed_bundled_stencil_has_its_picture_and_drops() {
+    let mut w = window();
+    search_for(&mut w, "borage");
+    let s = state(&w);
+    assert_eq!(s["shapeSearch"]["matches"], 1, "{s}");
+    assert_eq!(headings(&w), ["Flowers"]);
+    assert_eq!(tile_names(&w), ["Borage"]);
+    let master = {
+        let found = w.state_mut().execute("stencil.search", &json!({"text": "borage"})).unwrap();
+        found["results"][0]["masters"][0]["id"].as_str().unwrap().to_owned()
+    };
+    w.rest();
+    assert_eq!(w.state().tile_art(Some("crops-flowers"), &master), Some("icon"), "the picture is the file's own");
+    drag_tile_to(&mut w, "Borage", 4.0, 4.0);
+    let doc = w.state().session().document().unwrap();
+    let page = doc.pages.get(0).unwrap();
+    assert_eq!(page.shapes.len(), 1);
+    assert_eq!(doc.master(page.shapes.get(0).unwrap().master.unwrap()).unwrap().name.as_deref(), Some("Borage"));
+    let stencils = w.state().session().stencils();
+    assert!(stencils.bundled_open("crops-flowers").is_none(), "the drop opened no stencil");
+    assert!(!stencils.open_builtins().contains(&"crops-flowers"));
+}
+
+/// `flower` finds the Flowers shapes before the stencil is opened.
+#[test]
+fn flower_lists_the_flowers_stencil_while_it_is_closed() {
+    let mut w = edit_window([1280.0, 1600.0]);
+    search_for(&mut w, "flower");
+    assert!(headings(&w).contains(&"Flowers".to_owned()), "{:?}", headings(&w));
+    assert!(tile_names(&w).contains(&"Borage".to_owned()), "{:?}", tile_names(&w));
+    assert!(w.state().session().stencils().bundled_open("crops-flowers").is_none());
+}
+
+/// Public issue #40: `plumbing` finds the shapes of Plumbing, none of which says the word in its name, by the stencil's subject words: one heading with its first
+/// four shapes, twenty after a press of More results and all twenty-two after a second.
+#[test]
+fn a_stencils_subject_word_finds_its_shapes_under_its_heading() {
+    let mut w = edit_window([1280.0, 1600.0]);
+    search_for(&mut w, "plumbing");
+    let s = state(&w);
+    assert_eq!(s["shapeSearch"]["matches"], 22, "{s}");
+    assert_eq!(headings(&w), ["Plumbing"]);
+    let four = ["Basin", "Basin(side)", "Bath", "Bath (side)"];
+    assert_eq!(tile_names(&w), four);
+    hit(&mut w, "shapes.moreResults.plumbing");
+    let twenty = tile_names(&w);
+    assert_eq!((twenty.len(), twenty.last().map(String::as_str)), (20, Some("Toilet 2")), "{twenty:?}");
+    assert_eq!(&twenty[..4], four, "the first four keep their places");
+    hit(&mut w, "shapes.moreResults.plumbing");
+    let all = tile_names(&w);
+    assert_eq!(all.len(), 22, "{all:?}");
+    assert_eq!(&all[20..], ["Towel rail", "Water surface"]);
+    assert!(w.state().element("shapes.moreResults.plumbing").is_none());
+}
+
+/// The window's half: the headings stand in the order of the names, whatever order the person has put the stencils in.
+#[test]
+fn a_stencil_moved_to_the_top_of_the_titles_stands_in_its_place_by_name() {
+    let mut w = window();
+    run_command(&mut w, "stencil.open", json!({"id": "plumbing"}));
+    run_command(&mut w, "shapes.moveStencil", json!({"id": "plumbing", "to": 0}));
+    run_command(&mut w, "shapes.search", json!({"text": "circulator vessel", "mode": "any"}));
+    assert_eq!(headings(&w), ["Equipment - Heat Exchangers", "Equipment - Vessels", "HVAC Equipment", "Plumbing", "VHF-UHF-SHF"]);
+    assert!(rect_of(&w, "shapes.group.Equipment - Vessels").min.y < rect_of(&w, "shapes.group.Plumbing").min.y);
+}
+
+/// Four shapes to a heading, More results where it holds more, twenty after a press and all after a second; a new search starts every heading at four.
+#[test]
+fn more_results_shows_twenty_then_the_rest_and_a_new_search_starts_at_four() {
+    let dir = TempDir::new("search-more");
+    let mut w = edit_window([1280.0, 1600.0]);
+    open_stencil_of(&mut w, &dir, "gadgets.vssx", &(1..=30).map(|n| format!("Gadget {n}")).collect::<Vec<_>>());
+    open_stencil_of(&mut w, &dir, "widgets.vssx", &(1..=4).map(|n| format!("Widget {n}")).collect::<Vec<_>>());
+    run_command(&mut w, "shapes.search", json!({"text": "gadget widget", "mode": "any"}));
+    // Conceptual Web Site Shapes' Page element is a widget by its search words.
+    assert_eq!(headings(&w), ["Conceptual Web Site Shapes", "gadgets", "widgets"]);
+    let named = |w: &Window, start: &str| tile_names(w).into_iter().filter(|name| name.starts_with(start)).collect::<Vec<_>>();
+    let four = ["Gadget 1", "Gadget 10", "Gadget 11", "Gadget 12"];
+    assert_eq!(named(&w, "Gadget"), four);
+    assert_eq!(named(&w, "Widget"), ["Widget 1", "Widget 2", "Widget 3", "Widget 4"]);
+    assert!(w.state().element("shapes.moreResults.file-1").is_some());
+    assert!(w.state().element("shapes.moreResults.file-2").is_none(), "a heading of four has no More results");
+    hit(&mut w, "shapes.moreResults.file-1");
+    let twenty = named(&w, "Gadget");
+    assert_eq!(twenty.len(), 20, "{twenty:?}");
+    assert_eq!(&twenty[..4], four, "the first four keep their places");
+    assert!(w.state().element("shapes.moreResults.file-1").is_some());
+    hit(&mut w, "shapes.moreResults.file-1");
+    assert_eq!(named(&w, "Gadget").len(), 30);
+    assert!(w.state().element("shapes.moreResults.file-1").is_none());
+    // A program is told in words when a heading has nothing more, or is no heading.
+    let e = w.state_mut().execute("shapes.moreResults", &json!({"stencil": "file-2"})).unwrap_err().to_string();
+    assert!(e.contains("every search result"), "{e}");
+    let e = w.state_mut().execute("shapes.moreResults", &json!({"stencil": "nothing"})).unwrap_err().to_string();
+    assert!(e.contains("no search results are under"), "{e}");
+    let e = w.state_mut().execute("shapes.moreResults", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("stencil"), "{e}");
+    // A change of mode and a new search start at four again.
+    run_command(&mut w, "shapes.search", json!({"mode": "any"}));
+    assert_eq!(named(&w, "Gadget"), four);
+    run_command(&mut w, "shapes.moreResults", json!({"stencil": "file-1"}));
+    run_command(&mut w, "shapes.search", json!({"text": "gadget widget"}));
+    assert_eq!(named(&w, "Gadget"), four);
+    run_command(&mut w, "shapes.search", json!({"text": ""}));
+    assert!(w.state().command_enabled("shapes.moreResults").is_err(), "no search, no more results");
+}
+
+/// More results takes the keyboard in the Tab order, and Enter and Space press it. Where the row goes with the press, the keyboard moves to the first shape it showed.
+#[test]
+fn more_results_takes_the_keyboard_and_enter_and_space_press_it() {
+    let dir = TempDir::new("search-more-keys");
+    let mut w = edit_window([1280.0, 1600.0]);
+    open_stencil_of(&mut w, &dir, "gadgets.vssx", &(1..=30).map(|n| format!("Gadget {n}")).collect::<Vec<_>>());
+    search_for(&mut w, "gadget");
+    hit(&mut w, "shapes.tile.Gadget 1");
+    key(&mut w, Key::Tab, Modifiers::NONE);
+    assert_eq!(state(&w)["shapesFocus"], "moreResults:file-1");
+    key(&mut w, Key::Enter, Modifiers::NONE);
+    assert_eq!(tile_names(&w).len(), 20);
+    assert_eq!(state(&w)["shapesFocus"], "moreResults:file-1", "the row stays and keeps the keyboard");
+    key(&mut w, Key::Space, Modifiers::NONE);
+    w.rest();
+    assert_eq!(tile_names(&w).len(), 30);
+    // In the order of the names the twenty-first is Gadget 28.
+    assert_eq!(state(&w)["shapesFocus"], "tile:28", "the first shape the press showed");
+    assert!(w.state().session().document().unwrap().pages.get(0).unwrap().shapes.is_empty(), "no key reached the drawing");
+}
+
+/// While the results are on view the magnifier is Stop search and the box has no cross; a press takes the results away, empties the box and shows the stencil
+/// that was on view. Nothing found says No matches.
+#[test]
+fn stop_search_takes_the_results_away_and_nothing_found_says_no_matches() {
+    let mut w = window();
+    assert!(has_button(&w, "Start search") && !has_button(&w, "Stop search"));
+    search_for(&mut w, "arrow");
+    assert!(has_button(&w, "Stop search") && !has_button(&w, "Start search"));
+    assert!(w.state().element("shapes.filter.clear").is_none(), "the box has no cross while Stop search shows");
+    hit(&mut w, "shapes.search.button");
+    let s = state(&w);
+    assert!(s["shapeSearch"].is_null(), "{s}");
+    assert_eq!((s["stencil"].as_str(), s["shapeFilter"].as_str()), (Some("basic"), Some("")));
+    assert!(texts(&w).iter().any(|(text, _)| text == "Search shapes"), "the box shows its prompt again");
+    assert!(has_button(&w, "Start search"));
+    search_for(&mut w, "zzzz");
+    let words = texts(&w);
+    let line = |wanted: &str| words.iter().find(|(text, _)| text == wanted).map(|(_, r)| r.min.y).unwrap_or_else(|| panic!("{wanted}: {words:?}"));
+    assert!(line("No matches") < line("Try fewer words, or the other spelling of one."));
+    assert!(has_button(&w, "Stop search"));
+}
+
+/// The box empties and the magnifier is back with the search: no other stencil can be on view while the results are, so the box never holds the words of a search over another stencil.
+#[test]
+fn the_box_is_empty_and_has_its_magnifier_once_another_stencil_ended_the_search() {
+    let mut w = window();
+    search_for(&mut w, "arrow");
+    assert!(has_button(&w, "Stop search") && w.state().element("shapes.filter.clear").is_none());
+    run_command(&mut w, "window.stencil", json!({"stencil": "basic"}));
+    assert!(state(&w)["shapeSearch"].is_null(), "the search is over");
+    assert_eq!((has_button(&w, "Stop search"), has_button(&w, "Start search")), (false, true));
+    assert_eq!(state(&w)["shapeFilter"], "");
+    assert!(w.state().element("shapes.filter.clear").is_none(), "the box is empty");
+    // Words typed narrow the stencil, and the box has its clear cross again.
+    run_command(&mut w, "window.shapeFilter", json!({"query": "tri"}));
+    assert!(w.state().element("shapes.filter.clear").is_some());
+    assert!(state(&w)["shapeSearch"].is_null());
+}
+
+// ------------------------------------------------------------------------------------------------------------------------- the results take the list's place
+
+/// The title rows as the window lists them, from the top: the Quick Shapes row, then each stencil's.
+fn title_rows(w: &Window) -> Vec<String> {
+    let mut rows = elements_named(w, "shapes.stencil.");
+    rows.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
+    rows.into_iter().map(|(n, ..)| n.trim_start_matches("shapes.stencil.").to_owned()).collect()
+}
+
+/// Census, owner ruling (a): while a search is on, the results stand where the title list and the open stencil's tiles stood. No title row (the open
+/// stencil's, Quick Shapes', or a Search Results one) is drawn, nor the divider that sizes the list; a stencil is on view only as the heading of its results.
+#[test]
+fn a_search_takes_the_place_of_the_stencil_list_and_shows_no_title_row() {
+    let mut w = window();
+    run_command(&mut w, "stencil.open", json!({"id": "plumbing"}));
+    run_command(&mut w, "window.stencil", json!({"stencil": "flowchart"}));
+    let before = title_rows(&w);
+    assert!(
+        before.len() >= 4 && before.contains(&"Quick Shapes".to_owned()) && before.contains(&"Basic Shapes".to_owned()),
+        "the list holds several stencils: {before:?}"
+    );
+    let more = rect_of(&w, "shapes.more");
+    search_for(&mut w, "arrow");
+    assert_eq!(state(&w)["stencil"], "search");
+    assert!(title_rows(&w).is_empty(), "no title row while the search is on: {:?}", title_rows(&w));
+    for gone in ["shapes.titles", "shapes.divider", "shapes.stencil.Search Results", "shapes.stencil.Quick Shapes", "shapes.stencil.Basic Shapes"] {
+        assert!(w.state().element(gone).is_none(), "{gone} is not drawn during a search");
+    }
+    // Basic Shapes shows only as a heading of its results, and the box and More Shapes stay where they were.
+    assert!(headings(&w).contains(&"Basic Shapes".to_owned()), "{:?}", headings(&w));
+    assert_eq!(rect_of(&w, "shapes.more"), more, "More Shapes stays");
+    assert!(w.state().element("shapes.filter").is_some());
+    // The results begin where the title list began: under More Shapes, with the gallery's own padding and no list between.
+    let first = headings(&w).into_iter().next().expect("a heading");
+    let top = rect_of(&w, &format!("shapes.group.{first}")).min.y;
+    assert!(top - more.max.y < 40.0, "the first heading ({top}) stands under More Shapes ({}) with no list between", more.max.y);
+}
+
+/// Stop search brings the list back as it was: the same title rows in the same order, the same stencil on view, its tiles, and the box empty, at a wide window and a narrow one.
+#[test]
+fn stop_search_brings_back_the_same_title_rows_and_the_same_stencil() {
+    for size in [[1280.0, 900.0], [640.0, 520.0]] {
+        let mut w = edit_window(size);
+        run_command(&mut w, "stencil.open", json!({"id": "plumbing"}));
+        run_command(&mut w, "window.stencil", json!({"stencil": "flowchart"}));
+        w.rest();
+        let (rows, tiles, shown) = (title_rows(&w), every_tile_name(&w), state(&w)["stencil"].clone());
+        assert!(rows.len() >= 3, "{size:?}: {rows:?}");
+        assert_eq!(shown, "flowchart");
+        search_for(&mut w, "arrow");
+        assert!(title_rows(&w).is_empty(), "{size:?}: {:?}", title_rows(&w));
+        hit(&mut w, "shapes.search.button");
+        let s = state(&w);
+        assert!(s["shapeSearch"].is_null(), "{size:?}: {s}");
+        assert_eq!((s["stencil"].clone(), s["shapeFilter"].as_str()), (shown, Some("")), "{size:?}");
+        assert_eq!(title_rows(&w), rows, "{size:?}: the same title rows in the same order");
+        assert_eq!(every_tile_name(&w), tiles, "{size:?}: the same tiles");
+        assert!(w.state().element("shapes.titles").is_some() && w.state().element("shapes.divider").is_some());
+        assert!(has_button(&w, "Start search") && !has_button(&w, "Stop search"));
+    }
+}
+
+/// Census: a shape dragged out of the results is one shape on the page, the results stay on view, and its stencil gains no title row, during the search or after Stop search.
+#[test]
+fn a_drop_from_the_results_keeps_them_on_view_and_adds_no_title_row() {
+    let mut w = window();
+    let before = title_rows(&w);
+    search_for(&mut w, "arrow");
+    drag_tile_to(&mut w, "Bent Arrow", 4.0, 4.0);
+    let doc = w.state().session().document().unwrap();
+    assert_eq!(doc.pages.get(0).unwrap().shapes.len(), 1, "one shape dropped");
+    assert!(!state(&w)["shapeSearch"].is_null(), "the results stay on view");
+    assert_eq!(state(&w)["stencil"], "search");
+    assert!(title_rows(&w).is_empty(), "no title row appeared during the search: {:?}", title_rows(&w));
+    assert!(w.state().element("shapes.tile.Bent Arrow").is_some(), "its tile is still in the results");
+    hit(&mut w, "shapes.search.button");
+    assert_eq!(title_rows(&w), before, "the stencil of the shape has no title row after Stop search either");
+}
+
+/// Pictures of the Shapes window before a search, while it is on and after Stop search, at a wide and a narrow window, written to the folder `SEARCHVIEW_SHOTS` names. Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the Shapes window to SEARCHVIEW_SHOTS, for a person to look at"]
+fn a_look_at_the_search_view() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("SEARCHVIEW_SHOTS").expect("SEARCHVIEW_SHOTS names the folder to write to"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (tag, size) in [("wide", [1280.0_f32, 900.0]), ("narrow", [640.0, 520.0])] {
+        let textures = Textures::default();
+        let app = diacraft_ui_egui::DiacraftApp::new(diacraft_testkit::fixtures::landscape_session(), None)
+            .with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+        let mut w = crate::support::fast_window_with(app, size, textures.clone());
+        w.rest();
+        run_command(&mut w, "view.zoom", json!({"percent": 100}));
+        run_command(&mut w, "stencil.open", json!({"id": "plumbing"}));
+        run_command(&mut w, "window.stencil", json!({"stencil": "flowchart"}));
+        w.rest();
+        save_png(&dir.join(format!("{tag}-1-before.png")), paint(&w, &textures));
+        search_for(&mut w, "arrow");
+        w.rest();
+        save_png(&dir.join(format!("{tag}-2-during.png")), paint(&w, &textures));
+        hit(&mut w, "shapes.search.button");
+        save_png(&dir.join(format!("{tag}-3-after.png")), paint(&w, &textures));
+        assert_eq!(w.state().ui_panics(), 0);
+    }
 }
 
 // ------------------------------------------------------------------------------------------------------------------------- Quick Shapes

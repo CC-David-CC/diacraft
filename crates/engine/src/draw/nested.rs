@@ -168,6 +168,36 @@ pub(crate) fn tie_to_group(doc: &mut Document, group_id: u32, group: &ShapeRef, 
     Ok(outcomes.into_iter().filter(|outcome| *outcome == WriteOutcome::Written).count())
 }
 
+/// Makes each size and pin cell of `members`, shapes that are leaving the group `group_id`, whose own formula is a tie to that group's size the number it holds:
+/// the shape would go on following a group it is not in (Remove from Group). Any other formula is kept, as in [`tie_to_group`]. → how many cells were written.
+pub(super) fn untie(doc: &mut Document, group_id: u32, members: &[ShapeRef]) -> Result<usize, Problem> {
+    let mut writes: Vec<(SheetRef, CellWrite)> = Vec::new();
+    {
+        let reader = Reader::new(doc);
+        for at in members {
+            note_work(1);
+            let Some(shape) = doc.shape(at) else { continue };
+            let sheet = SheetRef::Shape(at.clone());
+            for name in ["Width", "Height", "PinX", "PinY", "LocPinX", "LocPinY"] {
+                note_work(1);
+                let local = shape.sheet.cells.get(&CellName::new(name));
+                if !matches!(local.map(|cell| &cell.formula), Some(FormulaSlot::Local(f)) if is_tie_to(&f.source, group_id)) {
+                    continue;
+                }
+                let addr = CellAddr::direct(name);
+                let found = reader.resolver().resolve(&sheet, &addr);
+                let Some(cell) = held_cell(local, found.as_ref().and_then(|f| f.value.cell)) else { continue };
+                writes.push((sheet.clone(), CellWrite { addr, edit: CellEdit::Cell(cell), origin: WriteOrigin::Drawing }));
+            }
+        }
+    }
+    if writes.is_empty() {
+        return Ok(0);
+    }
+    let outcomes = doc.write_batch(writes)?;
+    Ok(outcomes.into_iter().filter(|outcome| *outcome == WriteOutcome::Written).count())
+}
+
 /// A cell of a member that is a tie to its group (`Sheet.<group>!Width*<factor>`): where it is and which of the group's cells it follows.
 #[derive(Clone, Debug)]
 pub(super) struct Tie {

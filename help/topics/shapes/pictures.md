@@ -2,7 +2,7 @@
 id: pictures
 title: Add pictures and SVG drawings
 summary: Put a picture or an SVG drawing on the page, by dropping a file or from Insert, and turn an SVG into shapes you can edit.
-keywords: picture, image, photo, logo, insert, drop, drag, file, png, jpeg, gif, bmp, tiff, emf, wmf, svg, svgz, vector, convert to group, shapes
+keywords: picture, image, photo, logo, insert, drop, drag, file, png, jpeg, gif, bmp, tiff, emf, wmf, svg, svgz, vector, convert to group, shapes, transparent, see-through, invisible
 site: no
 ---
 A picture becomes a shape on the page, which you can move, size and turn like other shapes. DiaCraft takes PNG, JPEG, GIF, BMP, TIFF, EMF, WMF, SVG and SVGZ files, and tells them apart by their bytes, not by their names.
@@ -16,6 +16,10 @@ The picture goes to the middle of the page, selected, as one step of Undo. It ha
 
 A GIF and a TIFF are kept as they are and shown as a placeholder.
 
+A BMP whose pixels are all see-through shows nothing. In a 32-bit BMP the fourth byte of each pixel is how see-through it is, so a file that leaves that byte at 0 everywhere has no visible pixels. DiaCraft keeps such a picture as it is, and says so when you insert it, paste it or open a drawing that shows it.
+
+The other rows of the Pictures menu, **Stock Images** and **Online Pictures**, are not available yet, and neither are **Icons**, **Chart** and **CAD Drawing** beside it in the Illustrations group. For icons, use the icon stencils of the Shapes window: see [Add icons to a drawing](topic:icons).
+
 ## Drop a picture file {#drop}
 
 Drag a picture file from your file manager onto the open drawing. DiaCraft places it on the page you see, selected, and asks nothing, since your drawing stays as it is. In the web app the picture goes where you let it go. In the desktop app it goes to the middle of the part of the page in view.
@@ -28,7 +32,7 @@ An SVG goes in as a picture, drawn as DiaCraft draws a pasted SVG. An SVGZ is un
 
 [Open](cmd:window.openView) also takes an `.svg` or `.svgz` file: it starts a new drawing with the picture in the middle of the page.
 
-A copied SVG file pastes as a picture. SVG that a program puts on the clipboard pastes as shapes, as [Copy and paste shapes](topic:copy-and-paste) says.
+A copied SVG file pastes as a picture. SVG that a program puts on the clipboard pastes as shapes, as [Paste from other programs](topic:paste-from-other-programs) says.
 
 ## Turn an SVG into shapes {#convert}
 

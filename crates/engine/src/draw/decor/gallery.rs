@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 
+use diacraft_doc::cells_of;
 use diacraft_doc::{Cell, CellAddr, CellName, Document, Row, RowKey, Rows, Section, Shape, ShapeList, ShapeType, Sheet, TextPart, Value};
 
 use super::borders::MARGIN;
@@ -94,7 +95,7 @@ fn set(sheet: &mut Sheet, addr: &CellAddr, cell: Cell) {
 
 /// A row of a named section, made whole.
 fn named_row(name: &str, cells: Vec<(&str, Cell)>) -> Arc<Row> {
-    Arc::new(Row { name: Some(Arc::from(name)), cells: cells.into_iter().map(|(n, c)| (CellName::new(n), c)).collect(), ..Row::default() })
+    Arc::new(Row { name: Some(Arc::from(name)), cells: cells_of(cells.into_iter().map(|(n, c)| (CellName::new(n), c))), ..Row::default() })
 }
 
 /// The `User` rows of a design's group.
@@ -192,10 +193,11 @@ pub(super) fn footer_shape(id: u32, group: u32, which: Footer, design: &Design, 
     };
     let row = Arc::new(Row {
         ix: Some(0),
-        cells: [("Value", Cell::with_formula(formula, value)), ("Format", cell_text(picture)), ("Type", cell_number(kind))]
-            .into_iter()
-            .map(|(n, c)| (CellName::new(n), c))
-            .collect(),
+        cells: cells_of(
+            [("Value", Cell::with_formula(formula, value)), ("Format", cell_text(picture)), ("Type", cell_number(kind))]
+                .into_iter()
+                .map(|(n, c)| (CellName::new(n), c)),
+        ),
         ..Row::default()
     });
     let fields = Section { rows: Rows::from(vec![row]), ..Section::new("Field", None) };

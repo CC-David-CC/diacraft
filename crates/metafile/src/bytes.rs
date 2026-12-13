@@ -92,3 +92,6 @@ impl<'a> Bytes<'a> {
 pub(crate) fn decode_utf16(units: &[u16]) -> Vec<char> {
     char::decode_utf16(units.iter().copied()).map(|r| r.unwrap_or('\u{FFFD}')).collect()
 }
+
+#[cfg(kani)]
+mod kani_k3;

@@ -150,7 +150,7 @@ fn the_align_menu_opens_from_the_folded_arrange_card_and_an_entry_runs() {
 // ---- a split button -------------------------------------------------------------------------------------------------------------------------
 
 /// Paste is a split button: its icon runs Paste and the label with its arrow under the icon opens a menu. In the card of the folded Clipboard group the arrow
-/// opens the menu over the card and Paste Duplicate runs from it (and closes both); the icon runs its command and closes the card too (a command
+/// opens the menu over the card and its Duplicate runs from it (and closes both); the icon runs its command and closes the card too (a command
 /// run from a card closes it, so the icon and the entry of one split button agree).
 #[test]
 fn a_split_button_in_a_folded_card_opens_its_menu_and_its_icon_runs_its_command() {
@@ -162,12 +162,12 @@ fn a_split_button_in_a_folded_card_opens_its_menu_and_its_icon_runs_its_command(
     // The arrow: the menu.
     hit(&mut w, FOLD_CLIPBOARD);
     assert!(drawn(&w, "ribbon.Home.PasteMenu.menu"), "the card has the split button");
-    assert!(w.state().element("ribbon.Home.PasteMenu.menu").is_some_and(|e| e.enabled), "its menu part works: Paste Duplicate can run on a shape");
+    assert!(w.state().element("ribbon.Home.PasteMenu.menu").is_some_and(|e| e.enabled), "its menu part works: Duplicate can run on a shape");
     hit(&mut w, "ribbon.Home.PasteMenu.menu");
     assert!(w.state().element("menu.PasteDuplicate").is_some_and(|e| e.enabled), "the menu is open over the card");
     assert!(drawn(&w, "ribbon.Home.PasteMenu"), "the card is under it");
     hit(&mut w, "menu.PasteDuplicate");
-    assert_eq!(shape_ids(&w).len(), 3, "Paste Duplicate ran");
+    assert_eq!(shape_ids(&w).len(), 3, "Duplicate ran");
     assert_eq!(menu_parts(&w), 0);
     assert!(!drawn(&w, "ribbon.Home.PasteMenu"), "an entry closed the menu and the card");
 

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use diacraft_calc::{Budget, CellAddress, EvalCtx, EvalOptions, Value as Calc};
 use diacraft_doc::{
     Cell, CellAddr, CellName, Document, Links, Master, Owner, Page, Resolver, Row, RowKey, Section, SectionKey, Shape, ShapeType, SharedVec, Sheet,
     SheetRef, Text, TextPart, Value,
@@ -752,6 +753,114 @@ fn cls_v18_a_dropped_class_comes_back_from_a_diacraft_save() {
     assert!(dir.read("dropped.diacraft") == first, "saved again with no edit: the same bytes");
 }
 
+// ---- the quick-style cells in each format ------------------------------------------------------------------------------------------------------------
+
+/// What the shapes `ids` say of their quick style: the number, or the colour, of each cell names, and the formula where it has one.
+fn quick_style_says(d: &Document, ids: &[u32]) -> Vec<String> {
+    let cells = [
+        CellAddr::in_row("Character", None, RowKey::Ix(0), "Color"),
+        CellAddr::direct("FillForegndTrans"),
+        CellAddr::direct("QuickStyleType"),
+        CellAddr::direct("QuickStyleVariation"),
+        CellAddr::direct("QuickStyleLineMatrix"),
+        CellAddr::direct("QuickStyleFillMatrix"),
+        CellAddr::direct("QuickStyleEffectsMatrix"),
+        CellAddr::in_section("Geometry", Some(0), "NoLine"),
+    ];
+    let mut said = Vec::new();
+    for id in ids {
+        let at = SheetRef::Shape(d.find_shape(Owner::Page(1), *id).unwrap());
+        for addr in &cells {
+            let mut ctx = EvalCtx::new(EvalOptions::default(), Budget::default());
+            let value = match diacraft_calc::evaluate(d, &CellAddress::new(at.clone(), addr.clone()), &mut ctx) {
+                Calc::Number(q) => format!("{:.6}", q.stored),
+                Calc::Color(c) => format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b),
+                _ => "no value".to_owned(),
+            };
+            let formula = Resolver::new(d).resolve(&at, addr).and_then(|f| f.formula.cell).and_then(|c| c.formula.text()).map(str::to_owned);
+            said.push(format!("shape {id}, {addr:?}: {value} {formula:?}"));
+        }
+    }
+    said
+}
+
+/// The number the cell `name` of the shape `id` holds, and -1 where it holds none.
+fn quick_number(d: &Document, id: u32, name: &str) -> f64 {
+    let at = SheetRef::Shape(d.find_shape(Owner::Page(1), id).unwrap());
+    let held = Resolver::new(d).resolve(&at, &CellAddr::direct(name)).and_then(|f| f.value.cell);
+    held.and_then(|c| c.value.as_ref()).and_then(|v| v.number()).unwrap_or(-1.0)
+}
+
+#[test]
+fn uc_r30_the_quick_style_cells_and_the_colours_come_back_from_each_format() {
+    for ext in ["vsdx", "odg", "diacraft"] {
+        let mut s = Session::isolated();
+        run(&mut s, "file.new", json!({"template": "uml_class", "units": "metric"}));
+        let class = run(&mut s, "shape.drop", json!({"master": "uml-class.class", "stencil": "uml-class", "page": 1, "x": 4.0, "y": 6.0}));
+        let class = u32::try_from(class["id"].as_u64().unwrap()).unwrap();
+        let ids: Vec<u32> = std::iter::once(class).chain(listed(&mut s, class)).collect();
+        let want = quick_style_says(doc(&s), &ids);
+        let dir = Dir::new();
+        let path = dir.path(&format!("colours.{ext}"));
+        run(&mut s, "file.save_as", json!({ "path": path }));
+        let back = reopened(&path);
+        let d = doc(&back);
+        assert_eq!(quick_style_says(d, &ids), want, "{ext}");
+        // The measured cells are the ones that came back: the Member's, the Separator's and the classifier's formulas.
+        let (member, separator) = (ids[1], ids[2]);
+        assert_eq!((quick_number(d, member, "QuickStyleVariation"), quick_number(d, member, "FillForegndTrans")), (6.0, 1.0), "{ext}: the Member");
+        assert_eq!(quick_number(d, separator, "QuickStyleType"), 1.0, "{ext}: the Separator");
+        let at = SheetRef::Shape(d.find_shape(Owner::Page(1), class).unwrap());
+        for addr in [CellAddr::in_row("Character", None, RowKey::Ix(0), "Color"), CellAddr::direct("FillForegndTrans")] {
+            let formula = Resolver::new(d).resolve(&at, &addr).and_then(|f| f.formula.cell).and_then(|c| c.formula.text());
+            assert_eq!(formula, Some("THEMEVAL()"), "{ext}: the classifier's {addr:?}");
+        }
+    }
+}
+
+/// Census, the owner's ruling (a): a Class with its Members, glued to an Interface by an association, saved as `.odg`, opened again and saved as `.odg` again: neither save
+/// says a difference, and no Member comes back with a `FillBkgndTrans` (the reader gives a solid fill's one `draw:opacity` to the marks' cell alone) or with a changed `FillForegndTrans`.
+#[test]
+fn a_glued_class_with_members_saved_as_odg_twice_says_no_difference_and_its_members_read_back_with_no_ground_share() {
+    let mut s = Session::isolated();
+    run(&mut s, "file.new", json!({"template": "uml_class", "units": "metric"}));
+    let mut drop = |master: &str, x: f64, y: f64| {
+        let made = run(&mut s, "shape.drop", json!({"master": master, "stencil": "uml-class", "page": 1, "x": x, "y": y}));
+        u32::try_from(made["id"].as_u64().unwrap()).unwrap()
+    };
+    let (class, interface) = (drop("uml-class.class", 4.0, 6.0), drop("uml-class.interface", 8.0, 3.0));
+    run(&mut s, "connector.add", json!({"page": 1, "from": {"id": class, "point": 1}, "to": {"id": interface, "point": 0}}));
+    // The Members of both classifiers (the items that are neither a Separator nor a part): the ones whose quick-style variation is the Member's 6.
+    let members = |s: &mut Session| -> Vec<u32> {
+        let mut found = Vec::new();
+        for list in [class, interface] {
+            for id in listed(s, list) {
+                if quick_number(doc(s), id, "QuickStyleVariation") == 6.0 {
+                    found.push(id);
+                }
+            }
+        }
+        found
+    };
+    let ids = members(&mut s);
+    assert!(ids.len() >= 4, "two Members in each classifier: {ids:?}");
+    for id in &ids {
+        assert!(quick_number(doc(&s), *id, "FillBkgndTrans") < 0.5, "Member {id} of the session reads a fill background that is not clear");
+    }
+    let dir = Dir::new();
+    let first = dir.path("members.odg");
+    let said = run(&mut s, "file.save_as", json!({ "path": first }));
+    assert_eq!(said["checked"]["classes"], json!([]), "the first save reads back as the drawing is: {said}");
+    let mut back = reopened(&first);
+    for id in &ids {
+        assert_eq!(quick_number(doc(&back), *id, "FillForegndTrans"), 1.0, "Member {id}: the marks' share is the file's 100 %");
+        assert!(quick_number(doc(&back), *id, "FillBkgndTrans") < 0.5, "Member {id} read back with a fill background that is not clear");
+    }
+    let second = dir.path("members-again.odg");
+    let said = run(&mut back, "file.save_as", json!({ "path": second }));
+    assert_eq!(said["checked"]["classes"], json!([]), "the file read again, saved again: {said}");
+}
+
 /// With the reference's own form: what its `.vsdx` held is the same after each format, and a second save with no edit gives the same bytes.
 #[test]
 fn a_reference_class_comes_back_from_odg_and_diacraft_and_a_second_save_is_no_edit() {
@@ -936,7 +1045,7 @@ fn cls_v26_a_new_drop_into_a_one_shape_class_drawing_adds_a_second_master_and_le
     assert_new_drop_beside(&mut s, &dir, CLASS);
 }
 
-/// A drop of the new Class into a drawing that holds an old one (`BaseID` ordinal 1) adds a document master of ordinal 20, makes a classifier of four parts with three
+/// A drop of the new Class into a drawing that holds an old one (`BaseID` ordinal 1) adds a document master of ordinal 42, makes a classifier of four parts with three
 /// items, and leaves the old master and the old instance as they were; the `.diacraft` save keeps both, and so do `.vsdx` and `.odg` (two masters named `Class`).
 fn assert_new_drop_beside(s: &mut Session, dir: &Dir, old: u32) {
     let before_masters = named_class_masters(doc(s));
@@ -949,7 +1058,7 @@ fn assert_new_drop_beside(s: &mut Session, dir: &Dir, old: u32) {
     let masters = named_class_masters(doc(s));
     assert_eq!(masters.len(), 2, "the old master stays beside the new one: {masters:?}");
     assert_eq!(masters[0], before_masters[0], "the old master's sheet is unchanged");
-    assert!(base_id(&masters[1]).ends_with("000000000014}"), "ordinal 20: {}", base_id(&masters[1]));
+    assert!(base_id(&masters[1]).ends_with("00000000002A}"), "ordinal 42: {}", base_id(&masters[1]));
     assert_eq!(cells_of(doc(s), old), before_shape, "the old instance's cells are unchanged");
     for ext in ["diacraft", "vsdx", "odg"] {
         let path = dir.path(&format!("both.{ext}"));

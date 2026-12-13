@@ -17,7 +17,7 @@ use diacraft_formula::Qualifier;
 
 use super::{Contents, Entry, Foreign, each_shape};
 use crate::draw::pictures::{self, MAX_DRAWING_MEDIA_BYTES};
-use crate::draw::{Problem, layers, remap};
+use crate::draw::{Problem, data_graphic, layers, remap};
 use crate::stencil::{bring_carried, bring_shapes};
 
 // How many pictures this thread compared byte for byte: what the test of that cost counts.
@@ -194,6 +194,10 @@ fn masters(
     let names: HashSet<Arc<str>> = doc.masters.iter().flat_map(|m| [m.name_u.clone(), m.unique_id.clone()]).flatten().collect();
     let mut map = HashMap::new();
     for (position, master) in from.masters.iter().enumerate() {
+        // A data graphic definition is brought by its name, once the shapes are here (`data_graphic::bring_definitions`).
+        if data_graphic::definition::is_definition(master) {
+            continue;
+        }
         let patterned =
             !instanced.contains(&master.id) && [master.name_u.as_ref(), master.unique_id.as_ref()].into_iter().flatten().any(|n| names.contains(n));
         if patterned {
@@ -212,7 +216,7 @@ fn masters(
 }
 
 /// The lists of layers of the shapes, rewritten to the drawing's layers of the same names, made where it has none.
-fn carry_layers(
+pub(super) fn carry_layers(
     doc: &mut Document,
     page: u32,
     from: &Document,
@@ -369,7 +373,10 @@ pub(super) fn adopt(doc: &mut Document, page: u32, c: &Contents, foreign: &Forei
     let shapes = shapes.iter().map(|s| with_masters(s, &map, false, 0)).collect::<Result<Vec<_>, _>>()?;
     let list =
         bring_shapes(doc, &from, &ShapeList::from_vec(shapes)).map_err(|why| Problem::failed(format!("the shapes cannot be pasted: {why}")))?;
-    let shapes: Vec<Arc<Shape>> = list.iter().cloned().collect();
+    let carried: Vec<Arc<Master>> = from.masters.iter().cloned().collect();
+    let shapes: Vec<Arc<Shape>> = data_graphic::bring_definitions(doc, &carried, list.iter().cloned().collect())?;
+    // The members of a data graphic stand their gap from their shape by a row of the page they are on.
+    data_graphic::carry_gap(doc, page, &shapes)?;
     let shapes = carry_layers(doc, page, &from, c.page, shapes, &mut notes)?;
     let mut names: HashSet<String> = HashSet::new();
     for shape in &shapes {

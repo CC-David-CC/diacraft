@@ -5,14 +5,18 @@
 //! Trust Center), and its Main Tabs list orders the tabs as they sit on the row, with Developer unticked. **The Developer tab is off in a new window**, and
 //! until this dialog the only way to turn it on was the window command `window.developer` (the control channel): the Operations menu is on it.
 //!
-//! **What works, and what is drawn quiet.** Customize Ribbon and Advanced are the two sections with anything behind them, so they are the two that are not quiet and that a click
-//! chooses; the other eight are listed and say in a tooltip that they are not available yet. In Customize Ribbon's Main Tabs list the Developer tab's box is the one that can be
+//! **What works, and what is drawn quiet.** General, Advanced and Customize Ribbon are the three sections with anything behind them, and **Save** is a fourth on the desktop (one row, AutoRecover's, in
+//! `options_dialog/save.rs`), so they are the sections that are not quiet and that a click chooses; the other six (seven in the browser) are listed and say in a tooltip that they are not available yet. **General holds the first rows of its page**, under the group User Interface options:
+//! the **ScreenTip style** (Show feature descriptions in ScreenTips, Don't show feature descriptions in ScreenTips, Don't show ScreenTips; `help/tips.rs`) and **Collapse the Search box by default**; both are kept with the person's settings. In Customize Ribbon's Main Tabs list the Developer tab's box is the one that can be
 //! changed; the other tabs are ticked, because they always show, and quiet, because the window cannot hide them yet. **Advanced holds one box**, under the group Editing options:
 //! "Select shapes partially within area" (off at first, and the window's own, not saved); the rest of that page is not built.
-//! Under the group Display it holds "Show Shapes window ScreenTips" (saved with the settings) and, after the number of recent drawings, "Show New screen
-//! on launch" (off at first, saved with the settings, and it takes effect at the next start).
-//! **OK sends one `window.developer`** when the Developer box was changed, one `window.selectPartially`, one `window.shapesTips` and one `window.newScreenOnLaunch` when their boxes
-//! were, and nothing when none was; Cancel and Escape send nothing. The dialog opens from the File view's Options (the File view closes behind it, as the Office
+//! Under the group Display it holds "Show Shapes window ScreenTips" (saved with the settings), "Show other ScreenTips" and "Show shortcut keys in ScreenTips"
+//! (saved with the settings) and, after the number of recent drawings, "Show New screen
+//! on launch" (off at first, saved with the settings, and it takes effect at the next start). **On a Mac desktop alone** it then holds "Show KeyTips with" (keyboard shortcuts
+//!): Off, Option or Shift+Option, off at first and saved with the settings. Last, under the group General (**ours:** names the page only), it holds
+//! "Run in developer mode": off at first, saved with the settings, and no part of a drawing. It is not the Developer tab's box of Customize Ribbon.
+//! **OK sends one `window.developer`** when the Developer box was changed, one `window.recoveryInterval` when the Save page's choice was, one `window.screentipStyle` when the style was, one `window.selectPartially`, `window.shapesTips`, `window.otherTips`,
+//! `window.tipKeys`, `window.collapseSearch`, `window.newScreenOnLaunch` and `window.developerMode` each when its box was, one `window.macKeyTips` when the Mac's choice was, and nothing when none was; Cancel and Escape send nothing. The dialog opens from the File view's Options (the File view closes behind it, as the Office
 //! apps' does) and from `window.options`.
 //!
 //! **The minimum distance between doubled connection points** is a box on the Advanced page, under Editing options: a length with a unit, in millimetres
@@ -30,9 +34,15 @@ use diacraft_engine::draw::conn_points::{MAX_MIN_GAP, MIN_MIN_GAP};
 use diacraft_units::Unit;
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTipStyle;
+use crate::help::ScreenTips as _;
 use crate::measure::{length_text, parse_length};
+use crate::ribbon::keytips::MacKeyTips;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::tip;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod save;
 
 /// The sections of the dialog's list, in the order.
 pub const SECTIONS: [&str; 10] =
@@ -44,23 +54,36 @@ const WORKING: &str = "Customize Ribbon";
 /// The tabs of the dialog: the sections that have something behind them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionsTab {
+    General,
+    /// AutoRecover's row; the browser writes no recovery copies and has no such page.
+    #[cfg(not(target_arch = "wasm32"))]
+    Save,
     CustomizeRibbon,
     Advanced,
 }
 
 impl OptionsTab {
     /// Every tab that works, in the order of the list of sections.
-    pub const ALL: [OptionsTab; 2] = [OptionsTab::Advanced, OptionsTab::CustomizeRibbon];
+    pub const ALL: &'static [OptionsTab] = &[
+        OptionsTab::General,
+        #[cfg(not(target_arch = "wasm32"))]
+        OptionsTab::Save,
+        OptionsTab::Advanced,
+        OptionsTab::CustomizeRibbon,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
+            OptionsTab::General => "General",
+            #[cfg(not(target_arch = "wasm32"))]
+            OptionsTab::Save => "Save",
             OptionsTab::CustomizeRibbon => WORKING,
             OptionsTab::Advanced => "Advanced",
         }
     }
 
     pub fn from_name(name: &str) -> Option<OptionsTab> {
-        OptionsTab::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(name.trim()))
+        OptionsTab::ALL.iter().copied().find(|t| t.name().eq_ignore_ascii_case(name.trim()))
     }
 }
 
@@ -80,6 +103,21 @@ pub struct OptionsDialog {
     /// Whether "Show New screen on launch" was on when the dialog opened, and what its box shows now.
     new_screen_start: bool,
     new_screen: bool,
+    /// Whether "Run in developer mode" was on when the dialog opened, and what its box shows now.
+    developer_mode_start: bool,
+    developer_mode: bool,
+    /// The ScreenTip style when the dialog opened, and what it shows now.
+    style_start: ScreenTipStyle,
+    style: ScreenTipStyle,
+    /// "Collapse the Search box by default", "Show other ScreenTips" and "Show shortcut keys in ScreenTips" when the dialog opened, and what their boxes show now.
+    collapse_start: bool,
+    collapse: bool,
+    other_tips_start: bool,
+    other_tips: bool,
+    tip_keys_start: bool,
+    tip_keys: bool,
+    /// What "Show KeyTips with" showed when the dialog opened, and what it shows now: `None` but on a Mac desktop, where alone the row is drawn.
+    mac_keytips: Option<(MacKeyTips, MacKeyTips)>,
     /// The minimum distance between doubled connection points as the box showed it when the dialog opened, and as it shows now (a length with a unit, millimetres at first).
     min_gap_start: String,
     min_gap: String,
@@ -90,6 +128,38 @@ pub struct OptionsDialog {
     recent: String,
     /// Why OK was refused: the box of the number of recent drawings holds no whole number from 0 to 50. Said under the box, and the dialog stays open.
     recent_error: Option<String>,
+    /// Save AutoRecover information every [n] minutes: the Save page's check box and box, and what the window had when the dialog opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery: save::RecoveryDraft,
+}
+
+impl OptionsDialog {
+    /// The window commands OK sends for the tip settings and the search box: one for each that was changed.
+    fn tip_changes(&self) -> Vec<(&'static str, serde_json::Value)> {
+        let mut out = Vec::new();
+        if self.style != self.style_start {
+            out.push(("window.screentipStyle", json!({"style": self.style.word()})));
+        }
+        if self.collapse != self.collapse_start {
+            out.push(("window.collapseSearch", json!({"on": self.collapse})));
+        }
+        if self.other_tips != self.other_tips_start {
+            out.push(("window.otherTips", json!({"shown": self.other_tips})));
+        }
+        if self.tip_keys != self.tip_keys_start {
+            out.push(("window.tipKeys", json!({"shown": self.tip_keys})));
+        }
+        out
+    }
+
+    /// The words OK was refused with, on whichever page they are said.
+    fn refusal(&self) -> Option<&str> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let recovery = self.recovery.error.as_deref();
+        #[cfg(target_arch = "wasm32")]
+        let recovery = None;
+        self.error.as_deref().or(self.recent_error.as_deref()).or(recovery)
+    }
 }
 
 /// What a press in the dialog chose, taken after the card is drawn.
@@ -132,7 +202,13 @@ impl DiacraftApp {
 
     /// The words OK was refused with, if it was (`None`: it was not, or the dialog is closed). For tests and agents.
     pub fn options_dialog_error(&self) -> Option<&str> {
-        self.ui.options_dialog.as_ref().and_then(|d| d.error.as_deref().or(d.recent_error.as_deref()))
+        self.ui.options_dialog.as_ref().and_then(OptionsDialog::refusal)
+    }
+
+    /// What the Save page's check box and box of minutes show now (`None`: the dialog is closed). For tests and agents.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn options_dialog_recovery(&self) -> Option<(bool, String)> {
+        self.ui.options_dialog.as_ref().map(|d| d.recovery.shown())
     }
 
     /// What the dialog's box "Show this number of Recent Documents" shows now (`None`: the dialog is closed). For tests and agents.
@@ -149,8 +225,13 @@ impl DiacraftApp {
                 let (on, partial) = (self.ui.developer_tab, self.ui.select_partial);
                 let gap = length_text(self.connection_min_gap(), Unit::Millimetre);
                 let tips = self.shapes_tips();
+                let (style, collapse, other_tips, tip_keys) = (self.screentip_style(), self.search_collapsed(), self.other_tips(), self.tip_keys());
                 let new_screen = self.new_screen_on_launch();
+                let developer_mode = self.developer_mode();
+                let mac_keytips = self.on_a_mac_desktop().then(|| (self.mac_keytips(), self.mac_keytips()));
                 let recent = self.recent_count().to_string();
+                #[cfg(not(target_arch = "wasm32"))]
+                let recovery = save::RecoveryDraft::of(self.recovery_interval());
                 self.ui.options_dialog = Some(OptionsDialog {
                     tab,
                     start: on,
@@ -161,12 +242,25 @@ impl DiacraftApp {
                     tips,
                     new_screen_start: new_screen,
                     new_screen,
+                    developer_mode_start: developer_mode,
+                    developer_mode,
+                    style_start: style,
+                    style,
+                    collapse_start: collapse,
+                    collapse,
+                    other_tips_start: other_tips,
+                    other_tips,
+                    tip_keys_start: tip_keys,
+                    tip_keys,
+                    mac_keytips,
                     min_gap_start: gap.clone(),
                     min_gap: gap,
                     error: None,
                     recent_start: recent.clone(),
                     recent,
                     recent_error: None,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    recovery,
                 });
             }
         }
@@ -207,9 +301,30 @@ impl DiacraftApp {
             Some(Ok(count)) => Some(count),
             None => None,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let recovery = self.recovery_choice();
+        #[cfg(not(target_arch = "wasm32"))]
+        if recovery == save::Choice::Refused {
+            return;
+        }
         let tips = self.ui.options_dialog.as_ref().filter(|d| d.tips != d.tips_start).map(|d| d.tips);
+        let tip_changes = self.ui.options_dialog.as_ref().map(OptionsDialog::tip_changes).unwrap_or_default();
         let new_screen = self.ui.options_dialog.as_ref().filter(|d| d.new_screen != d.new_screen_start).map(|d| d.new_screen);
+        let developer_mode = self.ui.options_dialog.as_ref().filter(|d| d.developer_mode != d.developer_mode_start).map(|d| d.developer_mode);
+        let mac_keytips = self.ui.options_dialog.as_ref().and_then(|d| d.mac_keytips).filter(|(start, now)| start != now).map(|(_, now)| now);
         self.close_options_dialog();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.send_recovery_choice(recovery);
+        for (command, params) in tip_changes {
+            if let Err(e) = self.execute(command, &params) {
+                self.set_notice(&e.to_string());
+            }
+        }
+        if let Some(choice) = mac_keytips
+            && let Err(e) = self.execute("window.macKeyTips", &json!({"key": choice.word()}))
+        {
+            self.set_notice(&e.to_string());
+        }
         if let Some(count) = recent
             && let Err(e) = self.execute("window.recentNumber", &json!({"count": count}))
         {
@@ -222,6 +337,11 @@ impl DiacraftApp {
         }
         if let Some(on) = new_screen
             && let Err(e) = self.execute("window.newScreenOnLaunch", &json!({"on": on}))
+        {
+            self.set_notice(&e.to_string());
+        }
+        if let Some(on) = developer_mode
+            && let Err(e) = self.execute("window.developerMode", &json!({"on": on}))
         {
             self.set_notice(&e.to_string());
         }
@@ -270,6 +390,7 @@ impl DiacraftApp {
                 });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "options", Some(dialog.tab.name()));
                 for (label, key, ok) in [("OK", "options.ok", true), ("Cancel", "options.cancel", false)] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));
@@ -308,9 +429,9 @@ const ROW_H: f32 = 24.0;
 fn body(ui: &mut Ui, t: &Tokens, dialog: &mut OptionsDialog, seen: &mut Vec<(String, egui::Rect, bool)>) {
     let width = ui.available_width();
     if width < BESIDE_FROM {
-        // The list of sections does not fit beside the page: the two that work are a row of buttons over it, so that a narrow window reaches both (`options.page.<name>`: the list itself, `options.section.<name>`, is left out there).
+        // The list of sections does not fit beside the page: the ones that work are a row of buttons over it, so that a narrow window reaches both (`options.page.<name>`: the list itself, `options.section.<name>`, is left out there).
         ui.horizontal_wrapped(|ui| {
-            for tab in OptionsTab::ALL {
+            for tab in OptionsTab::ALL.iter().copied() {
                 let button = ui.selectable_label(dialog.tab == tab, RichText::new(tab.name()).font(theme::font(size::LABEL)).color(t.text));
                 seen.push((format!("options.page.{}", tab.name()), button.rect, true));
                 if button.clicked() {
@@ -338,7 +459,7 @@ fn body(ui: &mut Ui, t: &Tokens, dialog: &mut OptionsDialog, seen: &mut Vec<(Str
     });
 }
 
-/// The list of the ten sections: the two that work can be chosen (the open one is shaded), and the rest are quiet and say they are not available yet. → the section a click chose.
+/// The list of the ten sections: the three that work can be chosen (the open one is shaded), and the rest are quiet and say they are not available yet. → the section a click chose.
 fn sections(ui: &mut Ui, t: &Tokens, open: OptionsTab, seen: &mut Vec<(String, egui::Rect, bool)>) -> Option<OptionsTab> {
     ui.spacing_mut().item_spacing.y = 2.0;
     let mut chosen = None;
@@ -355,7 +476,7 @@ fn sections(ui: &mut Ui, t: &Tokens, open: OptionsTab, seen: &mut Vec<(String, e
         painter.text(egui::pos2(rect.left() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, name, theme::font(size::LABEL), colour);
         seen.push((format!("options.section.{name}"), rect, works));
         if !works {
-            resp.on_hover_text(tip(name, false));
+            resp.screen_tip(tip(name, false));
         } else if resp.clicked() {
             chosen = tab;
         }
@@ -366,9 +487,34 @@ fn sections(ui: &mut Ui, t: &Tokens, open: OptionsTab, seen: &mut Vec<(String, e
 /// The page of the section that is open.
 fn page(ui: &mut Ui, t: &Tokens, dialog: &mut OptionsDialog, seen: &mut Vec<(String, egui::Rect, bool)>) {
     match dialog.tab {
+        OptionsTab::General => general_page(ui, t, dialog, seen),
+        #[cfg(not(target_arch = "wasm32"))]
+        OptionsTab::Save => save::save_page(ui, t, dialog, seen),
         OptionsTab::CustomizeRibbon => ribbon_page(ui, t, dialog, seen),
         OptionsTab::Advanced => advanced_page(ui, t, dialog, seen),
     }
+}
+
+/// The page of General: the group User Interface options, with the ScreenTip style and the box of the search box.
+fn general_page(ui: &mut Ui, t: &Tokens, dialog: &mut OptionsDialog, seen: &mut Vec<(String, egui::Rect, bool)>) {
+    ui.label(RichText::new("General").font(theme::font(size::TAB)).color(t.text));
+    ui.add_space(4.0);
+    ui.label(RichText::new("User Interface options").font(theme::font(size::LABEL)).color(t.text_dim));
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.add_space(4.0);
+    ui.label(RichText::new("ScreenTip style").font(theme::font(size::LABEL)).color(t.text));
+    for choice in ScreenTipStyle::ALL {
+        let radio = ui.radio_value(&mut dialog.style, choice, RichText::new(choice.label()).font(theme::font(size::LABEL)).color(t.text));
+        seen.push((format!("options.screentip.{}", choice.word()), radio.rect, true));
+    }
+    ui.add_space(6.0);
+    if check_row(ui, t, "Collapse the Search box by default", dialog.collapse, true, "options.collapseSearch".to_owned(), "", seen) {
+        dialog.collapse = !dialog.collapse;
+    }
+    ui.add_space(8.0);
+    let words = "The ScreenTip style says what the tips of the ribbon, the Quick Access Toolbar, menus and the File view show: the description of a command and a link to its help, the name alone, or no tip. With Collapse the Search box by default on, the title bar shows a magnifier in place of the search box. Both are kept with your settings. The rest of this page is not built yet.";
+    let said = ui.add(egui::Label::new(RichText::new(words).font(theme::font(size::LABEL)).color(t.text_dim)).wrap());
+    seen.push(("options.note".to_owned(), said.rect, true));
 }
 
 /// The page of Advanced: the group Editing options, with the one box that works.
@@ -387,16 +533,49 @@ fn advanced_page(ui: &mut Ui, t: &Tokens, dialog: &mut OptionsDialog, seen: &mut
     if check_row(ui, t, "Show Shapes window ScreenTips", dialog.tips, true, "options.shapesTips".to_owned(), "", seen) {
         dialog.tips = !dialog.tips;
     }
+    if check_row(ui, t, "Show other ScreenTips", dialog.other_tips, true, "options.otherTips".to_owned(), "", seen) {
+        dialog.other_tips = !dialog.other_tips;
+    }
+    if check_row(ui, t, "Show shortcut keys in ScreenTips", dialog.tip_keys, true, "options.tipKeys".to_owned(), "", seen) {
+        dialog.tip_keys = !dialog.tip_keys;
+    }
     ui.add_space(6.0);
     recent_count_row(ui, t, dialog, seen);
     ui.add_space(6.0);
     if check_row(ui, t, "Show New screen on launch", dialog.new_screen, true, "options.newScreen".to_owned(), "", seen) {
         dialog.new_screen = !dialog.new_screen;
     }
+    let mut mac_words = "";
+    if let Some((_, choice)) = dialog.mac_keytips.as_mut() {
+        ui.add_space(6.0);
+        mac_keytips_row(ui, t, choice, seen);
+        mac_words = "Show KeyTips with chooses what shows the letters over the ribbon: nothing, a tap of Option, or a tap of Option with Shift. Esc or the same tap hides them. The choice is kept with your settings. ";
+    }
     ui.add_space(8.0);
-    let words = "On, a net, Area Select and Lasso Select also select the shapes they touch, and not only the shapes wholly inside them. Doubling connection points (Ctrl+Alt+K) puts no point closer to another than the distance in the box, and leaves an edge with no room as it is. The distance is kept with your settings. Select shapes partially within area is for this window only and is not saved. With Show Shapes window ScreenTips on, a shape in the Shapes window shows its name under the pointer; the choice is kept with your settings. Show this number of Recent Documents sets how many recent drawings the File view shows, from 0 to 50 (Home shows ten at most): 0 shows none, and the list keeps them, so a larger number shows them again. It is kept with your settings. With Show New screen on launch on, DiaCraft starts on the File view's Home page, and Back shows the new drawing. Off, it starts on the drawing. The choice is kept with your settings and takes effect at the next start. The rest of this page is not built yet.";
+    ui.label(RichText::new("General").font(theme::font(size::LABEL)).color(t.text_dim));
+    if check_row(ui, t, "Run in developer mode", dialog.developer_mode, true, "options.developerMode".to_owned(), "", seen) {
+        dialog.developer_mode = !dialog.developer_mode;
+    }
+    ui.add_space(8.0);
+    let words = "On, a net, Area Select and Lasso Select also select the shapes they touch, and not only the shapes wholly inside them. Doubling connection points (Ctrl+Alt+K) puts no point closer to another than the distance in the box, and leaves an edge with no room as it is. The distance is kept with your settings. Select shapes partially within area is for this window only and is not saved. With Show Shapes window ScreenTips on, a shape in the Shapes window shows its name under the pointer. Show other ScreenTips governs the tips that neither it nor the ScreenTip style does, such as the status bar's, the panes' and the page tabs'. Show shortcut keys in ScreenTips puts a command's key in the title of its tip. All three are kept with your settings. Show this number of Recent Documents sets how many recent drawings the File view shows, from 0 to 50 (Home shows ten at most): 0 shows none, and the list keeps them, so a larger number shows them again. It is kept with your settings. With Show New screen on launch on, DiaCraft starts on the File view's Home page, and Back shows the new drawing. Off, it starts on the drawing. The choice is kept with your settings and takes effect at the next start. ";
+    let developer_words = "Run in developer mode is kept with your settings and changes nothing in a drawing. It does not show the Developer tab, which is a box of Customize Ribbon. With it on, the Define Shape Data dialog shows the Name and Sort key boxes and Move Up and Move Down. ";
+    let words = [words, mac_words, developer_words, "The rest of this page is not built yet."].concat();
     let said = ui.add(egui::Label::new(RichText::new(words).font(theme::font(size::LABEL)).color(t.text_dim)).wrap());
     seen.push(("options.note".to_owned(), said.rect, true));
+}
+
+/// The row "Show KeyTips with" of a Mac desktop (keyboard shortcuts): what shows the ribbon's KeyTips there. **Ours:** its place under Display, its words and its three
+/// buttons.
+fn mac_keytips_row(ui: &mut Ui, t: &Tokens, now: &mut MacKeyTips, seen: &mut Vec<(String, egui::Rect, bool)>) {
+    ui.horizontal_wrapped(|ui| {
+        // The dialog's body packs its pieces with no room between them: three buttons in a row need some, or each reads as the next one's.
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.label(RichText::new("Show KeyTips with").font(theme::font(size::LABEL)).color(t.text));
+        for (choice, words) in [(MacKeyTips::Off, "Off"), (MacKeyTips::Option, "Option"), (MacKeyTips::ShiftOption, "Shift+Option")] {
+            let radio = ui.radio_value(now, choice, RichText::new(words).font(theme::font(size::LABEL)).color(t.text));
+            seen.push((format!("options.macKeyTips.{}", choice.word()), radio.rect, true));
+        }
+    });
 }
 
 /// The longest text the box of the number of recent drawings takes, in characters.
@@ -426,7 +605,7 @@ fn recent_count_row(ui: &mut Ui, t: &Tokens, dialog: &mut OptionsDialog, seen: &
                     ui.add_enabled(next.is_some(), egui::Button::new(RichText::new(glyph).font(theme::font(size::LABEL))).min_size(vec2(22.0, 20.0)));
                 button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, next.is_some(), name));
                 seen.push((key.to_owned(), button.rect, next.is_some()));
-                if button.on_hover_text(name).clicked()
+                if button.screen_tip(name).clicked()
                     && let Some(n) = next
                 {
                     dialog.recent = n.to_string();
@@ -531,7 +710,24 @@ fn check_row(
     quiet: &str,
     seen: &mut Vec<(String, egui::Rect, bool)>,
 ) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(60.0), ROW_H), if works { Sense::click() } else { Sense::hover() });
+    let width = ui.available_width().max(60.0);
+    check_row_width(ui, t, label, on, works, key, quiet, seen, width)
+}
+
+/// [`check_row`] over a row of `width` points, for a check box that has others of its row beside it (the Save page's).
+#[expect(clippy::too_many_arguments, reason = "the arguments of check_row and the row's width, which only this row gives")]
+fn check_row_width(
+    ui: &mut Ui,
+    t: &Tokens,
+    label: &str,
+    on: bool,
+    works: bool,
+    key: String,
+    quiet: &str,
+    seen: &mut Vec<(String, egui::Rect, bool)>,
+    width: f32,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), if works { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, works, on, label));
     let painter = ui.painter_at(rect);
     if works && resp.hovered() {
@@ -553,7 +749,7 @@ fn check_row(
     painter.text(egui::pos2(rect.left() + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::font(size::LABEL), colour);
     seen.push((key, rect, works));
     if !works {
-        resp.on_hover_text(quiet);
+        resp.screen_tip(quiet);
         return false;
     }
     resp.clicked()
@@ -564,12 +760,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_list_is_the_one_the_specification_gives_and_one_section_works() {
+    fn the_list_is_the_one_the_specification_gives_and_the_built_sections_work() {
         assert_eq!(SECTIONS.len(), 10);
         assert!(SECTIONS.contains(&WORKING));
+        for tab in OptionsTab::ALL {
+            assert!(SECTIONS.contains(&tab.name()), "{} is in the list", tab.name());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_eq!(OptionsTab::from_name("save"), Some(OptionsTab::Save));
         assert_eq!(OptionsTab::from_name(" customize ribbon "), Some(OptionsTab::CustomizeRibbon));
         assert_eq!(OptionsTab::from_name("advanced"), Some(OptionsTab::Advanced));
-        assert_eq!(OptionsTab::from_name("General"), None);
+        assert_eq!(OptionsTab::from_name("General"), Some(OptionsTab::General));
+        assert_eq!(OptionsTab::from_name("Proofing"), None);
     }
 
     #[test]

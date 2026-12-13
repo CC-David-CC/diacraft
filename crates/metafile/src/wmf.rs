@@ -444,3 +444,6 @@ fn dib_blit(g: &mut Gdi, cv: &mut Canvas, r: Bytes, stretch: bool) {
     };
     cv.emit(&g.dc.effective.clone(), Drawn::Bitmap(Box::new(item)), 0);
 }
+
+#[cfg(kani)]
+mod kani_k4;

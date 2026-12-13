@@ -1482,21 +1482,3 @@ family_stencil!(
         (69, "star", "Star", "Star", 69, "network star hub", (19.04, 19.04), STAR),
     ]
 );
-
-/// The thirteen connectors the Blocks stencil also lists (positions 29 to 41 of the Blocks table), in that order.
-#[allow(dead_code, reason = "the Blocks stencil lists these by id when it lands")]
-pub(crate) const SHARED_WITH_BLOCKS: [&str; 13] = [
-    "connectors.double-tree-square",
-    "connectors.double-tree-sloped",
-    "connectors.multi-tree-square",
-    "connectors.multi-tree-sloped",
-    "connectors.dynamic-connector",
-    "connectors.line-curve-connector",
-    "connectors.dotted-line",
-    "connectors.mid-arrow",
-    "connectors.mid-arrow-dotted",
-    "connectors.arced-arrow",
-    "connectors.dot-and-arrow",
-    "connectors.single-arrowhead",
-    "connectors.double-arrowhead",
-];

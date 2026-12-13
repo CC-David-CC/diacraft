@@ -135,6 +135,15 @@ fn a_power_out_of_range_or_not_whole_is_not_the_literals() {
     // A fractional power is no part of the literal: the operator, on a number with a unit.
     assert_eq!(shape("2 cm^1.5"), "(^ 2CM 1.5)");
     assert_eq!(shape("2 cm^.5"), "(^ 2CM 0.5)");
+    // So is a power written with a point or an exponent, a whole number or not.
+    assert_eq!(shape("3 IN^1."), "(^ 3IN 1)");
+    assert_eq!(shape("3 IN^2.0"), "(^ 3IN 2)");
+    assert_eq!(shape("3 IN^1e2"), "(^ 3IN 100)");
+    assert_eq!(shape("3 IN^-2E+2"), "(^ 3IN (neg 200))");
+    assert_eq!(shape("3 IN^2.*4"), "(* (^ 3IN 2) 4)");
+    // An E with no digits is no exponent: the power is the unit's, and a name after it is no operator.
+    assert_eq!(err("3 IN^2E").kind, ParseErrorKind::ExpectedOperator);
+    assert_eq!(err("3 IN^2E+x").kind, ParseErrorKind::ExpectedOperator);
     // Far out of range still parses: 999 is past 127 and is `#DIM!`'s to give.
     assert_eq!(number("2 IN^999"), Number::Measured { value: 2.0, unit: Unit::Inch, power: Some(999) });
     // Past what a power can hold, an error and not a wrapped number.

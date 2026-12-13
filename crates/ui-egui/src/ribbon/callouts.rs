@@ -18,6 +18,7 @@ use serde_json::json;
 
 use super::controls::{Cx, chosen};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, size};
 use crate::widgets;
 
@@ -157,7 +158,7 @@ fn tile(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, look: Look) {
         let corners = vec![outer.left_top(), outer.right_top(), outer.right_bottom(), outer.left_bottom(), outer.left_top()];
         painter.extend(Shape::dashed_line(&corners, Stroke::new(1.5, t.accent), 4.0, 2.5));
     }
-    resp.clone().on_hover_text(if look.enabled { look.name.to_owned() } else { format!("{} (no document open)", look.name) });
+    resp.clone().menu_tip(if look.enabled { look.name.to_owned() } else { format!("{} (no document open)", look.name) });
     app.note(format!("menu.callout.{}", look.id), rect, look.enabled);
     if resp.clicked() && look.enabled {
         app.run_ribbon_params(ui.ctx(), "window.callout", &json!({"style": look.id}));

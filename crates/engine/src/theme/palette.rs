@@ -293,24 +293,30 @@ pub struct Palette {
 /// The colours the formulas of `picks` work out to on `page` of `doc`, in order. The formulas are put in scratch cells of a copy of the page's sheet, so the drawing is not touched, and
 /// each is evaluated by `calc` as the cell would be.
 pub fn evaluate_picks(doc: &Document, page: u32, picks: &[ThemePick]) -> Result<Vec<Option<Rgb>>, Problem> {
+    let formulas: Vec<String> = picks.iter().map(|pick| pick.formula()).collect();
+    evaluate_colour_formulas(doc, page, &formulas)
+}
+
+/// The colours the formulas `formulas` work out to on `page` of `doc`, in order, as [`evaluate_picks`] does for the formulas of picks: each in a scratch cell of a copy of the page's sheet.
+pub fn evaluate_colour_formulas(doc: &Document, page: u32, formulas: &[String]) -> Result<Vec<Option<Rgb>>, Problem> {
     if doc.page(page).is_none() {
         return Err(Problem::bad(format!("there is no page {page}")));
     }
     let mut scratch = doc.clone();
     let name = |n: usize| format!("ScratchColor{n}");
-    let writes: Vec<CellWrite> = picks
+    let writes: Vec<CellWrite> = formulas
         .iter()
         .enumerate()
-        .map(|(n, pick)| CellWrite {
+        .map(|(n, formula)| CellWrite {
             addr: CellAddr::direct(&name(n)),
-            edit: CellEdit::Cell(Cell::with_formula(&pick.formula(), None)),
+            edit: CellEdit::Cell(Cell::with_formula(formula, None)),
             origin: WriteOrigin::Drawing,
         })
         .collect();
     scratch.write_cells(&SheetRef::Page(page), writes)?;
     let mut ctx = EvalCtx::new(EvalOptions { operands: OperandMode::Cached, ..EvalOptions::default() }, Budget::with_steps(PALETTE_STEPS));
     let mut evaluator = Evaluator::new(&scratch, &mut ctx);
-    Ok((0..picks.len())
+    Ok((0..formulas.len())
         .map(|n| match evaluator.evaluate(&CellAddress::new(SheetRef::Page(page), CellAddr::direct(&name(n)))) {
             Calc::Color(c) => Some(Rgb(c.r, c.g, c.b)),
             _ => None,

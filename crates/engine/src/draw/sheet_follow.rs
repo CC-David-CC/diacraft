@@ -31,6 +31,7 @@ use diacraft_doc::{
     ShapeRef, Sheet, SheetRef, ix_to_row_number, section_spelling,
 };
 use diacraft_formula::{MAX_NODES, RefSpan, SegmentSpan, parse_with_budget, reference_spans};
+use diacraft_sort::SharedSort as _;
 
 use super::Problem;
 use super::sheet_rows::sheet_mut;
@@ -267,7 +268,7 @@ impl<'a> Scan<'a, '_> {
         if edits.is_empty() {
             return Ok(());
         }
-        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        edits.shared_sort_by_key(|(range, _)| (range.start, range.end));
         let mut text = String::with_capacity(formula.source.len() + 8);
         let mut copied = 0_usize;
         for (range, new) in &edits {
@@ -462,7 +463,7 @@ fn follow_connects(doc: &mut Document, remap: &Remap) -> Result<usize, Problem> 
             },
             _ => None,
         };
-        match old_ix.and_then(&fate_of) {
+        match old_ix.and_then(fate_of) {
             None => list.push(connect),
             Some(Fate::Goes) => changed += 1,
             Some(Fate::To(new)) => {

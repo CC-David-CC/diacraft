@@ -120,14 +120,18 @@ fn adding_a_page_works_out_the_cells_that_name_it() {
 /// A page that is copied is a page with a name of its own: a formula that named the copy before it was there reads it.
 #[test]
 fn copying_a_page_works_out_the_cells_that_name_the_copy() {
-    let reader = ShapeBuilder::new(10).set(CellAddr::direct("Width"), finds_nothing("Pages[One-2]!Sheet.3!Width+1"));
+    let reader = ShapeBuilder::new(10).set(CellAddr::direct("Width"), finds_nothing("Pages[Page-3]!Sheet.3!Width+1"));
     let doc = DocBuilder::new()
         .page(1, PageBuilder::new().name("One").shape(ShapeBuilder::new(3).cell("Width", "7")))
         .page(2, PageBuilder::new().name("Two").shape(reader))
         .build();
     let mut s = session_of(doc);
     exact(&mut s, "page.duplicate", json!({"id": 1}), |s| {
-        assert_eq!((value(s, 2, 10, "Width"), error(s, 2, 10, "Width")), (json!(8.0), Value::Null), "the copy is called One-2 and holds the shape");
+        assert_eq!(
+            (value(s, 2, 10, "Width"), error(s, 2, 10, "Width")),
+            (json!(8.0), Value::Null),
+            "the copy is called Page-3, as a new page is, and holds the shape"
+        );
     });
 }
 
@@ -318,9 +322,9 @@ fn an_edit_of_shape_data_routes_the_connectors_of_the_page_that_reads_it() {
 /// A page command that moves a shape of another page (a copy of a page that a formula named before it was there) routes the connectors glued to it, as a write that moves it does.
 #[test]
 fn a_page_command_that_moves_a_shape_of_another_page_routes_its_connectors() {
-    let (mut through, one, a, c) = two_pages_with_a_connector(Some(&|id| format!("Pages[One-2]!Sheet.{id}!PinX+1")));
+    let (mut through, one, a, c) = two_pages_with_a_connector(Some(&|id| format!("Pages[Page-3]!Sheet.{id}!PinX+1")));
     let (mut direct, _, _, _) = two_pages_with_a_connector(None);
-    assert_eq!(error(&mut through, 2, a, "PinX"), json!("#REF!"), "the page One-2 is not there yet");
+    assert_eq!(error(&mut through, 2, a, "PinX"), json!("#REF!"), "the page Page-3 is not there yet");
     assert!(sheet_of(&through, 2, c) == sheet_of(&direct, 2, c), "the two drawings start alike");
     run(&mut through, "shape.move", json!({"ids": [one], "page": 1, "dx": 3.0, "dy": 0.0}));
     // The copy holds the rectangle at x = 4: the formula reads it, and adds 1.

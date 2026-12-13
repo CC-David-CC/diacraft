@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use diacraft_ui_egui::shortcuts::{BROWSER_KEPT, KeyTaker, kept_by_browser, keys_to_take, shortcut_of};
-use diacraft_ui_egui::{Browser, DiacraftApp, Offer, PageHost};
+use diacraft_ui_egui::{ALT_KEYS_SAFE, Browser, DiacraftApp, Offer, PageHost, alt_keys_safe_in};
 use egui::Key;
 use egui::os::OperatingSystem;
 use egui_kittest::kittest::Queryable;
@@ -16,7 +16,7 @@ use crate::support::{Rest, TempDir, Window, click, fast_window, press, run_comma
 
 /// What the host was asked, and what it answers.
 #[derive(Default)]
-struct Page {
+pub(crate) struct Page {
     browser: Mutex<Option<Browser>>,
     own_window: Mutex<bool>,
     can_prompt: Mutex<bool>,
@@ -37,10 +37,12 @@ struct Page {
     guard_at_close: Mutex<Vec<bool>>,
     /// The browser keeps the window when asked to close it: `close` answers `false`.
     keeps_window: Mutex<bool>,
+    /// Whether the browser hands Alt and F10 to the page (`keytips_platforms.rs`): `None` asks the window's own list, which a page does by default.
+    alt_safe: Mutex<Option<bool>>,
 }
 
 impl Page {
-    fn new(browser: Browser) -> Arc<Page> {
+    pub(crate) fn new(browser: Browser) -> Arc<Page> {
         let page = Page::default();
         *page.browser.lock().unwrap() = Some(browser);
         *page.grants_lock.lock().unwrap() = true;
@@ -49,6 +51,15 @@ impl Page {
 
     fn count(field: &Mutex<u32>) -> u32 {
         *field.lock().unwrap()
+    }
+
+    pub(crate) fn set_own_window(&self, own: bool) {
+        *self.own_window.lock().unwrap() = own;
+    }
+
+    /// Says the browser was measured safe for Alt and F10, or not, whatever the window's own list says.
+    pub(crate) fn measured_safe(&self, safe: bool) {
+        *self.alt_safe.lock().unwrap() = Some(safe);
     }
 }
 
@@ -87,6 +98,10 @@ impl PageHost for Page {
 
     fn refusal(&self) -> Option<String> {
         self.refusal.lock().unwrap().take()
+    }
+
+    fn alt_keys_safe(&self) -> bool {
+        self.alt_safe.lock().unwrap().unwrap_or_else(|| alt_keys_safe_in(ALT_KEYS_SAFE, self.browser(), self.own_window()))
     }
 
     fn guard_leaving(&self, on: bool) {
@@ -254,9 +269,15 @@ fn the_keys_the_page_takes_are_the_commands_chords_and_function_keys_but_not_the
         // Flip Horizontal is Ctrl+H, and on a Mac (where Command+H hides the app) Command+Shift+H.
         let flip = if os == OperatingSystem::Mac { command | egui::Modifiers::SHIFT } else { command };
         assert!(taken.iter().any(|t| t.logical_key == Key::H && t.modifiers == flip), "{os:?}: Flip Horizontal");
-        // Plain keys are left alone: a letter, Delete, Escape and Enter are no chord of the command key and no function key.
+        // Plain keys are left alone: a letter, Delete, Escape and Enter are no chord of the command key and no function key. Alt+Q, the search box's key, is the one other.
         assert!(
-            taken.iter().all(|t| t.modifiers.command || t.modifiers.ctrl || t.modifiers.mac_cmd || t.logical_key.name().starts_with('F')),
+            taken.iter().all(|t| {
+                t.modifiers.command
+                    || t.modifiers.ctrl
+                    || t.modifiers.mac_cmd
+                    || t.logical_key.name().starts_with('F')
+                    || (t.logical_key == Key::Q && t.modifiers == egui::Modifiers::ALT)
+            }),
             "{os:?}"
         );
     }
@@ -379,6 +400,21 @@ fn the_browser_is_asked_to_ask_before_the_page_is_left_only_while_the_drawing_ha
     run_command(&mut w, "file.save", json!({}));
     assert!(!*page.guard.lock().unwrap(), "saved by a command: the browser asks nothing");
     assert_eq!(page.guard_told.lock().unwrap().len(), 6);
+
+    // Text in a live editor has not reached the engine yet, but leaving the tab would lose it.
+    let label = crate::editing::at(&w, 4.0, 4.0);
+    click(&mut w, label);
+    key(&mut w, Key::F2, egui::Modifiers::NONE);
+    crate::editing::type_text(&mut w, "An unsent label");
+    assert!(!w.state().is_dirty() && w.state().has_unsent_text());
+    assert!(*page.guard.lock().unwrap(), "the browser asks about the unsent label");
+    // Escape ends the edit and keeps the text: it is a change of the drawing now, so the browser still asks, until the change is undone.
+    key(&mut w, Key::Escape, egui::Modifiers::NONE);
+    assert!(w.state().is_dirty() && !w.state().has_unsent_text());
+    assert!(*page.guard.lock().unwrap(), "the label is kept in the drawing: the browser still asks");
+    run_command(&mut w, "edit.undo", json!({}));
+    assert!(!w.state().is_dirty());
+    assert!(!*page.guard.lock().unwrap(), "undone, there is nothing left to lose");
 }
 
 /// A new drawing, and a drawing opened in place of the changed one, leave nothing to lose: the browser asks nothing after them.

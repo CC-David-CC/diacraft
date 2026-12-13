@@ -15,11 +15,8 @@
 //! vocabulary of the whole-model codec: `body.rs`), `theme` (a part name and the bytes, base64) and `colors`. A child this build does not know,
 //! or any other text of the file, is kept as it is on a save.
 //!
-//! **Versions**. Version 1 wrote the masters in the vocabulary of the `body.rs` before the codec (a `shapes` wrapper, a picture as base64 in its own
-//! element, a kept element as literal XML) and the sheets of the entries in the sheet codec's own. No release wrote one. A file of version 1, or of any lower number, is **kept and not
-//! read**: the drawing reads from its markup with one note (`diacraft_file_old`), an unedited save gives the file back byte for byte, and a save that has something to write
-//! writes a new file of this version, which holds only what the model holds (what the old file held was never read). A file of a higher version has the names this build knows read,
-//! with one note (`diacraft_version`), as it was.
+//! **Versions.** The version is [`VERSION`]. A file of another version has the names this build knows read, with one note (`diacraft_version`), and an unedited save gives it
+//! back byte for byte; a save that writes it again says the version it wrote and keeps the children this build does not know.
 //!
 //! **Pages are found by name.** A `page` holds the page's `draw:name` and is put on the page of that name: a page a user renamed in another program loses
 //! what the file says of it (and is read from its markup), and no page is given what another's file entry says.
@@ -35,14 +32,17 @@ use std::sync::Arc;
 
 use diacraft_container::XmlLimits;
 use diacraft_container::xml::{El, Node};
-use diacraft_doc::{ColorEntry, Document, Page, SharedVec, Sheet, SnapWords, Style, Theme};
+use diacraft_doc::cells_of;
+use diacraft_doc::{ColorEntry, Document, Page, Shape, SharedVec, Sheet, SnapWords, Style, Theme};
 use diacraft_sheetxml::model::BlobId;
 use diacraft_sheetxml::model::MemBlobs;
 use diacraft_sheetxml::passthrough::canonical_u32;
 use diacraft_sheetxml::sheet_delta;
+use diacraft_sort::SharedSort as _;
 
 use super::body::{self, Sc};
 use super::names::{self, Gone};
+use crate::delmarkers::{Marker, Markers};
 use crate::error::{LimitKind, OdgError};
 use crate::index::{PageShapes, ShapeIndex};
 use crate::package::Package;
@@ -57,31 +57,6 @@ pub(crate) const MEDIA_TYPE: &str = "application/vnd.diacraft.document+xml";
 /// The version of the document file this build writes and reads (its root's `version`): 2, the vocabulary of the whole-model codec for the masters and the sheets of the
 /// entries. It is no tier 2's `version` (`names::VERSION`, which stays 1): that is the version of the attributes on a shape's style.
 pub(crate) const VERSION: &str = "2";
-
-/// How a document file's `version` stands to this build's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Age {
-    /// The version this build writes.
-    Current,
-    /// A lower number: a vocabulary this build no longer reads.
-    Old(u32),
-    /// A higher number, or a word that is no number: the names this build knows are read.
-    Other,
-}
-
-impl Age {
-    /// The age of the version `root` states: a canonical decimal number below [`VERSION`] is old, [`VERSION`] itself is current, and anything else is another.
-    pub(crate) fn of(root: &El) -> Age {
-        let Some(version) = root.attr("version") else { return Age::Other };
-        if version == VERSION {
-            return Age::Current;
-        }
-        match (canonical_u32(version), canonical_u32(VERSION)) {
-            (Some(n), Some(now)) if n < now => Age::Old(n),
-            _ => Age::Other,
-        }
-    }
-}
 
 /// The limits the document file is parsed at, in the reader and in the writer's look at the file it replaces: the caller's, with the depth the codec needs. A master of the
 /// codec holds its shapes nested to the model's cap and a kept element as deep as the codec writes one beside them (at most 407 elements, the design's NP6), which the
@@ -348,18 +323,10 @@ fn parse_part(r: &mut Reader<'_>, package: &Package) -> Result<Option<El>, OdgEr
         r.warn("diacraft_file_unreadable", || "DiaCraft's document file is not a document of DiaCraft's namespace, and is left unread".to_owned());
         return Ok(None);
     }
-    match Age::of(&root) {
-        Age::Current => {}
-        // A vocabulary this build no longer reads: the file is kept as it is, and the drawing reads from its markup.
-        Age::Old(n) => {
-            r.warn("diacraft_file_old", || {
-                format!("DiaCraft's document file is of version {n}, older than version {VERSION}, the one this build reads: it is kept as it is and left unread")
-            });
-            return Ok(None);
-        }
-        Age::Other => r.warn_once("diacraft_version", || {
+    if root.attr("version") != Some(VERSION) {
+        r.warn_once("diacraft_version", || {
             "DiaCraft's document file is of a version this build does not read: the names it knows are read".to_owned()
-        }),
+        });
     }
     Ok(Some(root))
 }
@@ -383,6 +350,8 @@ pub(crate) struct GroupEntry {
     /// The standard glue id each of the group's first four connection rows is on, when its entry says so (item 5): a connector end that names id *i* of the
     /// group is glued to the row that holds *i* here, and not to row *i* by the fixed map.
     pub sides: Option<[u32; 4]>,
+    /// The deleted-member markers of the group, each with how many member shapes come before it.
+    pub markers: Vec<(u32, Arc<Shape>)>,
 }
 
 impl GroupEntry {
@@ -533,6 +502,7 @@ fn read_group_entries(r: &mut Reader<'_>, root: &El) -> Result<Groups, OdgError>
         let nth = child.attr("nth").map(|_| number("nth"));
         let (page_key, key) = ((page.to_owned(), number("page-nth")), (name.to_owned(), nth));
         let (cells, sections, gone) = delta_of(r, child, &csc)?;
+        let markers = read_markers(r, root, child, &csc)?;
         let number_of = |attr: &str| child.attr(attr).and_then(diacraft_sheetxml::passthrough::canonical_u32);
         // The frame the entry keeps: both attributes, each four numbers; anything else keeps none, and the group is the box of its members.
         let frame = kept_frame_of(r, child);
@@ -547,6 +517,7 @@ fn read_group_entries(r: &mut Reader<'_>, root: &El) -> Result<Groups, OdgError>
             entry: true,
             frame,
             sides: child.attr(crate::write::groups::ATTR_SIDES).and_then(crate::write::groups::parse_sides),
+            markers,
         };
         match groups.pages.entry(page_key).or_default().entry(key) {
             std::collections::hash_map::Entry::Vacant(slot) => {
@@ -583,6 +554,7 @@ fn read_group_entries(r: &mut Reader<'_>, root: &El) -> Result<Groups, OdgError>
             entry: false,
             frame: None,
             sides: None,
+            markers: Vec::new(),
         });
         if entry.item.is_none() {
             entry.item = Some(item);
@@ -592,6 +564,68 @@ fn read_group_entries(r: &mut Reader<'_>, root: &El) -> Result<Groups, OdgError>
         }
     }
     Ok(groups)
+}
+
+/// The `marker` children of an entry (R28 item 4), in their order. The file's pictures are read (and charged) once, for the first entry that has a marker.
+fn read_markers(r: &mut Reader<'_>, root: &El, entry: &El, sc: &Sc) -> Result<Vec<(u32, Arc<Shape>)>, OdgError> {
+    let mut out = Vec::new();
+    for child in entry.elements() {
+        let csc = sc.enter(child);
+        if !csc.is(child, "marker") {
+            continue;
+        }
+        let pictures = pictures_of(r, root)?;
+        if let Some(found) = body::read_marker(r, child, &csc, &pictures)? {
+            out.push(found);
+        }
+    }
+    Ok(out)
+}
+
+/// The pictures the document file lists, read once for the reader.
+fn pictures_of(r: &mut Reader<'_>, root: &El) -> Result<Arc<body::Pictures>, OdgError> {
+    if let Some(pictures) = &r.docfile_pictures {
+        return Ok(Arc::clone(pictures));
+    }
+    let pictures = Arc::new(body::read_pictures(r, root, &Sc::empty().enter(root))?);
+    r.docfile_pictures = Some(Arc::clone(&pictures));
+    Ok(pictures)
+}
+
+/// The pages' own `marker` children, taken before the walk of the root's children (which borrows them for the masters).
+type PageMarkers = std::collections::HashMap<usize, Vec<(u32, Arc<Shape>)>>;
+
+/// Reads the markers of every `page` entry of the file, by the place of the entry among the root's children.
+fn read_page_markers(r: &mut Reader<'_>, root: &El) -> Result<PageMarkers, OdgError> {
+    let sc = Sc::empty().enter(root);
+    let mut out = PageMarkers::new();
+    for (at, node) in root.children.iter().enumerate() {
+        let Node::El(child) = node else { continue };
+        let csc = sc.enter(child);
+        if csc.is(child, "page") {
+            let markers = read_markers(r, root, child, &csc)?;
+            if !markers.is_empty() {
+                out.insert(at, markers);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Puts the markers of a page's entry back among the shapes of its top level (R28 item 4): charged for the list it walks.
+fn put_page_markers(r: &mut Reader<'_>, page: &mut Page, markers: Vec<(u32, Arc<Shape>)>) -> Result<(), OdgError> {
+    let markers: Vec<(u32, Arc<Shape>)> = markers.into_iter().filter(|(_, marker)| crate::delmarkers::fits(marker, 0)).collect();
+    if markers.is_empty() {
+        return Ok(());
+    }
+    r.take_items(page.shapes.len())?;
+    let mut shapes: Vec<Arc<Shape>> = page.shapes.iter().cloned().collect();
+    crate::delmarkers::put_back(&mut shapes, markers);
+    if shapes.len() > diacraft_doc::MAX_SHAPES_PER_PAGE {
+        return Err(OdgError::TooComplex { what: "shapes in a page", max: diacraft_doc::MAX_SHAPES_PER_PAGE as u64 });
+    }
+    page.shapes = diacraft_doc::ShapeList::from_vec(shapes);
+    Ok(())
 }
 
 /// Reads the document file over `doc` (what `root` holds, parsed by [`parse`]): and gives what the document was before (the native markup's own). The `group`
@@ -633,8 +667,8 @@ fn page_entry(
     child: &El,
     csc: &Sc,
     page_at: &mut Option<std::collections::HashMap<String, Vec<usize>>>,
-    native: &mut Native,
-    backs: &mut Vec<(usize, usize)>,
+    (native, backs): (&mut Native, &mut Vec<(usize, usize)>),
+    markers: Vec<(u32, Arc<Shape>)>,
 ) -> Result<(), OdgError> {
     let name = child.attr("name").unwrap_or_default();
     // The pages by their names, indexed once (the places of the pages of one name, in order), so that an entry for each of many pages is no search of them
@@ -686,6 +720,7 @@ fn page_entry(
                 let sheet = Arc::make_mut(&mut page.sheet);
                 charge_overlay(r, sheet, &sections, &gone)?;
                 super::payload::overlay(sheet, cells, sections, &gone)?;
+                put_page_markers(r, page, markers)?;
             }
         }
         None => {
@@ -719,11 +754,12 @@ fn apply_to(r: &mut Reader<'_>, doc: &mut Document, root: Option<&mut El>, packa
     let Some(root) = root else { return Ok(native) };
     let sc = Sc::empty().enter(root);
     // The pictures first, whatever their place among the children: a master names the one it shows by its number.
-    let pictures = body::read_pictures(r, root, &sc)?;
+    let pictures = pictures_of(r, root)?;
+    let mut page_markers = read_page_markers(r, root)?;
     let mut page_at: Option<std::collections::HashMap<String, Vec<usize>>> = None;
     let mut masters = doc.masters.len();
     // The children are visited by `iter_mut`: a master is given the declaration of the namespace in place, when it is reached (`body::read_master`).
-    for node in &mut root.children {
+    for (place, node) in root.children.iter_mut().enumerate() {
         let Node::El(child) = node else { continue };
         let csc = sc.enter(child);
         // A blob was read, and charged, with the list of them.
@@ -737,10 +773,7 @@ fn apply_to(r: &mut Reader<'_>, doc: &mut Document, root: Option<&mut El>, packa
                 // The nodes of the subtree, and the bytes of the names, values and texts in it, before it is copied.
                 r.take_items(diacraft_sheetxml::passthrough::element_cost(inner))?;
                 r.take_bytes(diacraft_sheetxml::passthrough::element_bytes(inner))?;
-                let mut data = diacraft_sheetxml::passthrough::raw_element(inner);
-                // Data a build made before the id moved to `diacraft.app` wrote is held as the data this build writes (APPID): the namespace it declares is the current one.
-                diacraft_doc::use_current_namespace(&mut data);
-                doc.diacraft = Some(Arc::new(data));
+                doc.diacraft = Some(Arc::new(diacraft_sheetxml::passthrough::raw_element(inner)));
             }
         } else if csc.is(child, "windows") {
             // The window settings: the windows part, whole, charged as `data` is before it is copied, and held where the model keeps it.
@@ -772,7 +805,7 @@ fn apply_to(r: &mut Reader<'_>, doc: &mut Document, root: Option<&mut El>, packa
             charge_overlay(r, sheet, &sections, &gone)?;
             super::payload::overlay(sheet, cells, sections, &gone)?;
         } else if csc.is(child, "page") {
-            page_entry(r, doc, child, &csc, &mut page_at, &mut native, &mut backs)?;
+            page_entry(r, doc, child, &csc, &mut page_at, (&mut native, &mut backs), page_markers.remove(&place).unwrap_or_default())?;
         } else if csc.is(child, "style") {
             // A style sheet's entry: what the sheet holds that the file's common style of that name does not say, put over the sheet the reader
             // built from it. The styles are indexed by their names once, charged for what the index holds, before it is made; an entry names its style by the name the
@@ -953,24 +986,53 @@ struct Gate<'w> {
     flat_check: bool,
     /// The groups the save puts an `ID` on in their entries, by the page's `ID` and the group's (`WriteWork::stamped_groups`): an entry is made for each, with `nth` where its name is not its own.
     stamped: std::collections::HashSet<(u32, u32)>,
+    /// The deleted-member markers taken out of the drawing whose entries are made, and those of the file read again, for the entries made of it ([`Gate::of_base`]).
+    markers: Arc<Markers>,
+    base_markers: Arc<Markers>,
+    /// The pictures the markers show, which go in the file's list of pictures before the masters'.
+    blobs: MemBlobs,
 }
 
 impl<'w> Gate<'w> {
     fn new(work: &'w mut WriteWork) -> Gate<'w> {
-        Gate { work: Some(work), taken: 0, by_name: false, face_said: Default::default(), flat_check: false, stamped: Default::default() }
+        let (markers, base_markers) = (Arc::clone(&work.del_markers), Arc::clone(&work.base_del_markers));
+        Gate { work: Some(work), markers, base_markers, ..Gate::empty() }
+    }
+
+    /// A gate that holds nothing, of drawings with no marker.
+    fn empty() -> Gate<'static> {
+        Gate {
+            work: None,
+            taken: 0,
+            by_name: false,
+            face_said: Default::default(),
+            flat_check: false,
+            stamped: Default::default(),
+            markers: Arc::default(),
+            base_markers: Arc::default(),
+            blobs: MemBlobs::new(),
+        }
+    }
+
+    /// What `run` makes of the file read again: the entries it makes hold that drawing's markers.
+    fn of_base<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        std::mem::swap(&mut self.markers, &mut self.base_markers);
+        let out = run(self);
+        std::mem::swap(&mut self.markers, &mut self.base_markers);
+        out
     }
 
     /// A gate that holds nothing and compares nothing: what a test writes a tree with (a comparison is [`Gate::comparing`]).
     #[cfg(test)]
     fn none() -> Gate<'static> {
-        Gate { work: None, taken: 0, by_name: false, face_said: Default::default(), flat_check: false, stamped: Default::default() }
+        Gate::empty()
     }
 
     /// The gate of the comparison of two models by the elements they would make (`same`): it holds nothing, and **it takes a sheet's sections in the order of their names**:
     /// a sheet is matched by section key and never by place, and the order of the sections of a sheet is the file's own (a VSDX file's page sheet with a `User` section before its `Layer` section, which
     /// the reader of the `.odg` the save wrote gives back with the `Layer` section first). Compared in the order each model has them, an unedited save of such a drawing was an edit.
     fn comparing() -> Gate<'static> {
-        Gate { work: None, taken: 0, by_name: true, face_said: Default::default(), flat_check: false, stamped: Default::default() }
+        Gate { by_name: true, ..Gate::empty() }
     }
 
     /// Takes `bytes` of the room a save has left, or refuses the save in words.
@@ -1029,13 +1091,13 @@ fn delta_el(name: &str, mut attrs: Vec<(String, String)>, model: &Sheet, native:
     let d = sheet_delta(model, native);
     let mut gone: Vec<Gone> = d.cells.removed.iter().map(|n| Gone::Cell(n.as_str().to_owned())).collect();
     gone.extend(d.removed_sections.iter().cloned().map(Gone::Section));
-    gone.sort_by_cached_key(Gone::token);
+    gone.shared_sort_by_cached_key(Gone::token);
     gone.dedup();
-    let cells: diacraft_doc::Cells = d.cells.changed.iter().map(|(n, c)| ((*n).clone(), (*c).clone())).collect();
+    let cells = cells_of(d.cells.changed.iter().map(|(n, c)| ((*n).clone(), (*c).clone())));
     let mut sections: Vec<Arc<diacraft_doc::Section>> = d.sections.iter().map(|s| Arc::new(s.section.clone())).collect();
     if gate.by_name {
         // (A stable sort: two sections of one key keep the order they have, which is how they are told apart.)
-        sections.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()).then(a.ix.cmp(&b.ix)));
+        sections.shared_sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()).then(a.ix.cmp(&b.ix)));
     }
     if cells.is_empty() && sections.is_empty() && gone.is_empty() && attrs.is_empty() {
         return Ok(None);
@@ -1051,6 +1113,26 @@ fn delta_el(name: &str, mut attrs: Vec<(String, String)>, model: &Sheet, native:
         children.push(Node::El(body::sheet_node(&delta)?));
     }
     Ok(Some(el(name, attrs, children)))
+}
+
+/// The `marker` elements of `markers` (R28 item 3), in order: each says how many member shapes come before the marker and holds it whole, as the codec writes a shape. The steps and the memory of
+/// the trees are taken before they are made; a walk past the room gives none, and the caller's check refuses the save.
+fn marker_els(markers: &[Marker], steps: &mut Steps, gate: &mut Gate<'_>) -> Result<Vec<Node>, WriteError> {
+    if markers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let figures = crate::figures::of_shapes(markers.iter().map(|m| &m.shape));
+    if !steps.take(figures.steps.max(markers.len() as u64)) {
+        return Ok(Vec::new());
+    }
+    gate.take(body::tree_bytes(&figures, 0))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(markers.len()).map_err(|_| WriteError::Unsupported(WORDS_MEMORY))?;
+    for marker in markers {
+        let shape = body::shape_node(&marker.shape, &mut gate.blobs)?;
+        out.push(Node::El(el("marker", vec![("at".to_owned(), marker.at.to_string())], vec![Node::El(shape)])));
+    }
+    Ok(out)
 }
 
 /// What the document file holds of `doc`, as the children of the root in the order written, given the native markup `native`. `Err` for what the file
@@ -1082,6 +1164,8 @@ fn children(doc: &Document, native: &Native, steps: &mut Steps, gate: &mut Gate<
         out.push(el("windows", Vec::new(), vec![Node::El(diacraft_sheetxml::passthrough::to_tree(windows))]));
     }
     out.extend(words_el(&doc.snap_words()));
+    // The pictures of the markers are listed with the masters', from a list of this file alone.
+    gate.blobs = MemBlobs::new();
     out.extend(small(doc, native, steps, gate)?);
     out.extend(style_entries(doc, native, gate)?);
     // The VSDX data an `.odg` has no place for, as items, and the entries of its bytes.
@@ -1099,7 +1183,7 @@ fn children(doc: &Document, native: &Native, steps: &mut Steps, gate: &mut Gate<
         return Err(WriteError::Unsupported(WORDS_STEPS));
     }
     gate.take(body::tree_bytes(&figures, doc.masters.len() as u64))?;
-    let mut pictures = MemBlobs::new();
+    let mut pictures = std::mem::take(&mut gate.blobs);
     let mut masters: Vec<El> = Vec::new();
     // What the trees made will be as bytes is counted as each is made, and the loop stops at the cap of the file: a file past it is refused, so the trees of the masters
     // after the one that took it past are never made (a model of 12 masters of 100 MB each made 12 trees before the file was refused).
@@ -1331,10 +1415,14 @@ fn small(doc: &Document, native: &Native, steps: &mut Steps, gate: &mut Gate<'_>
             }
             entry = true;
         }
+        let markers = Arc::clone(&gate.markers);
+        let held = markers.of(page.id, None);
         let delta = delta_el("page", attrs, &page.sheet, &n.sheet, gate)?;
-        if let Some(e) = delta
-            && (entry || e.children.iter().any(|c| matches!(c, Node::El(_))) || e.attr("gone").is_some())
+        if let Some(mut e) = delta
+            && (entry || !held.is_empty() || e.children.iter().any(|c| matches!(c, Node::El(_))) || e.attr("gone").is_some())
         {
+            // The markers of the page's top level (R28 item 2).
+            e.children.extend(marker_els(held, steps, gate)?);
             out.push(e);
         }
         out.extend(group_entries(page, nth, steps, gate)?);
@@ -1346,8 +1434,8 @@ fn small(doc: &Document, native: &Native, steps: &mut Steps, gate: &mut Gate<'_>
 }
 
 /// The cells that make a group's frame and pose: the reader rebuilds them from the box of the members and the markup holds them in its members' places, so a
-/// group's entry never carries them **as cells**. A turned or flipped group's turn rides in the entry's `turn` attribute with its kept frame, never as a cell of its sheet, which a build
-/// that knows no `turn` would put over the group and turn it a second time.
+/// group's entry never carries them **as cells**. A turned or flipped group's turn rides in the entry's `turn` attribute with its kept frame, never as a cell of its sheet: it is the turn on
+/// the page, and the cells say the turn in the group round it.
 const GROUP_FRAME: [&str; 9] = ["PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY", "Angle", "FlipX", "FlipY"];
 
 /// Whether `rows` are the four side-middle rows the reader gives every shape it reads, by the formulas of each row's place.
@@ -1770,16 +1858,20 @@ fn group_entries_of(page: &diacraft_doc::Page, nth: u32, steps: &mut Steps, gate
             crate::write::groups::block_said_into(&shape.sheet, &mut native);
         }
         let data = delta_el("group", Vec::new(), &shape.sheet, &native, gate)?;
+        // The group's deleted-member markers: an entry holds them, whatever else it does.
+        let markers = Arc::clone(&gate.markers);
+        let held = markers.of(page.id, Some(shape.id));
         // A group with no key of its own keeps an `ID` that a shape names no longer (it would be found by its place): its entry is for data and a link to a master.
         let wanted = if keyed {
-            data.is_some() || named.contains(&shape.id) || linked || frame.is_some() || forced || sides.is_some()
+            data.is_some() || named.contains(&shape.id) || linked || frame.is_some() || forced || sides.is_some() || !held.is_empty()
         } else {
-            data.is_some() || linked || frame.is_some() || forced
+            data.is_some() || linked || frame.is_some() || forced || !held.is_empty()
         };
         if wanted {
             let mut entry = data.unwrap_or_else(|| el("group", Vec::new(), Vec::new()));
             attrs.append(&mut entry.attrs);
             entry.attrs = attrs;
+            entry.children.extend(marker_els(held, steps, gate)?);
             out.push((shape.id, entry));
         }
         stack.extend(shape.children.iter().rev());
@@ -1805,6 +1897,12 @@ pub struct GroupKeys {
 /// group that holds no connection points is data**: the reader gives it the four, and its entry says it has none (a group of a VSDX drawing, a group made in DiaCraft). Every shape, cell,
 /// row and formula of the page is a step, charged before the work, within `room`.
 pub fn groups_needing_a_key(page: &diacraft_doc::Page, room: u64) -> GroupKeys {
+    // As the writer sees the page: with no marker, each of which a group's entry holds.
+    let split = crate::delmarkers::take_page(page);
+    let (page, markers) = match &split {
+        Some((page, markers)) => (page, Some(markers)),
+        None => (page, None),
+    };
     let mut steps = Steps::new(room);
     let mut ids: std::collections::HashSet<u32> = std::collections::HashSet::new();
     // A page whose top level holds no group holds none.
@@ -1832,7 +1930,8 @@ pub fn groups_needing_a_key(page: &diacraft_doc::Page, room: u64) -> GroupKeys {
             // As the group will be keyed once it is named: a group with no `Connection` section is given the standard one by the reader, and its entry says it has none.
             let data = !sheet_delta(&shape.sheet, &group_native_of(shape, true, true)).is_empty();
             let framed = off.contains(&Arc::as_ptr(shape));
-            if linked || carried || data || framed || named.contains(&shape.id) {
+            let marked = markers.is_some_and(|m| !m.of(page.id, Some(shape.id)).is_empty());
+            if linked || carried || data || framed || marked || named.contains(&shape.id) {
                 ids.insert(shape.id);
             }
         }
@@ -2000,7 +2099,7 @@ fn from_markup(
         if made.iter().all(|(_, entry)| entry.attr("nth").is_none()) {
             continue;
         }
-        let read = entries_of(base_page, base_nths.get(place).copied().unwrap_or(1), steps, gate)?;
+        let read = gate.of_base(|gate| entries_of(base_page, base_nths.get(place).copied().unwrap_or(1), steps, gate))?;
         for (id, entry) in made {
             if entry.attr("nth").is_none() || entry.attr("name").is_some_and(|name| taken.contains(name)) {
                 continue;
@@ -2021,6 +2120,111 @@ fn from_markup(
         }
     }
     Ok(out)
+}
+
+/// The entries with no key (`nth`) that `doc` makes for groups of the file whose place among the groups of their name this save moves: the file as it is (`old`) holds, under the place the
+/// group had, an entry that says what this one does but for its key, its number and what keeps its frame. Such an entry **follows its group** (the owner's ruling (a), 2026-12-08;  the bullet on names):
+/// the same save writes the markup its `nth` counts. Data given anew to a group with no key of its own is still refused ([`tree`]).
+fn following(
+    doc: &Document,
+    base: &Document,
+    elements: &Elements<'_>,
+    old: Option<&El>,
+    steps: &mut Steps,
+    gate: &mut Gate<'_>,
+) -> Result<Vec<El>, WriteError> {
+    let mut out: Vec<El> = Vec::new();
+    let Some(old) = old else { return Ok(out) };
+    let sc = Sc::empty();
+    let sc = sc.enter(old);
+    let number = |e: &El, name: &str| e.attr(name).and_then(diacraft_sheetxml::passthrough::canonical_u32).unwrap_or(1);
+    // The file's entries with no key, by the page, the group's name and its number among the groups of that name.
+    let mut held: std::collections::HashMap<(&str, u32, &str, u32), &El> = std::collections::HashMap::new();
+    for entry in old.elements().filter(|e| sc.enter(e).is(e, "group") && e.attr("nth").is_some()) {
+        if !steps.take(1) {
+            return Ok(out);
+        }
+        let key = (entry.attr("page").unwrap_or_default(), number(entry, "page-nth"), entry.attr("name").unwrap_or_default(), number(entry, "nth"));
+        held.insert(key, entry);
+    }
+    if held.is_empty() {
+        return Ok(out);
+    }
+    let (nths, base_nths) = (page_nths(doc), page_nths(base));
+    for (at, page) in doc.pages.iter().enumerate() {
+        if !steps.take(1) {
+            return Ok(out);
+        }
+        let Some((place, shapes, fresh)) = elements.page(at) else { continue };
+        let Some(base_page) = base.pages.get(place) else { continue };
+        let mut made = group_entries_of(page, nths.get(at).copied().unwrap_or(1), steps, gate)?;
+        made.retain(|(_, entry)| is_group_entry(entry) && entry.attr("nth").is_some());
+        if made.is_empty() {
+            continue;
+        }
+        // The number of each group of the page of the file among the groups of its name, by its element: the pre-order of the file, members of groups included.
+        let mut was: std::collections::HashMap<u32, (&str, u32)> = std::collections::HashMap::new();
+        let mut counts: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+        let mut stack: Vec<&Arc<diacraft_doc::Shape>> = base_page.shapes.iter().rev().collect();
+        while let Some(shape) = stack.pop() {
+            if !steps.take(1) {
+                return Ok(out);
+            }
+            if shape.children.is_empty() {
+                continue;
+            }
+            let name = shape.name_u.as_deref().unwrap_or_default();
+            let count = counts.entry(name).or_insert(0);
+            *count = count.saturating_add(1);
+            if let Some(element) = fresh.ordinal(shape.id) {
+                was.insert(element, (name, *count));
+            }
+            stack.extend(shape.children.iter().rev());
+        }
+        let key_page = (&*base_page.name, base_nths.get(place).copied().unwrap_or(1));
+        for (id, entry) in made {
+            let Some(&(name, before)) = shapes.ordinal(id).and_then(|element| was.get(&element)) else { continue };
+            let Some(file) = held.get(&(key_page.0, key_page.1, name, before)) else { continue };
+            if same_but_key(file, &entry, steps) {
+                out.push(entry);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the two group entries say the same but for the key (`page`, `page-nth`, `name`, `nth`), the group's number and what keeps its frame (`id`, `box`, `frame`, `turn` and the cells of
+/// its frame): what [`holds_a_frame_alone`] lets a save write anew is no data of the group's.
+fn same_but_key(file: &El, entry: &El, steps: &mut Steps) -> bool {
+    let attrs = |e: &El| -> Vec<(String, String)> {
+        e.attrs
+            .iter()
+            .filter(|(key, _)| {
+                !matches!(key.as_str(), "page" | "page-nth" | "name" | "nth" | "id")
+                    && ![crate::write::groups::ATTR_MEMBERS_BOX, crate::write::groups::ATTR_FRAME, crate::write::groups::ATTR_TURN]
+                        .contains(&key.as_str())
+            })
+            .cloned()
+            .collect()
+    };
+    // The children with the frame cells of a sheet left out, and a sheet that then holds nothing too.
+    let data = |e: &El| -> Vec<Node> {
+        e.children
+            .iter()
+            .filter_map(|node| match node {
+                Node::El(child) if child.name.ends_with(":sheet") => {
+                    let mut child = child.clone();
+                    child.children.retain(|n| {
+                        !matches!(n, Node::El(cell) if cell.name.ends_with(":Cell") && cell.attr("N").is_some_and(|name| GROUP_FRAME.contains(&name)))
+                    });
+                    (!child.children.is_empty()).then_some(Node::El(child))
+                }
+                other => Some(other.clone()),
+            })
+            .collect()
+    };
+    let (a, b) = (data(file), data(entry));
+    attrs(file) == attrs(entry) && (a == b || same_nodes(&a, &b, false, steps))
 }
 
 /// Whether the entry of a group says something a flat drawing cannot keep: a cell or a section the group holds beyond what the reader makes of its markup, or one it lacks that
@@ -2080,7 +2284,7 @@ fn flat_group_data(
         // The page of the file that this page is, with the two indexes' entries for it; a page the file lacks has no group of it.
         let pair = elements.page(at);
         let mut read = match pair.and_then(|(place, ..)| base.pages.get(place).map(|p| (p, base_nths.get(place).copied().unwrap_or(1)))) {
-            Some((base_page, base_nth)) => group_entries_of(base_page, base_nth, steps, gate)?,
+            Some((base_page, base_nth)) => gate.of_base(|gate| group_entries_of(base_page, base_nth, steps, gate))?,
             None => Vec::new(),
         };
         read.retain(|(_, entry)| is_group_entry(entry));
@@ -2119,6 +2323,14 @@ fn flat_group_data(
 /// group's data in the document file's `group` entries, and a flat drawing has no document file (DiaCraft's own data is one element, and no more). The save wrote none of it and
 /// said no edit was made, so the change was lost without a word. The cost is counted in the save's steps, and only a drawing with a group pays it ([`flat_group_data`]).
 pub(crate) fn refuse_flat_group_data(doc: &Document, base: &Document, elements: &Elements<'_>, work: &mut WriteWork) -> Result<(), WriteError> {
+    // A marker at a page's top level rides in the page's entry, which a flat drawing has none of (R28 item 7): one that the file does not hold is refused. (A group's markers are in its entry,
+    // looked at below, and those of a shape written as one element are in its own style.)
+    for (at, page) in doc.pages.iter().enumerate() {
+        let was = elements.page(at).and_then(|(place, ..)| base.pages.get(place)).map_or(&[][..], |p| work.base_del_markers.of(p.id, None));
+        if work.del_markers.of(page.id, None) != was {
+            return Err(WriteError::Unsupported(WORDS_FLAT_MARKER));
+        }
+    }
     // A drawing with no group has no entry to look at.
     if doc.pages.iter().all(|page| page.shapes.iter().all(|s| s.children.is_empty())) {
         return Ok(());
@@ -2126,7 +2338,8 @@ pub(crate) fn refuse_flat_group_data(doc: &Document, base: &Document, elements: 
     let mut steps = Steps::new(work.step_cap.saturating_sub(work.steps_used()));
     // The entries are compared as two models are, which holds no memory of the save's room (`Gate::comparing`).
     let figures = std::sync::Arc::clone(&work.figures);
-    let found = flat_group_data(doc, base, elements, &mut steps, &mut Gate::comparing(), &figures);
+    let mut gate = Gate { markers: Arc::clone(&work.del_markers), base_markers: Arc::clone(&work.base_del_markers), ..Gate::comparing() };
+    let found = flat_group_data(doc, base, elements, &mut steps, &mut gate, &figures);
     charge(work, &steps)?;
     match found? {
         None => Ok(()),
@@ -2154,16 +2367,25 @@ pub(crate) enum Change {
 /// The tree of the file for `doc`: `old` with the children this build writes taken out and the ones for `doc` put in, so that what `old` holds that this
 /// build does not know is kept where it was. `None` when there is nothing to write and nothing was kept. `markup` holds the entries with no key whose data the file's markup gives
 /// ([`from_markup`]).
-fn tree(old: Option<&El>, doc: &Document, native: &Native, markup: &[El], steps: &mut Steps, gate: &mut Gate<'_>) -> Result<Option<El>, WriteError> {
+fn tree(
+    old: Option<&El>,
+    doc: &Document,
+    native: &Native,
+    (markup, moved): (&[El], &[El]),
+    steps: &mut Steps,
+    gate: &mut Gate<'_>,
+) -> Result<Option<El>, WriteError> {
     let all = children(doc, native, steps, gate)?;
     let sc = Sc::empty();
     // An entry with no key of its own (`nth` says so: [`group_entries`]) is written only when the file holds it already: a new one would be found by the place of its group. One whose
     // data the markup gives and that the file does not hold is left out: the reader builds that data again with no entry. The item of a group's VSDX data
     // is no `group` entry, and is written whenever it is made.
-    let held: Vec<&El> = old.map_or_else(Vec::new, |o| {
+    // One the file holds for the group under another place follows it (`moved`, [`following`]).
+    let mut held: Vec<&El> = old.map_or_else(Vec::new, |o| {
         let sc = sc.enter(o);
         o.elements().filter(|e| sc.enter(e).is(e, "group") && e.attr("nth").is_some()).collect()
     });
+    held.extend(moved);
     let mut wanted: Vec<El> = Vec::new();
     for entry in all {
         if entry.attr("nth").is_some() && entry.attr("page").is_some() && is_group_entry(&entry) {
@@ -2191,16 +2413,13 @@ fn tree(old: Option<&El>, doc: &Document, native: &Native, markup: &[El], steps:
         wanted.push(entry);
     }
     let mut root = match old {
-        // The root says the version of what is written: the masters and the sheets of the entries below it are this build's, whatever number the file had (a file of a newer
-        // minor keeps the children this build does not know, as the file had them, under the number of the version that holds them now).
+        // The root says the version of what is written: the masters and the sheets of the entries below it are this build's, whatever number the file had (a file of another
+        // version keeps the children this build does not know, as the file had them, under the number of the version that holds them now).
         Some(old) => {
             let mut root = old.clone();
             for (k, v) in &mut root.attrs {
                 if k == "version" {
                     VERSION.clone_into(v);
-                } else if (k == "xmlns" || k.starts_with("xmlns:")) && v == diacraft_doc::DIACRAFT_URN_LEGACY {
-                    // The file was written by a build before the id moved to `diacraft.app` (APPID): what is written now is in the namespace this build writes, whose declaration the root makes.
-                    diacraft_doc::DIACRAFT_URN.clone_into(v);
                 }
             }
             root
@@ -2236,9 +2455,11 @@ fn holds_a_frame_alone(entry: &El) -> bool {
         matches!(key, "page" | "page-nth" | "name" | "nth" | "id")
             || [crate::write::groups::ATTR_MEMBERS_BOX, crate::write::groups::ATTR_FRAME, crate::write::groups::ATTR_TURN].contains(&key)
     };
+    // Its deleted-member markers are no data another program could bind to another group's members: a marker is never a reason to refuse a save (item 5).
+    let marker = |node: &Node| matches!(node, Node::El(e) if e.name.ends_with(":marker"));
     (entry.attr(crate::write::groups::ATTR_FRAME).is_some() || entry.attr("id").is_some() || !entry.children.is_empty())
         && entry.attrs.iter().all(|(key, _)| said(key))
-        && entry.children.iter().all(|node| matches!(node, Node::El(sheet) if frame_cells(sheet)))
+        && entry.children.iter().filter(|node| !marker(node)).all(|node| matches!(node, Node::El(sheet) if frame_cells(sheet)))
 }
 
 /// The words of the refusal of a document file past [`MOST_BYTES`], said before the trees that would make it are all made.
@@ -2266,6 +2487,9 @@ fn el_bytes(root: &El) -> u64 {
     bytes
 }
 
+/// The words of the refusal of a flat drawing's save that would hold a marker of a page.
+const WORDS_FLAT_MARKER: &str = "a deleted-member marker of a page, which a flat drawing has no place for (save it as a package, .odg)";
+
 /// The words of the refusal of the data of a group that has no name of its own on its page.
 const WORDS_UNKEYED_ENTRY: &str = "a group with no name that is unique among the page's groups is given data of its own or a link to a master (its entry in DiaCraft's document file is found by its name, and another program can change the order of unnamed groups: name the group, or put the data on a shape beside it)";
 
@@ -2283,7 +2507,15 @@ pub(crate) const MOST_BYTES: usize = 64 << 20;
 
 /// Whether the model holds what the baseline held of everything the file carries. **No tree is built to find out**: the masters, themes, colours and data are
 /// compared as models (a value comparison that costs no allocation), the entries for the sheets and the pages as the small elements they are.
-fn same(doc: &Document, base: &Document, native: &Native, after: &Native, drop_macros: bool, steps: &mut Steps) -> bool {
+fn same(
+    doc: &Document,
+    base: &Document,
+    native: &Native,
+    after: &Native,
+    drop_macros: bool,
+    (markers, base_markers): (&Arc<Markers>, &Arc<Markers>),
+    steps: &mut Steps,
+) -> bool {
     let themes = |d: &Document| -> Vec<(Arc<str>, Arc<[u8]>)> { d.themes.iter().map(|t| (Arc::clone(&t.part), Arc::clone(&t.bytes))).collect() };
     doc.masters == base.masters
         && doc.colors == base.colors
@@ -2293,7 +2525,11 @@ fn same(doc: &Document, base: &Document, native: &Native, after: &Native, drop_m
         && crate::write::newstyles::styles_same(doc, base)
         && themes(doc) == themes(base)
         && super::items::same(doc, base, drop_macros)
-        && same_entries(small(doc, after, steps, &mut Gate::comparing()).ok(), small(base, native, steps, &mut Gate::comparing()).ok(), steps)
+        && same_entries(
+            small(doc, after, steps, &mut Gate { markers: Arc::clone(markers), ..Gate::comparing() }).ok(),
+            small(base, native, steps, &mut Gate { markers: Arc::clone(base_markers), ..Gate::comparing() }).ok(),
+            steps,
+        )
 }
 
 /// Whether a style sheet of `doc` holds ODF data in a form of an earlier version that 1.4 refuses (`odf14`, the forms the save worked out before it wrote anything) or a font size of 0: the model
@@ -2332,7 +2568,7 @@ pub(crate) fn plan(
     let after = native.after(doc, elements.st, masters);
     let mut steps = Steps::new(work.step_cap.saturating_sub(work.steps_used()));
     // A style of an earlier ODF version's form is written in 1.4's on the model path, and its source's form rides here, whatever else the document file holds.
-    let unchanged = same(doc, base, native, &after, work.drop_macros, &mut steps)
+    let unchanged = same(doc, base, native, &after, work.drop_macros, (&work.del_markers, &work.base_del_markers), &mut steps)
         && !(work.model_path && holds_older(doc, work))
         // A group the save puts an `ID` on is written in its entry, whether or not the entries of the model and the baseline's are the same.
         && work.stamped_groups.is_empty()
@@ -2352,14 +2588,7 @@ pub(crate) fn plan(
     let old_tree = old.and_then(|bytes| {
         let mut scan = diacraft_container::Work::default();
         let parsed = diacraft_container::xml::parse_counted(bytes, &parse_limits(limits), &mut scan).ok()?;
-        let sc = Sc::empty().enter(&parsed);
-        // A file of an older version is not written over child by child: what it holds was never read, and under this version's name it would be read as another thing. A
-        // save that has something to write makes a new file, and one that has none takes the old one out; either way what the old file held is gone, and the save says so.
-        if sc.is(&parsed, "document") && matches!(Age::of(&parsed), Age::Old(_)) {
-            work.docfile_old_dropped = true;
-            return None;
-        }
-        sc.is(&parsed, "document").then_some(parsed)
+        Sc::empty().enter(&parsed).is(&parsed, "document").then_some(parsed)
     });
     let mut steps = Steps::new(work.step_cap.saturating_sub(work.steps_used()));
     // What a read of the file has left of its items for the document file: the reader's, less what the rest of the file costs it (what the read of the file as it is cost, less what its
@@ -2380,7 +2609,8 @@ pub(crate) fn plan(
     gate.stamped = stamped;
     // The entries with no key whose data is the markup's own, which the file leaves out, are found first.
     let made = from_markup(doc, base, elements, old_tree.as_ref(), &mut steps, &mut gate)
-        .and_then(|markup| tree(old_tree.as_ref(), doc, &after, &markup, &mut steps, &mut gate))
+        .and_then(|markup| Ok((markup, following(doc, base, elements, old_tree.as_ref(), &mut steps, &mut gate)?)))
+        .and_then(|(markup, moved)| tree(old_tree.as_ref(), doc, &after, (&markup, &moved), &mut steps, &mut gate))
         .and_then(|now| now.map(|root| written(root, limits, &check)).transpose());
     gate.release();
     charge(work, &steps)?;
@@ -2589,7 +2819,7 @@ mod tests {
         let style = |id: u32, name: &str, link: u32| {
             let sheet = Sheet {
                 links: diacraft_doc::Links { line: Some(link), fill: Some(link), text: Some(link) },
-                cells: [(CellName::new("ThemeIndex"), constant("65534"))].into_iter().collect(),
+                cells: cells_of([(CellName::new("ThemeIndex"), constant("65534"))]),
                 ..Sheet::default()
             };
             Arc::new(diacraft_doc::Style {
@@ -2810,7 +3040,7 @@ mod tests {
             None,
             &doc,
             &Native::default().after(&doc, &Structure::identity(doc.pages.len()), &crate::write::Entries::default()),
-            &[],
+            (&[], &[]),
             &mut Steps::new(u64::MAX),
             &mut Gate::none(),
         )
@@ -3243,7 +3473,7 @@ mod tests {
             doc.pages = diacraft_doc::SharedVec::from_vec(vec![Arc::new(page)]);
             doc
         };
-        let tree_of = |old: Option<&El>, doc: &Document| tree(old, doc, &native(doc), &[], &mut Steps::new(u64::MAX), &mut Gate::none());
+        let tree_of = |old: Option<&El>, doc: &Document| tree(old, doc, &native(doc), (&[], &[]), &mut Steps::new(u64::MAX), &mut Gate::none());
         // A group with a name and data: written, and the entry has no `nth`.
         let named = doc_of(page_of_groups(&[Some("A")], Some("1")));
         let written = tree_of(None, &named).unwrap().expect("a file for the entry");
@@ -3300,7 +3530,7 @@ mod tests {
             &Structure::identity(doc.pages.len()),
             &crate::write::Entries::default(),
         );
-        let written = tree(None, &doc, &native, &markup, &mut Steps::new(u64::MAX), &mut Gate::none()).unwrap().expect("a file for the item");
+        let written = tree(None, &doc, &native, (&markup, &[]), &mut Steps::new(u64::MAX), &mut Gate::none()).unwrap().expect("a file for the item");
         let items: Vec<&El> =
             written.elements().filter(|e| e.name.ends_with(&format!(":{}", crate::ext::items::ITEM)) && e.attr("of") == Some("group")).collect();
         assert_eq!(items.len(), 1, "the group's item is written: {written:?}");
@@ -3308,7 +3538,8 @@ mod tests {
         assert!(written.elements().all(|e| !e.name.ends_with(":group")), "the group's entry is left out: {written:?}");
         // The item is no `group` entry whatever the markup holds: a markup list that has the item itself leaves it in the file.
         let with_item: Vec<El> = made.into_iter().map(|(_, e)| e).collect();
-        let written = tree(None, &doc, &native, &with_item, &mut Steps::new(u64::MAX), &mut Gate::none()).unwrap().expect("a file for the item");
+        let written =
+            tree(None, &doc, &native, (&with_item, &[]), &mut Steps::new(u64::MAX), &mut Gate::none()).unwrap().expect("a file for the item");
         assert_eq!(written.elements().filter(|e| e.attr("of") == Some("group")).count(), 1, "the item is written");
     }
 
@@ -3455,14 +3686,14 @@ mod tests {
         children(&doc, &native, &mut base, &mut Gate::none()).unwrap();
         // Two entries wanted, two held: a step and the two held for each of the two.
         let mut all = Steps::new(u64::MAX);
-        assert!(tree(Some(&held), &doc, &native, &[], &mut all, &mut Gate::none()).unwrap().is_some());
+        assert!(tree(Some(&held), &doc, &native, (&[], &[]), &mut all, &mut Gate::none()).unwrap().is_some());
         assert_eq!(all.used(), base.used() + 2 * (1 + 2));
         // The room of the children and of the first entry and not of the second: refused in words and stays over.
         let mut short = Steps::new(base.used() + 3 + 2);
-        assert_eq!(tree(Some(&held), &doc, &native, &[], &mut short, &mut Gate::none()), Err(WriteError::Unsupported(WORDS_STEPS)));
+        assert_eq!(tree(Some(&held), &doc, &native, (&[], &[]), &mut short, &mut Gate::none()), Err(WriteError::Unsupported(WORDS_STEPS)));
         assert!(short.over());
         let mut exact = Steps::new(base.used() + 6);
-        assert!(tree(Some(&held), &doc, &native, &[], &mut exact, &mut Gate::none()).unwrap().is_some(), "exactly the room is enough");
+        assert!(tree(Some(&held), &doc, &native, (&[], &[]), &mut exact, &mut Gate::none()).unwrap().is_some(), "exactly the room is enough");
     }
 
     /// A group with a link to a master has an entry for it whatever else it holds (a group has no style of its own to carry the link): the

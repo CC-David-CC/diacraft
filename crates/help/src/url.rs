@@ -153,3 +153,15 @@ pub fn feedback_url_for(repository: &str, body: &str) -> Option<String> {
 pub fn feedback_url(body: &str) -> String {
     feedback_url_for(host::FEEDBACK_REPOSITORY, body).unwrap_or_else(|| format!("https://github.com/{}/issues/new", host::FEEDBACK_REPOSITORY))
 }
+
+/// What a feedback address of the host says as its body, when `url` is one as [`feedback_url`] writes it: the new-issue page of `host::FEEDBACK_REPOSITORY` with a `body`
+/// of unreserved characters and escapes alone, at most [`MAX_FEEDBACK_BODY_BYTES`] bytes of them, whose bytes are text. `None` for anything else, a broken escape among
+/// them. A host that lets line breaks through for this one address asks here what the address is.
+pub fn feedback_body_of(url: &str) -> Option<String> {
+    let body = url.strip_prefix("https://github.com/")?.strip_prefix(host::FEEDBACK_REPOSITORY)?.strip_prefix("/issues/new?body=")?;
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%');
+    if body.len() > MAX_FEEDBACK_BODY_BYTES || !body.bytes().all(plain) || !escapes_ok(body) {
+        return None;
+    }
+    String::from_utf8(unescape(body.as_bytes(), false)?).ok()
+}

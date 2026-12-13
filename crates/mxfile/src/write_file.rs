@@ -32,6 +32,8 @@ use crate::write::{Cell, MAX_CELLS, Point, Shape, WriteError, encode_component, 
 pub struct File {
     /// `agent` (W-R2): "DiaCraft <version>".
     pub agent: String,
+    /// `modified` (W-R2): the drawing's modified time; left out when the drawing holds none.
+    pub modified: Option<String>,
     /// The compressed form (W-R4).
     pub compressed: bool,
     /// `vars`: name and text, in order. Written as a JSON object when not empty.
@@ -441,6 +443,10 @@ impl<'a> Out<'a> {
         match &cell.shape {
             Shape::Vertex { .. } => self.attr("vertex", "1")?,
             Shape::Edge { .. } => self.attr("edge", "1")?,
+            Shape::Label { .. } => {
+                self.attr("vertex", "1")?;
+                self.attr("connectable", "0")?;
+            }
         }
         self.attr("parent", &cell.parent)?;
         if let Shape::Edge { source, target, .. } = &cell.shape {
@@ -497,6 +503,26 @@ impl<'a> Out<'a> {
                 }
                 if number(place.dx) != "0" || number(place.dy) != "0" {
                     self.point((place.dx, place.dy), Some("offset"))?;
+                }
+                self.raw("</mxGeometry>")
+            }
+            Shape::Label { x, y, offset, size } => {
+                let at = (number(*x), number(*y));
+                if at.0 != "0" || at.1 != "0" {
+                    self.attr("x", &at.0)?;
+                    self.attr("y", &at.1)?;
+                }
+                for (name, value) in [("width", size.0), ("height", size.1)] {
+                    let value = number(value.max(0.0));
+                    if value != "0" {
+                        self.attr(name, &value)?;
+                    }
+                }
+                self.attr("relative", "1")?;
+                self.attr("as", "geometry")?;
+                self.raw(">")?;
+                if number(offset.0) != "0" || number(offset.1) != "0" {
+                    self.point(*offset, Some("offset"))?;
                 }
                 self.raw("</mxGeometry>")
             }
@@ -602,6 +628,9 @@ fn made(file: &File, limits: &FileLimits) -> Result<Vec<u8>, FileWriteError> {
     let mut out = Out::new(limits);
     out.open("mxfile")?;
     out.attr("host", "DiaCraft")?;
+    if let Some(modified) = &file.modified {
+        out.attr("modified", modified)?;
+    }
     out.attr("agent", &file.agent)?;
     out.attr("compressed", if file.compressed { "true" } else { "false" })?;
     if file.pages.len() > 1 {

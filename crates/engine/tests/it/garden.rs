@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use diacraft_doc::{Cell, CellName, Document, Master, RawAttrs, Row, Section, Shape, ShapeList, ShapeType, Sheet, Value as Held};
+use diacraft_doc::{Cell, CellName, Cells, Document, Master, RawAttrs, Row, Section, Shape, ShapeList, ShapeType, Sheet, Value as Held};
 use diacraft_engine::Session;
 use diacraft_engine::draw::{self, garden};
 use proptest::prelude::*;
@@ -49,7 +49,7 @@ fn formula(source: &str, value: f64) -> Cell {
     Cell::with_formula(source, Some(Held::from_text(&format!("{value}")))).with_unit("IN")
 }
 
-fn cells(list: Vec<(&str, Cell)>) -> std::collections::BTreeMap<CellName, Cell> {
+fn cells(list: Vec<(&str, Cell)>) -> Cells {
     list.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect()
 }
 

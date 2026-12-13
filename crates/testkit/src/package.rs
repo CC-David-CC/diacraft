@@ -988,6 +988,88 @@ pub fn shape_with(id: u32, attrs: &str, inner: &str) -> String {
     format!("<Shape ID=\"{id}\"{attrs}>{inner}</Shape>")
 }
 
+/// A box with a `Geometry` path of five rows, its lower left corner at `(x, y)` inches, `w` by `h`, with no line, filled with `fill` (`None` for no fill), and the `extra` cells, sections and text
+/// after them. A part of the drawing of [`web_page_drawing`].
+fn plain_box(x: f64, y: f64, w: f64, h: f64, fill: Option<&str>, extra: &str) -> String {
+    let fill = fill.map_or_else(|| cell("FillPattern", "0"), |colour| cell("FillPattern", "1") + &cell("FillForegnd", colour));
+    format!(
+        "{}{}{}{}{}{}{}{}{}{fill}{}\
+<Section N=\"Geometry\" IX=\"0\"><Row T=\"MoveTo\" IX=\"1\">{}{}</Row><Row T=\"LineTo\" IX=\"2\">{}{}</Row><Row T=\"LineTo\" IX=\"3\">{}{}</Row><Row T=\"LineTo\" IX=\"4\">{}{}</Row><Row T=\"LineTo\" IX=\"5\">{}{}</Row></Section>{extra}",
+        cell("PinX", &x.to_string()),
+        cell("PinY", &y.to_string()),
+        cell("Width", &w.to_string()),
+        cell("Height", &h.to_string()),
+        cell("LocPinX", "0"),
+        cell("LocPinY", "0"),
+        cell("Angle", "0"),
+        cell("FlipX", "0"),
+        cell("FlipY", "0"),
+        cell("LinePattern", "0"),
+        cell("X", "0"),
+        cell("Y", "0"),
+        cell("X", &w.to_string()),
+        cell("Y", "0"),
+        cell("X", &w.to_string()),
+        cell("Y", &h.to_string()),
+        cell("X", "0"),
+        cell("Y", &h.to_string()),
+        cell("X", "0"),
+        cell("Y", "0"),
+    )
+}
+
+/// The drawing `plan.vsdx` of the web page's vectors (fixture H), as a package: a background page "BG" (ID 9) with a grey square, assigned to page "Ground"
+/// (ID 1) and page "First" (ID 2). On "Ground": a rectangle (ID 5) with the text `Kitchen & Bath`, the alt text title `Room A`, the Shape Data row `Area` = `12 m²` and a hidden row
+/// `Code`, and a default hyperlink to `https://example.org/a?b=1`; a shape named `Circle` (ID 6) with a hyperlink to `javascript:alert(1)`; a shape named `Triangle` (ID 7) with a
+/// hyperlink to the page "First". On "First": a rectangle (ID 3) with the text `<b>Hi</b>`.
+pub fn web_page_drawing() -> Vec<u8> {
+    let sheet = r#"<Cell N="PageWidth" V="4"/><Cell N="PageHeight" V="3"/><Cell N="PageScale" V="1"/><Cell N="DrawingScale" V="1"/>"#;
+    // The character row of a label and its text, which a shape's XML ends with.
+    let chars = format!("<Section N=\"Character\"><Row IX=\"0\">{}{}</Row></Section>", cell("Size", "0.3"), cell("Color", "#00AA00"));
+    let text = |words: &str| format!("<Text><cp IX=\"0\"/>{}</Text>", esc(words));
+    let link = |address: &str, sub_address: &str| {
+        format!(
+            "<Section N=\"Hyperlink\"><Row N=\"Row_1\">{}{}{}</Row></Section>",
+            cell("Address", address),
+            cell("SubAddress", sub_address),
+            cell("Default", "1")
+        )
+    };
+    let room = plain_box(
+        0.5,
+        2.0,
+        3.0,
+        0.8,
+        None,
+        &format!(
+            "{chars}<Section N=\"User\"><Row N=\"visAltText\">{}</Row></Section><Section N=\"Property\"><Row N=\"Area\">{}{}{}</Row><Row N=\"Code\">{}{}{}{}</Row></Section>{}{}",
+            cell("Value", "Room A"),
+            cell("Label", "Area"),
+            cell("Type", "0"),
+            cell("Value", "12 m²"),
+            cell("Label", "Code"),
+            cell("Type", "0"),
+            cell("Invisible", "1"),
+            cell("Value", "K-7"),
+            link("https://example.org/a?b=1", ""),
+            text("Kitchen & Bath")
+        ),
+    );
+    let circle = plain_box(0.5, 0.5, 1.0, 1.0, Some("#3366CC"), &link("javascript:alert(1)", ""));
+    let triangle = plain_box(2.0, 0.5, 1.0, 1.0, Some("#CC6633"), &link("", "First"));
+    let square = plain_box(0.2, 0.2, 0.5, 0.5, Some("#C0C0C0"), "");
+    let first = plain_box(0.5, 2.0, 3.0, 0.8, None, &format!("{chars}{}", text("<b>Hi</b>")));
+    VsdxBuilder::new()
+        .page(PageSpec::new(9, "BG").sheet(sheet).attrs(" Background=\"1\"").shapes(&shape(1, &square)))
+        .page(PageSpec::new(1, "Ground").sheet(sheet).attrs(" BackPage=\"9\"").shapes(
+            &(shape(5, &room)
+                + &shape_with(6, " Name=\"Circle\" NameU=\"Circle\"", &circle)
+                + &shape_with(7, " Name=\"Triangle\" NameU=\"Triangle\"", &triangle)),
+        ))
+        .page(PageSpec::new(2, "First").sheet(sheet).attrs(" BackPage=\"9\"").shapes(&shape(3, &first)))
+        .build()
+}
+
 /// The shape a diagram is made of, as much as a drawing of boxes holds: fourteen cells (six of them formulas), a path of five rows of two cells and a text: 136 items, and 18 KB of
 /// model in the reader's budget. For the tests of what a read holds (`memory_price.rs` and the engine's `vsdx_memory.rs`). **Each shape's sheet and path are its own** (a place and a
 /// value in the path that depend on `id`): a reader that shares what is equal shares nothing of a drawing of these, which is the worst a file can make, and the

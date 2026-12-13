@@ -9,6 +9,7 @@
 //!   of 2 units, round ends and joins, and turned into the same shares ([`Pen`]).
 
 use crate::iconset::{IconDef, IconPath, IconSeg};
+use crate::stencil::maths::SameMaths;
 
 /// The side of the grid DiaCraft's own drawings are made on, and the width of their stroke on it: the Tabler set's.
 pub(in crate::stencil) const GRID: f64 = 24.0;
@@ -251,7 +252,7 @@ impl Pen {
     pub(in crate::stencil) fn arc(&mut self, cx: f64, cy: f64, rx: f64, ry: f64, from: f64, to: f64) -> &mut Pen {
         let point = |deg: f64| {
             let r = deg.to_radians();
-            (cx + rx * r.cos(), cy + ry * r.sin())
+            (cx + rx * r.same_cos(), cy + ry * r.same_sin())
         };
         let begin = point(from);
         if self.open {
@@ -265,13 +266,13 @@ impl Pen {
         // At most a quarter turn a piece, and at most 16 pieces.
         let pieces = (sweep.abs() / 90.0).ceil().clamp(1.0, 16.0);
         let step = sweep / pieces;
-        let k = (4.0 / 3.0) * (step.to_radians() / 4.0).tan();
+        let k = (4.0 / 3.0) * (step.to_radians() / 4.0).same_tan();
         let mut angle = from;
         for _ in 0..(pieces as usize) {
             let (a0, a1) = (angle.to_radians(), (angle + step).to_radians());
-            let (p0, p1) = ((cx + rx * a0.cos(), cy + ry * a0.sin()), (cx + rx * a1.cos(), cy + ry * a1.sin()));
-            let c1 = (p0.0 - k * rx * a0.sin(), p0.1 + k * ry * a0.cos());
-            let c2 = (p1.0 + k * rx * a1.sin(), p1.1 - k * ry * a1.cos());
+            let (p0, p1) = ((cx + rx * a0.same_cos(), cy + ry * a0.same_sin()), (cx + rx * a1.same_cos(), cy + ry * a1.same_sin()));
+            let c1 = (p0.0 - k * rx * a0.same_sin(), p0.1 + k * ry * a0.same_cos());
+            let c2 = (p1.0 + k * rx * a1.same_sin(), p1.1 - k * ry * a1.same_cos());
             self.c(c1.0, c1.1, c2.0, c2.1, p1.0, p1.1);
             angle += step;
         }

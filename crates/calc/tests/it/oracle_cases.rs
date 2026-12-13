@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use diacraft_calc::{Budget, DifferenceKind, EvalOptions, OperandMode, RecalcReport, recalc_all, recalc_all_with};
-use diacraft_doc::{Cell, CellAddr, Document, RowKey, Theme, Value as DocValue};
+use diacraft_doc::{Cell, CellAddr, Document, RowKey, TextPart, Theme, Value as DocValue};
 use diacraft_testkit::build::{DocBuilder, MasterBuilder, PageBuilder, ShapeBuilder, StyleBuilder};
 
 use crate::fixed_clock;
@@ -656,12 +656,15 @@ fn a_point_charges_its_references_once_to_evaluate_and_once_to_find_their_sheet(
 }
 
 #[test]
-fn a_text_a_shape_inherits_from_its_master_is_unknown_to_shapetext() {
-    // I5: a page shape shows the master's text with its own field values, which are not worked: unsupported, and not empty.
+fn a_text_a_shape_inherits_from_its_master_is_its_text_to_shapetext_unless_it_holds_a_field() {
+    // A page shape shows the master's text. One that holds a field is not worked (I5): unsupported, and not empty.
+    let page = || PageBuilder::new().shape(ShapeBuilder::new(10).master(1).set(x(), cell("LEN(SHAPETEXT(TheText))", "5", None, None)));
     let master = MasterBuilder::new().shape(ShapeBuilder::new(1).text("Plant"));
-    let page = PageBuilder::new().shape(ShapeBuilder::new(10).master(1).set(x(), cell("LEN(SHAPETEXT(TheText))", "5", None, None)));
-    let doc = DocBuilder::new().master(1, master).page(1, page).build();
-    let r = recalc_all(&doc, &Budget::default());
+    let r = recalc_all(&DocBuilder::new().master(1, master).page(1, page()).build(), &Budget::default());
+    assert_eq!((r.unsupported_cells(), r.agreed, r.differed.len()), (0, 1, 0), "{r:?}");
+    let field = vec![TextPart::Fld { ix: 0, text: Arc::from("Plant") }];
+    let master = MasterBuilder::new().shape(ShapeBuilder::new(1).text_parts(field));
+    let r = recalc_all(&DocBuilder::new().master(1, master).page(1, page()).build(), &Budget::default());
     assert_eq!((r.unsupported_cells(), r.agreed, r.differed.len()), (1, 0, 0), "{r:?}");
 }
 

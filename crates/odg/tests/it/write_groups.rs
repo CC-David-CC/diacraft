@@ -105,8 +105,8 @@ fn a_new_group_is_written_as_a_draw_g_with_its_members_placed_on_the_page_and_re
     assert!(!again.edited && again.bytes == saved.bytes, "what was read is saved as no edit");
 }
 
-/// A group of the file whose members are all new is written anew where it stood (the Planting Key built again with other parts), and one that keeps a member of the file's and
-/// gains one is refused as before.
+/// A group of the file whose members are all new is written anew where it stood (the Planting Key built again with other parts). One that keeps a member of the file's and
+/// gains new ones writes them inside its `draw:g`.
 #[test]
 fn a_group_whose_members_are_all_new_is_written_anew_where_it_stood() {
     let mut o = open(&Drawing::a4().page(&custom("s1", "1cm")));
@@ -129,8 +129,13 @@ fn a_group_whose_members_are_all_new_is_written_anew_where_it_stood() {
         group.edit_members(|list| *list = ShapeList::from_vec(members));
         doc
     };
-    let refused = real(&made_again(true), &first.bytes, &back.index).expect_err("a member added to a group the file holds");
-    assert!(refused.to_string().contains("a new shape put in a group"), "{refused}");
+    // The kept member stays where it is; the new ones are written inside the group after it, in the model's order.
+    let mixed = made_again(true);
+    let saved = real(&mixed, &first.bytes, &back.index).unwrap_or_else(|e| panic!("not saved: {e}"));
+    let content = part(&saved.bytes, "content.xml");
+    assert_eq!(element(&content, "g").matches("<draw:custom-shape").count(), 3, "{content}");
+    let again = open_bytes(saved.bytes.clone());
+    assert_eq!(again.doc.pages.get(0).unwrap().shapes.get(1).unwrap().children.len(), 3);
     let doc = made_again(false);
     let saved = real(&doc, &first.bytes, &back.index).unwrap_or_else(|e| panic!("not saved: {e}"));
     let content = part(&saved.bytes, "content.xml");
@@ -272,16 +277,6 @@ fn a_new_group_the_reader_cannot_rebuild_is_refused_in_words() {
         push_shape(&mut o.doc, g);
     });
     assert!(words.contains("a new group whose frame is not numbers"), "{words}");
-    // A shape of the file put into a group (the model's shape `s1`, which the file holds, as a member of a new group).
-    let words = why(&|o| {
-        let first = o.index.next_id(0).unwrap();
-        let held = o.doc.pages.get(0).unwrap().shapes.get(0).unwrap().id;
-        let mut inside = member(held, "s1", (4.0, 2.0), (2.0, 1.0));
-        inside.kind = ShapeType::Shape;
-        let page = Arc::make_mut(o.doc.pages.get_mut(0).unwrap());
-        page.shapes = ShapeList::from_vec(vec![Arc::new(group(first, (10.0, 12.0, 14.0, 14.0), vec![inside]))]);
-    });
-    assert!(words.contains("a shape of the file put into a new group"), "{words}");
     let _ = shape_mut;
 }
 

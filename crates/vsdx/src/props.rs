@@ -9,7 +9,7 @@
 //! field reads, in `VsdxHeld::props_rest` (`held.rs`), and the custom properties are `DocProps::custom`.
 //!
 //! Fields are direct children of the root. The title is the first Dublin Core title, with the first namespace-free title as a legacy fallback.
-//! Other fields use the first matching local name.
+//! Other fields also prefer their own namespace over unqualified legacy fields.
 
 use std::sync::Arc;
 
@@ -90,61 +90,93 @@ pub(crate) struct Props {
     pub application: Option<String>,
 }
 
-/// The text of the first child of `root` whose local name is `local`.
+/// The text of the child owned by the property field.
 fn element_text(root: &El, local: &str) -> Option<Arc<str>> {
-    root.child(local).map(|e| Arc::from(e.text()))
+    owned_field(root, local).map(|(_, element)| Arc::from(element.text()))
 }
 
-/// A title is a direct child, so only its own declarations and the root's can apply. Index just
-/// the root prefixes that denote Dublin Core, borrowing their spelling. A different vocabulary's
-/// declarations and URI strings need no copies, even when the part declares many of them.
-pub(crate) struct TitleNamespaces<'a> {
-    dc: Vec<&'a str>,
+/// The element of `root`'s children that the field `local` reads, and its place: the first of that name **in the field's namespace** (the Dublin Core, its terms or the core
+/// properties' for `docProps/core.xml`, the extended properties' for `docProps/app.xml`), or, when there is none, the first of that name in no namespace (a legacy part's). An
+/// element of that name in another vocabulary is no field.
+pub(crate) fn owned_field<'a>(root: &'a El, local: &str) -> Option<(usize, &'a El)> {
+    let namespace = if root.is("coreProperties") {
+        match local {
+            "title" | "subject" | "creator" | "description" | "language" => NS_DC,
+            "created" | "modified" => NS_TERMS,
+            _ => NS_CORE,
+        }
+    } else {
+        NS_APP
+    };
+    field_in(root, local, namespace)
+}
+
+/// The element of `root`'s children that a field of the name `local` and the namespace `namespace` reads, as [`owned_field`] says.
+fn field_in<'a>(root: &'a El, local: &str, namespace: &'static str) -> Option<(usize, &'a El)> {
+    let bound = Bindings::new(&root.attrs, namespace);
+    let mut legacy = None;
+    for (index, node) in root.children.iter().enumerate() {
+        let Node::El(el) = node else { continue };
+        if !el.is(local) {
+            continue;
+        }
+        if bound.holds(el) {
+            return Some((index, el));
+        }
+        if legacy.is_none() && bound.unqualified(el) {
+            legacy = Some((index, el));
+        }
+    }
+    legacy
+}
+
+/// The bindings of one namespace on the root of a property part. A field is a direct child, so only its own declarations and the root's can apply: the root's prefixes that denote
+/// the namespace are indexed, borrowing their spelling, and its default namespace is kept. Another vocabulary's declarations need no copies however many the part declares, and an
+/// element is placed by a search of that index, never by a walk of the root's declarations.
+pub(crate) struct Bindings<'a> {
+    namespace: &'static str,
+    prefixes: Vec<&'a str>,
     default: Option<&'a str>,
 }
 
-fn dc_prefixes(attrs: &[(String, String)]) -> impl Iterator<Item = &str> {
-    attrs.iter().filter(|(_, uri)| uri == NS_DC).filter_map(|(name, _)| name.strip_prefix("xmlns:"))
+/// The prefixes `attrs` bind to `namespace`.
+fn prefixes_of<'a>(attrs: &'a [(String, String)], namespace: &'static str) -> impl Iterator<Item = &'a str> {
+    attrs.iter().filter(move |(_, uri)| uri == namespace).filter_map(|(name, _)| name.strip_prefix("xmlns:"))
 }
 
-/// The one temporary allocation for finding the title, held beside the property tree while it is read.
-pub(crate) fn title_scratch(root: &El) -> u64 {
-    let count = dc_prefixes(&root.attrs).count();
+/// The one temporary allocation for finding the fields, held beside the property tree while it is read: the longest index of prefixes one of the fields' namespaces makes.
+pub(crate) fn field_scratch(root: &El) -> u64 {
+    let count = [NS_DC, NS_TERMS, NS_CORE, NS_APP].into_iter().map(|namespace| prefixes_of(&root.attrs, namespace).count()).max().unwrap_or(0);
     if count == 0 { 0 } else { diacraft_sheetxml::price::heap(count.saturating_mul(size_of::<&str>())) }
 }
 
-impl<'a> TitleNamespaces<'a> {
-    pub(crate) fn new(attrs: &'a [(String, String)]) -> Self {
-        let mut dc = Vec::with_capacity(dc_prefixes(attrs).count());
-        dc.extend(dc_prefixes(attrs));
-        dc.sort_unstable();
+impl<'a> Bindings<'a> {
+    pub(crate) fn new(attrs: &'a [(String, String)], namespace: &'static str) -> Self {
+        crate::work::declaration_reads(attrs.len());
+        let mut prefixes = Vec::with_capacity(prefixes_of(attrs, namespace).count());
+        prefixes.extend(prefixes_of(attrs, namespace));
+        prefixes.sort_unstable();
         let default = attrs.iter().find(|(name, _)| name == "xmlns").map(|(_, uri)| uri.as_str());
-        Self { dc, default }
+        Self { namespace, prefixes, default }
     }
 
-    pub(crate) fn is_dc(&self, el: &El) -> bool {
-        let Some((prefix, _)) = el.name.split_once(':') else { return el.attr("xmlns").or(self.default) == Some(NS_DC) };
-        let local = el.attrs.iter().find(|(name, _)| name.strip_prefix("xmlns:") == Some(prefix));
-        local.map_or_else(|| self.dc.binary_search(&prefix).is_ok(), |(_, uri)| uri == NS_DC)
+    /// Whether `el`, a child of the root, is in the namespace.
+    pub(crate) fn holds(&self, el: &El) -> bool {
+        let Some((prefix, _)) = el.name.split_once(':') else { return el.attr("xmlns").or(self.default) == Some(self.namespace) };
+        let own = el.attrs.iter().find(|(name, _)| name.strip_prefix("xmlns:") == Some(prefix));
+        crate::work::declaration_reads(1);
+        own.map_or_else(|| self.prefixes.binary_search(&prefix).is_ok(), |(_, uri)| uri == self.namespace)
+    }
+
+    /// Whether `el`, a child of the root, is in no namespace: it has no prefix and no default namespace applies to it.
+    fn unqualified(&self, el: &El) -> bool {
+        !el.name.contains(':') && el.attr("xmlns").or(self.default).is_none_or(str::is_empty)
     }
 }
 
 /// The child the title field owns. Even an empty Dublin Core title wins over a legacy title.
 pub(crate) fn core_title(root: &El) -> Option<(usize, &El)> {
-    let namespaces = TitleNamespaces::new(&root.attrs);
-    let mut legacy = None;
-    for (index, node) in root.children.iter().enumerate() {
-        let Node::El(el) = node else { continue };
-        if el.is("title") {
-            if namespaces.is_dc(el) {
-                return Some((index, el));
-            }
-            if legacy.is_none() && el.name == "title" && el.attr("xmlns").or(namespaces.default).is_none_or(str::is_empty) {
-                legacy = Some((index, el));
-            }
-        }
-    }
-    legacy
+    field_in(root, "title", NS_DC)
 }
 
 /// Reads the tree of `docProps/core.xml` into `into`. `Err` carries the class of what is wrong with it, and then nothing was read.

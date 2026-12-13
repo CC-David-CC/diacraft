@@ -78,20 +78,17 @@ fn a_new_page_named_by_page_add_is_held_to_it_and_so_is_a_background_page() {
 }
 
 #[test]
-fn a_copy_of_a_page_is_named_within_the_31_and_cut_short_to_take_its_number() {
+fn a_copy_of_a_page_is_named_as_a_new_page_is_whatever_the_length_of_its_source_name() {
     let mut s = blank_session();
     run(&mut s, "page.rename", json!({"id": 1, "name": "n".repeat(31)}));
+    // A new page's name, which is short, and not the source's name and a number.
     let made = run(&mut s, "page.duplicate", json!({"id": 1}));
-    let name = made["name"].as_str().unwrap();
-    assert_eq!(name.chars().count(), 31, "{name}");
-    assert!(name.ends_with("-2"), "{name}");
-    assert!(name.starts_with(&"n".repeat(29)), "{name}");
-    // The copy of a copy, and a name that is short, are as they were.
+    assert_eq!(made["name"], "Page-2");
     let again = run(&mut s, "page.duplicate", json!({"id": 1}));
-    assert!(again["name"].as_str().unwrap().ends_with("-3"), "{again}");
+    assert_eq!(again["name"], "Page-3");
     let short = run(&mut s, "page.add", json!({"name": "Overview"}));
     let copy = run(&mut s, "page.duplicate", json!({"id": short["id"]}));
-    assert_eq!(copy["name"], "Overview-2");
+    assert_eq!(copy["name"], "Page-5", "the page called Overview has the id 4");
     check_session(&s).unwrap();
 }
 
@@ -100,9 +97,7 @@ fn a_page_whose_name_a_file_gave_is_copied_to_a_name_within_the_31() {
     let mut s = with_a_long_name_from_a_file();
     assert_eq!(page_names(&s), ["n".repeat(40)]);
     let made = run(&mut s, "page.duplicate", json!({"id": 1}));
-    let name = made["name"].as_str().unwrap();
-    assert_eq!(name.chars().count(), 31, "a command named the copy: {name}");
-    assert!(name.ends_with("-2"), "{name}");
+    assert_eq!(made["name"], "Page-2", "a command named the copy, as a new page is named: {made}");
     assert_eq!(page_names(&s)[0], "n".repeat(40), "the page the file named is as it was");
 }
 

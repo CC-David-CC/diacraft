@@ -94,6 +94,8 @@ fn interface_face(db: &FontDb, family: &str, bold: bool) -> Option<Face> {
         || (!bold && !(350..=500).contains(&face.weight()))
         || face.data().len() > MAX_UI_FACE_BYTES
         || LOGOS.iter().any(|&ch| face.glyph_for(ch) != 0)
+        // The DejaVu Sans every build carries is for a drawing's words: the interface keeps to the machine's faces and the bundled two.
+        || diacraft_fonts::is_carried_dejavu_sans(&face)
     {
         return None;
     }

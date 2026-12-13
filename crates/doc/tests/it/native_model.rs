@@ -842,22 +842,6 @@ fn digest_is_pinned() {
     assert_ne!(Digest::new("a").finish(), Digest::new("b").finish());
 }
 
-#[test]
-fn a_field_given_in_pieces_is_the_stamp_of_the_pieces_joined() {
-    let joined: &[u8] = b"urn:one:extension and urn:one:extension again";
-    for cut in 0..=joined.len() {
-        let (a, b) = joined.split_at(cut);
-        let pieces = Digest::new("bytes").bytes_in_pieces(joined.len() as u64, [a, b]).finish();
-        assert_eq!(pieces, Digest::new("bytes").bytes(joined).finish(), "cut at {cut}");
-    }
-    // Three pieces, an empty one among them, and an empty field.
-    let three = Digest::new("d").bytes_in_pieces(5, [&b"ab"[..], &b""[..], &b"cde"[..]]).finish();
-    assert_eq!(three, Digest::new("d").bytes(b"abcde").finish());
-    assert_eq!(Digest::new("d").bytes_in_pieces(0, []).finish(), Digest::new("d").bytes(b"").finish());
-    // The length is the field's: pieces of another total are another stamp, not the stamp of the field they spell.
-    assert_ne!(Digest::new("d").bytes_in_pieces(4, [&b"abcde"[..]]).finish(), Digest::new("d").bytes(b"abcde").finish());
-}
-
 fn line_sheet() -> Sheet {
     sheet_with(&[("LineWeight", constant("0.01").with_unit("IN")), ("LinePattern", constant("1")), ("FillPattern", constant("1"))])
 }

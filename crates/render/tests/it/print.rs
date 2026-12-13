@@ -560,3 +560,106 @@ fn the_errors_of_a_scope_are_words() {
         assert!(text.contains(words), "{text}");
     }
 }
+
+#[test]
+fn print_header_and_footer_are_ink_in_the_paper_margins_on_each_tile() {
+    use diacraft_doc::print_header_footer::HeaderFooterEdit;
+    use diacraft_render::print::PrintFields;
+    let mut doc = base().page(1, printed(14.0, 7.0, &[("PrintPageOrientation", "1"), ("PageTopMargin", "0.6"), ("PageBottomMargin", "0.6")])).build();
+    let edit = HeaderFooterEdit {
+        text: [[Some("Notes &p/&P".to_owned()), None, None], [None, None, Some("Bottom".to_owned())]],
+        margins: [Some(0.1), Some(0.1)],
+        ..HeaderFooterEdit::default()
+    };
+    assert!(doc.edit_print_header_footer(&edit));
+    let mut plan = plan_job(&doc, &[1]).unwrap();
+    plan.prepare_header_footer(&doc, PrintFields::default());
+    let mut renderer = Renderer::new();
+    assert_eq!(plan.sheet_count(), 2);
+    for (_, sheet) in plan.sheets() {
+        let r = renderer.render_sheet(&doc, sheet, SHEET_PPI);
+        let width = r.width as usize;
+        let height = r.height as usize;
+        let mut top_left = false;
+        let mut bottom_right = false;
+        for (i, rgba) in r.rgba_premul.as_chunks::<4>().0.iter().enumerate() {
+            if rgba[3] == 0 {
+                continue;
+            }
+            let (x, y) = (i % width, i / width);
+            if y < 24 && x < width / 3 {
+                top_left = true;
+            } else if y > height - 24 && x > width * 2 / 3 {
+                bottom_right = true;
+            } else {
+                panic!("unexpected ink at ({x}, {y})");
+            }
+        }
+        assert!(top_left && bottom_right, "sheet {}: {:?}", sheet.number, r.skipped);
+    }
+}
+
+#[test]
+fn the_print_plan_reserves_room_and_never_lets_large_labels_cover_the_drawing() {
+    use diacraft_doc::print_header_footer::HeaderFooterEdit;
+    use diacraft_render::print::PrintFields;
+    let mut doc = base().page(1, printed(6.0, 7.0, &[("PageTopMargin", "0")])).build();
+    let edit = HeaderFooterEdit {
+        text: [[Some("Large heading with several lines of print text".to_owned()), None, None], [None, None, None]],
+        font_points: Some(96),
+        margins: [Some(0.1), None],
+        ..HeaderFooterEdit::default()
+    };
+    assert!(doc.edit_print_header_footer(&edit));
+    let before = doc.page(1).unwrap().sheet.cell("PageTopMargin").cloned();
+    let mut plan = plan_job(&doc, &[1]).unwrap();
+    plan.prepare_header_footer(&doc, PrintFields::default());
+    let (_, sheet) = plan.sheet(0).unwrap();
+    assert!(sheet.printable.y0 >= 2.0, "a large header gets room on paper");
+    assert_eq!(doc.page(1).unwrap().sheet.cell("PageTopMargin"), before.as_ref());
+    let rendered = Renderer::new().render_sheet(&doc, sheet, SHEET_PPI);
+    let mut seen = 0;
+    for (i, rgba) in rendered.rgba_premul.as_chunks::<4>().0.iter().enumerate() {
+        if rgba[3] != 0 {
+            seen += 1;
+            let y = (i / rendered.width as usize) as f64 / SHEET_PPI;
+            assert!(y < sheet.printable.y0, "ink entered drawing area at {y}");
+        }
+    }
+    assert!(seen > 0, "large header was not rendered: {:?}", rendered.skipped);
+}
+
+/// The text of a header or footer is the drawing's own, so one that a frame's budgets leave out is named among what the sheet left out. The time is the renderer's
+/// clock's, not the machine's: a clock that stands still spends none of it.
+#[test]
+fn a_header_the_budgets_leave_out_is_named_and_its_time_is_the_renderers_clock() {
+    use std::time::Duration;
+
+    use diacraft_doc::print_header_footer::HeaderFooterEdit;
+    use diacraft_render::print::PrintFields;
+    use diacraft_render::{Clock, SkipKind};
+    let mut doc = base().page(1, printed(6.0, 7.0, &[])).build();
+    let edit =
+        HeaderFooterEdit { text: [[Some("Left".to_owned()), None, Some("Right".to_owned())], [None, None, None]], ..HeaderFooterEdit::default() };
+    assert!(doc.edit_print_header_footer(&edit));
+    let mut plan = plan_job(&doc, &[1]).unwrap();
+    plan.prepare_header_footer(&doc, PrintFields::default());
+    let (_, sheet) = plan.sheet(0).unwrap();
+    // A new renderer each time: a layout it has kept costs no budget.
+    let drawn = |limits: Limits, clock: Clock| {
+        let mut renderer = Renderer::new();
+        renderer.set_limits(limits);
+        renderer.set_clock(clock);
+        let sheet = renderer.render_sheet(&doc, sheet, SHEET_PPI);
+        (sheet.count(SkipKind::TextBudget), sheet.count(SkipKind::TextCharBudget), sheet.rgba_premul.iter().any(|byte| *byte != 0))
+    };
+    let no_time = Limits { label_time: Some(Duration::ZERO), ..Limits::unlimited_time() };
+    assert_eq!(drawn(no_time, Clock::stepping(Duration::ZERO)), (0, 0, true), "no time has passed on a clock that stands still");
+    assert_eq!(
+        drawn(no_time, Clock::stepping(Duration::from_secs(3_600))),
+        (1, 0, true),
+        "the first text took an hour, and the second is left out and named"
+    );
+    let no_chars = Limits { max_label_chars: 0, ..Limits::unlimited_time() };
+    assert_eq!(drawn(no_chars, Clock::system()), (0, 2, false), "both texts are left out for their characters, and named");
+}

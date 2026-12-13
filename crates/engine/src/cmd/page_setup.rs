@@ -44,6 +44,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
              the printer paper follows; \
              width: number, optional, with height a custom size in inches on paper (give a preset, or both width and height); \
              height: number, optional, see width; \
+             origin_x: number, optional, with a custom size moves the origin horizontally in inches on paper, positive to the right, and carries the shapes by the opposite amount; \
+             origin_y: number, optional, with a custom size moves the origin up in inches on paper, and carries the shapes by the opposite amount; \
              page: whole number, optional, the id of the page (default: the first page that is not a background)",
             has_document,
             size
@@ -65,9 +67,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             None,
             "preset: text, optional, the id of a scale in page.presets (none, arch_1_4, metric_1_100, ...); \
              paper: number, optional, with drawing a custom scale: a length on paper (give a preset, or paper and drawing); \
-             paper_unit: text, optional, the unit of paper: in, ft, yd, mi, mm, cm, m or km (default in); \
+             paper_unit: text, optional, the unit of paper: in, ft, yd, mi, mm, cm, m or km (default: the page's present unit); \
              drawing: number, optional, the length in the drawing that paper stands for; \
-             drawing_unit: text, optional, the unit of drawing, as paper_unit (default in); \
+             drawing_unit: text, optional, the unit of drawing, as paper_unit (default: the page's present unit); \
              page: whole number, optional, the id of the page (default: the first page that is not a background)",
             has_document,
             scale
@@ -313,8 +315,12 @@ fn size(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "page.size";
     let page = target_page(s, p, ID)?;
     let choice = size_choice(p, ID)?;
+    let (x, y) = (optional_number(p, "origin_x", ID)?, optional_number(p, "origin_y", ID)?);
+    if matches!(choice, SizeChoice::Preset(_)) && (x.is_some() || y.is_some()) {
+        return Err(bad(ID, "origin_x and origin_y are for a custom width and height, not a preset"));
+    }
     s.edit_if("Page size", |doc| {
-        let changed = draw::set_size(doc, page, choice).map_err(|e| e.into_engine(ID))?;
+        let changed = draw::set_size_with_origin(doc, page, choice, (x.unwrap_or_default(), y.unwrap_or_default())).map_err(|e| e.into_engine(ID))?;
         Ok((answer(doc, page, ID)?, changed))
     })
 }
@@ -331,8 +337,8 @@ fn orientation(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// The length and the unit a custom scale gives for `key` and `unit_key`: the unit is inches when left out.
-fn scale_length(p: &Value, key: &str, unit_key: &str, cmd: &str) -> Result<Option<(f64, Unit)>> {
+/// The length and the unit a custom scale gives for `key` and `unit_key`: the unit is `default`, the page's present one, when left out.
+fn scale_length(p: &Value, key: &str, unit_key: &str, default: Unit, cmd: &str) -> Result<Option<(f64, Unit)>> {
     let Some(value) = optional_number(p, key, cmd)? else {
         if p.get(unit_key).is_some_and(|v| !v.is_null()) {
             return Err(bad(cmd, format!("`{unit_key}` goes with `{key}`")));
@@ -340,7 +346,7 @@ fn scale_length(p: &Value, key: &str, unit_key: &str, cmd: &str) -> Result<Optio
         return Ok(None);
     };
     let unit = match optional_text(p, unit_key, cmd)? {
-        None => Unit::Inch,
+        None => default,
         Some(text) => {
             draw::length_unit(text).ok_or_else(|| bad(cmd, format!("`{unit_key}` must be in, ft, yd, mi, mm, cm, m or km, not `{}`", shown(text))))?
         }
@@ -349,9 +355,10 @@ fn scale_length(p: &Value, key: &str, unit_key: &str, cmd: &str) -> Result<Optio
 }
 
 /// The scale a call asks for: a listed one, or `paper` and `drawing`.
-fn scale_choice(p: &Value, cmd: &str) -> Result<ScaleChoice> {
+fn scale_choice(p: &Value, cmd: &str, defaults: (Unit, Unit)) -> Result<ScaleChoice> {
     let preset = optional_text(p, "preset", cmd)?;
-    let (paper_length, drawing_length) = (scale_length(p, "paper", "paper_unit", cmd)?, scale_length(p, "drawing", "drawing_unit", cmd)?);
+    let (paper_length, drawing_length) =
+        (scale_length(p, "paper", "paper_unit", defaults.0, cmd)?, scale_length(p, "drawing", "drawing_unit", defaults.1, cmd)?);
     match (preset, paper_length, drawing_length) {
         (Some(id), None, None) => {
             let found = paper::scale_preset(id).ok_or_else(|| bad(cmd, format!("no scale `{}` (see page.presets)", shown(id))))?;
@@ -368,12 +375,18 @@ fn scale_choice(p: &Value, cmd: &str) -> Result<ScaleChoice> {
 fn scale(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "page.scale";
     let page = target_page(s, p, ID)?;
-    let choice = scale_choice(p, ID)?;
+    // A unit left out keeps the unit the page's own scale has now: its paper length the unit of `PageScale`, its drawing length the unit of `DrawingScale`.
+    let (paper_unit, drawing_unit) = {
+        let doc = s.document().ok_or_else(|| failed(ID, "no document open"))?;
+        let present = draw::read_setup(doc, page).map_err(|e| e.into_engine(ID))?;
+        (crate::lengths::page_unit(&present.scale.paper_unit), crate::lengths::page_unit(&present.scale.drawing_unit))
+    };
+    let choice = scale_choice(p, ID, (paper_unit, drawing_unit))?;
     s.edit_if("Drawing scale", |doc| {
         let changed = draw::set_scale(doc, page, choice).map_err(|e| e.into_engine(ID))?;
         // The fields of the page's dimensions and title blocks follow its new scale and units.
         if changed {
-            crate::stencil::family_drawing_aids::refresh_page(doc, page);
+            crate::stencil::hooks::refresh_fields(doc, page);
         }
         Ok((answer(doc, page, ID)?, changed))
     })

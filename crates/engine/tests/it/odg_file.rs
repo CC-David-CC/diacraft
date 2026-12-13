@@ -72,13 +72,16 @@ pub fn refused(s: &mut Session) -> String {
     }
 }
 
-/// What the shape at `at` on a page looks like to the window's controls (the fill, the line and the rest), without its `ID`.
+/// What the shape at `at` on a page looks like to the window's controls (the fill, the line and the rest), without its `ID` and without how its effects take the theme (the cells
+/// that call it and the scheme numbers, which a file does not keep as they were and the picture does not show).
 pub fn look(s: &mut Session, page: usize, at: usize) -> Value {
     let doc = s.document().unwrap();
     let (page_id, id) = (doc.pages.get(page).unwrap().id, doc.pages.get(page).unwrap().shapes.get(at).unwrap().id);
     let mut shape = run(s, "shape.formatting", json!({ "ids": [id], "page": page_id }))["shapes"][0].clone();
     if let Some(object) = shape.as_object_mut() {
         object.remove("id");
+        object.remove("shadow_theme");
+        object.remove("effects_theme");
     }
     shape
 }
@@ -518,7 +521,7 @@ fn what_the_engine_drops_and_draws_is_saved_with_the_links_to_its_masters_and_no
     let content = content_of(&dir.read("a.odg"));
     // What the connector's glue names keeps its `ID`, and nothing else is carried: no cell but the connector's two routable ones and its `ShapeSplittable`, no section but the connector's outline, and no
     // removal but its connection points.
-    const ROUTABLE: &str = r#"diacraft:cells="&lt;Sheet>&lt;Cell N=&quot;GlueType&quot; V=&quot;2&quot;/>&lt;Cell N=&quot;ObjType&quot; V=&quot;2&quot;/>&lt;Cell N=&quot;ShapeSplittable&quot; V=&quot;1&quot;/>&lt;/Sheet>""#;
+    const ROUTABLE: &str = r#"diacraft:cells="&lt;Sheet>&lt;Cell N=&quot;GlueType&quot; V=&quot;2&quot;/>&lt;Cell N=&quot;ShapeSplittable&quot; V=&quot;1&quot;/>&lt;Cell N=&quot;ObjType&quot; V=&quot;2&quot;/>&lt;/Sheet>""#;
     assert_eq!(
         (content.matches("diacraft:cells=").count(), content.matches(ROUTABLE).count()),
         (1, 1),

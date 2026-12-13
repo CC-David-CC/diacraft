@@ -208,7 +208,12 @@ pub(crate) fn raster(rec: &Recording, par: Parallel, usable: usize) -> Result<(V
     let reach_rows = if reach.is_finite() { (reach.min(f64::from(u16::MAX)).ceil() as u32).div_ceil(TILE_ROWS) * TILE_ROWS } else { 0 };
     // What the threads may hold at once: the rows of each band's context, and the layers of the blurs each band meets.
     let boxes = rec.blur_boxes();
-    let most_layer_pixels = bands.iter().map(|&band| layer_pixels(&boxes, band, reach_rows, rec.width, rec.height)).max().unwrap_or(0);
+    let masked = rec.masked_layers();
+    let most_layer_pixels = bands
+        .iter()
+        .map(|&band| layer_pixels(&boxes, band, reach_rows, rec.width, rec.height).saturating_add(masked_pixels(&masked, band)))
+        .max()
+        .unwrap_or(0);
     let frame_bytes = u64::from(rec.width) * u64::from(rec.height) * 4;
     let threads = band_threads(wanted, bands.len(), frame_bytes, most_layer_pixels, &par);
     if threads <= 1 || bands.len() < 2 {
@@ -285,6 +290,17 @@ fn layer_pixels(boxes: &[Rect], band: (u16, u16), reach_rows: u32, width: u16, h
         .fold(0u64, u64::saturating_add)
 }
 
+/// The pixels a band's context holds for masked layers: those that reach the band, each whole, and two more of the largest, which the one being
+/// made holds beside what is kept (its mask and its blur).
+fn masked_pixels(layers: &[(Rect, u64)], band: (u16, u16)) -> u64 {
+    let reaches = Rect::new(f64::NEG_INFINITY, f64::from(band.0), f64::INFINITY, f64::from(band.1));
+    let (kept, largest) = layers
+        .iter()
+        .filter(|(b, _)| touches(b, &reaches))
+        .fold((0u64, 0u64), |(sum, largest), (_, pixels)| (sum.saturating_add(*pixels), largest.max(*pixels)));
+    kept.saturating_add(largest.saturating_mul(2))
+}
+
 /// How many threads draw the bands of a frame at once: the `wanted` count, cut to the bands there are, and so that **the threads together hold
 /// no more than the frame is allowed**. Each holds the pixels of its context, up to the whole frame's (`frame_bytes`), against
 /// [`Parallel::scratch_bytes`]; each holds the layers of the blurs its band meets (`layer_pixels` the most any band's), against
@@ -304,7 +320,7 @@ fn band(rec: &Recording, rows: Option<(u16, u16)>, reach_rows: u32, slot: Option
         crate::fault::strike_band(rec.width, first);
         // The context goes on past the band by the blurs' reach and stops there.
         let context = u16::try_from((u32::from(end) + reach_rows).min(u32::from(rec.height))).unwrap_or(rec.height);
-        let mut canvas = Canvas::new(rec.width, context, rec.to_px);
+        let mut canvas = Canvas::band(rec.width, context, rec.height, rec.to_px);
         let within = Rect::new(f64::NEG_INFINITY, f64::from(first), f64::INFINITY, f64::from(end));
         replay_within(&rec.nodes, Some(within), &mut canvas);
         canvas.finish_rows_into(end, scratch)
@@ -396,6 +412,15 @@ mod tests {
         assert_eq!(layer_pixels(&boxes, (1100, 1200), 8, 100, 1200), 100 * 1200);
         assert_eq!(layer_pixels(&[], (0, 100), 0, 100, 1200), 0);
         assert_eq!(layer_pixels(&[Rect::new(f64::NAN, 0.0, 10.0, 10.0)], (0, 100), 0, 100, 1200), 0, "a box that is not a number holds no pixel");
+    }
+
+    #[test]
+    fn the_pixels_a_band_holds_for_masked_layers_count_the_working_buffers_of_the_largest() {
+        // What is kept of each layer that reaches the band, and beside them two more of the largest while it is made.
+        let at = |top: f64, bottom: f64| Rect::new(0.0, top, 10.0, bottom);
+        let layers = [(at(100.0, 200.0), 1_000), (at(150.0, 160.0), 400), (at(900.0, 1000.0), 5_000)];
+        assert_eq!(masked_pixels(&layers, (120, 180)), 1_000 + 400 + 2 * 1_000);
+        assert_eq!(masked_pixels(&[], (0, 100)), 0);
     }
 
     #[test]

@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 
+use crate::json_object;
 use diacraft_calc::{EvalOptions, FileInfo, cell_address, clock_at};
 use diacraft_doc::{CellAddr, DISPLAY_ORDER, Document, Lookup, Resolver, SectionKind, SheetKind, SheetRef, Source, cell_info, section_spelling};
 use serde_json::{Map, Value, json};
@@ -18,7 +19,7 @@ use crate::Session;
 use crate::draw::sheet::{self as writing, Recalculated, Write, WriteResult};
 use crate::error::{Result, bad, failed};
 use crate::sheetview::{
-    self, Counts, Ctx, MAX_LINES_PER_READ, MAX_SECTION_NAMES, Options, Outline, Place, SectionInfo, Target, ViewError, cut_text, default_of,
+    self, Counts, Ctx, MAX_LINES_PER_READ, MAX_SECTION_NAMES, Options, Outline, Place, SectionInfo, Target, ViewError, cut_text, default_at,
     kind_word, read_count, read_lines,
 };
 use crate::undo_label;
@@ -165,12 +166,11 @@ const WRITE_KEYS: [&str; 8] = ["cell", "formula", "force", "id", "page", "master
 
 /// The sheet keys the write `write` of a batch names: its own, when it gives any of the five (a `null` gives none), else the call's. An object of only those keys.
 pub(crate) fn sheet_keys_of(call: &Value, write: &Map<String, Value>) -> Value {
-    let own: Map<String, Value> =
-        SHEET_KEYS.iter().filter_map(|key| write.get(*key).filter(|v| !v.is_null()).map(|v| ((*key).to_owned(), v.clone()))).collect();
+    let own = json_object(SHEET_KEYS.iter().filter_map(|key| write.get(*key).filter(|v| !v.is_null()).map(|v| ((*key).to_owned(), v.clone()))));
     if !own.is_empty() {
         return Value::Object(own);
     }
-    Value::Object(SHEET_KEYS.iter().filter_map(|key| call.get(*key).filter(|v| !v.is_null()).map(|v| ((*key).to_owned(), v.clone()))).collect())
+    Value::Object(json_object(SHEET_KEYS.iter().filter_map(|key| call.get(*key).filter(|v| !v.is_null()).map(|v| ((*key).to_owned(), v.clone())))))
 }
 
 /// The words of a refusal, naming the write of a batch (`at`, from 1) when there is one.
@@ -442,7 +442,7 @@ fn cell(s: &mut Session, p: &Value) -> Result<Value> {
     let view = sheetview::view(&ctx, &addr, &name, None, None, &mut counts)
         .ok_or_else(|| failed(ID, "the cell is not on this sheet: the row or the section it is in is deleted here"))?;
     let info = cell_info(addr.section.as_ref().map(|k| k.name.as_str()), &name);
-    let default = default_of(info.kind);
+    let default = default_at(&addr, info.kind);
     let chain: Vec<Value> = res
         .lookup_layers(&sheet, info.class)
         .unwrap_or_default()

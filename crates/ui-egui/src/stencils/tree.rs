@@ -4,7 +4,7 @@
 //! the stencils alone**: no master is read, listed or made (a test counts it over six thousand). A folder with no stencil that has a master to see is not made, so none is empty. A stencil that
 //! names no folder (a list a test or another app gave) is listed on its own, as it was before.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::Value;
 
@@ -69,6 +69,8 @@ pub struct Folder<'a> {
     pub name: &'a str,
     pub folders: Vec<Folder<'a>>,
     pub stencils: Vec<Offered<'a>>,
+    /// A stencil under it, at any depth, is open: its row carries the mark.
+    pub holds_open: bool,
 }
 
 /// What More Shapes lists: the categories, and the stencils of a list that names no folder.
@@ -76,6 +78,8 @@ pub struct Folder<'a> {
 pub struct Tree<'a> {
     pub categories: Vec<Folder<'a>>,
     pub unfiled: Vec<Offered<'a>>,
+    /// The ids of the stencils in the order they were filed, each once: the order [`build_kept`] keeps while More Shapes stays open after a choice.
+    pub order: Vec<&'a str>,
 }
 
 #[derive(Default)]
@@ -93,7 +97,11 @@ impl<'a> Making<'a> {
         sorted.sort_by_cached_key(|(id, making)| (making.last, making.name.to_lowercase(), *id));
         sorted
             .into_iter()
-            .map(|(id, making)| Folder { id, name: making.name, folders: Making::sorted(making.folders), stencils: making.stencils })
+            .map(|(id, making)| {
+                let folders = Making::sorted(making.folders);
+                let holds_open = making.stencils.iter().any(|s| s.open) || folders.iter().any(|f| f.holds_open);
+                Folder { id, name: making.name, folders, stencils: making.stencils, holds_open }
+            })
             .collect()
     }
 }
@@ -116,6 +124,12 @@ fn file<'a>(root: &mut Making<'a>, path: &'a [FolderRef], offered: Offered<'a>) 
 /// folders once (its `category_path` and its `also_paths`): the same stencil by any of them. One with no master to see is in no folder, and so makes none; one with no path stays in
 /// [`Tree::unfiled`].
 pub fn build<'a>(stencils: &'a [StencilInfo], available: &'a [AvailableStencil]) -> Tree<'a> {
+    build_kept(stencils, available, None)
+}
+
+/// The tree [`build`] makes, with the stencils taken in the order `kept` names them (a [`Tree::order`] made before): a menu that stays open after a choice keeps each row in its place,
+/// whether its stencil opened or closed since. A stencil `kept` does not name comes after the ones it names, in the engine's order. `None` is [`build`]'s order.
+pub fn build_kept<'a>(stencils: &'a [StencilInfo], available: &'a [AvailableStencil], kept: Option<&[String]>) -> Tree<'a> {
     let open = stencils.iter().filter(|s| s.builtin && !s.is_gathered()).map(|s| {
         let offered = Offered { id: &s.id, name: &s.name, open: true };
         (offered, s.folders.as_slice(), s.also.as_slice(), !s.masters.is_empty())
@@ -124,13 +138,24 @@ pub fn build<'a>(stencils: &'a [StencilInfo], available: &'a [AvailableStencil])
         let offered = Offered { id: &a.id, name: &a.name, open: false };
         (offered, a.folders.as_slice(), a.also.as_slice(), a.masters > 0)
     });
+    let mut entries: Vec<_> = open.chain(closed).collect();
+    if let Some(kept) = kept {
+        // The first place an id has in `kept` is its place; the sort is stable, so an id listed open and closed keeps its open entry first.
+        let mut place: HashMap<&str, usize> = HashMap::with_capacity(kept.len());
+        for (at, id) in kept.iter().enumerate() {
+            place.entry(id.as_str()).or_insert(at);
+        }
+        entries.sort_by_key(|(offered, ..)| place.get(offered.id).copied().unwrap_or(usize::MAX));
+    }
     let mut root = Making::default();
     let mut unfiled = Vec::new();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
-    for (offered, path, also, to_see) in open.chain(closed) {
+    let mut order = Vec::new();
+    for (offered, path, also, to_see) in entries {
         if !seen.insert(offered.id) {
             continue;
         }
+        order.push(offered.id);
         if path.is_empty() {
             unfiled.push(offered);
         } else if to_see {
@@ -145,7 +170,7 @@ pub fn build<'a>(stencils: &'a [StencilInfo], available: &'a [AvailableStencil])
             }
         }
     }
-    Tree { categories: Making::sorted(root.folders), unfiled }
+    Tree { categories: Making::sorted(root.folders), unfiled, order }
 }
 
 #[cfg(test)]
@@ -241,6 +266,71 @@ mod tests {
         let long_name = "x".repeat(500);
         let path = path_of(&json!({"category_path": [{"id": "a\u{1b}", "name": long_name}]}));
         assert_eq!((path[0].id.as_str(), path[0].name.len()), ("a", 64));
+    }
+
+    /// A folder holds an open stencil when one stands in it or in a folder under it, at any depth, by its first path or a second one.
+    #[test]
+    fn a_folder_holds_an_open_stencil_at_any_depth_and_by_either_path() {
+        let deep = json!([{"id": "a", "name": "A"}, {"id": "b", "name": "B"}, {"id": "c", "name": "C"}, {"id": "d", "name": "D"}]);
+        let mut twice = open("twice", json!([{"id": "t", "name": "T"}]));
+        twice["also_paths"] = json!([[{"id": "u", "name": "U"}, {"id": "v", "name": "V"}]]);
+        let list = json!({
+            "stencils": [open("deep", deep), twice],
+            "available": [closed("shut", json!([{"id": "s", "name": "S"}, {"id": "s2", "name": "S2"}]), 1), closed("near", json!([{"id": "a", "name": "A"}]), 1)]
+        });
+        let (stencils, available) = (parse(&list), parse_available(&list));
+        let tree = build(&stencils, &available);
+        let holds = |f: &Folder<'_>| (f.id.to_owned(), f.holds_open);
+        assert_eq!(
+            tree.categories.iter().map(holds).collect::<Vec<_>>(),
+            [("a".to_owned(), true), ("s".to_owned(), false), ("t".to_owned(), true), ("u".to_owned(), true)]
+        );
+        // Every level down to the stencil four folders deep carries it; a closed stencil beside it changes nothing.
+        let mut level = &tree.categories[0];
+        for id in ["b", "c", "d"] {
+            level = level.folders.iter().find(|f| f.id == id).unwrap();
+            assert!(level.holds_open, "{id}");
+        }
+        assert!(!tree.categories[1].folders[0].holds_open, "a folder of closed stencils holds none");
+        assert!(tree.categories[3].folders[0].holds_open, "the second path's folder too");
+        // Closed, nothing holds it.
+        let shut = json!({"stencils": [], "available": [closed("deep", json!([{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]), 1)]});
+        let (stencils, available) = (parse(&shut), parse_available(&shut));
+        let tree = build(&stencils, &available);
+        assert!(!tree.categories[0].holds_open && !tree.categories[0].folders[0].holds_open);
+    }
+
+    /// A menu that stays open keeps the order it was made in; a stencil that opened since stays where it was, and one the order does not name comes last.
+    #[test]
+    fn a_kept_order_keeps_each_row_in_its_place_as_its_stencil_opens_or_closes() {
+        let general = json!([{"id": "g", "name": "General"}]);
+        let before = json!({
+            "stencils": [open("one", general.clone())],
+            "available": [closed("two", general.clone(), 1), closed("three", general.clone(), 1)]
+        });
+        let (stencils, available) = (parse(&before), parse_available(&before));
+        let first = build(&stencils, &available);
+        let row = |t: &Tree<'_>| t.categories[0].stencils.iter().map(|s| (s.id.to_owned(), s.open)).collect::<Vec<_>>();
+        assert_eq!(row(&first), [("one".to_owned(), true), ("two".to_owned(), false), ("three".to_owned(), false)]);
+        let kept: Vec<String> = first.order.iter().map(|id| (*id).to_owned()).collect();
+        assert_eq!(kept, ["one", "two", "three"]);
+        // Three opens and one closes: the engine lists the open ones first, the kept order does not move them.
+        let after = json!({
+            "stencils": [open("three", general.clone())],
+            "available": [closed("one", general.clone(), 1), closed("two", general.clone(), 1), closed("four", general, 1)]
+        });
+        let (stencils, available) = (parse(&after), parse_available(&after));
+        assert_eq!(
+            row(&build(&stencils, &available)),
+            [("three".to_owned(), true), ("one".to_owned(), false), ("two".to_owned(), false), ("four".to_owned(), false)]
+        );
+        let kept_tree = build_kept(&stencils, &available, Some(&kept));
+        assert_eq!(row(&kept_tree), [("one".to_owned(), false), ("two".to_owned(), false), ("three".to_owned(), true), ("four".to_owned(), false)]);
+        assert!(kept_tree.categories[0].holds_open);
+        // An order that names an id twice, or ids the list does not hold, keeps the first place and lists every stencil once.
+        let odd: Vec<String> = ["two", "ghost", "two", "one"].map(str::to_owned).to_vec();
+        let ids: Vec<String> = build_kept(&stencils, &available, Some(&odd)).order.iter().map(|id| (*id).to_owned()).collect();
+        assert_eq!(ids, ["two", "one", "three", "four"]);
     }
 
     #[test]

@@ -676,6 +676,12 @@ pub fn glue_words(id: u32, layer: &Layer) -> String {
 
 /// The name `text` gives a layer after a change checks, against the layers `others` of the page.
 fn checked_name(text: &str, others: &[Layer], except: Option<u32>) -> Result<String, Problem> {
+    check_new_name(text, others.iter().filter(|l| Some(l.ix) != except).map(|l| l.name.as_str()))
+}
+
+/// The name `text` gives a layer after a change checks, when the layers it is to be among have the names `taken`. The window's New Layer dialog asks it of the
+/// names its draft would leave on the page, so that what OK would be refused for is said when the name is typed.
+pub fn check_new_name<'a>(text: &str, taken: impl IntoIterator<Item = &'a str>) -> Result<String, Problem> {
     let name = text.trim();
     if name.is_empty() {
         return Err(Problem::bad("a layer's name is empty"));
@@ -691,7 +697,7 @@ fn checked_name(text: &str, others: &[Layer], except: Option<u32>) -> Result<Str
             "\"{name}\" is a layer name the OpenDocument format reserves for its own layers, which a drawing saved in it would lose: choose another"
         )));
     }
-    if others.iter().any(|l| l.name == name && Some(l.ix) != except) {
+    if taken.into_iter().any(|other| other == name) {
         return Err(Problem::bad(format!("the page already has a layer named \"{}\"", crate::text::shown(name, 64))));
     }
     Ok(name.to_owned())
@@ -939,7 +945,8 @@ fn subtree_paths(doc: &Document, at: &ShapeRef) -> Vec<Vec<u32>> {
     let Some(shape) = doc.shape(at) else { return out };
     let mut stack: Vec<(&ShapeList, Vec<u32>, usize)> = vec![(&shape.children, at.path.clone(), 1)];
     while let Some((list, base, depth)) = stack.pop() {
-        for (i, member) in list.iter().enumerate() {
+        // A deleted-member marker is no member of the group.
+        for (i, member) in list.iter().enumerate().filter(|(_, member)| !member.del) {
             let Ok(step) = u32::try_from(i) else { continue };
             let mut path = base.clone();
             path.push(step);

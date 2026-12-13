@@ -99,11 +99,11 @@ fn source_files() -> Vec<(String, String)> {
 
 /// Where each file of the window reads the machine's time, if it does: `Instant::now`, the system time and an `elapsed`. The window's own logic reads the
 /// window's clock, so the files that may read the machine's are the clock itself and what is about real time on purpose: the render worker's limits on its
-/// own thread, the time a read of the system clipboard is given on the thread that reads (`read_time.rs`), and a hang guard in a test of the scene. (The control channel's quit delay and screenshot timeout were on this list until a later change: they
+/// own thread, the time a read of the system clipboard is given on the thread that reads (`read_time.rs`), the wait of a window that is closing for the recovery store's lock (`recovery/store.rs`: no frame runs then), and a hang guard in a test of the scene. (The control channel's quit delay and screenshot timeout were on this list until a later change: they
 /// read the window's clock now, and `control.rs` reads no time of its own.)
 #[test]
 fn nothing_but_the_clock_and_what_is_about_real_time_reads_the_time() {
-    let allowed = ["clock.rs", "render_worker.rs", "scene.rs", "system_clipboard/read_time.rs"];
+    let allowed = ["clock.rs", "render_worker.rs", "scene.rs", "system_clipboard/read_time.rs", "recovery/store.rs"];
     let spellings = ["Instant::now", "SystemTime", ".elapsed()", "duration_since("];
     let mut found = Vec::new();
     for (path, text) in source_files() {
@@ -124,12 +124,13 @@ fn nothing_but_the_clock_and_what_is_about_real_time_reads_the_time() {
 /// machine's time. The files that ask for one are listed with what each wakes up for; another file that does asks the person who adds it to look at this.
 #[test]
 fn a_timed_repaint_is_asked_for_only_where_it_is_known_what_it_wakes_up() {
-    let known: [(&str, &str); 19] = [
+    let known: [(&str, &str); 29] = [
         (
             "app.rs",
             "a frame after a panic, so that the notice shows, and while the shared scan of the faces goes, so that the Font box reads them when it ends",
         ),
         ("canvas/picture.rs", "the view's rest and a failed drawing's backoff, both by the window's clock"),
+        ("compare_ui.rs", "the thread of a comparison and the threads of Compare Drawings' two file choosers"),
         (
             "control.rs",
             "what is left of the quit delay and a pending screenshot's poll, to look at the window's clock again (the deadlines are by the clock; the wake-up is the machine's time)",
@@ -143,24 +144,36 @@ fn a_timed_repaint_is_asked_for_only_where_it_is_known_what_it_wakes_up() {
         ("file_host.rs", "a file handed to the page that the page has not answered for yet (a download or a write in place)"),
         ("file_open.rs", "the thread of a file being read"),
         ("font_list.rs", "the scan of the machine's fonts"),
+        ("help/links.rs", "the end of the two seconds a control a help link points at stays outlined, by the window's clock"),
+        ("help/mod.rs", "the end of the wait for the browser's help file, after which the pane calls it late, by the window's clock"),
+        ("help/tips.rs", "the end of the rest before a tip shows and of the 30 seconds it stays, by egui's frame time, which a test's frames drive"),
+        ("insert_links.rs", "the thread of the file chooser behind Local File... in the Hyperlinks dialog"),
         ("insert_picture.rs", "the thread of the picture file chooser"),
         ("link_open.rs", "the thread that hands an address to the web browser"),
         ("notice.rs", "the end of the status bar's notice, by the window's clock"),
+        ("page_tabs.rs", "the end of the rest over a destination tab, by the window's clock"),
         (
             "prefs_host.rs",
             "a change of the person's settings that waits out its quiet period before it is saved; a profile over a host has no wait but the one after a failed write",
         ),
         ("print.rs", "the threads of the printers and of a job"),
+        (
+            "refresh_data.rs",
+            "the next look at which data sets are due for a refresh by their interval, by the window's clock (a test advances it), and the wait for the file chooser of the browser",
+        ),
+        ("reports_run.rs", "the thread of the file chooser behind Browse in the Run Report step"),
+        ("recovery.rs", "the next recovery checkpoint, by the window's clock"),
         ("system_clipboard/window.rs", "a copy or a paste on its way to or from the system clipboard, beside the wake the host gives"),
         ("system_bin.rs", "the thread of a file on its way to the system's bin, beside the wake the thread gives when it ends"),
         ("save.rs", "the thread of a save"),
         ("splash.rs", "the end of the start splash's four seconds, by the window's clock; none while the pointer holds it, and none for About"),
         ("stencil_files.rs", "the thread of a stencil file being read"),
+        ("web_export.rs", "the thread that starts the web browser on a saved web page, until it answers"),
     ];
     let mut found = Vec::new();
     for (path, text) in source_files() {
         if text.lines().any(|l| l.split("//").next().unwrap_or_default().contains("request_repaint_after("))
-            && !known.iter().any(|(f, _)| path.ends_with(f))
+            && !known.iter().any(|(name, _)| std::path::Path::new(&path).ends_with(name))
         {
             found.push(path);
         }

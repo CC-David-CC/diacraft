@@ -167,7 +167,7 @@ fn restore_forms<'t>(r: &mut Reader, names: &Names<'t>, style: &mut RawElement) 
         // The declaration the writer made for the carriers goes with them, when nothing else of the element needs it.
         let declaration = props.attrs.iter().find_map(|(k, _)| carrier_local(k).and(k.split_once(':')).map(|(prefix, _)| format!("xmlns:{prefix}")));
         if let Some(declaration) = declaration
-            && own.get(declaration.trim_start_matches("xmlns:")).is_some_and(|uri| diacraft_doc::is_diacraft_urn(uri))
+            && own.get(declaration.trim_start_matches("xmlns:")) == Some(&diacraft_doc::DIACRAFT_URN)
             && props.children.is_empty()
         {
             let prefix = declaration.trim_start_matches("xmlns:").to_owned();

@@ -195,3 +195,12 @@ pub fn stencils_of_drawing(doc: &Document) -> DrawingStencils {
     let (ignored, cut) = names.map_or((0, false), |n| (n.ignored, n.cut));
     DrawingStencils { ids, ignored, cut, listed: false }
 }
+
+/// **The stencils whose files a drawing's window fetches after it opens** (the browser's prefetch): the drawing's list when it has one, else the built-in stencils its masters came
+/// from ([`stencils_of_masters`]; not the stencils every new session has), in that order, and only those that are files. Opening the drawing reads none of them: its shapes draw from its own
+/// masters. The window asks for them at the lowest priority, so that their tiles and a drop from them do not wait later.
+pub fn stencils_to_prefetch(doc: &Document) -> Vec<&'static str> {
+    let found = stencils_of_drawing(doc);
+    let ids = if found.listed { found.ids } else { stencils_of_masters(doc) };
+    ids.into_iter().filter(|id| stencil::store::has_file(id)).collect()
+}

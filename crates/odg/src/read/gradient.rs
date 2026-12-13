@@ -25,6 +25,7 @@
 //! than ten rows is drawn from ten places evenly along it.
 
 use diacraft_container::xml::El;
+use diacraft_sort::SharedSort as _;
 
 use super::Reader;
 use super::names::{LOEXT_URI, Names, Ns};
@@ -126,7 +127,7 @@ pub(crate) fn read_stops<'t>(r: &mut Reader, names: &mut Names<'t>, el: &'t El) 
         }
         names.leave(mark);
     }
-    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    stops.shared_sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok(stops)
 }
 

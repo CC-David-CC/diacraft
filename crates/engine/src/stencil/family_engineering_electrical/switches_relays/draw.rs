@@ -3,6 +3,7 @@
 
 use super::super::kit::{Cv, F, P};
 use super::super::parts::{self, brk, contact_sizes, dashed, make, operator};
+use crate::stencil::maths::SameMaths;
 
 /// A rectangle with a lead from the middle of each long side to points 0 and 1; gives its box.
 fn coil(c: &mut Cv) -> (f64, f64, f64, f64) {
@@ -184,12 +185,12 @@ fn rotary(c: &mut Cv, points: &[usize]) {
     c.dot(cx, cy, r * 0.1);
     for (n, at) in points.iter().enumerate() {
         let p = c.pt(*at);
-        let a = (p.1 - cy).atan2(p.0 - cx);
-        let on = (cx + r * a.cos(), cy + r * a.sin());
+        let a = (p.1 - cy).same_atan2(p.0 - cx);
+        let on = (cx + r * a.same_cos(), cy + r * a.same_sin());
         c.line(&[p, on]);
-        c.circle(on.0 - r * 0.1 * a.cos(), on.1 - r * 0.1 * a.sin(), r * 0.1);
+        c.circle(on.0 - r * 0.1 * a.same_cos(), on.1 - r * 0.1 * a.same_sin(), r * 0.1);
         if n == 0 {
-            c.line(&[(cx, cy), (cx + r * 0.78 * a.cos(), cy + r * 0.78 * a.sin())]);
+            c.line(&[(cx, cy), (cx + r * 0.78 * a.same_cos(), cy + r * 0.78 * a.same_sin())]);
         }
     }
 }
@@ -518,7 +519,7 @@ pub(in crate::stencil) fn pilot_light(c: &mut Cv) {
     c.circle(cx, cy, r);
     for k in 0..8 {
         let a = f64::from(k) * std::f64::consts::FRAC_PI_4;
-        c.line(&[(cx + r * 1.2 * a.cos(), cy + r * 1.2 * a.sin()), (cx + r * 1.6 * a.cos(), cy + r * 1.6 * a.sin())]);
+        c.line(&[(cx + r * 1.2 * a.same_cos(), cy + r * 1.2 * a.same_sin()), (cx + r * 1.6 * a.same_cos(), cy + r * 1.6 * a.same_sin())]);
     }
     let _ = parts::minus;
 }

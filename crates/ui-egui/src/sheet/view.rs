@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use diacraft_engine::doc::{Document, Resolver, RowKey, SheetRef};
 use diacraft_engine::sheetview::{CellView, Counts, Line, Options, Outline, Place, SectionInfo, Slot, read_lines};
+use diacraft_sort::SharedSort as _;
 
 use super::pairs::{EngineLines, VSlot, Visual};
 
@@ -334,7 +335,7 @@ impl View {
                         strict: false,
                     })
                     .collect();
-                out.sort_by_key(|s| s.col);
+                out.shared_sort_by_key(|s| s.col);
                 out
             }
         }

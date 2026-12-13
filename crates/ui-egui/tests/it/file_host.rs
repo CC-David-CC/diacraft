@@ -4,28 +4,29 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use diacraft_engine::memfs::{self, Keep};
 use diacraft_ui_egui::{Delivered, DroppedFile, FileHost, SaveRequest, Want, place};
-use egui::{Context, Event, Key, Modifiers};
+use egui::{Context, Event, Key, Modifiers, ViewportId};
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use crate::editing::{drag_tile_to, edit_window_with, key, key_without_waiting};
 use crate::fixture;
-use crate::saving::ctrl;
+use crate::saving::{ctrl, ctrl_shift};
 use crate::support::{Rest, Window, click, press, run_command};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod pending_open;
 
 /// Memory files for this thread while a test runs, and nothing left in the store after it.
-struct Memory;
+pub(crate) struct Memory;
 
 impl Memory {
-    fn on() -> Memory {
+    pub(crate) fn on() -> Memory {
         memfs::use_on_this_thread(true);
         memfs::clear();
         Memory
@@ -43,7 +44,7 @@ type Picked = (String, Vec<u8>);
 
 /// The page, as a test stands in for it.
 #[derive(Default)]
-struct Page {
+pub(crate) struct Page {
     /// What the next choice answers: a file (name and bytes), or `None` for a chooser the person closed.
     picks: Mutex<VecDeque<Option<Picked>>>,
     wants: Mutex<Vec<Want>>,
@@ -59,12 +60,17 @@ struct Page {
     at: Mutex<Option<(f32, f32)>>,
     refusals: Mutex<Vec<String>>,
     released: Mutex<Vec<PathBuf>>,
+    /// The files whose hand-over the window gave up on, in order.
+    given_up: Mutex<Vec<PathBuf>>,
     /// A reason the next delivery fails with.
     fail: Mutex<Option<String>>,
+    /// A test can separate starting a delivery from the browser's answer.
+    delay_delivery: bool,
+    delivery_answers: Mutex<VecDeque<Sender<Result<Delivered, String>>>>,
 }
 
 impl Page {
-    fn new() -> Arc<Page> {
+    pub(crate) fn new() -> Arc<Page> {
         Arc::new(Page::default())
     }
 
@@ -72,7 +78,7 @@ impl Page {
         Arc::new(Page { names_saves: true, ..Page::default() })
     }
 
-    fn will_pick(&self, name: &str, bytes: Vec<u8>) {
+    pub(crate) fn will_pick(&self, name: &str, bytes: Vec<u8>) {
         self.picks.lock().unwrap().push_back(Some((name.to_owned(), bytes)));
     }
 
@@ -92,7 +98,8 @@ impl FileHost for Page {
         let answer = match self.picks.lock().unwrap().pop_front().flatten() {
             Some((name, bytes)) => {
                 let path = place(&name);
-                memfs::put(&path, bytes, if matches!(want, Want::Stencil | Want::EmployeeTable) { Keep::Held } else { Keep::Once }).unwrap();
+                let held = matches!(want, Want::Stencil | Want::EmployeeTable) || want.is_data();
+                memfs::put(&path, bytes, if held { Keep::Held } else { Keep::Once }).unwrap();
                 Some(path)
             }
             None => None,
@@ -129,7 +136,11 @@ impl FileHost for Page {
             }
             (_, None) => Err("there was nothing to hand over.".to_owned()),
         };
-        tx.send(answer).unwrap();
+        if self.delay_delivery {
+            self.delivery_answers.lock().unwrap().push_back(tx);
+        } else {
+            tx.send(answer).unwrap();
+        }
         ctx.request_repaint();
         rx
     }
@@ -154,6 +165,10 @@ impl FileHost for Page {
     fn release(&self, path: &Path) {
         self.released.lock().unwrap().push(path.to_path_buf());
         memfs::remove(path);
+    }
+
+    fn give_up(&self, path: &Path) {
+        self.given_up.lock().unwrap().push(path.to_path_buf());
     }
 }
 
@@ -238,6 +253,77 @@ fn org_import_host_holds_the_chosen_table_through_finish_and_releases_it_on_canc
         assert_eq!(w.state().session().document().unwrap().page(1).unwrap().connects.len(), if finish { 2 } else { 0 });
     }
     assert_eq!(*page.wants.lock().unwrap(), [Want::EmployeeTable, Want::EmployeeTable]);
+}
+
+/// In the browser the Data Selector reads the file the page's chooser gives, imports it under its name only and lets it go, at Finish and at Cancel alike.
+#[test]
+fn the_data_selector_reads_the_file_the_page_holds_and_lets_it_go() {
+    let _memory = Memory::on();
+    let page = Page::new();
+    let mut w = window_with(&page);
+    for finish in [false, true] {
+        page.will_pick("costs.csv", b"ID,Name\n1,Ann\n".to_vec());
+        run_command(&mut w, "window.dataSelector", json!({}));
+        for button in ["data.selector.source.csv", "data.selector.next", "data.selector.browse", "data.selector.next"] {
+            press(&mut w, button);
+            w.rest();
+        }
+        let state = w.state().window_state()["dataSelector"].clone();
+        assert_eq!(state["page"], json!("table"), "{state}");
+        assert!(memfs::bytes_held() > 0);
+        press(&mut w, if finish { "data.selector.finish" } else { "data.selector.cancel" });
+        w.rest();
+        assert_eq!(memfs::bytes_held(), 0, "finish {finish}");
+    }
+    let sets = w.state_mut().execute("data.sets", &json!({})).unwrap();
+    assert_eq!(sets["sets"].as_array().unwrap().len(), 1, "the cancelled one made none");
+    assert_eq!(sets["sets"][0]["source"]["path"], json!("costs.csv"), "the browser's file is known by its name only");
+    assert_eq!(*page.wants.lock().unwrap(), [Want::DataText, Want::DataText]);
+}
+
+/// The browser keeps no list of the files the Data Selector read. The file goes with the dialog, so no key of the browser's storage holds its name.
+#[test]
+fn the_browser_keeps_no_list_of_the_files_its_data_selector_read() {
+    let _memory = Memory::on();
+    let page = Page::new();
+    let storage = Arc::new(diacraft_engine::prefs::MemoryHost::default());
+    let profile = diacraft_ui_egui::prefs_host::Profile::<diacraft_ui_egui::prefs_host::WindowPrefs>::open_host(
+        Arc::clone(&storage) as Arc<dyn diacraft_engine::prefs::PrefsHost>,
+        diacraft_engine::prefs::LocaleSource::Fixed(None),
+    )
+    .0;
+    let host: Arc<dyn FileHost> = Arc::clone(&page) as Arc<dyn FileHost>;
+    let mut w = edit_window_with([1280.0, 900.0], |app| app.with_file_host(host).with_prefs(profile));
+    page.will_pick("costs.csv", b"ID,Name\n1,Ann\n".to_vec());
+    run_command(&mut w, "window.dataSelector", json!({}));
+    for button in ["data.selector.source.csv", "data.selector.next", "data.selector.browse", "data.selector.next", "data.selector.finish"] {
+        press(&mut w, button);
+        w.rest();
+    }
+    let sets = w.state_mut().execute("data.sets", &json!({})).unwrap();
+    assert_eq!(sets["sets"].as_array().unwrap().len(), 1, "the file was imported");
+    w.state_mut().prefs_mut().unwrap().flush().unwrap();
+    let kept = format!("{:?} {:?}", storage.config_text(), storage.broken());
+    assert!(!kept.contains("costs.csv"), "no storage key holds the file's name: {kept}");
+}
+
+/// Quick Import's chooser takes a workbook or a text file, and the file is let go with the box.
+#[test]
+fn quick_import_reads_the_file_the_page_holds_and_lets_it_go() {
+    let _memory = Memory::on();
+    let page = Page::new();
+    let mut w = window_with(&page);
+    page.will_pick("costs.csv", b"ID,Name\n1,Ann\n".to_vec());
+    run_command(&mut w, "window.quickImport", json!({}));
+    for button in ["data.quick.browse", "data.quick.done"] {
+        press(&mut w, button);
+        w.rest();
+    }
+    assert_eq!(w.state().window_state()["quickImport"]["stage"], json!("done"));
+    press(&mut w, "data.quick.done");
+    w.rest();
+    assert_eq!(memfs::bytes_held(), 0);
+    assert_eq!(*page.wants.lock().unwrap(), [Want::DataFile]);
 }
 
 /// A drawing the engine makes and saves in memory as `name` (the type by its extension), and the bytes it wrote.
@@ -431,6 +517,311 @@ fn a_drawing_opened_edited_and_saved_is_handed_over_and_opens_again() {
 }
 
 #[test]
+fn new_waits_until_the_browser_confirms_that_the_saved_drawing_was_delivered() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    page.will_pick("plans.vsdx", fixture::two_pages_vsdx());
+    let mut w = window_with(&page);
+    open_dialog(&mut w);
+    run_command(&mut w, "page.rename", json!({"id": 1, "name": "Keep these edits"}));
+
+    let request_new_and_save = |w: &mut Window| {
+        key(w, Key::N, ctrl());
+        assert!(w.state().prompt_open());
+        press(w, "prompt.save");
+        w.rest_holding();
+        assert_eq!(page_names(w)[0], "Keep these edits", "the browser has not confirmed the save");
+        assert!(w.state().is_dirty());
+        page.delivery_answers.lock().unwrap().pop_front().unwrap()
+    };
+
+    page.will_pick("replacement.vsdx", fixture::two_pages_vsdx());
+    open_dialog(&mut w);
+    assert!(w.state().prompt_open());
+    press(&mut w, "prompt.save");
+    w.rest_holding();
+    assert_eq!(page_names(&w)[0], "Keep these edits", "the browser has not confirmed the save");
+    assert!(memfs::bytes_held() > 0, "the replacement is staged while it waits on the save");
+    let answer = page.delivery_answers.lock().unwrap().pop_front().unwrap();
+    answer.send(Err("the browser could not download the file".to_owned())).unwrap();
+    w.rest();
+    assert_eq!(page_names(&w)[0], "Keep these edits");
+    assert!(w.state().is_dirty(), "the failed delivery still needs a save");
+    assert!(w.state().open_error().unwrap().contains("The browser could not download the file"));
+    assert_eq!(memfs::bytes_held(), 0, "the cancelled open releases the staged drawing");
+
+    let answer = request_new_and_save(&mut w);
+    run_command(&mut w, "page.rename", json!({"id": 1, "name": "Edited during the save"}));
+    answer.send(Ok(Delivered::Downloaded)).unwrap();
+    w.rest();
+    assert!(w.state().prompt_open(), "a save must not discard edits made while it was in flight");
+    assert_eq!(page_names(&w)[0], "Edited during the save");
+    press(&mut w, "prompt.save");
+    page.delivery_answers.lock().unwrap().pop_front().unwrap().send(Ok(Delivered::Downloaded)).unwrap();
+    w.rest();
+    assert!(!w.state().is_dirty());
+    assert!(w.state().session().path().is_none(), "New ran after the confirmed delivery");
+}
+
+/// How long the window waits for the browser to say that a save was handed over (`SAVE_PATIENCE`).
+const SAVE_WAIT: Duration = Duration::from_secs(30);
+
+/// A window with a drawing opened from `plans.vsdx` and a rename that is not saved, on a page that holds each delivery until the test answers it (and so never answers it, if the test does not).
+fn window_with_a_save_to_hand_over(page: &Arc<Page>) -> Window {
+    page.will_pick("plans.vsdx", fixture::two_pages_vsdx());
+    let mut w = window_with(page);
+    open_dialog(&mut w);
+    run_command(&mut w, "page.rename", json!({"id": 1, "name": "Keep these edits"}));
+    w
+}
+
+/// Whether the last frame asked to be drawn again later (at most a quarter of a second on), and not at once.
+fn looks_again_later(w: &Window) -> bool {
+    let delay = w.output().viewport_output.get(&ViewportId::ROOT).map(|v| v.repaint_delay);
+    delay.is_some_and(|d| d >= Duration::from_millis(1) && d <= Duration::from_millis(250))
+}
+
+#[test]
+fn a_browser_save_that_is_never_answered_is_given_up_keeps_the_drawing_and_can_be_tried_again() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    let mut w = window_with_a_save_to_hand_over(&page);
+    key(&mut w, Key::S, ctrl());
+    assert!(w.state().is_dirty() && !w.state().can_save(), "the browser has not answered: the drawing is not saved, and Save waits");
+    assert!(looks_again_later(&w), "the window looks again within a quarter of a second, and not at once");
+
+    // Within the wait nothing is given up; past it the window stops waiting.
+    w.advance(SAVE_WAIT - Duration::from_secs(1));
+    w.rest_holding();
+    assert!(w.state().is_dirty() && !w.state().can_save(), "still within the wait");
+    assert!(w.state().open_error().is_none(), "{:?}", w.state().open_error());
+    w.advance(Duration::from_secs(2));
+    w.rest_holding();
+    assert!(w.state().can_save(), "Save can be tried again");
+    assert!(w.state().is_dirty(), "the drawing still has unsaved changes");
+    assert_eq!(page_names(&w)[0], "Keep these edits", "the drawing is open as it was");
+    let said = w.state().open_error().unwrap_or_default().to_owned();
+    assert!(said.contains("did not confirm the save within 30 seconds") && said.contains("save it again"), "{said}");
+
+    // Asking again hands the drawing over again; the answer to the first, if it comes now, has nobody to go to.
+    key(&mut w, Key::S, ctrl());
+    assert!(!w.state().can_save(), "the second save waits for its own answer");
+    let (stale, fresh) = {
+        let mut answers = page.delivery_answers.lock().unwrap();
+        (answers.pop_front().unwrap(), answers.pop_front().unwrap())
+    };
+    assert!(stale.send(Ok(Delivered::Downloaded)).is_err(), "nobody waits for the answer of the save that was given up");
+    fresh.send(Ok(Delivered::Downloaded)).unwrap();
+    w.rest();
+    assert!(!w.state().is_dirty() && w.state().can_save());
+    assert!(w.state().open_error().is_none(), "{:?}", w.state().open_error());
+    let said = w.state().notice().unwrap_or_default().to_owned();
+    assert!(said.starts_with("Saved plans.vsdx. Your browser has downloaded the file."), "{said}");
+}
+
+/// A save the window gave up on is told to the host, once and with the drawing's file, so that the browser's late answer (its question "Save changes to ...?" answered minutes later, from another tab's
+/// point of view) writes nothing; a save that was answered, in time or with a failure, is not given up.
+#[test]
+fn a_browser_save_that_is_given_up_is_told_to_the_host_and_one_that_was_answered_is_not() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    let mut w = window_with_a_save_to_hand_over(&page);
+    key(&mut w, Key::S, ctrl());
+    w.advance(SAVE_WAIT - Duration::from_secs(1));
+    w.rest_holding();
+    assert!(page.given_up.lock().unwrap().is_empty(), "within the wait the window still waits");
+    w.advance(Duration::from_secs(2));
+    w.rest_holding();
+    let told: Vec<String> = page.given_up.lock().unwrap().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(told, ["plans.vsdx"], "the host is told which file's hand-over to leave alone, once");
+    w.advance(SAVE_WAIT * 4);
+    w.rest_holding();
+    assert_eq!(page.given_up.lock().unwrap().len(), 1, "told once, not on every frame");
+
+    // Saved again, and answered in time: nothing more is given up. Then a save the host fails: nothing is given up either, it ended with an answer.
+    key(&mut w, Key::S, ctrl());
+    let answers: Vec<_> = page.delivery_answers.lock().unwrap().drain(..).collect();
+    answers.last().unwrap().send(Ok(Delivered::Wrote)).unwrap();
+    w.rest();
+    assert!(!w.state().is_dirty());
+    run_command(&mut w, "page.rename", json!({"id": 1, "name": "Edited again"}));
+    key(&mut w, Key::S, ctrl());
+    let answers: Vec<_> = page.delivery_answers.lock().unwrap().drain(..).collect();
+    answers.last().unwrap().send(Err("the disk is full".to_owned())).unwrap();
+    w.rest();
+    assert!(w.state().is_dirty(), "the failed save leaves the drawing unsaved");
+    assert_eq!(page.given_up.lock().unwrap().len(), 1, "an answered save, in success or in failure, is not given up");
+}
+
+#[test]
+fn a_save_that_the_browser_never_answers_does_not_go_on_to_open_or_new_and_lets_the_staged_file_go() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    let mut w = window_with_a_save_to_hand_over(&page);
+    page.will_pick("replacement.vsdx", fixture::two_pages_vsdx());
+    open_dialog(&mut w);
+    assert!(w.state().prompt_open());
+    press(&mut w, "prompt.save");
+    w.rest_holding();
+    assert!(memfs::bytes_held() > 0, "the replacement is staged while it waits on the save");
+    assert!(!w.state().can_save() && page_names(&w)[0] == "Keep these edits");
+
+    w.advance(SAVE_WAIT + Duration::from_secs(1));
+    w.rest_holding();
+    assert_eq!(page_names(&w)[0], "Keep these edits", "Open did not go on after a save that was not confirmed");
+    assert!(w.state().is_dirty() && w.state().can_save());
+    assert!(!w.state().prompt_open(), "no question is left waiting");
+    assert_eq!(memfs::bytes_held(), 0, "the file that waited to be opened is let go");
+    assert!(w.state().open_error().unwrap_or_default().contains("did not confirm the save"), "{:?}", w.state().open_error());
+
+    // The same for New: the drawing is kept, and the question is not asked again by itself.
+    key(&mut w, Key::N, ctrl());
+    assert!(w.state().prompt_open());
+    press(&mut w, "prompt.save");
+    w.rest_holding();
+    w.advance(SAVE_WAIT + Duration::from_secs(1));
+    w.rest_holding();
+    assert_eq!(page_names(&w)[0], "Keep these edits", "New did not go on after a save that was not confirmed");
+    assert!(w.state().is_dirty() && !w.state().prompt_open());
+}
+
+#[test]
+fn files_queued_behind_a_save_the_browser_has_not_answered_wait_without_a_frame_at_once() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    let mut w = window_with_a_save_to_hand_over(&page);
+    // Two drawings are dropped. The first asks about the unsaved changes; the second waits for its turn.
+    page.drops.lock().unwrap().push(("a.vsdx".to_owned(), fixture::two_pages_vsdx()));
+    page.drops.lock().unwrap().push(("b.vsdx".to_owned(), fixture::two_pages_vsdx()));
+    w.step();
+    w.step();
+    assert!(w.state().prompt_open(), "the question comes first");
+    press(&mut w, "prompt.save");
+    // Held by the save, the second file asks for nothing: the window looks again when the save has an answer to give, as it does for a save with no file waiting.
+    w.rest_holding();
+    assert!(!w.state().can_save(), "the save waits for the browser");
+    assert!(looks_again_later(&w), "and the window is not drawn again at once, frame after frame");
+
+    let answer = page.delivery_answers.lock().unwrap().pop_front().unwrap();
+    answer.send(Ok(Delivered::Downloaded)).unwrap();
+    // As for every file of a drop: each has the frames of its turn (the save's answer, then a file read, then the next), more than `rest` allows in a row.
+    for _ in 0..6 {
+        w.step();
+    }
+    w.rest();
+    assert_eq!(w.state().window_title(), "b.vsdx - DiaCraft", "both files were opened, in turn, once the save was done");
+    assert!(!w.state().is_dirty());
+    assert_eq!(memfs::entries(), 0, "the engine holds the bytes");
+}
+
+/// The answer the page owes the window for the oldest save it has been handed.
+fn next_answer(page: &Page) -> Sender<Result<Delivered, String>> {
+    page.delivery_answers.lock().unwrap().pop_front().unwrap()
+}
+
+#[test]
+fn while_the_browser_saves_new_open_save_as_and_a_drop_are_refused_in_words_and_their_files_let_go() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    let mut w = window_with_a_save_to_hand_over(&page);
+    key(&mut w, Key::S, ctrl());
+    assert!(!w.state().can_save() && !w.state().can_save_as());
+
+    key(&mut w, Key::N, ctrl());
+    assert!(!w.state().prompt_open(), "no question is raised over a save under way");
+    assert!(w.state().notice().is_some_and(|n| n.contains("still saving this drawing")), "{:?}", w.state().notice());
+
+    page.will_pick("other.vsdx", fixture::two_pages_vsdx());
+    key_without_waiting(&mut w, Key::O, ctrl());
+    w.rest_holding();
+    assert!(!w.state().prompt_open() && w.state().open_error().is_none());
+    assert!(w.state().notice().is_some_and(|n| n.contains("still saving this drawing")), "{:?}", w.state().notice());
+    assert_eq!(memfs::bytes_held(), 0, "the file that was chosen is let go");
+
+    key(&mut w, Key::S, ctrl_shift());
+    assert!(!w.state().name_card_open(), "Save As waits too");
+
+    page.drops.lock().unwrap().push(("dropped.vsdx".to_owned(), fixture::two_pages_vsdx()));
+    w.step();
+    assert!(w.state().notice().is_some_and(|n| n.contains("the file being read or saved")), "{:?}", w.state().notice());
+    assert_eq!(memfs::bytes_held(), 0, "the file that was dropped is let go");
+
+    next_answer(&page).send(Ok(Delivered::Downloaded)).unwrap();
+    w.rest();
+    assert_eq!(page_names(&w)[0], "Keep these edits", "nothing that was refused happens afterwards");
+    assert!(!w.state().is_dirty() && w.state().can_save() && w.state().can_save_as());
+    assert_eq!(page.delivered().len(), 1);
+}
+
+#[test]
+fn a_drawing_a_program_replaces_while_the_browser_saves_is_not_touched_by_the_answer() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    let mut w = window_with_a_save_to_hand_over(&page);
+    key(&mut w, Key::N, ctrl());
+    press(&mut w, "prompt.save");
+    w.rest_holding();
+    run_command(&mut w, "file.new", json!({}));
+    run_command(&mut w, "page.rename", json!({"id": 1, "name": "The new drawing"}));
+    assert!(w.state().can_save(), "the new drawing waits for nobody");
+    assert!(next_answer(&page).send(Ok(Delivered::Downloaded)).is_err(), "nobody waits for the answer about the drawing that is gone");
+    w.rest();
+    assert_eq!(page_names(&w)[0], "The new drawing", "and the New that waited on that save does not run on this drawing");
+    assert!(w.state().is_dirty() && !w.state().prompt_open());
+}
+
+#[test]
+fn a_failed_browser_save_is_said_in_the_setup_that_waited_for_it_and_finish_can_be_tried_again() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { delay_delivery: true, ..Page::default() });
+    let mut w = window_with_a_save_to_hand_over(&page);
+    run_command(&mut w, "window.templateDetail", json!({"template":"organization_chart_wizard"}));
+    press(&mut w, "backstage.detail.create");
+    w.rest();
+    w.get_by_label("Start with an empty chart").click();
+    w.rest();
+    press(&mut w, "wizard.finish");
+    w.rest();
+    press(&mut w, "prompt.save");
+    w.rest_holding();
+    next_answer(&page).send(Err("the disk is full".to_owned())).unwrap();
+    w.rest();
+    assert_eq!(page_names(&w)[0], "Keep these edits");
+    assert!(w.state().is_dirty());
+    w.get_by_label("The file could not be handed over. The disk is full. Your drawing is still open; save it again.");
+    assert!(w.state().open_error().is_none(), "said in the setup, which covers the banner: {:?}", w.state().open_error());
+
+    press(&mut w, "wizard.finish");
+    w.rest();
+    press(&mut w, "prompt.save");
+    w.rest_holding();
+    next_answer(&page).send(Ok(Delivered::Downloaded)).unwrap();
+    for _ in 0..6 {
+        w.step();
+    }
+    w.rest();
+    assert_eq!(w.state().session().stencils().open_builtins(), ["orgchart"], "the setup went on after the save");
+    assert!(!w.state().is_modal_open() && !w.state().is_dirty());
+}
+
+#[test]
+fn a_failed_browser_save_takes_away_the_card_about_the_file_it_did_not_hand_over() {
+    let _memory = Memory::on();
+    let page = Arc::new(Page { names_saves: true, delay_delivery: true, ..Page::default() });
+    let mut w = window_with(&page);
+    page.will_pick("flow.drawio", crate::drawio_window::flow());
+    open_dialog(&mut w);
+    page.save_names.lock().unwrap().push_back(Some("flow.drawio".to_owned()));
+    key(&mut w, Key::S, ctrl());
+    w.rest_holding();
+    assert!(w.state().save_note().is_some(), "a diagram's write says what it wrote");
+    next_answer(&page).send(Err("the disk is full".to_owned())).unwrap();
+    w.rest();
+    assert!(w.state().save_note().is_none(), "there is no file for the card to be about: {:?}", w.state().save_note());
+    assert!(w.state().open_error().is_some_and(|e| e.contains("The disk is full.")), "{:?}", w.state().open_error());
+}
+
+#[test]
 fn a_new_drawing_is_named_by_a_card_and_saved_as_the_kind_the_person_chose() {
     let _memory = Memory::on();
     let page = Page::new();
@@ -534,7 +925,7 @@ fn a_page_with_a_dialog_of_its_own_is_asked_with_the_kinds_and_its_answer_names_
 
     // A person who closes the page's dialog saves nothing.
     page.save_names.lock().unwrap().push_back(None);
-    key(&mut w, Key::S, Modifiers { shift: true, ..ctrl() });
+    key(&mut w, Key::S, ctrl_shift());
     assert_eq!(page.delivered_names(), ["chosen.odg"]);
 }
 
@@ -647,7 +1038,11 @@ fn a_file_dropped_on_the_page_opens_and_a_drawing_with_changes_is_asked_about_fi
     let released_before = page.released.lock().unwrap().len();
     page.drops.lock().unwrap().push(("fourth.vsdx".to_owned(), fixture::two_pages_vsdx()));
     w.step();
-    assert!(w.state().notice().is_some_and(|n| n.contains("was not opened: answer the question on the screen")), "{:?}", w.state().notice());
+    assert!(
+        w.state().notice().is_some_and(|n| n.contains("was not opened: answer the question or wait for the file being read or saved")),
+        "{:?}",
+        w.state().notice()
+    );
     assert!(page.released.lock().unwrap().len() > released_before, "the page lets go of the file that was not opened");
     press(&mut w, "prompt.cancel");
     w.rest();
@@ -749,5 +1144,27 @@ fn a_diagram_chosen_or_dropped_on_the_page_opens_as_an_import_and_save_names_the
     assert!(w.state().open_error().is_none(), "{:?}", w.state().open_error());
     assert_eq!(w.state().window_title(), "dropped - DiaCraft");
     assert!(w.state().import_note().is_some_and(|c| c[0].starts_with("dropped.dio was opened as a new drawing.")));
+    assert_eq!(memfs::entries(), 0);
+}
+
+#[test]
+fn scenejson_file_host_drop_handoff_preserves_state() {
+    use diacraft_testkit::scenejson::{encoded, rect};
+    let _memory = Memory::on();
+    let page = Page::new();
+    page.drops.lock().unwrap().push(("scene.json".to_owned(), encoded(&[rect("a", 0., 0., 96., 48.)])));
+    let mut w = window_with(&page);
+    w.rest();
+    assert!(w.state().open_error().is_none(), "{:?}", w.state().open_error());
+    assert_eq!(w.state().session().document().unwrap().title.as_ref(), "scene");
+    assert!(w.state().session().source().is_none());
+    assert!(w.state().import_note().is_some());
+    assert!(!w.state().is_dirty());
+    assert_eq!(memfs::entries(), 0);
+    let before = w.state().session().document().cloned();
+    page.drops.lock().unwrap().push(("broken.json".to_owned(), br#"{"type":"excalidraw","version":2,"elements":5}"#.to_vec()));
+    w.rest();
+    assert!(w.state().open_error().is_some());
+    assert_eq!(w.state().session().document(), before.as_ref());
     assert_eq!(memfs::entries(), 0);
 }

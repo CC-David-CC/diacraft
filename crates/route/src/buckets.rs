@@ -546,3 +546,6 @@ impl Wires {
         cut
     }
 }
+
+#[cfg(kani)]
+mod kani_k9;

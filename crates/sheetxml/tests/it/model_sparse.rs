@@ -6,8 +6,9 @@
 use std::process::Command;
 
 use diacraft_doc::{Cell, CellName, Cells};
-use diacraft_sheetxml::model::cost::{ATTR_BYTES, MODEL_CELLS_INNER_BYTES, MODEL_CELLS_LEAF_BYTES, cells_bytes, element_bytes};
+use diacraft_sheetxml::model::cost::{ATTR_BYTES, MODEL_CELLS_INNER_BYTES, MODEL_CELLS_LEAF_BYTES, cells_bytes, element_bytes, order_bytes};
 use diacraft_sheetxml::model::{Budget, MemBlobs, URN, decode_page};
+use diacraft_sheetxml::price::ORDER_ENTRY_BYTES;
 
 use super::model_util::native_limits;
 
@@ -73,8 +74,12 @@ fn each_cell_of_a_place_is_charged_its_own_price_and_the_nodes_it_adds_to_the_ma
     for (name, place) in places {
         for k in 0..=30 {
             let (before, after) = (charged(&place(&cells(k))), charged(&place(&cells(k + 1))));
-            // The cell's own price, its attribute, the three bytes of its name (text, at nine eighths: text is charged at nine eighths of its length, rounded up), and the nodes of the map.
-            let expected = element_bytes("Cell") + ATTR_BYTES + diacraft_sheetxml::model::cost::text_bytes(3) + cells_bytes(k + 1) - cells_bytes(k);
+            // The cell's own price, its attribute, the three bytes of its name (text, at nine eighths: text is charged at nine eighths of its length, rounded up), the nodes of the map,
+            // and the order of the place's cells: the list of one more name than before.
+            let order = |n: usize| if n == 0 { 0 } else { order_bytes(n) + ORDER_ENTRY_BYTES };
+            let expected = element_bytes("Cell") + ATTR_BYTES + diacraft_sheetxml::model::cost::text_bytes(3) + cells_bytes(k + 1) - cells_bytes(k)
+                + order(k + 1)
+                - order(k);
             assert_eq!(after - before, expected, "the {}th cell of {name}", k + 1);
         }
     }

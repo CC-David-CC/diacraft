@@ -6,7 +6,8 @@
 //! the owner's ruling of 2026-11-29). A paste asks it
 //! what it holds. **Neither blocks the window**: a put that cannot end at once goes on and is polled ([`Put::Running`]), and a read is always polled. With no host
 //! (the browser, a test), or when the host cannot take the item, the labels go through egui as they did. A text field's own Copy and Paste are egui's, never the
-//! host's. The window's side is `window.rs`.
+//! host's, with one exception: Copy and Cut of selected characters in a shape's text box hand the host their rich form beside the plain text (`label_text.rs`,
+//! `edit/text_copy.rs`). The window's side is `window.rs`.
 
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use diacraft_engine::external::External;
 use crate::app::DiacraftApp;
 
 mod external;
+mod label_text;
 mod offer;
 mod paste_offer;
 mod picture;
@@ -25,13 +27,14 @@ mod window;
 
 pub use picture::{cf_html, dib_v5, html_document, picture_cap, tiff_rgba};
 
-pub use offer::copy_item;
+pub use label_text::text_item;
 pub use offer::{
     MAX_MAP_BYTES, MAX_WEB_COPY, OfferRead, Platform, Want, read_offer, read_offer_on, shapes_format, shapes_item, web_data_format, web_map,
     web_map_find, web_map_format,
 };
+pub use offer::{copy_item, page_picture_item};
 pub use special::{Listed, OneRead, PasteFormat, Snapshot, list_formats, list_formats_on, paste_format_words, read_format, read_format_on};
-pub(crate) use window::{Ask, Board, Cut, SystemCopy};
+pub(crate) use window::{Ask, Board, Cut, PageCopy, SystemCopy};
 
 /// Wakes the window once an answer can be had. Called once, from any thread.
 pub type Wake = Box<dyn FnOnce() + Send>;

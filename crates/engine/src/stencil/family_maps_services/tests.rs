@@ -36,28 +36,24 @@ const STENCILS: [(&str, &str); 16] = [
 ];
 
 /// What DiaCraft does not do as a vector says, each by name: the master and the thing that differs, with the reason. A gap that closes fails the test until it is taken off.
-const GAPS: [(&str, &str); 16] = [
+const GAPS: [(&str, &str); 3] = [
     // Right-Angle, Straight and Curved Connector and Reset Connector are the window's connector rows: the spec's line holds no Actions row for them, so `shape.actions` lists none.
     ("hvac-ductwork.flexible-duct", "menu"),
     ("video-surveillance.wire-connecter", "menu"),
-    // A two-dimensional master the tester read with no height (a gap in a wall band) is drawn 1 mm thick on paper: a box of no height has nothing to draw its body in.
-    ("warehouse-shipping.loading-bay", "size mm"),
-    ("warehouse-shipping.loading-bay", "size at the scale"),
-    ("warehouse-shipping.gate", "size mm"),
-    ("warehouse-shipping.gate", "size at the scale"),
-    ("warehouse-shipping.insulated-door", "size mm"),
-    ("warehouse-shipping.insulated-door", "size at the scale"),
-    ("warehouse-shipping.roller-shutter", "size mm"),
-    ("warehouse-shipping.roller-shutter", "size at the scale"),
-    ("warehouse-shipping.swing-door-1", "size mm"),
-    ("warehouse-shipping.swing-door-1", "size at the scale"),
-    ("warehouse-shipping.swing-door-2", "size mm"),
-    ("warehouse-shipping.swing-door-2", "size at the scale"),
     // The Power connection is 7.07 mm end to end on the blank page and 108.55 mm on the control-logic page, both at 1:1: no scale explains it; the blank page's is built.
     ("hvac-controls.power-connection", "metric template page"),
-    // The Fan blades was read as a line of no length: a one-dimensional shape of no length has no way along it, so it is drawn as long as it is thick (2 mm).
-    ("hvac-equipment.fan-blades", "length mm"),
 ];
+
+/// The one-dimensional masters whose size follows a rule of their own and drop with a line or a `Height` that is not the declared size, each as
+/// a share of it: the Fan blades is a line of no length, and the Power connection is 7.07 mm falling at 45 degrees, so its `Height` is the fall.
+const OWN_RULE: [(&str, (f64, f64)); 2] =
+    [("hvac-equipment.fan-blades", (0.0, 1.0)), ("hvac-controls.power-connection", (1.0, -7.07 * std::f64::consts::FRAC_1_SQRT_2 / 5.0))];
+
+/// `declared`, the length and `Height` of `id`, as a drop of it makes them.
+fn as_dropped(id: &str, declared: (f64, f64)) -> (f64, f64) {
+    let share = OWN_RULE.iter().find(|(known, _)| *known == id).map_or((1.0, 1.0), |(_, share)| *share);
+    (declared.0 * share.0, declared.1 * share.1)
+}
 
 /// A new drawing of `units` (`us` or `metric`) with `stencil` open.
 fn drawing(units: &str, stencil: &str) -> Session {
@@ -264,13 +260,18 @@ fn v1_a_search_finds_each_master_by_its_name_and_a_renamed_one_by_its_reference_
     assert!(dropped.is_ok(), "the reference name drops the master: {dropped:?}");
 }
 
+/// The size a drop of `id` holds where its master's size is `size`: the doors and bays that are a gap in a wall band hold no height.
+fn held_size(id: &str, size: (f64, f64)) -> (f64, f64) {
+    if super::finish::NO_HEIGHT.contains(&id) { (size.0, 0.0) } else { size }
+}
+
 #[test]
 fn v2_a_master_on_a_page_at_its_own_scale_keeps_its_drawing_size_and_on_the_blank_page_its_paper_size() {
     let mut wrong = Vec::new();
     for v in &VECTORS {
         let spec = find_master(v.id).unwrap();
         let denominator = spec.master_scale(Units::Metric).denominator();
-        let drawing_size = spec.size_in(Units::Metric);
+        let drawing_size = held_size(v.id, as_dropped(v.id, spec.size_in(Units::Metric)));
         let mut s = metric_at(v.stencil, denominator);
         let id = drop(&mut s, v.stencil, v.id);
         let got = if spec.is_fixed_1d() {
@@ -299,7 +300,10 @@ fn the_units_a_us_drawing_drops_the_masters_with_a_us_size_at_it_and_the_others_
         run(&mut s, "page.scale", json!({"page": 1, "paper": 1.0, "drawing": spec.master_scale(Units::Us).denominator()}));
         let id = drop(&mut s, v.stencil, v.id);
         let got = (number(&mut s, id, "Width"), number(&mut s, id, "Height"));
-        let want = US_SIZES.iter().find(|(m, _)| *m == v.id).map_or_else(|| spec.size_in(Units::Metric), |(_, size)| *size);
+        let want = held_size(
+            v.id,
+            as_dropped(v.id, US_SIZES.iter().find(|(m, _)| *m == v.id).map_or_else(|| spec.size_in(Units::Metric), |(_, size)| *size)),
+        );
         let first = if spec.is_fixed_1d() { length(&mut s, id) } else { got.0 };
         if (first - want.0).abs() > 1e-6 * want.0.max(1.0) || (!spec.is_fixed_1d() && (got.1 - want.1).abs() > 1e-6 * want.1.max(1.0)) {
             wrong.push(format!("{}: {got:?} in, expected {want:?}", v.id));
@@ -582,7 +586,7 @@ fn the_ducts_that_arrive_read_the_points_of_each_duct_of_the_page_once() {
     let mut doc = s.document().unwrap().clone();
     let before = doc.clone();
     crate::draw::POINT_READS.with(|c| c.set(0));
-    super::join::arrive(&mut doc, 1, &ids[..2]).unwrap();
+    crate::stencil::hooks::ducts_arrive(&mut doc, 1, &ids[..2]).unwrap();
     assert_eq!(doc, before, "the ducts are far apart and none joins");
     let reads = crate::draw::POINT_READS.with(std::cell::Cell::get);
     assert!(reads <= ids.len(), "{reads} reads of the points of {} ducts", ids.len());

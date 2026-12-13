@@ -2,17 +2,13 @@
 //!
 //! * M10, M12: a topic draws one outline of the list its hidden `shapelook` row offers, the one its `User.shapelook` names: the main topic Oval (1), Cloud (2),
 //!   Rectangle (3) or Starburst (4), starting with the Oval; a topic Oval, Cloud, Rectangle, Line (5), Freehand (6) or Wave (7), starting with the Line. Each outline is a `Geometry` section
-//!   hidden unless its number is the one named, so that Change Topic Shape (`super::topics`) changes the outline by writing the two cells.
+//!   hidden unless its number is the one named, so that Change Topic Shape (`hooks::topics`) changes the outline by writing the two cells.
 
 use super::build::Figure;
 use super::kit::{self, part, poly, rect, star, words};
 use super::spec::Extra;
 use crate::stencil::family_general::figure::{E, Facts, Path, UserValue, f, h, w};
-
-/// The outlines of a main topic, by their number in its list.
-pub(super) const MAIN_LOOKS: [u8; 4] = [1, 2, 3, 4];
-/// The outlines of a topic, by their number in its list.
-pub(super) const TOPIC_LOOKS: [u8; 6] = [1, 2, 3, 5, 6, 7];
+use crate::stencil::hooks::topics::{MAIN_LOOKS, TOPIC_LOOKS};
 
 pub(super) fn draw(facts: &'static Facts, _extra: &'static Extra, fig: &mut Figure) {
     match facts.id {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use diacraft_doc::{Document, Master};
 
-use super::{guid_text, prefix_key, repair_old_ids};
+use super::{guid_text, prefix_key, unique_id_of};
 use crate::stencil::{self, MasterSpec, Outline, SIDES, bring, ensure_master, find_master, line_ends};
 
 /// Every master DiaCraft can make: the shipped ones and the hidden line ends.
@@ -146,196 +146,17 @@ fn a_renewed_unique_id_is_unique_in_its_first_three_groups_among_every_master_of
     }
 }
 
-// ---- the repair on save (owner ruling 2026-11-28) ------------------------------------------------------------------------------------
-
-/// A built-in master as 0.2.3 made it: the `UniqueID` is the `BaseID`'s text, and the `BaseID` the one identity a master had then ([`MasterSpec::guid`]; a master with a US
-/// and a metric size has the US one's of today, which 0.2.3 did not write).
-fn as_0_2_3_made_it(id: &str, at: u32) -> Master {
-    let spec = find_master(id).unwrap();
-    let mut master = stencil::build_master(spec, at);
-    as_0_2_3(spec, &mut master);
-    master
-}
-
-/// Gives `master`, built from `spec`, the identity 0.2.3 wrote: its `BaseID` and its `UniqueID` are both [`MasterSpec::guid`].
-fn as_0_2_3(spec: &MasterSpec, master: &mut Master) {
-    let guid = spec.guid();
-    master.unique_id = Some(Arc::from(guid.as_str()));
-    master.raw =
-        diacraft_doc::RawAttrs::from_pairs(master.raw.iter().map(|(name, value)| (name, if name == "BaseID" { guid.as_str() } else { value })));
-}
-
-fn doc_of(masters: Vec<Master>) -> Document {
-    let mut doc = Document::new_blank();
-    for m in masters {
-        doc.add_master(m).unwrap();
-    }
-    doc
-}
-
-fn unique_of(doc: &Document, id: u32) -> String {
-    doc.master(id).unwrap().unique_id.as_deref().unwrap().to_owned()
-}
-
+/// The order a master's cells are held in is not what it holds. The codec writes cells in that order, so the stamp behind the `UniqueID` is taken by name: a master keeps the
+/// `UniqueID` earlier builds gave it.
 #[test]
-fn a_drawing_with_no_master_of_the_old_form_is_not_repaired_and_gives_no_copy() {
-    assert!(repair_old_ids(&Document::new_blank()).is_none());
-    let mut doc = Document::new_blank();
-    ensure_master(&mut doc, find_master("process").unwrap()).unwrap();
-    assert!(repair_old_ids(&doc).is_none(), "a master of today");
-    let foreign = doc_of(vec![
-        master(1, "{AB000001-0000-4000-8E40-00608CF305B2}", "{BA5E0001-1111-4222-8333-444444444444}"),
-        master(2, "{AB000001-0000-4000-8E40-00608CF305B3}", "{BA5E0002-1111-4222-8333-444444444444}"),
-    ]);
-    assert!(repair_old_ids(&foreign).is_none(), "masters of another program");
-}
-
-#[test]
-fn a_built_in_master_whose_unique_id_is_the_text_of_its_base_id_gets_the_unique_id_it_has_today_and_keeps_its_base_id() {
-    let (rectangle, process) = (find_master("rectangle").unwrap(), find_master("process").unwrap());
-    let before = doc_of(vec![
-        as_0_2_3_made_it("rectangle", 1),
-        as_0_2_3_made_it("process", 2),
-        master(3, "{AB000001-0000-4000-8E40-00608CF305B2}", "{BA5E0001-1111-4222-8333-444444444444}"),
-    ]);
-    let after = repair_old_ids(&before).expect("two masters to repair");
-    assert_eq!(unique_of(&after, 1), rectangle.unique_id());
-    assert_eq!(unique_of(&after, 2), process.unique_id());
-    assert_eq!(unique_of(&after, 3), "{AB000001-0000-4000-8E40-00608CF305B2}", "a master of another program is as it was");
-    for id in 1..=3 {
-        let (was, is) = (before.master(id).unwrap(), after.master(id).unwrap());
-        assert_eq!(was.raw.get("BaseID"), is.raw.get("BaseID"), "{id}: the BaseID is kept");
-        // Nothing else of the master is touched: the shapes and the sheet are the very ones.
-        assert!(
-            Arc::ptr_eq(&was.sheet, &is.sheet) && was.shapes == is.shapes && (was.id, &was.name, &was.name_u) == (is.id, &is.name, &is.name_u),
-            "{id}"
-        );
-    }
-    // The drawing the repair was asked of is as it was, and the repaired one is repaired no more.
-    assert_eq!(unique_of(&before, 1), rectangle.guid());
-    assert!(repair_old_ids(&after).is_none(), "done once");
-}
-
-#[test]
-fn a_master_that_only_looks_like_one_of_ours_is_left_as_it_is() {
-    let rectangle = find_master("rectangle").unwrap();
-    let text = rectangle.guid();
-    let mut kept = Vec::new();
-    // The text of a built-in master as its `UniqueID`, and another `BaseID`.
-    kept.push(master(1, &text, "{BA5E0001-1111-4222-8333-444444444444}"));
-    // The text as `UniqueID`, and no `BaseID`.
-    let mut bare = master(2, &text, "{x}");
-    bare.raw = diacraft_doc::RawAttrs::new();
-    kept.push(bare);
-    // The `UniqueID` of a master that went through the application that opens the file (its last two groups are its own), and one of our series that no master has.
-    kept.push(master(3, "{D1AC0001-0000-4000-8E40-00608CF305B2}", "{D1AC0001-0000-4000-8E40-00608CF305B2}"));
-    kept.push(master(4, "{D1AC0001-0000-4000-8000-0000000000FF}", "{D1AC0001-0000-4000-8000-0000000000FF}"));
-    // The text in lower case, with white space round it, and without braces: not the text DiaCraft wrote.
-    kept.push(master(5, &text.to_ascii_lowercase(), &text.to_ascii_lowercase()));
-    kept.push(master(6, &format!(" {text}"), &format!(" {text}")));
-    kept.push(master(7, text.trim_matches(['{', '}']), text.trim_matches(['{', '}'])));
-    // A `UniqueID` that is the text and a `BaseID` that is the same text in another case.
-    kept.push(master(8, &text, &text.to_ascii_lowercase()));
-    let doc = doc_of(kept);
-    assert!(repair_old_ids(&doc).is_none(), "{:?}", doc.masters.iter().map(|m| m.unique_id.clone()).collect::<Vec<_>>());
-    // Beside a master that is repaired, they are still as they were.
-    let mut more = Document::clone(&doc);
-    more.add_master(as_0_2_3_made_it("square", 9)).unwrap();
-    let repaired = repair_old_ids(&more).expect("the square");
-    for id in 1..=8 {
-        assert_eq!(unique_of(&repaired, id), unique_of(&doc, id), "{id}");
-    }
-    assert_eq!(unique_of(&repaired, 9), find_master("square").unwrap().unique_id());
-}
-
-#[test]
-fn the_hidden_line_ends_of_the_old_form_are_repaired_too() {
-    let spec = &line_ends::MASTERS[0];
-    let mut old = stencil::build_master(spec, 1);
-    as_0_2_3(spec, &mut old);
-    let after = repair_old_ids(&doc_of(vec![old])).expect("a line end of 0.2.3");
-    assert_eq!(unique_of(&after, 1), spec.unique_id());
-}
-
-#[test]
-fn two_masters_of_the_old_form_of_one_built_in_text_are_repaired_to_two_ids_that_differ_in_their_first_three_groups() {
-    // (A drawing that holds the master twice, as a hostile file or a hand copy does: they read as one master to the application, and must not after the repair.)
-    let doc = doc_of(vec![as_0_2_3_made_it("rectangle", 1), as_0_2_3_made_it("rectangle", 2), as_0_2_3_made_it("rectangle", 3)]);
-    let after = repair_old_ids(&doc).unwrap();
-    let ids: Vec<String> = (1..=3).map(|id| unique_of(&after, id)).collect();
-    let keys: std::collections::HashSet<String> = ids.iter().map(|u| prefix_key(u)).collect();
-    assert_eq!(keys.len(), 3, "{ids:?}");
-    assert_eq!(ids[0], find_master("rectangle").unwrap().unique_id(), "the first has the one of today");
-    ids.iter().for_each(|u| assert_v4_form(u));
-}
-
-#[test]
-fn a_repaired_id_never_takes_the_first_three_groups_of_a_master_the_drawing_holds() {
-    // The drawing already holds a master that has the id the rectangle gets today (another master of one BaseID, as a copy or a stranger may be).
-    let today = find_master("rectangle").unwrap().unique_id();
-    let doc = doc_of(vec![master(1, &today, "{BA5E0001-1111-4222-8333-444444444444}"), as_0_2_3_made_it("rectangle", 2)]);
-    let after = repair_old_ids(&doc).unwrap();
-    assert_eq!(unique_of(&after, 1), today, "the stranger is as it was");
-    assert_ne!(prefix_key(&unique_of(&after, 2)), prefix_key(&today), "{}", unique_of(&after, 2));
-    assert_v4_form(&unique_of(&after, 2));
-}
-
-#[test]
-fn a_drawing_of_thousands_of_masters_is_repaired_in_one_bounded_pass() {
-    let masters: Vec<Master> = (1..=3_000_u32).map(|n| as_0_2_3_made_it(if n % 2 == 0 { "rectangle" } else { "ellipse" }, n)).collect();
-    let doc = doc_of(masters);
-    let after = repair_old_ids(&doc).unwrap();
-    let keys: std::collections::HashSet<String> = after.masters.iter().filter_map(|m| m.unique_id.as_deref()).map(prefix_key).collect();
-    assert_eq!(keys.len(), 3_000, "every master of the drawing is told apart");
-}
-
-#[test]
-fn masters_that_hold_the_ids_a_repair_would_try_cost_it_no_more_than_the_masters_it_looks_at() {
-    // A hostile drawing: a thousand masters that hold, in their first three groups, the first thousand ids a repair of the rectangle would try, and a thousand masters of the old form of the rectangle.
-    // A repair that began again at the first try for each of the thousand would make a million.
-    let wanted = find_master("rectangle").unwrap().unique_id();
-    let mut masters = Vec::new();
-    for n in 1..=1_000_u32 {
-        masters.push(master(n, &super::renewed(&wanted, u64::from(n)), "{BA5E0001-1111-4222-8333-444444444444}"));
-    }
-    for n in 1..=1_000_u32 {
-        masters.push(as_0_2_3_made_it("rectangle", 1_000 + n));
-    }
-    let doc = doc_of(masters);
-    super::TRIES.with(|t| t.set(0));
-    let after = repair_old_ids(&doc).expect("a thousand masters to repair");
-    let tries = super::TRIES.with(|t| t.get());
-    assert!(tries <= 2_000 + 64, "{tries} ids were tried for a drawing of 2000 masters");
-    let keys: std::collections::HashSet<String> = after.masters.iter().filter_map(|m| m.unique_id.as_deref()).map(prefix_key).collect();
-    assert_eq!(keys.len(), 2_000, "every master of the drawing is told apart after it");
-}
-
-/// A master of the compartments' identity as 0.2.3 wrote it: its `UniqueID` and its `BaseID` are both the old text (the classifiers' ordinals 1 to 3, which the list masters left).
-fn old_classifier(id: &str, ordinal: u16, at: u32) -> Master {
-    let guid = format!("{{D1AC0009-0000-4000-8000-{ordinal:012X}}}");
-    let mut master = stencil::build_master(find_master(id).unwrap(), at);
-    master.unique_id = Some(Arc::from(guid.as_str()));
-    master.raw =
-        diacraft_doc::RawAttrs::from_pairs(master.raw.iter().map(|(name, value)| (name, if name == "BaseID" { guid.as_str() } else { value })));
-    master
-}
-
-#[test]
-fn an_old_classifier_of_0_2_3_gets_a_unique_id_of_its_own_old_text_and_never_the_list_masters() {
-    for (id, ordinal) in [("uml-class.class", 1_u16), ("uml-class.interface", 2), ("uml-class.enumeration", 3)] {
-        let spec = find_master(id).unwrap();
-        let old = format!("{{D1AC0009-0000-4000-8000-{ordinal:012X}}}");
-        assert_ne!(spec.guid(), old, "{id}: the rebuilt master has another identity");
-        let before = doc_of(vec![old_classifier(id, ordinal, 1), stencil::build_master(spec, 2)]);
-        let after = repair_old_ids(&before).expect("one master to repair");
-        let repaired = unique_of(&after, 1);
-        assert_v4_form(&repaired);
-        assert_ne!(repaired, old, "{id}");
-        assert_ne!(prefix_key(&repaired), prefix_key(&spec.unique_id()), "{id}: never the list master's");
-        assert_eq!(after.master(1).unwrap().raw.get("BaseID"), Some(old.as_str()), "{id}: the BaseID is kept");
-        assert_eq!(unique_of(&after, 2), unique_of(&before, 2), "{id}: the list master is untouched");
-        assert!(repair_old_ids(&after).is_none(), "{id}: done once");
-        // The same text gives the same repair in every drawing.
-        assert_eq!(unique_of(&repair_old_ids(&doc_of(vec![old_classifier(id, ordinal, 7)])).unwrap(), 7), repaired, "{id}");
-    }
+fn the_unique_id_of_a_master_does_not_move_with_the_order_its_cells_are_held_in() {
+    let spec = stencil::all_masters().find(|spec| spec.id == "rectangle").expect("a master");
+    let mut master = stencil::build_master_in(spec, 1, stencil::Units::Us);
+    let was = unique_id_of(spec, &master);
+    let shape = Arc::make_mut(master.shapes.get_mut(0).unwrap());
+    let sheet = Arc::make_mut(&mut shape.sheet);
+    let mut names: Vec<_> = sheet.cells.keys().cloned().collect();
+    names.reverse();
+    sheet.cells.set_read_order(Some(Arc::new(names)));
+    assert_eq!(unique_id_of(spec, &master), was);
 }

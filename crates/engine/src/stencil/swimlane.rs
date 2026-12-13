@@ -21,7 +21,7 @@
 //!   Pool / Lane and its Multi-Instance item.
 //! * **What each holds of `ObjType`** (item 2): **the lane, the phase and both lists hold 4**, neither placeable nor routable, as the
 //!   reference's swimlane and separator masters and the lists of a cross-functional flowchart hold, so no route goes round a lane and a glue to one writes nothing on it; **the frame holds 1**, as the
-//!   reference's outer container does, so it is placeable. Each is the shape's own cell (these shapes have no master), written when DiaCraft makes the shape: a drawing saved before holds none.
+//!   reference's outer container does, so it is placeable. Each is the shape's own cell (these shapes have no master), written when DiaCraft makes the shape.
 
 use std::sync::Arc;
 
@@ -29,15 +29,22 @@ use diacraft_doc::{Cell, CellName, Shape, Value};
 
 use diacraft_doc::{Row, Section};
 
-use super::container::{BAND_ROW, HEADING_ROW, LOCK_ROW, Made, STYLE_ROW, Side, container_shape, drop_user_rows, find_style, put_user_rows};
+use super::container::{
+    BAND_ROW, HEADING_ROW, LOCK_ROW, MARGIN_ROW, Made, STYLE_ROW, Side, container_shape, drop_user_rows, find_style, put_user_rows,
+};
 use super::dress::{Dress, FieldDef, decorate};
 use super::group_master::Factor;
-use super::{MasterSpec, More, Outline, bpmn, connections, length, plain, put, xfunc};
+use super::{MasterSpec, More, Outline, connections, length, plain, pool_data, put, xfunc};
 
 /// The row that says what a shape is in a cross-functional flowchart.
 pub(crate) const ROLE_ROW: &str = "DiaCraftSwimlane";
 /// The row of a list that says which way its members run: 0 down the page, 1 across it.
 pub(crate) const DIRECTION_ROW: &str = "DiaCraftListDirection";
+/// The reference's cell of the way a list runs: 0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top. The list of a
+/// cross-functional flowchart that runs across the page says with it whether the flowchart runs from right to left.
+pub(crate) const LIST_DIRECTION_ROW: &str = "msvSDListDirection";
+/// The row of a frame that says its flowchart runs from right to left where no list of it runs across the page: horizontal lanes with no phases (ours).
+pub(crate) const RIGHT_TO_LEFT_ROW: &str = "DiaCraftSwimlaneRightToLeft";
 
 /// The roles, as the row holds them.
 pub(crate) const FRAME: &str = "frame";
@@ -54,7 +61,7 @@ pub(crate) const NOT_A_PART: &str = "other";
 pub const LANE_LABEL: &str = "Function";
 pub const PHASE_LABEL: &str = "Phase";
 
-/// The row of a frame that names the style of its structure (ours): one of [`FLOWCHART_STYLES`]' ids. A frame with none (a drawing saved before) has no style,
+/// The row of a frame that names the style of its structure (ours): one of [`FLOWCHART_STYLES`]' ids. A frame with none has no style,
 /// and its look is the one it was drawn with.
 pub const FLOWCHART_STYLE_ROW: &str = "DiaCraftSwimlaneStyle";
 
@@ -135,12 +142,26 @@ pub(crate) const XF_MARGIN_MM: f64 = 7.5;
 
 /// The reference's cells that hold a cross-functional flowchart's margin (census):
 /// the frame's `User.visMargins`, which the Margins menu marks, and each lane's `User.msvSDContainerMargin`, which takes the same length. The frame's own `User.msvSDContainerMargin`
-/// stays 0. A new structure writes its starting margin (`Part::margin`) into both, beside DiaCraft's own `User.DiaCraftContainerMargin`.
+/// stays 0. A new structure writes its starting margin (`Part::margin`) into both.
 pub(crate) const FRAME_MARGIN_ROW: &str = "visMargins";
 pub(crate) const LANE_MARGIN_ROW: &str = "msvSDContainerMargin";
 /// The reference's cell of a frame's heading height (M12; census): a new frame's is 0.5 in in a US-units drawing and 10 mm in a
 /// metric one, and **the frame's title bar is drawn as thick as it** (DiaCraft's reading: `draw/container/settings.rs`).
 pub(crate) const FRAME_HEADING_ROW: &str = "visHeadingHeight";
+/// The row of a list of phases that says how thick the band its phases' titles lie in is, in drawing units (ours): a structure made with a band of its own
+/// (`swimlane.create {phase_band}`) writes it, and the layout reads it (`draw::container::lists`). A list with none has the usual band.
+pub(crate) const PHASE_BAND_ROW: &str = "DiaCraftPhaseBand";
+
+/// Gives the list of phases `shape` a band of its own, `band` drawing units thick.
+pub(crate) fn keep_phase_band(shape: &mut Shape, band: f64) {
+    put_user_rows(shape, vec![(PHASE_BAND_ROW, length(band))]);
+}
+
+/// Keeps on a phase how deep its title strip is. A layout that draws a phase's outline again reads it from the shape, and a phase that holds none gets the usual strip, so a strip of
+/// another depth is kept here.
+pub(crate) fn keep_strip(shape: &mut Shape, deep: f64) {
+    put_user_rows(shape, vec![(BAND_ROW, length(deep))]);
+}
 /// The row a lane of a BPMN pool holds (M12): a pool's parts keep DiaCraft's own margin row.
 pub(crate) const BPMN_POOL_ROW: &str = "BPMNPool";
 /// The reference stencil file the parts name (M12), and a pool's (M12).
@@ -244,6 +265,8 @@ fn made(part: &Part<'_>, style: &str, role: &'static str, obj_type: f64) -> Shap
 pub(crate) fn frame_shape(part: &Part<'_>) -> Shape {
     let mut shape = made(part, "frame", FRAME, PLACEABLE);
     as_cross_functional(&mut shape, 0.75, frame_rows(part, Kind::CrossFunctional));
+    // A cross-functional part holds its margin in the reference's cell alone.
+    drop_user_rows(&mut shape, &[MARGIN_ROW]);
     with_frame_points(&mut shape, part);
     shape
 }
@@ -334,14 +357,16 @@ pub(crate) fn lane_shape(part: &Part<'_>, list: u32) -> Shape {
     let mut rows = lane_rows(part, list, Kind::CrossFunctional);
     rows.push((BAND_ROW, length(part.band)));
     as_cross_functional(&mut shape, 0.75, rows);
+    drop_user_rows(&mut shape, &[MARGIN_ROW]);
     shape
 }
 
 /// The `User` rows of a lane of the list `list` (M12).
 fn lane_rows(part: &Part<'_>, list: u32, kind: Kind) -> Vec<(&'static str, Cell)> {
     let pool = kind == Kind::Pool;
-    // `HeadingSide` is 1 for a lane that lies across the page, its label at its left end, and 0 for one that stands, its label across its top.
-    let side = if part.side == Side::Left { 1.0 } else { 0.0 };
+    // `HeadingSide` is 1 for a lane that lies across the page, its label at one end (the left, or the right in a flowchart that runs from right to left), and 0 for one that stands, its label
+    // across its top.
+    let side = if part.side.is_vertical() { 1.0 } else { 0.0 };
     let mut rows = vec![
         ("msvShapeCategories", text_cell(if pool { "Swimlane;Lane;DoNotContain" } else { "Swimlane;DoNotContain" })),
         ("msvStructureType", text_cell("Container")),
@@ -381,7 +406,7 @@ pub(crate) fn pool_frame_shape(part: &Part<'_>) -> Shape {
     let mut shape = made(part, "strip-centre", POOL, PLACEABLE);
     as_cross_functional(&mut shape, 0.75, frame_rows(part, Kind::Pool));
     with_frame_points(&mut shape, part);
-    with_data(&mut shape, &bpmn::tables::DATA_POOL_FRAME, &bpmn::tables::HIDDEN_POOL_FRAME, ("Row_1", "%BPMN Attributes..."));
+    with_data(&mut shape, &pool_data::DATA_POOL_FRAME, &pool_data::HIDDEN_POOL_FRAME, ("Row_1", "%BPMN Attributes..."));
     shape
 }
 
@@ -390,7 +415,7 @@ pub(crate) fn pool_frame_shape(part: &Part<'_>) -> Shape {
 pub(crate) fn pool_lane_shape(part: &Part<'_>, list: u32) -> Shape {
     let mut shape = made(part, "frame-centre", LANE, NEITHER);
     as_cross_functional(&mut shape, 0.75, lane_rows(part, list, Kind::Pool));
-    with_data(&mut shape, &bpmn::tables::DATA_POOL, &bpmn::tables::HIDDEN_POOL, ("Row_1", "Multi-Instance"));
+    with_data(&mut shape, &pool_data::DATA_POOL, &pool_data::HIDDEN_POOL, ("Row_1", "Multi-Instance"));
     shape
 }
 
@@ -459,7 +484,7 @@ fn list_rows(part: &Part<'_>, role: &'static str, direction: f64, kind: Kind) ->
         ("msvSDListRequiredCategories", text_cell(if lanes { "Swimlane" } else { "Phase" })),
         ("msvSDContainerStyle", plain(1.0)),
         ("msvSDListSpacing", millimetres(part, 0.0)),
-        ("msvSDListDirection", plain(listed)),
+        (LIST_DIRECTION_ROW, plain(listed)),
         ("msvSDListAlignment", plain(0.0)),
         ("msvSDListItemMaster", plain(0.0)),
         ("msvSDListNoReorder", plain(0.0)),
@@ -475,6 +500,11 @@ fn list_rows(part: &Part<'_>, role: &'static str, direction: f64, kind: Kind) ->
         rows.push(("msvSDContainerRequiredCategories", text_cell("Phase")));
     }
     rows
+}
+
+/// Makes a list that runs across a flowchart from right to left say so.
+pub(crate) fn run_right_to_left(list: &mut Shape) {
+    put_user_rows(list, vec![(LIST_DIRECTION_ROW, plain(1.0))]);
 }
 
 /// A list: typed `List`, drawn with nothing, with its direction (0 down the page, 1 across it).

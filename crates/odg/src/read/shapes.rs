@@ -4,7 +4,7 @@
 //! `index.rs`). This reader models the plain shapes (`draw:rect`, `draw:ellipse`, `draw:circle`, `draw:line`, `draw:polyline`,
 //! `draw:polygon`, `draw:path`, `draw:regular-polygon`), frames holding a `draw:text-box` or a `draw:image`, custom shapes (`custom.rs`),
 //! connectors (`connectors.rs`), groups with their members inside them, and the objects it cannot draw (frames holding an
-//! object, `draw:measure`, `draw:caption`, `draw:control`, `dr3d:scene`, and custom shapes with extrusion or fontwork), each a `Foreign` shape
+//! object, `draw:measure`, `draw:caption`, `draw:control`, `dr3d:scene`, and custom shapes with fontwork), each a `Foreign` shape
 //! on its frame, drawn from its replacement image when it has one and counted by kind. Only a hyperlink wrapper (`draw:a`) is still numbered
 //! and kept whole in the page's passthrough as the file has it, and counted by kind; its child shape is numbered and kept with it.
 //!
@@ -27,6 +27,7 @@ use super::alt;
 use super::cells::{self, Forms};
 use super::connectors::{self, Placed};
 use super::custom;
+use super::extrude;
 use super::geometry::{self, ArcAxes, Budget};
 use super::held;
 use super::layers;
@@ -268,14 +269,14 @@ pub(super) fn frame_holds_object<'t>(names: &mut Names<'t>, el: &'t El) -> bool 
 /// `Value` says what is in the text. The row is the model's, like `ODFObject` is: the file has no place for it and needs none.
 pub const TEXT_OBJECT_ROW: &str = "ODFTextObject";
 
-/// What an object with no picture is called on the box that stands for it (the words), by the word it is counted under. An
-/// extruded custom shape is called what is nearest in the list (a 3-D scene); `frame_object` is a frame's, which [`frame_object_label`] tells.
+/// What an object with no picture is called on the box that stands for it (the words), by the word it is counted under.
+/// `frame_object` is a frame's, which [`frame_object_label`] tells.
 fn object_label(word: &str) -> &'static str {
     match word {
         "measure" => "Dimension line",
         "caption" => "Callout",
         "control" => "Form control",
-        "scene_3d" | "extrusion" => "3-D scene",
+        "scene_3d" => "3-D scene",
         "fontwork" => "Fontwork",
         _ => "Embedded object",
     }
@@ -812,7 +813,7 @@ fn number<'t>(
                     (None, Some((name, *count)), None)
                 } else {
                     let (id, glue_own, marked) = style_dia(r, cx, &attrs);
-                    if glue_own && kind == Kindof::Custom && modelled {
+                    if glue_own && lists_own_glue(kind) && modelled {
                         own.insert(key);
                     }
                     (id, None, marked)
@@ -995,7 +996,7 @@ pub(crate) struct Scope<'a, 't> {
     ids: connectors::Ids<'t>,
     index: PageShapes,
     connects: Vec<diacraft_doc::Connect>,
-    /// The glue DiaCraft's data carries for segments the file holds as polylines or paths: put among `connects` once the page's shapes are numbered and read, those whose
+    /// The glue DiaCraft's data carries for ends glued to a connector: put among `connects` once the page's shapes are numbered and read, those whose
     /// target the page holds.
     glued: Vec<diacraft_doc::Connect>,
     /// How deep in groups the shapes being read are.
@@ -1137,6 +1138,11 @@ fn read_level<'t>(
                         let group = sc.numbers.get(&(parent as *const El as usize)).map_or(0, |g| g.ordinal);
                         sc.index.note_face(ordinal, group);
                         face = figure.map(|mark| (built, mark));
+                    }
+                    // A deleted-member marker an earlier build gave an element (item 7): no shape of the index, of the high-water mark or of any count.
+                    Some(built) if built.shape.del => {
+                        sc.index.note_marker(ordinal);
+                        shapes.push(built);
                     }
                     Some(mut built) => {
                         sc.index.note(ordinal, id, true);
@@ -1412,12 +1418,14 @@ pub(crate) fn text_turn_beside_flips(file: f64, flip_x: bool, flip_y: bool) -> f
 
 /// The box LibreOffice measures a shape's glue points in ([`connectors::Place`]), by its kind and `draw:kind`: a whole ellipse's own, a custom shape's, a rectangle's or
 /// a frame's (a text box, a picture: measured LibreOffice 26.8.2.2 placing a frame's `draw:glue-point` as a custom shape's) frame's; a polygon's, a
-/// polyline's or a path's is the box of its outline, which its geometry gives (`connectors::outline_extent`, in [`read_shape`]); any other shape's points are read in its own
-/// frame, as before (an arc's are on the box of the arc it draws, measured by and not built).
+/// polyline's or a path's is the box of its outline, which its geometry gives (`connectors::outline_extent`, in [`read_shape`]); a line's is the box of its two ends
+/// (measured LibreOffice 26.8.3.1); any other shape's points are read in its own frame, as before (an arc's are on the box of the arc it draws, measured by
+/// and not built).
 pub(crate) fn glue_box(kind: Kindof, ellipse_kind: Option<&str>) -> connectors::Boxed {
     match kind {
         Kindof::Custom | Kindof::Rect | Kindof::Frame => connectors::Boxed::Frame,
         Kindof::Ellipse | Kindof::Circle if ellipse_kind.is_none_or(|k| k == "full") => connectors::Boxed::Ellipse,
+        Kindof::Line => connectors::Boxed::Line,
         _ => connectors::Boxed::Own,
     }
 }
@@ -1685,7 +1693,7 @@ pub(crate) fn transform_map(transform: Option<&str>) -> Option<Affine> {
 }
 
 /// Puts a cell directly under the sheet, taken from the document's total first.
-fn put(r: &mut Reader, sheet: &mut Sheet, name: &'static str, cell: Cell) -> Result<(), OdgError> {
+pub(super) fn put(r: &mut Reader, sheet: &mut Sheet, name: &'static str, cell: Cell) -> Result<(), OdgError> {
     r.take_cells(1)?;
     sheet.cells.insert(CellName::new(name), cell);
     Ok(())
@@ -1736,37 +1744,19 @@ fn rows_for_ends(r: &mut Reader, sc: &Scope<'_, '_>, el: &El, line: Option<&conn
 }
 
 /// Keeps in `glue` the ends glued to a connector whose carried place the markup still has: an end glued to a connector is written free (Q-CG1) and its glue is carried, and it holds
-/// only while the markup puts the end where the carried cells do. An end another program moved, or whose carried cells tier 3 left out as stale, is free at the markup's place, and the carried
+/// only while the markup puts the end where the carried cells do. An end another program moved is free at the markup's place, and the carried
 /// formula is not taken (the cells win over carried data).
-fn keep_glue_held(
-    tier2: &mut crate::ext::payload::Tier2,
-    sheet: &Sheet,
-    stale: &[crate::ext::fingerprint::Key],
-    glue: &mut Vec<crate::ext::payload::Glue>,
-) {
-    use crate::ext::fingerprint::Key;
+fn keep_glue_held(tier2: &mut crate::ext::payload::Tier2, sheet: &Sheet, glue: &mut Vec<crate::ext::payload::Glue>) {
     glue.retain(|end| {
         let (x, y) = if end.begin { ("BeginX", "BeginY") } else { ("EndX", "EndY") };
-        let left_out = |name: &str| stale.contains(&Key::Cell(name.to_owned()));
-        // The place the end was written at (in millionths of an inch): the glue holds while the markup puts the end there.
-        let there = |at: (i64, i64)| {
-            let near = |name: &str, want: i64| {
-                sheet
-                    .cell(name)
-                    .and_then(|c| c.value.as_ref()?.number())
-                    .is_some_and(|v| (v - want as f64 / 1.0e6).abs() <= crate::ext::tier3::FRAME_TOLERANCE)
-            };
-            near(x, at.0) && near(y, at.1)
+        // The place the end was written at is in millionths of an inch.
+        let near = |name: &str, want: i64| {
+            sheet
+                .cell(name)
+                .and_then(|c| c.value.as_ref()?.number())
+                .is_some_and(|v| (v - want as f64 / 1.0e6).abs() <= crate::ext::tier3::FRAME_TOLERANCE)
         };
-        let moved = |name: &str| {
-            let carried = tier2.cells.get(name).and_then(|c| c.value.as_ref()?.number());
-            let markup = sheet.cell(name).and_then(|c| c.value.as_ref()?.number());
-            matches!((carried, markup), (Some(a), Some(b)) if (a - b).abs() > crate::ext::tier3::FRAME_TOLERANCE)
-        };
-        let held = match end.at {
-            Some(at) => there(at),
-            None => !(left_out(x) || left_out(y) || moved(x) || moved(y)),
-        };
+        let held = near(x, end.at.0) && near(y, end.at.1);
         if !held {
             tier2.cells.remove(x);
             tier2.cells.remove(y);
@@ -2111,7 +2101,7 @@ fn read_shape<'t>(
             object = object.or(made.object);
             extra_glue = made.glue;
             standard_glue = made.standard_glue;
-            // An object the reader does not draw (an extrusion, a fontwork) keeps its text as the file has it.
+            // An object the reader does not draw (a fontwork) keeps its text as the file has it.
             text_turn = made.object.is_none().then_some(made.text_turn);
         }
         Kindof::Connector => {
@@ -2209,12 +2199,18 @@ fn read_shape<'t>(
     // A group's own style carries none.
     let mut carries_tier2 = false;
     let mut positions = None;
-    let frame_formulas = put_group_entry(r, pcx, (kind, bound), &mut shape, &mut sheet, (&members, sc.depth == 0))?;
+    let (frame_formulas, entry_markers) = put_group_entry(r, pcx, (kind, bound), &mut shape, &mut sheet, (&members, sc.depth == 0))?;
+    // The markers the `vsdx` shell of a shape written as one element holds.
+    let mut own_markers: Vec<Arc<Shape>> = Vec::new();
     put_face_words(r, &mut shape, &mut sheet, group_words)?;
     let (mut stale, mut stale_link, mut natives) = (Vec::new(), None, None);
     let mut carried = turned::Carried::default();
     // The outline DiaCraft's data carried: the cells' outline is then not the element's, and no value of the element's outline is held beside them.
     let mut geometry_carried = false;
+    // Whether DiaCraft's data carried the rows of a gradient: the cells are then the model's own, and no value of a gradient of DiaCraft's own is held beside them.
+    let mut gradient_carried = false;
+    // What a custom shape's markup says of an extrusion, and what is to be read of it.
+    let mut extruded = None;
     if !copy && kind != Kindof::Group {
         let set = cx.set;
         if let Some(dia) = graphic.and_then(|g| set.get(g)).filter(|s| !s.common && !s.dia.tier2.is_empty()) {
@@ -2227,19 +2223,25 @@ fn read_shape<'t>(
             // the markup says stands.
             (stale, stale_link, natives) = judge_tier2(r, names, el, kind, (&shape, &sheet, &style.local.other_ends), &mut tier2)?;
             stale_sizes(r, resized, &mut stale)?;
+            // The same for what the data says of the extrusion, which is judged part by part.
+            extruded = extrudes(kind, object)
+                .then(|| extrude::judge_data(r, names, (set, el, graphic), &mut tier2, (&mut stale, &mut natives)))
+                .transpose()?;
             reconcile_bend(r, has_connector_path, &mut sheet, &mut tier2)?;
             geometry_carried = carries_geometry(&tier2);
+            gradient_carried = tier2.sections.iter().any(|s| s.name.as_str() == "FillGradient");
             carried = turned::Carried::of(&tier2, geometry_carried);
             keep_field_markup(r, set, &sheet, shape.text.as_deref(), tier2.text.as_mut(), &mut text_paragraphs)?;
             // The glue points the markup gave, whose rows a carried `Connection` section replaces: a row of it that is still what its element gives has the element held again.
             let glue = if tier2.sections.iter().any(|s| s.name.as_str() == "Connection") { connectors::markup_glue_rows(&sheet) } else { Vec::new() };
-            // The glue of a segment the file holds as a polyline: a `Connect` row of the page for each end (the element has none), kept for the page to take once it is numbered.
-            let mut segment_glue = std::mem::take(&mut tier2.connects);
+            // The glue DiaCraft's data carries: a `Connect` row of the page for each end the markup cannot glue, kept for the page to take once it is numbered.
+            let mut carried_glue = std::mem::take(&mut tier2.connects);
             // An end glued to a connector is written free (Q-CG1) and its glue is carried: it holds only while the markup puts the end where the carried cells do. An end another program
             // moved is free at the markup's place, and the carried formula is not taken (the cells win over carried data).
-            keep_glue_held(&mut tier2, &sheet, &stale, &mut segment_glue);
+            keep_glue_held(&mut tier2, &sheet, &mut carried_glue);
+            own_markers = shell_markers(r, tier2.vsdx.as_deref(), sc.depth)?;
             crate::ext::payload::apply(tier2, &mut shape, &mut sheet)?;
-            for end in segment_glue {
+            for end in carried_glue {
                 r.take_items(CONNECT_ITEMS)?;
                 sc.glued.push(end.connect(shape.id));
             }
@@ -2247,6 +2249,8 @@ fn read_shape<'t>(
             carries_tier2 = true;
         }
     }
+    // The effect cells of an extrusion the markup says: of a shape with no data of DiaCraft's all of them, of one with some what another program changed.
+    let record = extrudes(kind, object).then(|| extrude::read_into(r, names, (cx.set, el, graphic), extruded, &mut sheet)).transpose()?.flatten();
     if carries_tier2 {
         // The elements are what another program edits, and DiaCraft's data may have been kept through an edit: where a carried row says another text, the element's stands.
         alt.reconcile(r, &mut sheet)?;
@@ -2267,11 +2271,25 @@ fn read_shape<'t>(
         frame_text: shows_text(shows.as_ref()),
         bare_text,
         geometry_carried,
+        gradient_carried,
+        record,
     };
     held::shape_data(r, names, cx.set, cx.shared, &mut shape, &sheet, facts)?;
     shape.sheet = Arc::new(sheet);
-    shape.children = diacraft_doc::SharedVec::from_vec(members.into_iter().map(|b| Arc::new(b.shape)).collect());
+    // The members, with the markers of the group's entry put back at their places (R28 item 4), or the markers of a shape written as one element.
+    let mut children: Vec<Arc<Shape>> = members.into_iter().map(|b| Arc::new(b.shape)).collect();
+    crate::delmarkers::put_back(
+        &mut children,
+        entry_markers.into_iter().filter(|(_, m)| crate::delmarkers::fits(m, sc.depth.saturating_add(1))).collect(),
+    );
+    children.extend(own_markers);
+    shape.children = diacraft_doc::SharedVec::from_vec(children);
     Ok(Some(Built { shape, z, bounds, tier2: carries_tier2, positions, corners, carried, sheared, stale, stale_link, natives, frame_formulas }))
+}
+
+/// Whether a shape of `kind` may hold an extrusion: a custom shape that is drawn (a fontwork is an object, whose extrusion makes no cell).
+fn extrudes(kind: Kindof, object: Option<&'static str>) -> bool {
+    kind == Kindof::Custom && object.is_none()
 }
 
 /// What a stand-in's element takes nowhere goes back beside the markup kept of it (`Tier2::markup`).
@@ -2378,7 +2396,7 @@ fn judge_tier2<'t>(
     }
     if !verdict.stale.is_empty() {
         r.warn_counted("diacraft_stale", verdict.stale.len() as u64, || {
-            "DiaCraft's data on a shape is left out where what it was written for changed in another program (its path, text, name or a line end); the file's own markup is read".to_owned()
+            "DiaCraft's data on a shape is left out where what it was written for changed in another program (its path, text, name, shadow or a line end); the file's own markup is read".to_owned()
         });
     }
     Ok((verdict.stale, verdict.master_link, Some(natives)))
@@ -2396,12 +2414,14 @@ fn put_group_entry(
     shape: &mut Shape,
     sheet: &mut Sheet,
     (members, top): (&[Built], bool),
-) -> Result<Vec<(diacraft_doc::CellName, diacraft_doc::Cell)>, OdgError> {
+) -> Result<GroupData, OdgError> {
     let mut formulas = Vec::new();
+    let mut markers = Vec::new();
     if kind != Kindof::Group {
-        return Ok(formulas);
+        return Ok((formulas, markers));
     }
     if let Some(mut entry) = bound.take(&mut pcx.groups, shape.name_u.as_deref().unwrap_or_default()) {
+        markers = std::mem::take(&mut entry.markers);
         for name in FRAME_FORMULA_CELLS {
             if entry.cells.get(name).is_some_and(|cell| crate::write::groups::rides_as_frame_formula(name, cell))
                 && let Some(cell) = entry.cells.remove(name)
@@ -2416,13 +2436,14 @@ fn put_group_entry(
         // item is stale (the file wins).
         if let Some(item) = entry.item {
             r.take_items(members.len())?;
-            let now = crate::ext::items::group_fp(members.iter().map(|m| m.shape.name_u.as_deref()));
+            // (A marker is no member in the stamp, R28 item 1.)
+            let now = crate::ext::items::group_fp(members.iter().filter(|m| !m.shape.del).map(|m| m.shape.name_u.as_deref()));
             let unnamed = shape.name_u.as_deref().is_none_or(str::is_empty);
             match item.fp {
                 Some(written) if written != now => {
                     r.report.carry.stale = r.report.carry.stale.saturating_add(1);
                     r.warn_counted("diacraft_stale", 1, || {
-                        "DiaCraft's data on a shape is left out where what it was written for changed in another program (its path, text, name or a line end); the file's own markup is read".to_owned()
+                        "DiaCraft's data on a shape is left out where what it was written for changed in another program (its path, text, name, shadow or a line end); the file's own markup is read".to_owned()
                     });
                 }
                 // The stamp of a group with no name that another such group of the page has too tells neither apart (another program may have put one in the other's
@@ -2443,7 +2464,26 @@ fn put_group_entry(
     if top {
         put_frame_formulas(r, sheet, std::mem::take(&mut formulas))?;
     }
-    Ok(formulas)
+    Ok((formulas, markers))
+}
+
+/// What a group's entry gives besides what is put over its sheet: the formulas of a member group's frame, and its deleted-member markers, each with how many member shapes come before it.
+type GroupData = (Vec<(diacraft_doc::CellName, diacraft_doc::Cell)>, Vec<(u32, Arc<Shape>)>);
+
+/// The markers the `vsdx` shell of a shape written as one element holds (R28 item 4): its members, each deleted and no deeper than the model holds shapes under `above` groups, else left out with
+/// `diacraft_marker_unread`. Their shapes and cells are counted against the document's.
+fn shell_markers(r: &mut Reader, shell: Option<&Shape>, above: usize) -> Result<Vec<Arc<Shape>>, OdgError> {
+    let Some(shell) = shell else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for member in shell.children.iter() {
+        if member.del && crate::delmarkers::fits(member, above.saturating_add(1)) {
+            crate::ext::body::count_shape(r, member)?;
+            out.push(Arc::clone(member));
+        } else {
+            r.warn("diacraft_marker_unread", || "a deleted-member marker in DiaCraft's data of a shape does not read, and is left out".to_owned());
+        }
+    }
+    Ok(out)
 }
 
 /// The frame formulas of each member group, put over the cells the group round it has just measured in its own frame.
@@ -3020,10 +3060,16 @@ fn outline_boxed(sheet: &Sheet, sections: &[geometry::Section], size: (f64, f64)
     connectors::outline_extent(sections, number_of(sheet, "Angle").unwrap_or(0.0), flips, size).map(connectors::Boxed::Outline)
 }
 
-/// Whether a shape has the standard rows, and its rows past them: a custom shape whose style says its rows start at 0 with its first listed glue point
+/// Whether a style's `diacraft:glue="own"` says anything of a shape of this kind: a custom shape, whose geometry lists its points, and a line, whose `draw:glue-point` elements are
+/// its points (the owner's ruling (b1)).
+fn lists_own_glue(kind: Kindof) -> bool {
+    matches!(kind, Kindof::Custom | Kindof::Line)
+}
+
+/// Whether a shape has the standard rows, and its rows past them: a custom shape or a line whose style says its rows start at 0 with its first glue point of its own
 /// (`diacraft:glue="own"`) has none, and glue id 4 + r is its row r. A copy is read without DiaCraft's data.
 fn own_glue(cx: &Cx<'_>, (kind, copy, graphic): (Kindof, bool, Option<usize>), standard: bool, rows: Vec<Arc<Row>>) -> (bool, Vec<Arc<Row>>) {
-    let own = kind == Kindof::Custom && !copy && graphic.and_then(|g| cx.set.get(g)).is_some_and(|s| !s.common && s.dia.glue_own);
+    let own = lists_own_glue(kind) && !copy && graphic.and_then(|g| cx.set.get(g)).is_some_and(|s| !s.common && s.dia.glue_own);
     if own { (false, rows.into_iter().map(own_row).collect()) } else { (standard, rows) }
 }
 
@@ -3384,7 +3430,7 @@ fn custom_geometry<'t>(
     if let Some(kind) = custom.object {
         r.keep(kind);
         made.object = Some(kind);
-        // A flip of an extrusion or a fontwork is its mirrors, as any other custom shape's (the bullet on flips, item 1).
+        // A flip of a fontwork is its mirrors, as any other custom shape's (the bullet on flips, item 1).
         geometry_mirrors(r, sheet, (custom.mirror_x, custom.mirror_y))?;
         return Ok(made);
     }

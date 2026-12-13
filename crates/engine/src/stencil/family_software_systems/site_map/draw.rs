@@ -8,6 +8,7 @@ use diacraft_doc::Cell;
 use super::super::kit::{cylinder, filled, group, line, oval, page, poly, rect};
 use crate::stencil::family_general::figure::{E, Member, Path, Pen, h, w};
 use crate::stencil::family_software_systems::look::Sys;
+use crate::stencil::maths::SameMaths;
 
 /// The tag the site map feature's menu rows carry.
 pub(in crate::stencil) const TAG: &str = "WebDiagram";
@@ -91,7 +92,7 @@ fn gear(cx: f64, cy: f64, r: f64) -> Path {
         .map(|k| {
             let a = std::f64::consts::TAU * f64::from(k) / 16.0;
             let rr = if k % 2 == 0 { r } else { r * 0.72 };
-            (cx + rr * a.cos(), cy + rr * a.sin())
+            (cx + rr * a.same_cos(), cy + rr * a.same_sin())
         })
         .collect();
     poly(&points)

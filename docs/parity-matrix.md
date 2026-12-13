@@ -20,7 +20,7 @@ per row, and one `[[only]]` per candidate DiaCraft-only feature.
 | Field of a row | What it holds |
 |---|---|
 | `area`, `id`, `feature` | The area's key, a stable id (lower case, hyphens) and the row's name as the page shows it. Names are neutral; the page may name the reference product. |
-| `checklist` | The [checklist](parity-checklist.md) rows the row covers, by their Feature name (a Markdown link in a name counts as its text). Every one of the 977 rows is in exactly one row here. |
+| `checklist` | The [checklist](parity-checklist.md) rows the row covers, by their Feature name (a Markdown link in a name counts as its text). Every one of the 978 rows is in exactly one row here. |
 | `diacraft` | `{ rule = "checklist" }`, or `{ rule = "manual", value, source, note }` for the rows no checklist row covers. |
 | `reference` | `value`, `edition`, `source` (a key of `[sources]`) and `note`. |
 | `[row.libreoffice]`, `[row.drawio]` | `value`, `basis`, `sources` (addresses), `read` (the date) and `note`, which says what the sources show and what they do not. |
@@ -54,6 +54,9 @@ mark the check accepts for a name that has to be kept.
 **Not yet** if every one is M, and **Partial** otherwise. The seven rows with no checklist row (the VSDX, OpenDocument and
 draw.io formats, and the four platforms) take a `manual` value from the doc their `source` names
 ([file format parity](file-format-parity.md), [hardware parity](hardware-parity.md)), read again for each release.
+What DiaCraft adds of its own earns nothing here: a checklist row the reference app turns out not to have stays M, with the
+addition named in its evidence line (Drag shapes to another page tab), and an addition with no checklist row, such as the
+Grid submenu, is not counted.
 
 **The reference app**: a row of checklist rows is Full, because the checklist rows are the desktop edition's features, each
 taken from the vendor's public support pages. `edition` says where the vendor's comparison of its plans puts the feature:
@@ -88,7 +91,7 @@ Counts at this commit (`cargo xtask site` prints DiaCraft's, which move with the
 | Reference app | 150 | 1 | 4 | 0 |
 | LibreOffice Draw | 22 | 79 | 49 | 5 |
 | draw.io | 17 | 116 | 22 | 0 |
-| DiaCraft | 16 | 85 | 54 | 0 |
+| DiaCraft | 24 | 108 | 23 | 0 |
 
 ## Features only DiaCraft has
 
@@ -116,6 +119,8 @@ channel (each of the others can be driven by another program). Doubled connectio
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | trivial | Read again for 0.2.7: the draw.io row says its library shapes open as DiaCraft's own, and the browser row names a few built-in typefaces; DiaCraft's counts are 24 Full, 108 Partial and 23 Not yet, with the checklist's rows read again for 0.2.7 (Themes is Full) and the window run on Windows (Desktop app for Windows is Full); the text says how an addition of DiaCraft is scored, and the row of shapes moved between pages carries a note on it |
+| 2026-12-09 | trivial | The `checklist` field counts 978 rows (it said 977, the count before a change new row) |
 | 2026-11-30 | minor | The Organization charts row names the checklist's new row "Org chart families of position shapes"; the page is made again from the data by the release's last task (`cargo xtask site --write`) |
 | 2026-11-27 | minor | The draw.io row's DiaCraft cell is Partial, read again from the Common diagram formats row of [file format parity](file-format-parity.md) (it said Not yet, that no command opens a draw.io file): `.drawio` and `.dio` files, plain or compressed, open as new drawings with their pages, layers, shapes, connectors, text and data, the pictures, page colours, inline stencils and the drawings inside images are not read yet, and nothing writes a draw.io file. DiaCraft's counts are 16 Full, 85 Partial and 54 Not yet: the table said 14, 79 and 62, the counts, and the checklist's scores since then had made the page 16, 84 and 55. The comparison page is made again from it by the release's last task (`cargo xtask site --write`) |
 | 2026-11-26 | minor | The seven manual rows read again for 0.2.4 (no value moved), and the Linux row's note names the four downloads (an AppImage, a `.deb`, an `.rpm` and a `.tar.gz`) |

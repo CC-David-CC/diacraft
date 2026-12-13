@@ -126,6 +126,8 @@ impl DiacraftApp {
             self.set_notice(&format!("This page has more shapes than a selection reads; {unread} were left out. The commands still reach them."));
         }
         self.select(&ids);
+        // Guides are no shapes of the selection: the ones found are selected beside the shapes (the census: with Shapes and Guides ticked, both are).
+        self.select_found_guides(&ids);
         Ok(())
     }
 
@@ -166,6 +168,7 @@ impl DiacraftApp {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "select_by_type", None);
                 for (label, key, ok) in [("OK", "select_type.ok", true), ("Cancel", "select_type.cancel", false)] {
                     let enabled = !ok || ready;
                     let b =

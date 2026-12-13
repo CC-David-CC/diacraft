@@ -7,10 +7,23 @@
 //!
 //! **Where the words are read.** A stencil file's master has its **name** (`Name`, else `NameU`) and the text of the **`ShapeKeywords`** cell, read on the master's page sheet
 //! (files put it there) and on the first few of its shapes' sheets, as a `V` or as the element's text. A built-in master has its name and the words of
-//! [`super::keywords`] or of its family's table, and the names its aliases keep for it. A master that is hidden is not found (the Shapes window leaves it out too).
+//! [`super::keywords`] or of its family's table, and the names its aliases keep for it. A master of a stencil DiaCraft ships, made in code or bundled as a file, is searched
+//! by the **subject words of its stencil** as well ([`super::subject_words`]): the words of the stencil it is listed under, so a master two stencils list has under each that
+//! stencil's. A stencil file a person opened has none. A master that is hidden is not found (the Shapes window leaves it out too).
+//!
+//! **A stencil's name is not searched** (the owner's choice of 2026-12-10): a master is found by its own name and search words only. The built-in masters' names and words are in the
+//! stencil index, and so are those of the masters of the bundled stencil files ([`super::bundled_rows`]), so a master of a stencil whose file is not loaded is found as well, and no
+//! file is read or asked for.
 //!
 //! **Which stencils.** The built-in stencils (the ones a drawing has open first, in the window's order, then the others in the catalogue's: a stencil a template left closed
-//! is a stencil DiaCraft ships, which a search finds) and then the stencil files that are open, in the order they were opened.
+//! is a stencil DiaCraft ships, which a search finds), then the bundled stencils that are closed, in the order a listing offers them, and then the stencil files that are open (a
+//! bundled one among them), in the order they were opened. That is the order they are **read** in, which decides which masters are read when the budget runs out; it is not the order
+//! of the answer.
+//!
+//! **The answer's order** (to -4). One group for each stencil that holds a match. The groups stand in the order of the stencils' names, and the masters of a
+//! group in the order of theirs: in lower case, character by character, by code point ([`name_key`]), so that a space and punctuation come before digits, digits before letters and a
+//! name that begins another before it. Of two stencils of one name a stencil DiaCraft ships comes first, open or closed, then the stencil files in the order they were opened; two
+//! masters of one name keep the stencil's order.
 //!
 //! **Costs** (a hostile stencil: 100,000 masters, names and search words of megabytes). The query is at most [`MAX_QUERY_CHARS`] characters and [`MAX_QUERY_WORDS`] different
 //! words of at most [`MAX_WORD_CHARS`]; a query past them is refused in words (a word dropped from an AND would find more, not fewer). The search looks at **at most
@@ -18,15 +31,19 @@
 //! a search word text past [`MAX_KEYWORD_BYTES`] is read to there and no further, and a search that meets either limit **stops and says so** (`complete` is false, and the
 //! number of masters looked at is given), so a limit that is reached never lets more through. A word of a master is compared with the query's at most [`MAX_QUERY_WORDS`]
 //! words, and **a master stops being read as soon as it is decided**, so the work is the bytes charged times 16 at the most, and nothing in it is quadratic in the stencil.
-//! At most [`MAX_LISTED`] masters are listed; `matches` counts the rest.
+//! A match is held as a reference until the answer is in order (at most [`MAX_SEARCHED_MASTERS`] of them), and its entry is made only if it is listed. At most [`MAX_LISTED`]
+//! masters are listed: **first the ones their own name and search words found, then the ones only their stencil's subject words found** (the owner's choice of 2026-12-10), each
+//! kind in the order of the answer; `matches` counts them all.
 
 use std::ops::ControlFlow;
 
 use diacraft_doc::Master;
+use diacraft_sort::SharedSort as _;
 use serde_json::{Value, json};
 
-use super::opened::{OpenedStencil, OpenedStencils};
-use super::{StencilSpec, catalogue, master_json_in, stencils_not_in};
+use super::bundled_rows::{self, Bundled};
+use super::opened::{MasterEntry, OpenedStencil, OpenedStencils};
+use super::{MasterSpec, StencilSpec, catalogue, master_json_in, stencils_not_in, subject_words};
 
 /// The longest query, in characters.
 pub const MAX_QUERY_CHARS: usize = 256;
@@ -240,7 +257,7 @@ pub struct Group {
     pub id: String,
     pub name: String,
     pub builtin: bool,
-    /// Whether the stencil is open in the session (a built-in stencil that a template left closed is searched as well).
+    /// Whether the stencil is open in the session (a built-in stencil that a template left closed is searched as well, and a bundled one that is closed).
     pub open: bool,
     /// The masters as `stencil.list` has them.
     pub masters: Vec<Value>,
@@ -303,7 +320,7 @@ fn cell_text(sheet: &diacraft_doc::Sheet) -> Option<&str> {
 
 /// The search words of a master of a stencil file: the texts of its `ShapeKeywords` cells (the page sheet's first, then those of its first shapes), each cut to
 /// [`MAX_KEYWORD_BYTES`] when it is read. Nothing is copied: the texts are the model's own.
-fn keyword_texts(master: &Master) -> Vec<&str> {
+pub(super) fn keyword_texts(master: &Master) -> Vec<&str> {
     let mut texts: Vec<&str> = Vec::new();
     texts.extend(cell_text(&master.sheet));
     for shape in master.shapes.iter().take(KEYWORD_SCAN).filter(|s| !s.del).take(KEYWORD_SHAPES) {
@@ -313,7 +330,7 @@ fn keyword_texts(master: &Master) -> Vec<&str> {
 }
 
 /// `text` cut to at most `most` bytes, at a character.
-fn cut(text: &str, most: usize) -> &str {
+pub(super) fn cut(text: &str, most: usize) -> &str {
     if text.len() <= most {
         return text;
     }
@@ -331,11 +348,9 @@ fn bytes_of(name: &str, keywords: &[&str]) -> (usize, bool) {
     (bytes, was_cut)
 }
 
-/// Where a group's masters are collected as the search goes.
+/// What the search counts as it goes.
 struct Collector {
-    groups: Vec<Group>,
     matches: usize,
-    listed: usize,
     searched: usize,
     tokens: u64,
     bytes: usize,
@@ -344,9 +359,12 @@ struct Collector {
 }
 
 impl Collector {
-    /// Reads one master: `name`, and the search words `keywords` → whether it matches. Charged first; `None` when the budget is out (nothing was read).
-    fn look(&mut self, query: &Query, name: &str, keywords: &[&str]) -> Option<bool> {
+    /// Reads one master: `name` and its own search words `keywords`, and then, if those do not decide, the subject words of its stencil → whether it matches, and by what.
+    /// Charged first; `None` when the budget is out (nothing was read).
+    fn look(&mut self, query: &Query, name: &str, keywords: &[&str], subject: &str) -> Option<Option<By>> {
         let (bytes, was_cut) = bytes_of(name, keywords);
+        // A stencil's subject words are DiaCraft's own and short: they are never cut.
+        let bytes = bytes.saturating_add(subject.len());
         if !self.budget.charge(bytes) {
             return None;
         }
@@ -361,15 +379,54 @@ impl Collector {
             }
             decided = query.read(cut(k, MAX_KEYWORD_BYTES), &mut mask, &mut self.tokens);
         }
-        Some(query.decided(mask))
+        if query.decided(mask) {
+            return Some(Some(By::OwnWords));
+        }
+        query.read(subject, &mut mask, &mut self.tokens);
+        Some(query.decided(mask).then_some(By::SubjectWords))
     }
 
-    /// Records a match in the group `open` (the last), listing its master `listed` while there is room.
-    fn matched(&mut self, group: &mut Group, listed: impl FnOnce() -> Value) {
+    /// Counts a match and holds it, to be put in order and listed when the whole search is done.
+    fn hold<'a>(&mut self, held: &mut Vec<Held<'a>>, master: Entry<'a>, by: By) {
         self.matches += 1;
-        if self.listed < MAX_LISTED {
-            group.masters.push(listed());
-            self.listed += 1;
+        held.push(Held { master, by });
+    }
+}
+
+/// What a master matched by, which says when it gets one of the [`MAX_LISTED`] places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// Its own name, search words and the names an alias keeps for it.
+    OwnWords,
+    /// Only with the subject words of its stencil counted as well.
+    SubjectWords,
+}
+
+/// A match as it waits for the answer to be put in order.
+struct Held<'a> {
+    master: Entry<'a>,
+    by: By,
+}
+
+/// A master that matched, of one of the two kinds of stencil, kept until the answer is in order. Its entry is made only if it is listed.
+enum Entry<'a> {
+    Builtin(&'static StencilSpec, &'static MasterSpec),
+    File(&'a MasterEntry),
+}
+
+impl Entry<'_> {
+    fn name(&self) -> &str {
+        match self {
+            Entry::Builtin(_, m) => m.name,
+            Entry::File(entry) => &entry.name,
+        }
+    }
+
+    /// The master as `stencil.list` has it.
+    fn listed(&self) -> Value {
+        match self {
+            Entry::Builtin(spec, m) => master_json_in(spec, m),
+            Entry::File(entry) => entry.to_json(),
         }
     }
 }
@@ -377,15 +434,45 @@ impl Collector {
 /// One stencil of the search.
 enum Source<'a> {
     Builtin(&'static StencilSpec, bool),
+    /// A bundled stencil that is not open, read from the stencil index.
+    Closed(&'static Bundled),
     File(&'a OpenedStencil),
 }
 
-/// The stencils a search reads, in order: the built-in ones that are open, the other built-in ones, the stencil files.
+impl Source<'_> {
+    /// Where the stencil's group stands: by the stencil's name, a stencil DiaCraft ships before a stencil file of the same name, and two built-in stencils
+    /// of one name by the folder that tells them apart. A bundled stencil stands in the same place open or closed. Two stencil files of one name stay in the order they were opened
+    /// in, as the sort is stable.
+    fn order_key(&self) -> (String, bool, String) {
+        match self {
+            Source::Builtin(spec, _) => (name_key(spec.name), false, name_key(&super::title_in_list(spec))),
+            Source::Closed(row) => (name_key(row.title), false, String::new()),
+            Source::File(stencil) => (name_key(stencil.name()), stencil.bundled().is_none(), String::new()),
+        }
+    }
+
+    /// The group the stencil's matches are listed in. A bundled stencil is listed as a stencil file is (`builtin` false), so its masters are named with the stencil's id, open or not.
+    fn group(&self, masters: Vec<Value>) -> Group {
+        match self {
+            Source::Builtin(spec, open) => Group { id: spec.id.to_owned(), name: super::title_in_list(spec), builtin: true, open: *open, masters },
+            Source::Closed(row) => Group { id: row.id.to_owned(), name: row.title.to_owned(), builtin: false, open: false, masters },
+            Source::File(stencil) => Group { id: stencil.id().to_owned(), name: stencil.name().to_owned(), builtin: false, open: true, masters },
+        }
+    }
+}
+
+/// What the names of stencils and of masters are put in order by: the name in lower case, compared character by character, by code point.
+fn name_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// The stencils a search reads, in order: the built-in ones that are open, the other built-in ones, the bundled ones that are closed, the stencil files.
 fn sources(opened: &OpenedStencils) -> Vec<Source<'_>> {
     let open = opened.open_builtins();
     let mut sources: Vec<Source<'_>> = Vec::with_capacity(open.len() + opened.len() + 8);
     sources.extend(open.iter().filter_map(|id| super::builtin_stencil(id)).map(|s| Source::Builtin(s, true)));
     sources.extend(stencils_not_in(open).map(|s| Source::Builtin(s, false)));
+    sources.extend(bundled_rows::rows().iter().filter(|row| opened.bundled_open(row.id).is_none()).map(Source::Closed));
     sources.extend(opened.iter().map(|s| Source::File(s)));
     sources
 }
@@ -396,6 +483,7 @@ fn total_masters(sources: &[Source<'_>]) -> usize {
         .iter()
         .map(|s| match s {
             Source::Builtin(spec, _) => spec.listed().len(),
+            Source::Closed(row) => row.listed().len(),
             Source::File(stencil) => stencil.master_count(),
         })
         .fold(0_usize, usize::saturating_add)
@@ -405,31 +493,28 @@ fn total_masters(sources: &[Source<'_>]) -> usize {
 pub fn search(opened: &OpenedStencils, query: &Query) -> Outcome {
     let sources = sources(opened);
     let total = total_masters(&sources);
-    let mut c = Collector { groups: Vec::new(), matches: 0, listed: 0, searched: 0, tokens: 0, bytes: 0, keywords_cut: 0, budget: Budget::new() };
+    let mut c = Collector { matches: 0, searched: 0, tokens: 0, bytes: 0, keywords_cut: 0, budget: Budget::new() };
+    // Each stencil that holds a match, with its matches, in the order the stencils are read.
+    let mut found: Vec<(&Source<'_>, Vec<Held<'_>>)> = Vec::new();
     for source in &sources {
-        let mut group = match source {
-            Source::Builtin(spec, open) => {
-                Group { id: spec.id.to_owned(), name: super::title_in_list(spec), builtin: true, open: *open, masters: Vec::new() }
-            }
-            Source::File(stencil) => {
-                Group { id: stencil.id().to_owned(), name: stencil.name().to_owned(), builtin: false, open: true, masters: Vec::new() }
-            }
-        };
+        let mut held = Vec::new();
         match source {
-            Source::Builtin(spec, _) => search_builtin(&mut c, &mut group, spec, query),
-            Source::File(stencil) => search_file(&mut c, &mut group, stencil, query),
+            Source::Builtin(spec, _) => search_builtin(&mut c, &mut held, spec, query),
+            Source::Closed(row) => search_closed(&mut c, &mut held, row, query),
+            Source::File(stencil) => search_file(&mut c, &mut held, stencil, query),
         }
-        if !group.masters.is_empty() {
-            c.groups.push(group);
+        if !held.is_empty() {
+            found.push((source, held));
         }
         if c.budget.stop.is_some() {
             break;
         }
     }
+    let (groups, listed) = listed_groups(found);
     Outcome {
-        groups: c.groups,
+        groups,
         matches: c.matches,
-        listed: c.listed,
+        listed,
         searched: c.searched,
         total,
         stopped: c.budget.stop,
@@ -439,43 +524,110 @@ pub fn search(opened: &OpenedStencils, query: &Query) -> Outcome {
     }
 }
 
-fn search_builtin(c: &mut Collector, group: &mut Group, spec: &'static StencilSpec, query: &Query) {
+/// The groups of the answer, in order, each with its masters in order, as far as the [`MAX_LISTED`] places go, and how many are listed. A group that gets no place is not listed.
+///
+/// The places go first to the masters that matched by their own words ([`By::OwnWords`]) and then, as far as places are left, to the ones that needed their stencil's subject
+/// words, each kind in the order of the answer: a word that many stencils are about does not push out the shapes named by it. What is listed stands in the answer's order,
+/// whichever kind it is.
+fn listed_groups(mut found: Vec<(&Source<'_>, Vec<Held<'_>>)>) -> (Vec<Group>, usize) {
+    found.shared_sort_by_cached_key(|(source, _)| source.order_key());
+    let own = found.iter().flat_map(|(_, held)| held).filter(|m| m.by == By::OwnWords).count();
+    let mut own_places = own.min(MAX_LISTED);
+    let mut subject_places = MAX_LISTED - own_places;
+    let mut groups = Vec::new();
+    let mut listed = 0;
+    for (source, mut held) in found {
+        if own_places == 0 && subject_places == 0 {
+            break;
+        }
+        held.shared_sort_by_cached_key(|m| name_key(m.master.name()));
+        let mut masters: Vec<Value> = Vec::new();
+        for m in &held {
+            let places = match m.by {
+                By::OwnWords => &mut own_places,
+                By::SubjectWords => &mut subject_places,
+            };
+            if *places > 0 {
+                *places -= 1;
+                masters.push(m.master.listed());
+            }
+        }
+        if !masters.is_empty() {
+            listed += masters.len();
+            groups.push(source.group(masters));
+        }
+    }
+    (groups, listed)
+}
+
+/// The masters of a built-in stencil that match.
+fn search_builtin<'a>(c: &mut Collector, held: &mut Vec<Held<'a>>, spec: &'static StencilSpec, query: &Query) {
     let catalogue = catalogue::current();
+    let subject = subject_words::of(spec.id);
     // A hidden master (a custom line end) is not looked at: the window leaves it out, as it leaves out a stencil file's.
     for m in spec.listed().inspect(|_| super::work::examined()).filter(|m| !m.is_hidden()) {
-        // Its search words, and the names an alias keeps for it; a master with no alias makes no list.
-        let words = catalogue.keywords(m.id);
+        // Its own search words: those of the catalogue and the names an alias keeps for it; a master with no alias makes no list.
+        let words = [catalogue.keywords(m.id)];
         let mut names = catalogue.alias_words(spec.id, m.id).peekable();
         let found = if names.peek().is_none() {
-            c.look(query, m.name, &[words])
+            c.look(query, m.name, &words, subject)
         } else {
-            c.look(query, m.name, &std::iter::once(words).chain(names).collect::<Vec<_>>())
+            c.look(query, m.name, &words.into_iter().chain(names).collect::<Vec<_>>(), subject)
         };
         match found {
             None => return,
-            Some(true) => c.matched(group, || master_json_in(spec, m)),
-            Some(false) => {}
+            Some(Some(by)) => c.hold(held, Entry::Builtin(spec, m), by),
+            Some(None) => {}
         }
     }
 }
 
-fn search_file(c: &mut Collector, group: &mut Group, stencil: &OpenedStencil, query: &Query) {
-    let doc = stencil.document();
+/// The masters of a stencil file that match.
+fn search_file<'a>(c: &mut Collector, held: &mut Vec<Held<'a>>, stencil: &'a OpenedStencil, query: &Query) {
+    // A bundled stencil is one DiaCraft ships: its masters have its subject words. A file a person opened has none.
+    let subject = stencil.bundled().map_or("", |row| subject_words::of(row.id));
     for entry in stencil.entries() {
-        // A hidden master is not looked at (the window leaves it out), and costs a master of the budget and no text.
-        if entry.hidden {
-            if !c.budget.charge(0) {
-                return;
-            }
-            c.searched += 1;
-            continue;
+        if !read_entry(c, held, entry, || stencil.keywords(entry), query, subject) {
+            return;
         }
-        let keywords = doc.masters.get(entry.position).map(|m| keyword_texts(m)).unwrap_or_default();
-        match c.look(query, &entry.name, &keywords) {
-            None => return,
-            Some(true) => c.matched(group, || entry.to_json()),
-            Some(false) => {}
+    }
+}
+
+/// The masters of a bundled stencil that is closed that match, read from the stencil index: they are the file's, and have its stencil's subject words as when it is open.
+fn search_closed<'a>(c: &mut Collector, held: &mut Vec<Held<'a>>, row: &'a Bundled, query: &Query) {
+    let subject = subject_words::of(row.id);
+    for master in row.listed() {
+        if !read_entry(c, held, &master.entry, || master.words.clone(), query, subject) {
+            return;
         }
+    }
+}
+
+/// Reads one master of a stencil file, with the search words `keywords` gives (asked for only of a master that is read), and holds it if it matches → whether the budget lets the
+/// search go on.
+fn read_entry<'a, 'k>(
+    c: &mut Collector,
+    held: &mut Vec<Held<'a>>,
+    entry: &'a MasterEntry,
+    keywords: impl FnOnce() -> Vec<&'k str>,
+    query: &Query,
+    subject: &str,
+) -> bool {
+    // A hidden master is not looked at (the window leaves it out), and costs a master of the budget and no text.
+    if entry.hidden {
+        if !c.budget.charge(0) {
+            return false;
+        }
+        c.searched += 1;
+        return true;
+    }
+    match c.look(query, &entry.name, &keywords(), subject) {
+        None => false,
+        Some(Some(by)) => {
+            c.hold(held, Entry::File(entry), by);
+            true
+        }
+        Some(None) => true,
     }
 }
 

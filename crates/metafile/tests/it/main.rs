@@ -10,4 +10,5 @@ mod fuzz;
 mod hostile;
 mod inspect;
 mod packed;
+mod report;
 mod vectors;

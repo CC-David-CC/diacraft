@@ -3,6 +3,7 @@
 
 use super::super::kit::{Cv, P, polar};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 /// An amplifier triangle from `x0` to `x1` at the height `y`, `half` high each way, pointing right (`right`) or left.
 fn amp(c: &mut Cv, x0: f64, x1: f64, y: f64, half: f64, right: bool) {
@@ -225,8 +226,8 @@ pub(in crate::stencil) fn gyro(c: &mut Cv) {
     let r = c.w.min(c.h) * 0.42;
     for k in 0..c.ee.facts.points.len() {
         let p = c.pt(k);
-        let a = (p.1 - cy).atan2(p.0 - cx);
-        c.line(&[p, (cx + r * a.cos(), cy + r * a.sin())]);
+        let a = (p.1 - cy).same_atan2(p.0 - cx);
+        c.line(&[p, (cx + r * a.same_cos(), cy + r * a.same_sin())]);
     }
     c.circle(cx, cy, r);
     c.line(&[(cx, cy - r * 0.7), (cx, cy + r * 0.7)]);
@@ -278,8 +279,8 @@ pub(in crate::stencil) fn position_transmitter_dc_resistive(c: &mut Cv) {
     c.zigzag(polar(o, r * 0.55, 200.0), polar(o, r * 0.55, 340.0), 3, r * 0.08);
     for k in 0..c.ee.facts.points.len() {
         let p = c.pt(k);
-        let a = (p.1 - o.1).atan2(p.0 - o.0);
-        c.line(&[p, (o.0 + r * a.cos(), o.1 + r * a.sin())]);
+        let a = (p.1 - o.1).same_atan2(p.0 - o.0);
+        c.line(&[p, (o.0 + r * a.same_cos(), o.1 + r * a.same_sin())]);
     }
 }
 

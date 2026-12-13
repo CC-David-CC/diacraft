@@ -249,7 +249,7 @@ pub fn format_number(x: f64) -> String {
         return trim_exponent_form(&s);
     }
     // 15 significant digits: format with enough decimals, then trim.
-    let exp10 = magnitude.log10().floor() as i32;
+    let exp10 = crate::maths::log10(magnitude).floor() as i32;
     let decimals = (14 - exp10).clamp(0, 30) as usize;
     let mut s = format!("{x:.decimals$}");
     if s.contains('.') {

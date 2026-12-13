@@ -333,7 +333,8 @@ pub fn off_middle_points_vsdx() -> Vec<u8> {
 /// `Connect` row from `AlignBottom` (part 4) holds it to the guide, and a box (3) whose row from `BeginX` (part 9, a line's begin) names the guide and
 /// holds no box to it: what a guide's drag carries is the shapes of parts 1 to 6 alone.
 pub fn guide_rows_vsdx() -> Vec<u8> {
-    let guide = shape_with(10, r#" Type="Guide""#, &[placed(0.0, 5.0, 0.0, 0.0), cell("Angle", "0")].concat());
+    let line = r#"<Section N="Geometry" IX="0"><Cell N="NoFill" V="1"/><Row T="InfiniteLine" IX="1"><Cell N="X" V="0"/><Cell N="Y" V="0"/><Cell N="A" V="1"/><Cell N="B" V="0"/></Row></Section>"#;
+    let guide = shape_with(10, r#" Type="Guide""#, &[placed(0.0, 5.0, 0.0, 0.0), cell("Angle", "0"), line.to_owned()].concat());
     let shapes = [guide, boxed(2, 2.0, 5.0, 1.0, 1.0), boxed(3, 6.0, 5.0, 1.0, 1.0)].concat();
     let connects = r#"<Connect FromSheet="2" FromCell="AlignBottom" FromPart="4" ToSheet="10" ToCell="Angle" ToPart="4"/><Connect FromSheet="3" FromCell="BeginX" FromPart="9" ToSheet="10" ToCell="Angle" ToPart="4"/>"#;
     VsdxBuilder::new().styles(ROOT_STYLE).page(PageSpec::new(1, "Guides").sheet(&page_sheet(11.0, 8.5)).shapes(&shapes).connects(connects)).build()

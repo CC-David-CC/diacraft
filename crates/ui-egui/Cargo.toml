@@ -15,6 +15,7 @@ workspace = true
 unstable = ["stubbing"]
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-engine = { workspace = true }
 # The item a host's system clipboard takes (`system_clipboard.rs`, CLIP.LIB): standalone, and it builds for the web, where it has no client.
 diacraft-clipboard = { workspace = true }
@@ -33,10 +34,14 @@ diacraft-fonts = { workspace = true }
 diacraft-render = { workspace = true }
 # The unit a page's rulers count in (`DrawingScale`'s `U`): `canvas/page_drawing.rs`, `canvas/grid.rs`.
 diacraft-units = { workspace = true }
+# The in-app help the Help pane shows (`help/`): its topics, its Markdown, its search and its tables. Standalone, and the browser build embeds only the tables.
+diacraft-help = { workspace = true }
 # The transform a view hands the renderer (`render::View::to_px`), the version `render` uses.
 kurbo = { workspace = true }
 # Write the screenshot file atomically.
 craft-atomic = { workspace = true }
+# Localized interface labels and system locale matching.
+craft-i18n = { workspace = true }
 # No `default_fonts` feature: it registers an icon font with the Windows and Apple logos and embeds its bytes
 # whatever the app installs. The two text typefaces are taken from `epaint_default_fonts` instead (src/fonts.rs).
 egui = { workspace = true }
@@ -44,6 +49,9 @@ epaint_default_fonts = { workspace = true }
 # `wayland` and `x11`: winit builds no window system on Linux without one of them, so this crate (and its
 # tests) could not be built on its own. They change nothing on the other systems and on the web.
 eframe = { workspace = true, features = ["wayland", "x11"] }
+# The calendars of the Shape Data window's date picker (`date_picker.rs`) and of Edit Item's Enter a date...
+# (`data_graphic_item_ui.rs`): every step of a date goes through jiff (AGENTS.md).
+jiff = { workspace = true }
 log = { workspace = true }
 png = { workspace = true }
 # The window's type of `config.toml` (`prefs_host.rs`).

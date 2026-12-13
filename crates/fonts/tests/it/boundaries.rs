@@ -55,7 +55,7 @@ fn a_collection_gives_at_most_64_faces() {
         assert_eq!(db.add_font_data(crate::add::collection(&refs)).added, want, "{count} faces in memory");
         let d = Dir::new(&format!("coll{count}"));
         d.write("c.ttc", &crate::add::collection(&refs));
-        assert_eq!(d.db().face_count(), 2 + want, "{count} faces on disk");
+        assert_eq!(d.db().face_count(), crate::bundled().face_count() + want, "{count} faces on disk");
     }
 }
 

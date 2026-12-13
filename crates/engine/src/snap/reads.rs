@@ -378,7 +378,7 @@ mod tests {
                 .kind(ShapeType::Guide)
                 .cell("PinX", "3")
                 .cell("PinY", "4")
-                .cell("Width", "0")
+                .cell("Width", "1")
                 .cell("Height", "0")
                 .cell("LocPinX", "0")
                 .cell("LocPinY", "0")

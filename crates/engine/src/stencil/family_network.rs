@@ -14,8 +14,8 @@
 //!   holds no word) and, below a small picture, two inches wide and two lines high at the master's own size; its words start at the block's top and run down, so that a label never
 //!   covers the picture. Every length of the block is a share of the box.
 //! * Our rule: a master has a US and a metric variant where its spec records both sizes; elsewhere one identity drops at the metric size on every page.
-//! * Our rule: a master of Computers and Devices that the specs move to another stencil stays, hidden, under its old identity and id, so that a
-//!   drawing that holds it opens as it was and a program that names its id drops what it dropped before; its old name, where no shown master has it, finds the master that replaces it.
+//! * Our rule: a master of Computers and Devices that the specs move to another stencil is gone from there, and neither its old id nor its old
+//!   name finds a replacement (no compatibility with older DiaCraft before 1.0.0). A drawing that holds it has its own copy.
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ use super::look::{ConnectorLook, LineEnd, Route};
 use super::meta::{self, Units};
 use super::{MasterSpec, Outline, StencilSpec, names, number_text, tree};
 
-pub(super) mod arms;
+mod arms;
 pub(super) mod facts;
 mod kit;
 mod ldap;
@@ -242,17 +242,8 @@ static STENCILS: [StencilSpec; 16] = [
     ]),
 ];
 
-/// The old names that find the master that replaces them (the old ids find the moved masters themselves, hidden), and the reference names that differ from DiaCraft's.
-/// The two all-in-one computers' reference names are import keys only: an id-alias resolves a drawing's master and is no search word.
-static ALIASES: [Alias; 6] = [
-    Alias::name("Mobile Phone", "network.smart-phone"),
-    Alias::name("Desktop", "computers.pc"),
-    // Held in Computers and Monitors only: Office Equipment shows its own Tablet, whose name the global lookup gives (release lead, 2026-11-30).
-    Alias::name("Tablet", "computers.tablet-device").in_stencil("computers"),
-    Alias::name("Rack Server", "rack-equipment.server"),
-    Alias::id("iMac", "computers-3d.all-in-one-computer"),
-    Alias::id("New iMac", "computers-3d.all-in-one-computer-2"),
-];
+/// The reference names of the two all-in-one computers of the 3-D file, which differ from DiaCraft's: import keys only, since an id-alias resolves a drawing's master and is no search word.
+static ALIASES: [Alias; 2] = [Alias::id("iMac", "computers-3d.all-in-one-computer"), Alias::id("New iMac", "computers-3d.all-in-one-computer-2")];
 
 /// A length cell of `inches` with every digit, showing `unit`.
 #[allow(dead_code, reason = "the rack's rows use it")]
@@ -270,6 +261,16 @@ pub(in crate::stencil) fn drops_filled(spec: &MasterSpec) -> bool {
 pub(in crate::stencil) fn facts_of(id: &str) -> Option<(&'static Facts, &'static Extra)> {
     let at = facts::FACTS.iter().position(|f| f.id == id)?;
     Some((facts::FACTS.get(at)?, facts::EXTRA.get(at)?))
+}
+
+/// The places (from 0) of the handles of the master `id` that are arms, as the family's tables have them: for the test that holds the hooks' table to them.
+#[cfg(test)]
+pub(in crate::stencil) fn arm_places(id: &str) -> Vec<usize> {
+    let Some((facts, extra)) = facts_of(id) else { return Vec::new() };
+    if extra.arms == 0 {
+        return Vec::new();
+    }
+    facts.handles.iter().enumerate().filter(|(_, handle)| handle.glue && handle.name.is_none()).map(|(at, _)| at).collect()
 }
 
 /// The ids of the family's spec masters, in each stencil's order.

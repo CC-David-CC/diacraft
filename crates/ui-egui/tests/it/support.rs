@@ -159,6 +159,11 @@ pub fn fast_window(app: DiacraftApp, size: impl Into<Vec2>) -> Window {
     Harness::builder().with_size(size).with_step_dt(1.0 / 60.0).build_eframe(|_| with_inline_reads(with_test_clock(app)))
 }
 
+/// A window whose frames are `dt` seconds apart: for a test that counts seconds of a window's time by its frames (a tip that goes after 30 s).
+pub fn stepped_window(app: DiacraftApp, size: impl Into<Vec2>, dt: f32) -> Window {
+    Harness::builder().with_size(size).with_step_dt(dt).build_eframe(|_| with_inline_reads(with_test_clock(app)))
+}
+
 /// As [`fast_window`] on a display of `ppp` pixels to a point (1.25 is Windows' 125% scaling); `size` is in points.
 pub fn fast_window_at(app: DiacraftApp, size: impl Into<Vec2>, ppp: f32) -> Window {
     Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 60.0).build_eframe(|_| with_inline_reads(with_test_clock(app)))
@@ -261,14 +266,19 @@ pub fn working(window: &Window) -> bool {
         || app.open_dialog_open()
         || app.stencil_dialog_open()
         || app.picture_dialog_open()
+        || app.link_file_dialog_open()
         || app.opening_now().is_some()
         || app.export_dialog_open()
         || app.exporting_now()
+        || app.comparing_now()
+        || app.importing_data_now()
         || app.fonts_scanning()
         || app.snap_reading()
         || app.print_working()
         || app.binning_now()
+        || app.recovery_working()
         || app.opening_address()
+        || app.opening_web_page()
         || app.picture_state()["busy"].as_bool().unwrap_or(false)
 }
 

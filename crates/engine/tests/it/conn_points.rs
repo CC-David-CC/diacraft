@@ -1067,10 +1067,11 @@ fn a_half_discs_arc_gets_a_point_at_its_apex_and_its_chord_a_share() {
 
 #[test]
 fn a_nurbs_edge_is_doubled_in_path_form_by_its_drawn_row_and_the_value_is_calcs_own() {
-    // A freehand curve is a move and one `NURBSTo` row: its drawn row is 1, since moves are left out.
+    // A freehand curve is a move and one `NURBSTo` row: its drawn row is 1, since moves are left out. (A closed loop: an open stroke is a line with two ends, which takes no point.)
     let mut s = blank_session();
-    let wave: Vec<(f64, f64)> = (0..120).map(|i| (1.0 + f64::from(i) * 0.05, 6.0 + (f64::from(i) * 0.1).sin())).collect();
-    let id = crate::edit::id_of(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "freeform", "points": wave})));
+    let loop_: Vec<(f64, f64)> =
+        (0..=120).map(|i| (4.0 + 2.0 * (f64::from(i) * 3.0).to_radians().cos(), 6.0 + (f64::from(i) * 3.0).to_radians().sin())).collect();
+    let id = crate::edit::id_of(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "freeform", "points": loop_, "close": true})));
     let edges = query(&mut s, id)["edges"].clone();
     assert_eq!(edges.as_array().unwrap().len(), 1, "{edges}");
     act(&mut s, id, "double", json!({}));

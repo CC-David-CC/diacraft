@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use diacraft_render::{Paint, Pixmap, Target};
+use diacraft_render::{Layer, Paint, Pixmap, Target};
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Stroke, StrokeOpts};
 
 use super::PICTURE_PPI;
@@ -33,6 +33,24 @@ pub(super) struct Extent {
     ink: Option<Rect>,
     /// The clips in force, each with what the ones before it leave; `None` for a clip that leaves nothing.
     clips: Vec<Option<Clip>>,
+    /// The clips, masked layers and transforms in force, innermost last.
+    open: Vec<Open>,
+    /// The transforms in force together, paper inches to paper inches; `None` for none.
+    moved: Option<Affine>,
+}
+
+/// One thing in force.
+enum Open {
+    /// A clip, the last of [`Extent::clips`].
+    Clip,
+    /// The mask of a masked layer: what was painted before it, and the layer's area in the target's pixels.
+    Mask { before: Option<Rect>, area: Rect },
+    /// The layer's content.
+    Content { before: Option<Rect>, area: Rect },
+    /// A transform: the transforms in force before it.
+    Moved { before: Option<Affine> },
+    /// A blur: what was painted before it, and its deviation in paper inches.
+    Blur { before: Option<Rect>, sigma: f64 },
 }
 
 /// One clip in force.
@@ -152,6 +170,17 @@ impl Extent {
         }
     }
 
+    /// Closes the blur that began over `before`: what was painted in it reaches three deviations farther, where it has faded.
+    fn close_blur(&mut self, before: Option<Rect>, sigma: f64) {
+        let layer = std::mem::replace(&mut self.ink, before);
+        let reach = 3.0 * sigma.abs() * PICTURE_PPI;
+        if let Some(layer) = layer
+            && reach.is_finite()
+        {
+            self.add(layer.inflate(reach, reach));
+        }
+    }
+
     /// The box of `path`, in paper inches, in the target's pixels.
     fn pixels(&self, path: &BezPath) -> Rect {
         self.to_px().transform_rect_bbox(path.bounding_box())
@@ -172,7 +201,8 @@ impl Extent {
 
 impl Target for Extent {
     fn to_px(&self) -> Affine {
-        Affine::new([PICTURE_PPI, 0.0, 0.0, -PICTURE_PPI, HALF, HALF])
+        let page = Affine::new([PICTURE_PPI, 0.0, 0.0, -PICTURE_PPI, HALF, HALF]);
+        self.moved.map_or(page, |moved| page * moved)
     }
 
     fn size(&self) -> (f64, f64) {
@@ -208,15 +238,19 @@ impl Target for Extent {
     }
 
     fn blurred<F: FnOnce(&mut Self)>(&mut self, sigma: f64, draw: F) {
-        let before = self.ink.take();
+        self.push_blur(sigma);
         draw(self);
-        let layer = std::mem::replace(&mut self.ink, before);
-        // A blur has faded three deviations out.
-        let reach = 3.0 * sigma.abs() * PICTURE_PPI;
-        if let Some(layer) = layer
-            && reach.is_finite()
-        {
-            self.add(layer.inflate(reach, reach));
+        self.pop_blur();
+    }
+
+    fn push_blur(&mut self, sigma: f64) {
+        self.open.push(Open::Blur { before: self.ink.take(), sigma });
+    }
+
+    fn pop_blur(&mut self) {
+        if let Some(&Open::Blur { before, sigma }) = self.open.last() {
+            self.open.pop();
+            self.close_blur(before, sigma);
         }
     }
 
@@ -229,10 +263,14 @@ impl Target for Extent {
         };
         let to_px = self.to_px();
         self.clips.push(bounds.map(|bounds| Clip { bounds, outline: outline_of(&(to_px * path.clone())) }));
+        self.open.push(Open::Clip);
     }
 
     fn pop_clip(&mut self) {
-        self.clips.pop();
+        if matches!(self.open.last(), Some(Open::Clip)) {
+            self.open.pop();
+            self.clips.pop();
+        }
     }
 
     fn image(&mut self, image: &Arc<Pixmap>, place: Affine) {
@@ -242,11 +280,69 @@ impl Target for Extent {
     }
 
     fn mark(&self) -> usize {
-        self.clips.len()
+        self.open.len()
     }
 
     fn rewind(&mut self, mark: usize) {
-        self.clips.truncate(mark);
+        while self.open.len() > mark {
+            match self.open.pop() {
+                Some(Open::Clip) => {
+                    self.clips.pop();
+                }
+                // A layer cut short is dropped whole, as the raster drops it; a blur cut short shows what it holds.
+                Some(Open::Mask { before, .. } | Open::Content { before, .. }) => self.ink = before,
+                Some(Open::Blur { before, sigma }) => self.close_blur(before, sigma),
+                Some(Open::Moved { before }) => self.moved = before,
+                None => break,
+            }
+        }
+    }
+
+    fn can_mask(&self) -> bool {
+        true
+    }
+
+    /// What is painted in a mask is not seen, so it is set aside until the mask is done.
+    fn push_mask(&mut self, layer: &Layer) {
+        let area = self.to_px().transform_rect_bbox(layer.area);
+        self.open.push(Open::Mask { before: self.ink.take(), area });
+    }
+
+    fn mask_content(&mut self) {
+        if let Some(&Open::Mask { before, area }) = self.open.last() {
+            self.open.pop();
+            self.ink = None;
+            self.open.push(Open::Content { before, area });
+        }
+    }
+
+    /// The content shows no farther than the layer's area: a reflection's mirrored copy is the whole shape, of which only the top shows.
+    fn pop_mask(&mut self) {
+        if let Some(&Open::Content { before, area }) = self.open.last() {
+            self.open.pop();
+            let shown = self.ink.and_then(|ink| within(ink, area));
+            self.ink = match (before, shown) {
+                (Some(a), Some(b)) => Some(a.union(b)),
+                (a, b) => a.or(b),
+            };
+        }
+    }
+
+    fn push_transform(&mut self, transform: Affine) {
+        self.open.push(Open::Moved { before: self.moved });
+        self.moved = Some(self.moved.map_or(transform, |moved| moved * transform));
+    }
+
+    fn pop_transform(&mut self) {
+        if let Some(&Open::Moved { before }) = self.open.last() {
+            self.open.pop();
+            self.moved = before;
+        }
+    }
+
+    /// A layer is only measured: nothing is held for it.
+    fn layer_pixels(&self, _layer: &Layer) -> Option<u64> {
+        Some(0)
     }
 
     /// Nothing is held for a blur: it is only measured.
@@ -270,6 +366,49 @@ mod tests {
 
     fn square(x: f64, y: f64, side: f64) -> BezPath {
         Rect::new(x, y, x + side, y + side).to_path(0.001)
+    }
+
+    #[test]
+    fn a_masked_layer_is_measured_by_its_content_and_not_by_its_mask() {
+        // A glow's content reaches past its shape, and its mask paints nothing: the picture of a copied shape must hold the one and not the other.
+        let mut e = Extent::new();
+        assert!(e.can_mask(), "a glow is measured, not left out");
+        let layer = diacraft_render::Layer { area: Rect::new(0.0, 0.0, 10.0, 10.0), reach: 0.0, outside: true, opacity: 1.0 };
+        assert_eq!(e.layer_pixels(&layer), Some(0), "nothing is held for it");
+        e.push_mask(&layer);
+        e.fill(&square(5.0, 5.0, 1.0), &black(), false);
+        e.mask_content();
+        assert_eq!(e.whole_pixels(), None, "the mask paints nothing");
+        e.fill(&square(1.0, 1.0, 1.0), &black(), false);
+        e.pop_mask();
+        assert_eq!(e.whole_pixels(), Some([95.0, -193.0, 193.0, -95.0]));
+    }
+
+    #[test]
+    fn a_moved_drawing_is_measured_where_it_is_moved_to_and_no_farther_than_its_layer() {
+        // A reflection: the copy is mirrored below y = 1 and shows only as far down as its layer's area.
+        let mut e = Extent::new();
+        let layer = diacraft_render::Layer { area: Rect::new(0.0, 0.5, 10.0, 1.0), reach: 0.0, outside: false, opacity: 1.0 };
+        e.push_mask(&layer);
+        e.mask_content();
+        e.push_transform(Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, 2.0]));
+        e.fill(&square(1.0, 1.0, 1.0), &black(), false);
+        e.pop_transform();
+        e.pop_mask();
+        assert_eq!(e.whole_pixels(), Some([95.0, -97.0, 193.0, -47.0]));
+        // Unmoved again afterwards.
+        e.fill(&square(1.0, 1.0, 1.0), &black(), false);
+        assert_eq!(e.whole_pixels(), Some([95.0, -193.0, 193.0, -47.0]));
+        // A drawing cut short inside a layer and a transform leaves neither in force.
+        let mark = e.mark();
+        e.push_mask(&layer);
+        e.mask_content();
+        e.push_transform(Affine::translate((50.0, 0.0)));
+        e.fill(&square(1.0, 0.5, 0.5), &black(), false);
+        e.rewind(mark);
+        assert_eq!(e.whole_pixels(), Some([95.0, -193.0, 193.0, -47.0]), "the layer cut short is dropped");
+        e.fill(&square(1.0, 1.0, 1.0), &black(), false);
+        assert_eq!(e.whole_pixels(), Some([95.0, -193.0, 193.0, -47.0]), "and nothing is moved");
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! What the mechanical and process engineering family registers of its 526 masters, a transcription of `/` by `work/parse.txt`
 //! and `work/emit.txt` of the task's run folder: the display names, what the catalogue knows of each master by its identity (its observed size, menu rows, layer, count of
 //! connection points and what nobody knows), its Shape Data, its search words and its handles' tips.
+//!
+//! A string row the specs give as the number "0.0000" (a row the reference never filled) is written empty.
 
 #![allow(clippy::approx_constant, reason = "the spec's own rounded numbers, transcribed as it writes them")]
 
@@ -1219,20 +1221,20 @@ static D54_DRESS: Dress = Dress { data: &D54_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D54: More = More { dress: Some(&D54_DRESS), ..More::NONE };
 
 static D55_DATA: [FieldDef; 4] = [
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D55_DRESS: Dress = Dress { data: &D55_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D55: More = More { dress: Some(&D55_DRESS), ..More::NONE };
 
 static D56_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Crusher type", kind: FieldKind::FixedList("General;Coarse;Medium;Fine"), value: "General", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D56_DRESS: Dress = Dress { data: &D56_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D56: More = More { dress: Some(&D56_DRESS), ..More::NONE };
@@ -1245,10 +1247,10 @@ static D57_DATA: [FieldDef; 5] = [
         value: "Impact",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D57_DRESS: Dress = Dress { data: &D57_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D57: More = More { dress: Some(&D57_DRESS), ..More::NONE };
@@ -1261,10 +1263,10 @@ static D58_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D58_DRESS: Dress = Dress { data: &D58_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D58: More = More { dress: Some(&D58_DRESS), ..More::NONE };
@@ -1277,10 +1279,10 @@ static D59_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D59_DRESS: Dress = Dress { data: &D59_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D59: More = More { dress: Some(&D59_DRESS), ..More::NONE };
@@ -1293,10 +1295,10 @@ static D60_DATA: [FieldDef; 5] = [
         value: "1: General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D60_DRESS: Dress = Dress { data: &D60_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D60: More = More { dress: Some(&D60_DRESS), ..More::NONE };
@@ -1309,10 +1311,10 @@ static D61_DATA: [FieldDef; 5] = [
         value: "1: General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D61_DRESS: Dress = Dress { data: &D61_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D61: More = More { dress: Some(&D61_DRESS), ..More::NONE };
@@ -1325,30 +1327,30 @@ static D62_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D62_DRESS: Dress = Dress { data: &D62_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D62: More = More { dress: Some(&D62_DRESS), ..More::NONE };
 
 static D63_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Centrifuge type", kind: FieldKind::FixedList("General;Dehydrator;Submersion"), value: "General", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D63_DRESS: Dress = Dress { data: &D63_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D63: More = More { dress: Some(&D63_DRESS), ..More::NONE };
 
 static D64_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Briquetting machine type", kind: FieldKind::FixedList("Standard;Alternative"), value: "Standard", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D64_DRESS: Dress = Dress { data: &D64_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D64: More = More { dress: Some(&D64_DRESS), ..More::NONE };
@@ -1356,20 +1358,20 @@ pub(in crate::stencil) static D64: More = More { dress: Some(&D64_DRESS), ..More
 static D65_DATA: [FieldDef; 6] = [
     FieldDef { row: "SubType", label: "Number of circles", kind: FieldKind::FixedList("One Circle;Two Circles"), value: "Two Circles", prompt: "" },
     FieldDef { row: "SubType2", label: "Number of lines", kind: FieldKind::FixedList("One Line;Two Lines"), value: "Two Lines", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D65_DRESS: Dress = Dress { data: &D65_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D65: More = More { dress: Some(&D65_DRESS), ..More::NONE };
 
 static D66_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Screw conveyor type", kind: FieldKind::FixedList("Standard;Alternative"), value: "Standard", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D66_DRESS: Dress = Dress { data: &D66_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D66: More = More { dress: Some(&D66_DRESS), ..More::NONE };
@@ -1382,20 +1384,20 @@ static D67_DATA: [FieldDef; 5] = [
         value: "Conveyor with hooks",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D67_DRESS: Dress = Dress { data: &D67_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D67: More = More { dress: Some(&D67_DRESS), ..More::NONE };
 
 static D68_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Hoist type", kind: FieldKind::FixedList("Hoist;Hoist with hook;Hoist with grab"), value: "Hoist", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D68_DRESS: Dress = Dress { data: &D68_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D68: More = More { dress: Some(&D68_DRESS), ..More::NONE };
@@ -1408,40 +1410,40 @@ static D69_DATA: [FieldDef; 5] = [
         value: "Standard symbol",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D69_DRESS: Dress = Dress { data: &D69_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D69: More = More { dress: Some(&D69_DRESS), ..More::NONE };
 
 static D70_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Tube bundle type", kind: FieldKind::FixedList("Floating head;U-tubes"), value: "Floating head", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D70_DRESS: Dress = Dress { data: &D70_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D70: More = More { dress: Some(&D70_DRESS), ..More::NONE };
 
 static D71_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Refrigerator type", kind: FieldKind::FixedList("General;Direct;Indirect"), value: "Indirect", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D71_DRESS: Dress = Dress { data: &D71_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D71: More = More { dress: Some(&D71_DRESS), ..More::NONE };
 
 static D72_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Extractor hood type", kind: FieldKind::FixedList("Slot;Open"), value: "Slot", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D72_DRESS: Dress = Dress { data: &D72_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D72: More = More { dress: Some(&D72_DRESS), ..More::NONE };
@@ -1449,20 +1451,20 @@ pub(in crate::stencil) static D72: More = More { dress: Some(&D72_DRESS), ..More
 static D73_DATA: [FieldDef; 6] = [
     FieldDef { row: "SubType", label: "Autoclave type", kind: FieldKind::FixedList("Blade;Helical;Propeller"), value: "Blade", prompt: "" },
     FieldDef { row: "SubType2", label: "With motor", kind: FieldKind::Boolean, value: "TRUE", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D73_DRESS: Dress = Dress { data: &D73_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D73: More = More { dress: Some(&D73_DRESS), ..More::NONE };
 
 static D74_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Pump type", kind: FieldKind::FixedList("Standard;Alternative"), value: "Standard", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D74_DRESS: Dress = Dress { data: &D74_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D74: More = More { dress: Some(&D74_DRESS), ..More::NONE };
@@ -1477,10 +1479,10 @@ static D75_DATA: [FieldDef; 5] = [
         value: "Vacuum",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D75_DRESS: Dress = Dress { data: &D75_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D75: More = More { dress: Some(&D75_DRESS), ..More::NONE };
@@ -1493,10 +1495,10 @@ static D76_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D76_DRESS: Dress = Dress { data: &D76_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D76: More = More { dress: Some(&D76_DRESS), ..More::NONE };
@@ -1509,10 +1511,10 @@ static D77_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D77_DRESS: Dress = Dress { data: &D77_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D77: More = More { dress: Some(&D77_DRESS), ..More::NONE };
@@ -1525,10 +1527,10 @@ static D78_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D78_DRESS: Dress = Dress { data: &D78_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D78: More = More { dress: Some(&D78_DRESS), ..More::NONE };
@@ -1543,10 +1545,10 @@ static D79_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D79_DRESS: Dress = Dress { data: &D79_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D79: More = More { dress: Some(&D79_DRESS), ..More::NONE };
@@ -1559,10 +1561,10 @@ static D80_DATA: [FieldDef; 5] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D80_DRESS: Dress = Dress { data: &D80_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D80: More = More { dress: Some(&D80_DRESS), ..More::NONE };
@@ -1576,40 +1578,40 @@ static D81_DATA: [FieldDef; 6] = [
         value: "With center line",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D81_DRESS: Dress = Dress { data: &D81_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D81: More = More { dress: Some(&D81_DRESS), ..More::NONE };
 
 static D82_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Fan type", kind: FieldKind::FixedList("General;Radial;Axial"), value: "General", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D82_DRESS: Dress = Dress { data: &D82_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D82: More = More { dress: Some(&D82_DRESS), ..More::NONE };
 
 static D83_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Display center circle", kind: FieldKind::Boolean, value: "FALSE", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D83_DRESS: Dress = Dress { data: &D83_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D83: More = More { dress: Some(&D83_DRESS), ..More::NONE };
 
 static D84_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Fan type", kind: FieldKind::FixedList("Supply;Exhaust;Wall-type"), value: "Supply", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D84_DRESS: Dress = Dress { data: &D84_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D84: More = More { dress: Some(&D84_DRESS), ..More::NONE };
@@ -1622,30 +1624,30 @@ static D85_DATA: [FieldDef; 5] = [
         value: "Curved Ends",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D85_DRESS: Dress = Dress { data: &D85_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D85: More = More { dress: Some(&D85_DRESS), ..More::NONE };
 
 static D86_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Show seam", kind: FieldKind::Boolean, value: "FALSE", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D86_DRESS: Dress = Dress { data: &D86_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D86: More = More { dress: Some(&D86_DRESS), ..More::NONE };
 
 static D87_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Hide tank lip", kind: FieldKind::Boolean, value: "TRUE", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D87_DRESS: Dress = Dress { data: &D87_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D87: More = More { dress: Some(&D87_DRESS), ..More::NONE };
@@ -1653,10 +1655,10 @@ pub(in crate::stencil) static D87: More = More { dress: Some(&D87_DRESS), ..More
 static D88_DATA: [FieldDef; 6] = [
     FieldDef { row: "SubType", label: "Closed tank roof type", kind: FieldKind::FixedList("Flat roof;Peaked roof"), value: "Flat roof", prompt: "" },
     FieldDef { row: "SubType2", label: "Show closed tank sump", kind: FieldKind::Boolean, value: "FALSE", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D88_DRESS: Dress = Dress { data: &D88_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D88: More = More { dress: Some(&D88_DRESS), ..More::NONE };
@@ -1670,20 +1672,20 @@ static D89_DATA: [FieldDef; 6] = [
         prompt: "",
     },
     FieldDef { row: "SubType2", label: "Show closed tank sump", kind: FieldKind::Boolean, value: "FALSE", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D89_DRESS: Dress = Dress { data: &D89_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D89: More = More { dress: Some(&D89_DRESS), ..More::NONE };
 
 static D90_DATA: [FieldDef; 5] = [
     FieldDef { row: "SubType", label: "Carrying vessel type", kind: FieldKind::FixedList("General;Moveable;Cargo"), value: "General", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D90_DRESS: Dress = Dress { data: &D90_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D90: More = More { dress: Some(&D90_DRESS), ..More::NONE };
@@ -1691,11 +1693,11 @@ pub(in crate::stencil) static D90: More = More { dress: Some(&D90_DRESS), ..More
 static D91_DATA: [FieldDef; 7] = [
     FieldDef { row: "SubType", label: "Instrument type", kind: FieldKind::String, value: "", prompt: "" },
     FieldDef { row: "SubType2", label: "Local / remote", kind: FieldKind::FixedList("Local;Remote;Auxiliary"), value: "Remote", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D91_DRESS: Dress = Dress { data: &D91_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D91: More = More { dress: Some(&D91_DRESS), ..More::NONE };
@@ -1703,11 +1705,11 @@ pub(in crate::stencil) static D91: More = More { dress: Some(&D91_DRESS), ..More
 static D92_DATA: [FieldDef; 7] = [
     FieldDef { row: "SubType", label: "Instrument type", kind: FieldKind::String, value: "", prompt: "" },
     FieldDef { row: "SubType2", label: "Local / remote", kind: FieldKind::FixedList("Local;Remote;Auxiliary"), value: "Local", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D92_DRESS: Dress = Dress { data: &D92_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D92: More = More { dress: Some(&D92_DRESS), ..More::NONE };
@@ -1720,11 +1722,11 @@ static D93_DATA: [FieldDef; 6] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D93_DRESS: Dress = Dress { data: &D93_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D93: More = More { dress: Some(&D93_DRESS), ..More::NONE };
@@ -1737,11 +1739,11 @@ static D94_DATA: [FieldDef; 6] = [
         value: "Liquid",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D94_DRESS: Dress = Dress { data: &D94_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D94: More = More { dress: Some(&D94_DRESS), ..More::NONE };
@@ -1754,11 +1756,11 @@ static D95_DATA: [FieldDef; 6] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D95_DRESS: Dress = Dress { data: &D95_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D95: More = More { dress: Some(&D95_DRESS), ..More::NONE };
@@ -1771,11 +1773,11 @@ static D96_DATA: [FieldDef; 6] = [
         value: "General",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D96_DRESS: Dress = Dress { data: &D96_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D96: More = More { dress: Some(&D96_DRESS), ..More::NONE };
@@ -1783,11 +1785,11 @@ pub(in crate::stencil) static D96: More = More { dress: Some(&D96_DRESS), ..More
 static D97_DATA: [FieldDef; 7] = [
     FieldDef { row: "SubType", label: "Level meter type", kind: FieldKind::FixedList("Analogue;Digital;General"), value: "General", prompt: "" },
     FieldDef { row: "SubType2", label: "Indicator / recorder", kind: FieldKind::FixedList("Indicator;Recorder"), value: "Indicator", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D97_DRESS: Dress = Dress { data: &D97_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D97: More = More { dress: Some(&D97_DRESS), ..More::NONE };
@@ -1800,21 +1802,21 @@ static D98_DATA: [FieldDef; 6] = [
         value: "With Pressure Taps",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D98_DRESS: Dress = Dress { data: &D98_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D98: More = More { dress: Some(&D98_DRESS), ..More::NONE };
 
 static D99_DATA: [FieldDef; 5] = [
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D99_DRESS: Dress = Dress { data: &D99_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D99: More = More { dress: Some(&D99_DRESS), ..More::NONE };
@@ -1822,43 +1824,43 @@ pub(in crate::stencil) static D99: More = More { dress: Some(&D99_DRESS), ..More
 static D100_DATA: [FieldDef; 7] = [
     FieldDef { row: "Fill1", label: "Fill 1", kind: FieldKind::Boolean, value: "FALSE", prompt: "" },
     FieldDef { row: "Fill2", label: "Fill 2", kind: FieldKind::Boolean, value: "FALSE", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ConnectionSize", label: "Connection Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Service", label: "Service", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D100_DRESS: Dress = Dress { data: &D100_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D100: More = More { dress: Some(&D100_DRESS), ..More::NONE };
 
 static D101_DATA: [FieldDef; 6] = [
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Schedule", label: "Schedule", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "DesignPressure", label: "Design Pressure", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "DesignTemperature", label: "Design Temperature", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Schedule", label: "Schedule", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Material", label: "Material", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "DesignPressure", label: "Design Pressure", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "DesignTemperature", label: "Design Temperature", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D101_DRESS: Dress = Dress { data: &D101_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D101: More = More { dress: Some(&D101_DRESS), ..More::NONE };
 
 static D102_DATA: [FieldDef; 5] = [
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D102_DRESS: Dress = Dress { data: &D102_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D102: More = More { dress: Some(&D102_DRESS), ..More::NONE };
 
 static D103_DATA: [FieldDef; 6] = [
     FieldDef { row: "SubType", label: "Valve type", kind: FieldKind::FixedList("Wedge Gate;Parallel Slide"), value: "Wedge Gate", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D103_DRESS: Dress = Dress { data: &D103_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D103: More = More { dress: Some(&D103_DRESS), ..More::NONE };
@@ -1871,11 +1873,11 @@ static D104_DATA: [FieldDef; 6] = [
         value: "Globe valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D104_DRESS: Dress = Dress { data: &D104_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D104: More = More { dress: Some(&D104_DRESS), ..More::NONE };
@@ -1888,11 +1890,11 @@ static D105_DATA: [FieldDef; 6] = [
         value: "Ball valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D105_DRESS: Dress = Dress { data: &D105_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D105: More = More { dress: Some(&D105_DRESS), ..More::NONE };
@@ -1905,11 +1907,11 @@ static D106_DATA: [FieldDef; 6] = [
         value: "Plug Valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D106_DRESS: Dress = Dress { data: &D106_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D106: More = More { dress: Some(&D106_DRESS), ..More::NONE };
@@ -1922,11 +1924,11 @@ static D107_DATA: [FieldDef; 6] = [
         value: "Butterfly valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D107_DRESS: Dress = Dress { data: &D107_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D107: More = More { dress: Some(&D107_DRESS), ..More::NONE };
@@ -1939,11 +1941,11 @@ static D108_DATA: [FieldDef; 6] = [
         value: "Diaphragm 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D108_DRESS: Dress = Dress { data: &D108_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D108: More = More { dress: Some(&D108_DRESS), ..More::NONE };
@@ -1956,22 +1958,22 @@ static D109_DATA: [FieldDef; 6] = [
         value: "Needle valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D109_DRESS: Dress = Dress { data: &D109_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D109: More = More { dress: Some(&D109_DRESS), ..More::NONE };
 
 static D110_DATA: [FieldDef; 6] = [
     FieldDef { row: "SubType", label: "Valve type", kind: FieldKind::FixedList("Screw-down;Lock-shield;Reel"), value: "Screw-down", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D110_DRESS: Dress = Dress { data: &D110_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D110: More = More { dress: Some(&D110_DRESS), ..More::NONE };
@@ -1984,11 +1986,11 @@ static D111_DATA: [FieldDef; 6] = [
         value: "Angle Valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D111_DRESS: Dress = Dress { data: &D111_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D111: More = More { dress: Some(&D111_DRESS), ..More::NONE };
@@ -2001,11 +2003,11 @@ static D112_DATA: [FieldDef; 6] = [
         value: "Check Valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D112_DRESS: Dress = Dress { data: &D112_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D112: More = More { dress: Some(&D112_DRESS), ..More::NONE };
@@ -2018,22 +2020,22 @@ static D113_DATA: [FieldDef; 6] = [
         value: "Relief Valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D113_DRESS: Dress = Dress { data: &D113_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D113: More = More { dress: Some(&D113_DRESS), ..More::NONE };
 
 static D114_DATA: [FieldDef; 6] = [
     FieldDef { row: "SubType", label: "Valve type", kind: FieldKind::FixedList("Angle Vacuum;Angle Pressure"), value: "Angle Vacuum", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D114_DRESS: Dress = Dress { data: &D114_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D114: More = More { dress: Some(&D114_DRESS), ..More::NONE };
@@ -2047,11 +2049,11 @@ static D115_DATA: [FieldDef; 7] = [
         prompt: "",
     },
     FieldDef { row: "Power", label: "Power", kind: FieldKind::FixedList(";F;H;M;P;S"), value: "", prompt: "" },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D115_DRESS: Dress = Dress { data: &D115_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D115: More = More { dress: Some(&D115_DRESS), ..More::NONE };
@@ -2064,11 +2066,11 @@ static D116_DATA: [FieldDef; 6] = [
         value: "Reducing Valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D116_DRESS: Dress = Dress { data: &D116_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D116: More = More { dress: Some(&D116_DRESS), ..More::NONE };
@@ -2081,11 +2083,11 @@ static D117_DATA: [FieldDef; 6] = [
         value: "Float Operated 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D117_DRESS: Dress = Dress { data: &D117_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D117: More = More { dress: Some(&D117_DRESS), ..More::NONE };
@@ -2098,21 +2100,21 @@ static D118_DATA: [FieldDef; 6] = [
         value: "3-Way Plug Valve 1",
         prompt: "",
     },
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D118_DRESS: Dress = Dress { data: &D118_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D118: More = More { dress: Some(&D118_DRESS), ..More::NONE };
 
 static D119_DATA: [FieldDef; 5] = [
-    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "0.0000", prompt: "" },
-    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "0.0000", prompt: "" },
+    FieldDef { row: "Description", label: "Description", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "LineSize", label: "Line Size", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Manufacturer", label: "Manufacturer", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "Model", label: "Model", kind: FieldKind::String, value: "", prompt: "" },
+    FieldDef { row: "ValveClass", label: "Valve Class", kind: FieldKind::String, value: "", prompt: "" },
 ];
 static D119_DRESS: Dress = Dress { data: &D119_DATA, ..Dress::NONE };
 pub(in crate::stencil) static D119: More = More { dress: Some(&D119_DRESS), ..More::NONE };

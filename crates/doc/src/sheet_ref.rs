@@ -164,10 +164,10 @@ pub(crate) fn find_path(top: &ShapeList, mut visit: impl FnMut(&Shape) -> Visit)
     walk(top, |shape, _| visit(shape))
 }
 
-/// The path to the first shape with `id` in a tree of shapes.
+/// The path to the first shape with `id` in a tree of shapes. A deleted-member marker is no shape, whatever `ID` it holds.
 pub(crate) fn find_shape_in(top: &ShapeList, id: u32) -> Option<Vec<u32>> {
     find_path(top, |shape| {
         crate::work::find_visit();
-        if shape.id == id { Visit::Match } else { Visit::Descend }
+        if shape.id == id && !shape.del { Visit::Match } else { Visit::Descend }
     })
 }

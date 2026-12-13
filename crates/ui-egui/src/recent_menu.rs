@@ -25,6 +25,7 @@ use diacraft_engine::shown;
 use egui::{Align2, Context, CornerRadius, Frame, Id, Key, Margin, Modifiers, Order, Pos2, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 
 /// The most recent drawings the list keeps, and the largest number the Options box takes (until RQ6 answers): the store's own cap.
@@ -250,6 +251,12 @@ impl RecentMenu {
         self.copy_of = name.map(|name| format!("Copy of {name}"));
     }
 
+    /// The drawing on view is a recovery copy of the drawing called `name`, and is named `<name> (Recovered)` until it has a file of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn named_recovered(&mut self, name: &str) {
+        self.copy_of = Some(format!("{} (Recovered)", diacraft_engine::shown(name, 48)));
+    }
+
     /// The name of the drawing on view when it is a copy of a file.
     pub(crate) fn copy_name(&self) -> Option<&str> {
         self.copy_of.as_deref()
@@ -339,7 +346,7 @@ impl DiacraftApp {
         ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(size::LABEL), colour);
         self.note(format!("recent.menu.{}", action.key()), rect, enabled);
         if let Err(why) = verdict {
-            resp.clone().on_hover_text(format!("{label} ({why})"));
+            resp.clone().menu_tip(format!("{label} ({why})"));
         }
         resp.clicked() && enabled
     }
@@ -498,7 +505,7 @@ impl DiacraftApp {
                             ui.painter().line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], ink);
                             ui.painter().line_segment([c + vec2(-4.0, 4.0), c + vec2(4.0, -4.0)], ink);
                             drawn.push(("recent.message.dismiss", rect));
-                            dismissed = resp.on_hover_text("Dismiss").clicked();
+                            dismissed = resp.menu_tip("Dismiss").clicked();
                         });
                     });
                 drawn.push(("recent.message", shown.response.rect));
@@ -545,6 +552,7 @@ impl DiacraftApp {
             ui.add(egui::Label::new(egui::RichText::new(DETAIL).font(theme::font(size::LABEL)).color(t.text_dim)).wrap());
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
+                crate::widgets::dialog_help(ui, "card_clear_recent", None);
                 let clear = ui.add(egui::Button::new(egui::RichText::new("Clear").font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                 cleared = clear.clicked();
                 drawn.push(("recent.clear.clear", clear.rect));

@@ -346,13 +346,13 @@ fn cases() -> Vec<Case> {
     // The instance is at its master's size, so the changed shape takes the new master's size (census answer (a)) as cells of its own, and inherits
     // the rest of its frame, its outline and its points from the new master as they are: a model writer writes none of those.
     case(
-        "shape.change of an instance at its master's size: the new master's size is written among the cells it held, each node stays after the cell it followed",
+        "shape.change of an instance at its master's size: the new master's size is written after the cells it held, each node stays after the cell it followed",
         instance_package,
         1,
         |s| call(s, "shape.change", json!({"ids": [4], "master": "legacy.ellipse"})),
         "*4",
         false,
-        &["?Lead", "c:Height", "c:PinX", "?AfterPinX", "c:PinY", "c:Width", "?AfterPinY", "Scratch[?SLead,r0,?STrail]", "?AfterSections"],
+        &["?Lead", "c:PinX", "?AfterPinX", "c:PinY", "c:Width", "c:Height", "?AfterPinY", "Scratch[?SLead,r0,?STrail]", "?AfterSections"],
     );
     case(
         "shape.change: the sheet is made again, and each node stays after the cell or the section it followed",
@@ -363,15 +363,15 @@ fn cases() -> Vec<Case> {
         false,
         &[
             "c:Height",
-            "c:LocPinX",
             "#after Height",
             "c:PinX",
             "?AfterPinX",
             "c:PinY",
+            "c:Width",
+            "c:LocPinX",
             "c:TxtLocPinX",
             "c:TxtPinX",
             "c:TxtWidth",
-            "c:Width",
             "?AfterCells",
             "Scratch[?Lead,r0,?Hint,r1,?Trail]",
             "#between the sections",
@@ -557,7 +557,8 @@ fn an_undo_puts_each_node_back_where_it_stood() {
 // ------------------------------------------------------------------------------------------------------------------------- a save as an .odg
 
 /// A shape of a VSDX drawing saved as an `.odg` and that file saved as a VSDX file: the copy of the shape the `.odg` save is given holds the frame and the style as constants, the
-/// geometry the master gives, and the sections in another order (`odgfile/flatten.rs`), and **each unknown node stays after the cell or the section it followed**.
+/// geometry the master gives, and the sections in another order (`odgfile/flatten.rs`), and **each unknown node stays after the cell or the section it followed**. An `.odg` keeps no
+/// order of cells, so the file that comes back holds them in the order of a new sheet.
 struct Trip {
     name: &'static str,
     package: fn() -> Vec<u8>,
@@ -576,13 +577,13 @@ fn trips() -> Vec<Trip> {
         change_package,
         "*3",
         &[
-            "c:Height",
-            "#after Height",
             "c:PinX",
             "?AfterPinX",
             "c:PinY",
             "c:Width",
             "?AfterCells",
+            "c:Height",
+            "#after Height",
             "Geometry0[?G0,r1,?G1,r2,?G2]",
             "Scratch[?Lead,r0,?Hint,r1,?Trail]",
             "#between the sections",
@@ -592,18 +593,18 @@ fn trips() -> Vec<Trip> {
         ],
     );
     trip(
-        "an instance: the frame cells the copy holds go in among the cells the instance held, ahead of the nodes that followed the cell before them",
+        "an instance: the frame cells the copy holds go in with the cells the instance held, ahead of the node that trailed them",
         instance_package,
         "*4",
         &[
             "?Lead",
-            "c:Height",
-            "c:LocPinX",
-            "c:LocPinY",
             "c:PinX",
             "?AfterPinX",
             "c:PinY",
             "c:Width",
+            "c:Height",
+            "c:LocPinX",
+            "c:LocPinY",
             "?AfterPinY",
             "Geometry0[r1,r2]",
             "Scratch[?SLead,r0,?STrail]",
@@ -614,13 +615,13 @@ fn trips() -> Vec<Trip> {
         "an instance whose master gives its text a row: the row goes in among the section's own, ahead of the node before the first of them, and the nodes stay after the rows they followed",
         text_package,
         "*4",
-        &["c:Height", "c:PinX", "c:PinY", "c:Width", "Character[?CLead,r0,r1,?CMid,r2,?CTrail]", "Text"],
+        &["c:PinX", "c:PinY", "c:Width", "c:Height", "Character[?CLead,r0,r1,?CMid,r2,?CTrail]", "Text"],
     );
     trip(
-        "a guide: the two pattern cells the copy gives it go in ahead of the nodes that followed the cell before them, and the node before the first cell stays there",
+        "a guide: the two pattern cells the copy gives it go in ahead of the node that trailed its cells, and the node before the first cell stays there",
         guide_package,
         "*9",
-        &["?Lead", "c:FillPattern", "c:LinePattern", "c:PinX", "?AfterPinX", "c:PinY", "?AfterPinY"],
+        &["?Lead", "c:PinX", "?AfterPinX", "c:PinY", "c:FillPattern", "c:LinePattern", "?AfterPinY"],
     );
     trip(
         "a group: its frame stays what it was and the nodes stay where they stood among its cells, its sections and its members",
@@ -628,14 +629,14 @@ fn trips() -> Vec<Trip> {
         "*1",
         &[
             "?Lead",
-            "c:Height",
-            "?AfterHeight",
-            "c:LocPinX",
-            "c:LocPinY",
             "c:PinX",
             "c:PinY",
             "?AfterPinY",
             "c:Width",
+            "c:Height",
+            "?AfterHeight",
+            "c:LocPinX",
+            "c:LocPinY",
             "User[?ULead,rNote,?UTrail]",
             "?AfterSections",
             "?Shapes",

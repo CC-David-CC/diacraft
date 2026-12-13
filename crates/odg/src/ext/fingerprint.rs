@@ -16,8 +16,7 @@
 //! hexadecimal digits, so "a fingerprint of the wrong length" has a meaning (it is no fingerprint). Every input is length-prefixed and starts with the name of what
 //! is hashed, so that two things hash alike only when their canonical forms are the same bytes.
 //!
-//! **What an item without a fingerprint means.** Files that wrote have none, and neither does tier 2 that another program wrote: **no fingerprint is not
-//! judged**, and the item stands as it always did. A fingerprint that is not 16 lowercase hexadecimal digits is read as none, with one warning.
+//! **What an item without a fingerprint means.** Tier 2 that another program wrote has none: **no fingerprint is not judged**, and the item stands as it is. A fingerprint that is not 16 lowercase hexadecimal digits is read as none, with one warning.
 //!
 //! **Normalisation** (what a LibreOffice save rewrites with no edit, and so must not change a fingerprint): runs of white space in a path, a view box or a list of
 //! modifiers are one space; a colour's letters are lower case; a number that is a whole number is its integer. A path is hashed as its text (no
@@ -26,7 +25,7 @@
 //! (rounded to a thousandth of a centimetre), a length of any kind, `draw:text-style-name`, an empty paragraph, and a flip (`draw:mirror-horizontal` and
 //! `-vertical` are the pose cells `FlipX` and `FlipY`: a flip turns the shape and leaves the path as it is, an input like the size).
 
-use diacraft_doc::{Cell, FormulaSlot, SectionKey};
+use diacraft_doc::{Cell, FormulaSlot, SectionKey, Sheet};
 
 use super::names;
 
@@ -113,7 +112,7 @@ pub(crate) enum Key {
     /// The shape's text (`text`, and the removal of `text`).
     Text,
     /// The formatting of the shape's text as its markup says it (`fp-format`): what [`format_fp`] makes of the runs' and paragraphs' rows. **It judges the same item
-    /// as [`Key::Text`]**, the carried text, and is written beside it: a file that has `fp-text` only (one a build before the ruling wrote) is judged by the characters alone, as it was.
+    /// as [`Key::Text`]**, the carried text, and is written beside it where the writer knows the formatting its markup says: an item with `fp-text` only (as a save into a file leaves a text it changed) is judged by the characters alone.
     Format,
     /// The shape's names (`name`, `name-u`, and their removals).
     Name,
@@ -554,7 +553,7 @@ pub(crate) fn is_fingerprinted_cell(name: &str) -> bool {
 /// The fingerprint of the cell `name` as the file's markup gives it (what the reader rebuilds), or of its absence. A formula is its text; a number that is a whole
 /// number is its integer and any other a rounded decimal; a text is lower case (a colour's letters).
 pub(crate) fn cell_fp(name: &str, native: Option<&Cell>) -> Fp {
-    // `FillGradientEnabled` of the constant 0 is the cell's default, which the reader gives a solid fill and the writer does not carry (`native::tier2`): it says the same
+    // `FillGradientEnabled` of the constant 0 is the cell's default, which the reader gives a solid fill and the writer does not carry (`native::tier2_with`): it says the same
     // as no cell at all, so that a frame whose style gives the 0 and a writer that expects none agree.
     let native = native.filter(|c| {
         !(name == "FillGradientEnabled"
@@ -578,6 +577,41 @@ pub(crate) fn cell_fp(name: &str, native: Option<&Cell>) -> Fp {
     d.finish()
 }
 
+/// The cells the shadow attributes of a style stand for. They are judged apart from [`CELLS`]: by the shadow the markup says ([`shadow_fp`]) and not each by one attribute.
+pub(crate) const SHADOW_CELLS: [&str; 6] =
+    ["ShdwPattern", "ShapeShdwType", "ShdwForegnd", "ShdwForegndTrans", "ShapeShdwOffsetX", "ShapeShdwOffsetY"];
+
+/// Whether an item for the cell `name` is judged by the shadow attributes.
+pub(crate) fn is_shadow_cell(name: &str) -> bool {
+    SHADOW_CELLS.contains(&name)
+}
+
+/// The fingerprint of the shadow cell `name` as the file's shadow markup gives it (`markup`: what the reader makes of the style's attributes). What an item rests on: the pattern on whether the
+/// shadow is shown; the type on that and, while it is shown, on where; each offset on both, which are one place; the colour and the transparency on their own attribute. A shadow that is not
+/// said is a hidden one. **Normalised** as another program rewrites with no edit: a colour's letters are lower case, a transparency is a whole percent, and a length is on LibreOffice's grid of
+/// 0.01 mm, whatever its unit.
+pub(crate) fn shadow_fp(name: &str, markup: &Sheet) -> Fp {
+    let value = |name: &str| markup.cells.get(name).and_then(|c| c.value.as_ref());
+    // A number on a grid of `per` steps to one, 0 for none. The noise of a unit's conversion is taken off first, so that a length at the middle of a step (0.125 in is 317.5 hundredths of
+    // a millimetre) goes one way from every unit; `+ 0.0` makes a negative zero a zero.
+    let on_grid = |name: &str, per: f64| {
+        let steps = value(name).and_then(diacraft_doc::Value::number).unwrap_or(0.0) * per;
+        format!("{:.0}", ((steps * 1e6).round() / 1e6).round() + 0.0)
+    };
+    let shown = value("ShdwPattern").and_then(diacraft_doc::Value::number).is_some_and(|n| n != 0.0);
+    let place = || format!("{} {}", on_grid("ShapeShdwOffsetX", 2540.0), on_grid("ShapeShdwOffsetY", 2540.0));
+    let said = match name {
+        "ShdwPattern" => if shown { "on" } else { "off" }.to_owned(),
+        "ShapeShdwType" if shown => format!("on {}", place()),
+        "ShapeShdwType" => "off".to_owned(),
+        "ShapeShdwOffsetX" | "ShapeShdwOffsetY" => place(),
+        "ShdwForegnd" => value("ShdwForegnd").map(|v| v.text().to_ascii_lowercase()).unwrap_or_default(),
+        "ShdwForegndTrans" => on_grid("ShdwForegndTrans", 100.0),
+        _ => String::new(),
+    };
+    Digest::new("shadow").text(name).text(&said).finish()
+}
+
 /// The fingerprint of a line end whose marker is not one of DiaCraft's own (`Marker::Other`: another program's marker, which the reader gives the stand-in 4):
 /// not the fingerprint of the cell 4, which is DiaCraft's own number 4's.
 pub(crate) fn other_marker_fp(name: &str) -> Fp {
@@ -588,6 +622,46 @@ pub(crate) fn other_marker_fp(name: &str) -> Fp {
 mod tests {
     use super::*;
     use diacraft_doc::Value;
+
+    /// **The fingerprint of a shadow item is of what the markup says, not of its spelling**: a length at the middle of a 0.01 mm step reads the same from inches, centimetres and millimetres,
+    /// a colour's letters have no case, and a shadow that is not said is a hidden one. An item rests only on its own part of the shadow.
+    #[test]
+    fn a_shadows_fingerprint_is_of_the_shadow_and_not_of_its_spelling() {
+        let markup = |cells: &[(&str, &str)]| {
+            let mut sheet = Sheet::default();
+            for (name, text) in cells {
+                sheet.cells.insert(diacraft_doc::CellName::new(name), Cell::constant(Value::from_text(text)));
+            }
+            sheet
+        };
+        let shown = [("ShdwPattern", "1"), ("ShdwForegnd", "#aa00bb"), ("ShapeShdwOffsetX", "0.125"), ("ShapeShdwOffsetY", "-0.125")];
+        let respelt = markup(&[
+            ("ShdwPattern", "1"),
+            ("ShdwForegnd", "#AA00BB"),
+            ("ShapeShdwOffsetX", &(0.3175 / 2.54).to_string()),
+            ("ShapeShdwOffsetY", &(-3.175 / 25.4).to_string()),
+        ]);
+        for name in SHADOW_CELLS {
+            assert_eq!(shadow_fp(name, &markup(&shown)), shadow_fp(name, &respelt), "{name}");
+        }
+        // A hidden shadow and no shadow are one thing; showing it changes the pattern's and the type's items, and not the colour's or an offset's.
+        let hidden = markup(&[("ShdwPattern", "0")]);
+        for name in SHADOW_CELLS {
+            assert_eq!(shadow_fp(name, &hidden), shadow_fp(name, &Sheet::default()), "{name}");
+        }
+        let on = markup(&[("ShdwPattern", "1")]);
+        for name in ["ShdwPattern", "ShapeShdwType"] {
+            assert_ne!(shadow_fp(name, &hidden), shadow_fp(name, &on), "{name}");
+        }
+        for name in ["ShdwForegnd", "ShdwForegndTrans", "ShapeShdwOffsetX", "ShapeShdwOffsetY"] {
+            assert_eq!(shadow_fp(name, &hidden), shadow_fp(name, &on), "{name}");
+        }
+        // Either offset moved is a change of both, and of a shown shadow's type.
+        let moved = markup(&[("ShdwPattern", "1"), ("ShapeShdwOffsetX", "0.2")]);
+        for name in ["ShapeShdwType", "ShapeShdwOffsetX", "ShapeShdwOffsetY"] {
+            assert_ne!(shadow_fp(name, &on), shadow_fp(name, &moved), "{name}");
+        }
+    }
 
     /// The published test vectors of FNV-1a over 64 bits (the algorithm the file's bytes mean).
     #[test]

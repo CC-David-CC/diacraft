@@ -1,6 +1,6 @@
 //! The Operations menu of the Developer tab: Union, Combine, Fragment, Intersect, Subtract, Join, Trim and Offset run from the menu (Offset
 //! through its dialog) on the shapes selected, and Fit Curve from the Draw tab's menu through its dialog, in the
-//! order the window keeps its selection in (a click selection in click order, a rubber band back to front, SHAPEOPS-PRIMARY), an entry is
+//! order the window keeps its selection in (a click selection in click order, a rubber band back to front: `shape-operations.md` E12, SHAPEOPS-PRIMARY), an entry is
 //! enabled only when the engine says its operation can run, one that is refused says why in the status bar, each is one undo step, and the Developer
 //! tab that holds the menu is turned on in File, Options. The pointer and the keyboard are given to egui as a person's would be, and what is
 //! checked is the drawing the commands changed.
@@ -480,7 +480,7 @@ fn trim_of_two_lines_that_meet_end_to_end_cuts_nothing_and_makes_two_shapes() {
 // ---- the entries that are not built ----------------------------------------------------------------------------------------------------------
 
 /// Update Alignment Box is drawn in the menu and quiet, and a click on it does nothing; hovering it says it is not available yet, in the words a quiet button of the ribbon
-/// uses (one wording for a control that is not built, `widgets::tip`).
+/// uses (one wording for a control that is not built: the tip's reason).
 #[test]
 fn the_entry_that_is_not_built_stays_quiet_and_says_so_as_a_quiet_button_does() {
     let dir = TempDir::new("ops-later");
@@ -497,10 +497,10 @@ fn the_entry_that_is_not_built_stays_quiet_and_says_so_as_a_quiet_button_does() 
     assert!(w.state().notice().is_none(), "{op}: and says nothing");
     assert_eq!((undo_steps(&w), shape_ids(&w)), (steps, vec![1, 2]), "nothing was done");
     hit(&mut w, "ribbon.Developer.OperationsMenu");
-    assert_eq!(hovered_words(&mut w, &menu_row(op)), ["Update Alignment Box (not available yet)"], "{op}");
+    assert_eq!(hovered_words(&mut w, &menu_row(op)), ["Not available yet"], "{op}");
     hit(&mut w, "ribbon.Developer.OperationsMenu");
     // A quiet button of the ribbon with no command says it in the same words.
-    assert_eq!(hovered_words(&mut w, "ribbon.Developer.MacroSecurity"), ["Macro Security (not available yet)"]);
+    assert_eq!(hovered_words(&mut w, "ribbon.Developer.MacroSecurity"), ["Not available yet"]);
 }
 
 /// A quiet entry of the seven says why, in the engine's words, in its tooltip; one that works has none.
@@ -518,7 +518,9 @@ fn a_quiet_entry_says_why_in_its_tooltip_and_one_that_works_says_nothing() {
 /// The words of the tooltips shown while the pointer rests on the control `name` (a frame is 1/60 s here, and a tooltip waits for the pointer): the ones this file's tests
 /// look for, the quiet entries' and the operations'.
 fn hovered_words(w: &mut Window, name: &str) -> Vec<String> {
-    hovered_words_where(w, name, |v| v.contains("not available yet") || v.contains("needs two") || v.contains("LockDelete"))
+    hovered_words_where(w, name, |v| {
+        v == "Not available yet" || v.contains("not available yet") || v.contains("needs two") || v.contains("LockDelete")
+    })
 }
 
 /// The words of the tooltips shown while the pointer rests on the control `name`, those that `keep` says to keep, sorted, each once.
@@ -746,13 +748,13 @@ fn the_developer_tab_is_turned_on_in_file_options_customize_ribbon() {
     assert_eq!(w.state().options_dialog_tab(), Some("Customize Ribbon"));
     assert!(w.state().window_state()["backstage"].is_null());
     assert_eq!(w.state().window_state()["options"], "Customize Ribbon");
-    // Only Customize Ribbon and Advanced work in the list, and only the Developer box in the page.
-    for section in ["General", "Proofing", "Save", "Language", "Accessibility", "Quick Access Toolbar", "Add-ins", "Trust Center"] {
+    // Only General, Save, Advanced and Customize Ribbon work in the list, and only the Developer box in the page.
+    for section in ["Proofing", "Language", "Accessibility", "Quick Access Toolbar", "Add-ins", "Trust Center"] {
         assert!(!w.state().element(&format!("options.section.{section}")).unwrap().enabled, "{section}");
     }
     assert!(w.state().element("options.section.Customize Ribbon").unwrap().enabled);
     // A quiet section says so in the ribbon's one wording for a control that is not built.
-    assert_eq!(hovered_words(&mut w, "options.section.General"), ["General (not available yet)"]);
+    assert_eq!(hovered_words(&mut w, "options.section.Proofing"), ["Proofing (not available yet)"]);
     for tab in ["Home", "Insert", "Draw", "Design", "Data", "Process", "Review", "View", "Help"] {
         assert!(!w.state().element(&format!("options.tab.{tab}")).unwrap().enabled, "{tab} always shows");
     }
@@ -790,7 +792,7 @@ fn the_developer_tab_is_turned_on_in_file_options_customize_ribbon() {
     run_command(&mut w, "window.options", json!({"tab": "Customize Ribbon"}));
     run_command(&mut w, "window.options", json!({"close": true}));
     assert!(w.state().options_dialog_tab().is_none());
-    let refused = w.state_mut().execute("window.options", &json!({"tab": "General"})).unwrap_err().to_string();
+    let refused = w.state_mut().execute("window.options", &json!({"tab": "Proofing"})).unwrap_err().to_string();
     assert!(refused.contains("Customize Ribbon"), "{refused}");
     assert_eq!(w.state().ui_panics(), 0);
 }
@@ -1080,7 +1082,7 @@ fn the_row_that_is_not_built_is_quiet_on_the_draw_tab_too() {
     let steps = undo_steps(&w);
     let op = "UpdateAlignmentBox";
     hit(&mut w, "ribbon.Draw.DrawShapeOperations");
-    assert_eq!(hovered_words(&mut w, &menu_row(op)), ["Update Alignment Box (not available yet)"], "{op}");
+    assert_eq!(hovered_words(&mut w, &menu_row(op)), ["Not available yet"], "{op}");
     let at = w.state().element(&menu_row(op)).unwrap().rect.center();
     click(&mut w, at);
     w.rest();

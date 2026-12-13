@@ -39,16 +39,17 @@ fn circles_and_lines(s: &Session, id: u32) -> (usize, usize) {
 
 #[test]
 fn circles_that_lie_one_inside_the_other_have_no_outer_tangent() {
-    for master in ["drawing-tools.circle-tangents", "drawing-tools.arc-tangents"] {
+    // What shows while the circles do not hold one another: two whole circles and two tangents, or for Arc tangents one belt of arcs and lines.
+    for (master, joined) in [("drawing-tools.circle-tangents", (2, 2)), ("drawing-tools.arc-tangents", (0, 1))] {
         for handle in ["Controls.Row_1.Y", "Controls.Row_2.Y"] {
             let mut s = session();
             let id = drop_master(&mut s, master);
-            assert_eq!(circles_and_lines(&s, id), (2, 2), "{master}: on drop, two circles and two tangents");
+            assert_eq!(circles_and_lines(&s, id), joined, "{master}: on drop, the circles joined by two tangents");
             // The radii differ by 0.95 of the span, less than the span: the circles do not hold one another.
             set(&mut s, id, "Controls.Row_1.Y", "0.25*Width");
             set(&mut s, id, "Controls.Row_2.Y", "0.25*Width");
             set(&mut s, id, handle, "1.2*Width");
-            assert_eq!(circles_and_lines(&s, id), (2, 2), "{master} {handle}: nearly inside, still two tangents");
+            assert_eq!(circles_and_lines(&s, id), joined, "{master} {handle}: nearly inside, still two tangents");
             // The radii differ by more than the span: one circle is inside the other, and no line touches both.
             set(&mut s, id, handle, "1.5*Width");
             assert_eq!(circles_and_lines(&s, id), (2, 0), "{master} {handle}: inside, no tangent");

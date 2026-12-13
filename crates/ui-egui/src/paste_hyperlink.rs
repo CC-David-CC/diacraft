@@ -8,8 +8,8 @@
 //! trimmed), becomes a new text shape that shows it, with one hyperlink to it that it describes. Either is `edit.paste_hyperlink`: one undo step, the new
 //! shape selected, a shape that was selected left as it was, placed where pasted text goes or where a right click asked.
 //!
-//! **What it refuses, in words**, pasting nothing: shapes that name no file (copied from a drawing never saved, in a browser, whose copy never names one, or
-//! by a build that wrote fragment version 1), text that is not one address, and anything else. The shape's text, the link's description, the link having no
+//! **What it refuses, in words**, pasting nothing: shapes that name no file (copied from a drawing never saved, in a browser, whose copy never names one),
+//! text that is not one address, and anything else. The shape's text, the link's description, the link having no
 //! sub-address and the refusal for an unsaved drawing are provisional until the census answers.
 //!
 //! **When the item is quiet.** With no drawing, a text box open, a program's call (which reads nothing of the system clipboard: `edit.paste_hyperlink` takes

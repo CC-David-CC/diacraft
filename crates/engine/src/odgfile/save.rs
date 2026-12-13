@@ -12,7 +12,7 @@ use diacraft_render::export::{encode_png, unpremultiply};
 use diacraft_render::{Clock, Limits, Parallel, Renderer, View, default_threads, page_paper_size};
 
 use super::OdgState;
-use super::flatten::{Flattened, flatten, flatten_model};
+use super::flatten::{Flattened, flatten, flatten_model, shown_effects};
 use super::hold::held_beside;
 use super::note;
 use crate::Session;
@@ -82,12 +82,15 @@ const THUMBNAIL_PIXELS: f64 = 256.0;
 /// The longest message of the writer's the save repeats, in characters: its refusals are a sentence or two, with numbers, and no name from the file.
 const MOST_SHOWN: usize = 600;
 
-/// What the engine holds beside the drawing a save is given: the undo history, whose earlier versions of the drawing the writer's gate cannot see, and the drawing as the file was last read or saved
-/// (the check after the save asks it which shapes the save rewrote).
+/// What the engine holds beside the drawing a save is given: the undo history, whose earlier versions of the drawing the writer's gate cannot see, the drawing as the file was last read or saved
+/// (the check after the save asks it which shapes the save rewrote), and the time of the save, which an edited save and every Save As (`save_as`) write as the drawing's modified time
+/// (`None` writes none).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Beside<'a> {
     pub history: Option<&'a History>,
     pub baseline: Option<&'a Document>,
+    pub modified: Option<&'a Arc<str>>,
+    pub save_as: bool,
 }
 
 /// What a save made.
@@ -178,7 +181,7 @@ pub(crate) fn save(
     ask: Option<Variant>,
     choice: Options,
 ) -> Result<Saved, EngineError> {
-    let Beside { history, baseline } = beside;
+    let Beside { history, baseline, modified, save_as } = beside;
     // A drawing that came from a flat file is saved as one: the writer keeps the form of the original (`WriteOptions::form: None`), a flat
     // file has no thumbnail to write, and a refusal says the way out of a flat file.
     let flat_file = source.is_flat();
@@ -237,6 +240,8 @@ pub(crate) fn save(
     // (When no shape needed flattening and nothing was left out, the drawing given is the model, and what was counted before is what is held.)
     let held =
         if flat.doc.is_none() && !copied { before } else { held_beside(to_write, doc, history, state.saved_pages(), &sources, max, &mut walked) };
+    // And what the shapes show of the effect cells, which the writer is given beside the drawing.
+    let held = held.saturating_add(flat.shown_effects_held);
     if held >= max {
         return Err(failed(cmd, memory_words(held, max)));
     }
@@ -263,16 +268,27 @@ pub(crate) fn save(
     options.first_save = first_save;
     options.thumbnail = thumbnail;
     options.variant = ask;
+    options.save_as = save_as;
     options.drop_macros = left_out.asked.drop_macros;
-    options.limits.max_write_memory = max.saturating_sub(held);
+    options.modified = modified.cloned();
     options.group_figures = std::sync::Arc::clone(&flat.figures);
     options.hidden_text = std::sync::Arc::clone(&flat.hidden_text);
     options.group_sides = std::sync::Arc::clone(&flat.group_sides);
+    options.shown_effects = std::sync::Arc::clone(&flat.shown_effects);
+    // What the shapes showed when the file was read or saved: a theme that changed since changes what a shape shows and none of its cells. It is held beside the drawing as what
+    // they show now is, in what that left.
+    let shown_before = baseline.map(|read_as| shown_effects(read_as, max.saturating_sub(held))).transpose();
+    let (shown_before, bytes) = shown_before.map_err(|words| failed(cmd, refused_words(&words, flat_file)))?.unwrap_or_default();
+    options.shown_effects_before = shown_before;
+    let held = held.saturating_add(bytes);
+    options.limits.max_write_memory = max.saturating_sub(held);
     let written = write_with(to_write, Some(&original), &options).map_err(|e| refusal(cmd, &e, held, max, flat_file))?;
     // **The check after the save**: the file is read back as an Open reads it and compared with the drawing the save was made from, as a save from the model is.
     // What the splice carries from the file byte for byte reads back as it was read, so it is no difference; a macro project left out at this save or an earlier one is the person's choice.
     let said = what_the_save_said(&written, to_write);
-    let (checked, rewritten) = crate::check::check_odg_splice(base, baseline, (state.rewritten(), &said), &written.bytes, left_out.asked.drop_macros);
+    let shown = (&options.shown_effects, &options.shown_effects_before);
+    let (checked, rewritten) =
+        crate::check::check_odg_splice(base, baseline, (state.rewritten(), &said), &written.bytes, left_out.asked.drop_macros, shown);
     let checked = Some(checked);
     warnings.extend(written.notes.iter().map(ToString::to_string));
     let pages: Vec<Arc<diacraft_doc::Page>> = to_write.pages.iter().cloned().collect();
@@ -360,6 +376,8 @@ pub(crate) fn save_model(cmd: &str, s: &Session, doc: &Arc<Document>, variant: V
     } else {
         held_beside(to_write, doc, history, &[], &[], max, &mut walked)
     };
+    // And what the shapes show of the effect cells, as for a save into a file.
+    let held = held.saturating_add(flat.shown_effects_held);
     if held >= max {
         return Err(failed(cmd, memory_words(held, max)));
     }
@@ -384,10 +402,17 @@ pub(crate) fn save_model(cmd: &str, s: &Session, doc: &Arc<Document>, variant: V
     options.thumbnail = thumbnail;
     options.variant = Some(variant);
     options.drop_macros = choice.drop_macros;
-    options.limits.max_write_memory = max.saturating_sub(held);
     options.group_figures = std::sync::Arc::clone(&flat.figures);
     options.hidden_text = std::sync::Arc::clone(&flat.hidden_text);
     options.group_sides = std::sync::Arc::clone(&flat.group_sides);
+    options.shown_effects = std::sync::Arc::clone(&flat.shown_effects);
+    // What the shapes showed when the drawing was last read or saved: a bevel it no longer takes from its theme, master or style is turned off in the element a file gave it.
+    let read_as = s.save_inputs().and_then(|inputs| inputs.baseline);
+    let shown_before = read_as.as_deref().map(|read_as| shown_effects(read_as, max.saturating_sub(held))).transpose();
+    let (shown_before, bytes) = shown_before.map_err(|words| failed(cmd, model_refused_words(&words)))?.unwrap_or_default();
+    options.shown_effects_before = shown_before;
+    let held = held.saturating_add(bytes);
+    options.limits.max_write_memory = max.saturating_sub(held);
     let written = write_with(to_write, None, &options).map_err(|e| model_refusal(cmd, &e, held, max))?;
     // What the file carries is the save result's `carried` field, never a warning (the design's 5.6; ODF decision 8): the writer's notes of it, and of the signatures, are the field's.
     let is_carried = |note: &&diacraft_odg::SaveNote| matches!(note, diacraft_odg::SaveNote::Carried { .. } | diacraft_odg::SaveNote::SignatureStale);
@@ -410,7 +435,7 @@ pub(crate) fn save_model(cmd: &str, s: &Session, doc: &Arc<Document>, variant: V
         .sum();
     // **The check after the save**: the file is read back as an Open reads it, and compared with the drawing the writer was given before its shapes were flattened to what a shape of an
     // `.odg` is (so that what the flattening gave up, a link to a style sheet, is what the check sees).
-    let mut checked = crate::check::check_odg(base, &written.bytes, choice.drop_macros);
+    let mut checked = crate::check::check_odg(base, &written.bytes, choice.drop_macros, (&options.shown_effects, &options.shown_effects_before));
     // A form of an earlier ODF version written in 1.4's: DiaCraft's read gives the source's back, and the card says it in the values group, as the allowances are.
     if let crate::check::Outcome::Checked(found) = &mut checked
         && written.work.forms_1_4
@@ -654,7 +679,7 @@ mod tests {
         let (plain, late) = (odg(), with_clock(past_every_deadline(), odg));
         assert!(plain.edited && plain.warnings.is_empty() && late.warnings.is_empty(), "{:?} {:?}", plain.warnings, late.warnings);
         let odg_same = plain.bytes == late.bytes;
-        let native = || crate::nativefile::save::save("file.save_as", &s, &doc, None, diacraft_native::Kind::Drawing, true).unwrap();
+        let native = || crate::nativefile::save::save("file.save_as", &s, &doc, None, diacraft_native::Kind::Drawing, true, None).unwrap();
         let (plain, late) = (native(), with_clock(past_every_deadline(), native));
         assert!(plain.warnings.is_empty() && late.warnings.is_empty(), "{:?} {:?}", plain.warnings, late.warnings);
         let native_same = plain.bytes == late.bytes;
@@ -698,7 +723,7 @@ mod tests {
         let (plain, late) = (odg(), with_clock(past_every_deadline(), odg));
         assert!(plain.warnings.is_empty(), "the picture was written: {:?}", plain.warnings);
         assert!(plain.bytes == late.bytes, "the .odg of the hostile drawing written with every deadline passed is another file");
-        let native = || crate::nativefile::save::save("file.save_as", &s, &doc, None, diacraft_native::Kind::Drawing, true).unwrap();
+        let native = || crate::nativefile::save::save("file.save_as", &s, &doc, None, diacraft_native::Kind::Drawing, true, None).unwrap();
         assert!(native().bytes == with_clock(past_every_deadline(), native).bytes, "the .diacraft is the same file");
     }
 

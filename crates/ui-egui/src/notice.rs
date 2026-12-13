@@ -43,6 +43,8 @@ enum Kind {
     Drawing,
     /// Work under way (an export, a print): it stays while the work runs.
     Work,
+    /// A command waits for a stencil's file (`stencil_host.rs`): it stays while the command waits.
+    Loading,
 }
 
 /// Whether a successful run of the command `id` is something done, which takes a notice away: every engine command that changes something, and every
@@ -82,7 +84,19 @@ impl DiacraftApp {
         self.put_notice(text, Kind::Work);
     }
 
+    /// As `set_notice`, for the words of a command that waits for a stencil's file ("Loading Arrow Shapes…"): they stay while it waits, and go when it has run or has been dropped.
+    pub(crate) fn set_loading_notice(&mut self, text: &str) {
+        self.put_notice(text, Kind::Loading);
+    }
+
     fn put_notice(&mut self, text: &str, kind: Kind) {
+        // A command that answered `not_loaded` waits for its stencil, and the status bar says "Loading ..." for as long as it does: the refusal a caller reports for it is that.
+        if text.contains("(not_loaded)")
+            && let Some(loading) = self.loading_words_of_waiting()
+        {
+            self.notice = Some(Notice { text: shown(&loading, MAX_NOTICE_CHARS), kind: Kind::Loading, shown_at: None });
+            return;
+        }
         self.notice = Some(Notice { text: shown(text, MAX_NOTICE_CHARS), kind, shown_at: None });
     }
 
@@ -95,7 +109,7 @@ impl DiacraftApp {
 
     /// The command `id` succeeded: if it is something done ([`ends_a_notice`]), the notice it follows goes, unless it is of work still under way.
     pub(crate) fn notice_after_command(&mut self, id: &str) {
-        if self.notice.as_ref().is_some_and(|n| n.kind != Kind::Work) && ends_a_notice(id) {
+        if self.notice.as_ref().is_some_and(|n| !matches!(n.kind, Kind::Work | Kind::Loading)) && ends_a_notice(id) {
             self.notice = None;
         }
     }
@@ -111,6 +125,7 @@ impl DiacraftApp {
         let gone = match &self.notice {
             None => false,
             Some(n) if n.kind == Kind::Work => !self.work_under_way(),
+            Some(n) if n.kind == Kind::Loading => !self.ui.stencil_files.is_waiting(),
             Some(n) => n.shown_at.is_some_and(|at| self.clock.now() >= ends_at(at)),
         };
         if gone {
@@ -132,7 +147,7 @@ impl DiacraftApp {
     /// after the status bar was drawn in this frame is shown by the next frame, asked for at once (once: that frame draws it and starts its time). While
     /// the File view covers the status bar, or Presentation Mode takes it away, nothing is asked for, and the notice's time has not started.
     pub(crate) fn time_notice(&mut self, ctx: &egui::Context) {
-        let Some(notice) = self.notice.as_ref().filter(|n| n.kind != Kind::Work) else { return };
+        let Some(notice) = self.notice.as_ref().filter(|n| !matches!(n.kind, Kind::Work | Kind::Loading)) else { return };
         match notice.shown_at {
             Some(at) => ctx.request_repaint_after(ends_at(at).saturating_sub(self.clock.now())),
             None if self.ui.backstage.is_none() && !self.presenting() => ctx.request_repaint(),

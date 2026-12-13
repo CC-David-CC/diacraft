@@ -39,6 +39,11 @@ const BULLET_HANG: (f64, f64) = (0.25, -0.25);
 /// The line spacing a paragraph has when no cell says otherwise (`SpLine`, 120 percent of the size).
 const LINE_SPACING: f64 = -1.2;
 
+/// The face a run whose `Font` is 0 or empty is written with: the default face,
+/// Calibri, which the open Carlito stands in for where the machine has no Calibri. A draw.io file that names no face draws the label
+/// in Helvetica, which is wider, so a label that fits in DiaCraft can wrap in draw.io.
+const DEFAULT_FACE: &str = "Calibri";
+
 /// A shape's label.
 pub(super) struct Label {
     /// The `value` (plain text, or HTML by S-W4 before W-R10's escaping).
@@ -52,7 +57,7 @@ pub(super) struct Label {
 }
 
 /// The label of the shape of `node` and its keys. `props` is the name each `Prop` row was written under, for the placeholders.
-pub(super) fn label(reader: &Reader<'_>, node: &Node, props: &PropNames, written: &mut Written) -> Label {
+pub(super) fn label(reader: &Reader<'_>, node: &Node, props: &PropNames, one_d: bool, written: &mut Written) -> Label {
     let at = node.at();
     let sheet = node.sheet();
     let case = case_of(reader, at);
@@ -61,8 +66,6 @@ pub(super) fn label(reader: &Reader<'_>, node: &Node, props: &PropNames, written
         let case = case.clone();
         written.note("drawio_write_field_as_text", || case);
     }
-    let one_d = reader.is_one_d(&sheet);
-
     // The format of each row the text names, read once.
     let char_rows: Vec<u32> = text.char_rows();
     let looks = char_looks(reader, at, &char_rows);
@@ -365,7 +368,7 @@ impl CharLook {
 fn number_at(reader: &Reader<'_>, sheet: &SheetRef, addr: &CellAddr) -> Option<f64> {
     let resolver = reader.resolver();
     let found = resolver.resolve(sheet, addr)?;
-    if found.holds_unsaved_formula() {
+    if reader.worked().needs_working_out(sheet, addr, &found) {
         return reader.worked().number_of(sheet, addr, &found);
     }
     let found = resolver.root_standin(sheet, addr, &found).unwrap_or(found);
@@ -386,6 +389,8 @@ fn char_looks(reader: &Reader<'_>, at: &ShapeRef, rows: &[u32]) -> HashMap<u32, 
         .zip(fonts)
         .map(|(ix, font)| {
             let ix = *ix;
+            // A `Font` of 0 or empty names no face: the run is drawn in the default face, so the file says that face.
+            let font = font.or_else(|| Some(DEFAULT_FACE.to_owned()));
             let n = |name: &str| number_at(reader, &sheet, &row_addr("Character", ix, name));
             let size = n("Size").filter(|size| *size > 0.0);
             // draw.io's own range of sizes.
@@ -551,6 +556,9 @@ fn same_format(a: &Run, b: &Run) -> bool {
 struct Block {
     /// `verticalLabelPosition` and `labelPosition`, and the alignments they set, for a block outside the box.
     outside: Option<(&'static str, &'static str, &'static str)>,
+    /// The block is outside the box and wider than it: a label as wide as its text, which the file says does not wrap (`whiteSpace=nowrap`), as the reader makes a label outside its box
+    /// that does not wrap.
+    unwrapped: bool,
     quarter: bool,
     /// The block is somewhere, or of a size, the file cannot say.
     moved: bool,
@@ -575,7 +583,7 @@ fn block_of(reader: &Reader<'_>, node: &Node, sheet: &SheetRef, one_d: bool) -> 
     };
     let margins = ["LeftMargin", "RightMargin", "TopMargin", "BottomMargin"].map(|name| n(name).unwrap_or(0.0).max(0.0) * PX);
     let background = background_of(reader, sheet);
-    let angle = reader.number(sheet, "TxtAngle").rem_euclid(std::f64::consts::TAU);
+    let angle = node.label_turn(reader, sheet);
     let quarter = (angle - std::f64::consts::FRAC_PI_2).abs() < 1e-4 || (angle - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-4;
     let level = angle.min(std::f64::consts::TAU - angle) < 1e-4;
     let mut block = Block {
@@ -598,13 +606,13 @@ fn block_of(reader: &Reader<'_>, node: &Node, sheet: &SheetRef, one_d: bool) -> 
     block
 }
 
-/// Where the block of a two-dimensional shape is: in the box, in one of the four places outside it, level in the box somewhere else or of another size (the margins say it), or
-/// anywhere else, which is counted. The block is looked at as the cell's box stands on the page, turned back by the shape's turn: the box a draw.io cell's label is laid out in, which a
+/// Where the block of a two-dimensional shape is: in the box, in one of the four places outside it (as high as the box and as wide as it, or wider: a label as wide as its text that the
+/// reader put there, which is written with no wrap), level in the box somewhere else or of another size (the margins say it), or anywhere else, which is counted. The block is looked at as the cell's box stands on the page, turned back by the shape's turn: the box a draw.io cell's label is laid out in, which a
 /// flip does not mirror.
 fn place(reader: &Reader<'_>, node: &Node, sheet: &SheetRef, block: &mut Block) {
     let (w, h) = (reader.number(sheet, "Width"), reader.number(sheet, "Height"));
     // The block's frame takes the flips of the shape and its groups together, as the picture's text does.
-    let (flip_x, flip_y) = node.flips(reader);
+    let (flip_x, flip_y) = node.frame_flips(reader);
     let frame = Pose { pin: (0.0, 0.0), loc: (0.0, 0.0), angle: 0.0, flip_x, flip_y };
     let centre = node.to_page(reader, (w / 2.0, h / 2.0));
     let (sin, cos) = node.turn(reader).sin_cos();
@@ -617,7 +625,8 @@ fn place(reader: &Reader<'_>, node: &Node, sheet: &SheetRef, block: &mut Block) 
     let [x0, y0, x1, y1] = corners.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |[x0, y0, x1, y1], p| {
         [x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1)]
     });
-    let (w, h) = (w.abs(), h.abs());
+    // The cell's box is the frame's with its sides swapped when `direction` turns it a quarter.
+    let (w, h) = if node.swaps_sides() { (h.abs(), w.abs()) } else { (w.abs(), h.abs()) };
     let tol = 1e-4 + 1e-9 * w.max(h);
     let near = |a: f64, b: f64| (a - b).abs() <= tol;
     let (across, down) = (x1 - x0, y1 - y0);
@@ -625,10 +634,12 @@ fn place(reader: &Reader<'_>, node: &Node, sheet: &SheetRef, block: &mut Block) 
         block.moved = true;
         return;
     }
-    if near(across, w) && near(down, h) {
+    // A block as high as the box and as wide as the box or wider (a label as wide as its text, which the reader makes where a label outside its box does not wrap).
+    let wide = across > w + tol;
+    if near(down, h) && (near(across, w) || wide && !block.quarter) {
         let middle = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         let at = |x: f64, y: f64| near(middle.0, w * x) && near(middle.1, h * y);
-        if at(0.0, 0.0) {
+        if !wide && at(0.0, 0.0) {
             return;
         }
         let outside = [
@@ -639,6 +650,7 @@ fn place(reader: &Reader<'_>, node: &Node, sheet: &SheetRef, block: &mut Block) 
         ];
         if let Some((_, keys)) = outside.into_iter().find(|((x, y), _)| at(*x, *y)) {
             block.outside = Some(keys);
+            block.unwrapped = wide;
             return;
         }
     }
@@ -656,7 +668,11 @@ fn background_of(reader: &Reader<'_>, sheet: &SheetRef) -> Option<String> {
     let resolver = reader.resolver();
     let found = resolver.resolve(sheet, &addr)?;
     let found = if found.value.cell.is_none() && !found.holds_unsaved_formula() { resolver.root_standin(sheet, &addr, &found)? } else { found };
-    let value = found.value.cell.and_then(|cell| cell.value.as_ref()).filter(|_| !found.holds_unsaved_formula() && !found.reads_theme());
+    let value = found
+        .value
+        .cell
+        .and_then(|cell| cell.value.as_ref())
+        .filter(|_| !reader.worked().needs_working_out(sheet, &addr, &found) && !found.reads_theme());
     let read = match value {
         Some(value) => {
             let text = value.text();
@@ -705,7 +721,8 @@ fn cell_keys(style: &mut Vec<(&'static str, String)>, look: &CharLook, bits: u32
     style.push(("verticalAlign", valign.to_owned()));
     // A connector's label gets no width, and does not wrap.
     if !one_d {
-        style.push(("whiteSpace", "wrap".to_owned()));
+        // A label outside its box that is as wide as its text does not wrap, as the file it was read from said (a wrap would break it at the box's width).
+        style.push(("whiteSpace", (if block.unwrapped { "nowrap" } else { "wrap" }).to_owned()));
     }
     style.push(("spacing", "0".to_owned()));
     let inset = block.inset.unwrap_or_default();

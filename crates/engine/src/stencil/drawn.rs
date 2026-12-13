@@ -1,7 +1,8 @@
 //! The shape a drawing tool makes: Rectangle, Ellipse, Line, Freeform, Arc and Pencil (`draw/pen`).
 //!
 //! Our rule (no specification gives the cells of a shape a tool draws). A drawn shape is a **shape with no master**, as a text box is (`text_box.rs` says why), holding its own
-//! cells:
+//! cells. A path of one open segment drawn with the Line, Arc, Pencil or Freeform tool is a **1-D shape** ([`drawn_line_shape`]; `draw/pen/oned.rs`), with the frame of its two ends
+//! and no text block cells; every other drawn shape has a box:
 //!
 //! * *The frame.* The box round what it draws: `PinX` and `PinY` the middle of the box, `Width` and `Height` its size, `LocPinX` and `LocPinY` the formulas `Width*0.5` and
 //!   `Height*0.5`, `Angle`, `FlipX`, `FlipY` and `ResizeMode` 0, and the seven cells of the text block with the formulas, so that it can hold
@@ -17,7 +18,7 @@
 
 use std::sync::Arc;
 
-use diacraft_doc::{Links, Section, Shape, ShapeType, Sheet};
+use diacraft_doc::{Cell, Links, Section, Shape, ShapeType, Sheet};
 
 use super::{length, length_formula, plain, put, text_box};
 
@@ -32,10 +33,25 @@ pub(crate) struct DrawnFrame {
     pub sides: bool,
 }
 
+/// What every drawn shape is linked to: the root style, and no cell of fill or line of its own.
+fn linked_to_the_root_style() -> Sheet {
+    Sheet { links: Links { line: Some(0), fill: Some(0), text: Some(0) }, ..Sheet::default() }
+}
+
+/// The 1-D shape `id` with the cells of its frame (`draw/pen/oned.rs`) and the path `path`: no text block cells, no connection points, no `ObjType`.
+pub(crate) fn drawn_line_shape(id: u32, frame: Vec<(&'static str, Cell)>, path: Section) -> Shape {
+    let mut sheet = linked_to_the_root_style();
+    for (name, cell) in frame {
+        put(&mut sheet.cells, name, cell);
+    }
+    sheet.push_section(Arc::new(path));
+    Shape { kind: ShapeType::Shape, sheet: Arc::new(sheet), ..Shape::new(id) }
+}
+
 /// The shape `id` with the frame `frame` and the path `path`.
 pub(crate) fn drawn_shape(id: u32, frame: &DrawnFrame, path: Section) -> Shape {
     let (width, height) = (frame.width, frame.height);
-    let mut sheet = Sheet { links: Links { line: Some(0), fill: Some(0), text: Some(0) }, ..Sheet::default() };
+    let mut sheet = linked_to_the_root_style();
     let cells = &mut sheet.cells;
     put(cells, "PinX", length(frame.pin.0));
     put(cells, "PinY", length(frame.pin.1));

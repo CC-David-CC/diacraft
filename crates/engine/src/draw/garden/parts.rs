@@ -204,7 +204,7 @@ fn read_text<R>(reader: &Reader<'_>, sheet: &SheetRef, addr: &CellAddr, read: im
         return None;
     }
     let unit = found.value.cell.and_then(|c| c.unit.clone());
-    if found.holds_unsaved_formula() {
+    if reader.worked().needs_working_out(sheet, addr, &found) {
         // The evaluator's own limits bound what a formula gives.
         let text = reader.worked().text_of(sheet, addr, &found)?;
         return Some((read(&text), unit));

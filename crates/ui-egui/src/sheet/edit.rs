@@ -5,13 +5,15 @@
 //! What GridCraft's editor does for a spreadsheet (point mode, array formulas, column completion) is not taken.
 //!
 //! **The window edits only through the engine's commands.** A commit is one `sheet.set_cell` with the tab's object, the cell's reference, the text and `force: true` (
-//! a formula typed in the sheet replaces a guarded one), one undo step. The window shows the command's words when it refuses (in the footer, and for a formula that does not parse
+//! a formula typed in the sheet replaces a guarded one), one undo step. **Delete on a selected cell** clears its own formula at once through the same command with an empty
+//! text and no `force`, so that a `GUARD` still refuses it, and opens no editor. The window shows the command's words when it refuses (in the footer, and for a formula that does not parse
 //! the fault is marked from the byte the command's dry run gives), and what the command answered it keeps: `recalculated` gives the cells to mark as changed **until the next commit**
 //! (no timer, so no repaint loop), and the footer says how many were worked out again. Each change of the text asks `sheet.evaluate` once, so that the bar shows the value the text
 //! works out to before it is committed; nothing is written by it.
 
 use std::sync::Arc;
 
+use diacraft_engine::sheetview::Origin;
 use diacraft_engine::{EngineError, shown};
 use egui::text::LayoutJob;
 use egui::{
@@ -185,7 +187,7 @@ pub const TOO_LONG: &str = "This formula is longer than 65,536 characters: it is
 /// How an edit begins.
 #[derive(Clone, Debug)]
 pub enum Begin {
-    /// By typing: this text replaces the formula (`Delete` and `Backspace` begin with an empty one).
+    /// By typing: this text replaces the formula.
     Typing(String),
     /// By F2, a double click or a press in the bar: the formula's own text, the caret at its end.
     Text { in_bar: bool },
@@ -204,7 +206,11 @@ pub enum Then {
 /// The words of a refusal for a person: what the command said, without the command's own name.
 pub fn refusal_words(error: &EngineError) -> String {
     match error {
-        EngineError::BadParams { msg, .. } | EngineError::Failed { msg, .. } | EngineError::Disabled { reason: msg, .. } => msg.clone(),
+        EngineError::BadParams { msg, .. }
+        | EngineError::Failed { msg, .. }
+        | EngineError::StencilUnavailable { msg, .. }
+        | EngineError::NotLoaded { msg, .. }
+        | EngineError::Disabled { reason: msg, .. } => msg.clone(),
         other => other.to_string(),
     }
 }
@@ -355,6 +361,56 @@ impl DiacraftApp {
         }
         self.ui.sheet.focus = true;
         Ok(())
+    }
+
+    /// Delete or Backspace on the selected cell with no edit open: clears the cell's own formula in one `sheet.set_cell` with an empty formula, as an empty
+    /// edit committed with Enter does, so that what the cell inherits shows again. No editor opens. A cell with nothing of its own is left as it is, and a cell that
+    /// cannot be edited is refused in the command's words.
+    pub(crate) fn sheet_clear_cell(&mut self) {
+        let active = self.ui.sheet.active;
+        let target = {
+            let Some(doc) = self.session.document() else { return };
+            let Some(tab) = self.ui.sheet.tabs.get_mut(active) else { return };
+            if tab.edit.is_some() {
+                return;
+            }
+            let Some(sel) = tab.selected.clone().filter(|sel| matches!(sel, Sel::Cell { .. })) else { return };
+            let Some(view) = tab.view.as_mut() else { return };
+            let Some((_, cell)) = view.cell_of(doc, &sel) else { return };
+            // Nothing of its own: an inherited cell, or one already cleared, is left as it is.
+            if cell.origin != Origin::Local || cell.formula == "No Formula" {
+                return;
+            }
+            match cell.reference.clone() {
+                Some(reference) => Ok((tab.place.clone(), reference)),
+                None => Err("this cell has no name a formula can use, so it cannot be edited here".to_owned()),
+            }
+        };
+        let (place, reference) = match target {
+            Ok(target) => target,
+            Err(words) => {
+                self.sheet_say(words);
+                return;
+            }
+        };
+        let mut params = place_params(&place);
+        if let Some(map) = params.as_object_mut() {
+            map.insert("cell".to_owned(), json!(reference));
+            map.insert("formula".to_owned(), json!(""));
+            map.insert("force".to_owned(), json!(false));
+        }
+        match self.execute("sheet.set_cell", &params) {
+            Ok(answer) => {
+                let words = self.sheet_remember_commit(&place, &answer);
+                self.ui.sheet.last = Some(super::Last::Done(answer));
+                self.sheet_say(words);
+            }
+            Err(error) => {
+                let words = refusal_words(&error);
+                self.ui.sheet.last = Some(super::Last::Refused(words.clone()));
+                self.sheet_say(words);
+            }
+        }
     }
 
     /// Gives up the edit of the tab on view: nothing is sent.

@@ -32,7 +32,8 @@ use super::{MasterSpec, More, Outline, Point, StencilSpec, fk, fw, names, pc, pt
 use crate::iconset::IconDef;
 
 mod build;
-pub(in crate::stencil) mod import;
+#[cfg(test)]
+pub(in crate::stencil) use crate::stencil::cloud_import as import;
 mod masters;
 #[cfg(test)]
 mod tests;

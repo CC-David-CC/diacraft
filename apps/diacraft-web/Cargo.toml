@@ -10,6 +10,9 @@ publish = false
 [lints]
 workspace = true
 
+[package.metadata.kani.flags]
+unstable = ["stubbing"]
+
 # What does not touch the page (its element ids, its messages, the window it runs) is a library, so the integration
 # tests can reach it on the desktop; `main.rs` only starts the browser shell. Named apart from the binary so the two
 # never share an output name.

@@ -666,7 +666,19 @@ fn label_writes(plan: &Plan, label: &Label, map: Affine, new: &Pose, reader: &Re
         }
     }
     let want = wrapped(turn);
-    if want.is_finite() && wrapped(reader.number(&plan.sheet, "TxtAngle") - want).abs() > SAME {
+    // A label laid along its line keeps following it: its formula is turned over with the ends, and not replaced by the angle it shows now.
+    let laid = reader
+        .resolver()
+        .resolve(&plan.sheet, &CellAddr::direct("TxtAngle"))
+        .and_then(|found| found.formula.cell)
+        .and_then(|cell| cell.formula.text());
+    if let Some(formula) = laid.and_then(label::reversed_along_path)
+        && want.is_finite()
+    {
+        let formula = diacraft_formula::parse(&formula).into();
+        let edit = CellEdit::Formula { formula, value: Some(Value::from_text(&number_text(want))) };
+        writes.push((plan.sheet.clone(), CellWrite { addr: CellAddr::direct("TxtAngle"), edit, origin: WriteOrigin::Drawing }));
+    } else if want.is_finite() && wrapped(reader.number(&plan.sheet, "TxtAngle") - want).abs() > SAME {
         put(CellAddr::direct("TxtAngle"), want);
     }
     writes

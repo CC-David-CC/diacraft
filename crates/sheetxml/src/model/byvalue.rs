@@ -113,8 +113,9 @@ impl<'a> Classifier<'a> {
         let key = self.key(section_key(s));
         let section: &'a Section = s;
         let bucket = self.sections.entry(key).or_default();
-        // The comparison is the proof: the same class when `==` says the same, and never because the keys agree.
-        let rep = match bucket.iter().find(|(_, other)| *other == section) {
+        // The comparison is the proof: the same class when `==` says the same and the cells were read in the same order (which `==` does not look at, and the file says
+        // once), and never because the keys agree.
+        let rep = match bucket.iter().find(|(_, other)| *other == section && other.same_cell_order(section)) {
             Some((rep, _)) => *rep,
             None => {
                 if bucket.len() < BUCKET_MAX {
@@ -158,10 +159,16 @@ impl<'a> Classifier<'a> {
     }
 }
 
-/// Whether two sheets are equal: everything but their sections by `==`, and their sections by class (which is equal sections: the same number of them, each in the class of the
-/// one in its place).
+/// Whether two sheets are equal and written alike: everything but their sections by `==`, their cells read in the same order, and their sections by class (which is equal sections written
+/// alike: the same number of them, each in the class of the one in its place).
 pub(crate) fn equal_sheets(a: &Sheet, a_sections: &[usize], b: &Sheet, b_sections: &[usize]) -> bool {
-    a_sections == b_sections && a.links == b.links && a.cells == b.cells && a.raw == b.raw && a.passthrough == b.passthrough && a.ext == b.ext
+    a_sections == b_sections
+        && a.links == b.links
+        && a.cells == b.cells
+        && a.cells.same_read_order(&b.cells)
+        && a.raw == b.raw
+        && a.passthrough == b.passthrough
+        && a.ext == b.ext
 }
 
 fn hash_cells(cells: &Cells, h: &mut DefaultHasher) {

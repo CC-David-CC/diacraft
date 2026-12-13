@@ -457,10 +457,11 @@ fn a_shadow_taken_away_is_no_pattern_and_the_picture_shows_none() {
 #[test]
 fn a_shadow_is_refused_in_words_outside_its_ranges() {
     let (mut s, id) = session_with_rectangle();
+    // The size and the blur are not among them: a number outside their ranges is held to the range (`effects_commands.rs`).
     for (key, value, words) in [
-        ("blur", json!(1001), "from 0 to 1000 points"),
         ("distance", json!(-1), "from 0 to 1000 points"),
-        ("size", json!(0), "from 1 to 1000 percent"),
+        ("size", json!("big"), "must be a number"),
+        ("blur", json!(true), "must be a number"),
         ("transparency", json!(120), "from 0 to 100 percent"),
         ("color", json!("black"), "colour"),
         ("preset", json!("everywhere"), "bottom_right"),

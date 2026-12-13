@@ -8,10 +8,10 @@
 use std::sync::{Arc, OnceLock};
 
 use diacraft_calc::{Budget, CellAddress, EvalCtx, EvalOptions, Evaluator, Fonts, Value};
-use diacraft_doc::{CellAddr, Document, Owner, RowKey, ShapeRef, SheetRef, TextPart};
+use diacraft_doc::{CellAddr, Document, FaceName, Owner, RowKey, ShapeRef, SheetRef, TextPart};
 use diacraft_fonts::synth::SynthFont;
 use diacraft_fonts::{FontDb, FontStyle};
-use diacraft_testkit::build::{DocBuilder, MasterBuilder, PageBuilder, ShapeBuilder};
+use diacraft_testkit::build::{DocBuilder, MasterBuilder, PageBuilder, ShapeBuilder, StyleBuilder};
 
 use crate::probe_addr;
 
@@ -103,9 +103,79 @@ fn measure_the_final_line_feed_measures_as_a_space() {
     let Value::Number(q) = v else { panic!("{v:?}") };
     assert!(near(q.stored, 10.0 * (0.5 + 1.0 / 6.0 + 8.0 / 72.0 + TERM)), "{q:?}");
     assert_eq!(q.unit, diacraft_units::Unit::DrawingDefault);
-    // No final line feed (project rule, cannot tell): nothing for the missing mark.
+    // No final line feed: the end of the text measures as a space all the same (the census reading of typed text).
     let w = width(shape("abc", 12.0), "TEXTWIDTH(TheText)");
-    assert!(near(w, 0.5 + 8.0 / 72.0 + TERM), "{w}");
+    assert!(near(w, 0.5 + 1.0 / 6.0 + 8.0 / 72.0 + TERM), "{w}");
+}
+
+/// As the census read it on typed text (2026-12-10): the end of a text that holds a character measures as one space whether a line feed
+/// ends it or not, the space of the face and size of the run that holds the last character. In `Em` at 12 pt `abc` is 0.5 inch, and with the
+/// margins of 4 pt and the space of one em `TEXTWIDTH` is 0.777778 with or without the feed. A text that ends in a run of 24 pt ends in a space
+/// of 24 pt (1/3 inch). Empty text is the margins alone. Naive (the rule until then): no space without a final line feed, 0.611111.
+#[test]
+fn measure_the_end_of_a_text_measures_as_a_space_with_or_without_a_line_feed() {
+    let m = 8.0 / 72.0;
+    let with_feed = width(shape("abc\n", 12.0), "TEXTWIDTH(TheText)");
+    let without = width(shape("abc", 12.0), "TEXTWIDTH(TheText)");
+    assert!(near(without, 0.5 + 1.0 / 6.0 + m + TERM), "no final line feed: {without}");
+    assert!(near(without, with_feed), "the same with a final line feed: {without} against {with_feed}");
+    let two_sizes = |s: ShapeBuilder| {
+        s.text_parts(vec![TextPart::Cp(0), TextPart::Pp(0), TextPart::Chars(Arc::from("ab")), TextPart::Cp(1), TextPart::Chars(Arc::from("c"))])
+            .row_cell("Character", None, RowKey::Ix(1), "Font", "Em")
+            .row_cell("Character", None, RowKey::Ix(1), "Size", &pt(24.0).to_string())
+    };
+    let w = width(two_sizes(shape("", 12.0)), "TEXTWIDTH(TheText)");
+    assert!(near(w, 2.0 * pt(12.0) + pt(24.0) + pt(24.0) + m + TERM), "the space of the last run, 24 pt: {w}");
+    assert!(near(width(shape("", 12.0), "TEXTWIDTH(TheText)"), m), "empty text is the margins alone");
+    // A text that is only a field that shows characters ends in a space too.
+    let field = shape("", 12.0).text_parts(vec![TextPart::Cp(0), TextPart::Pp(0), TextPart::Fld { ix: 0, text: Arc::from("12") }]);
+    assert!(near(width(field, "TEXTWIDTH(TheText)"), 3.0 / 6.0 + m + TERM), "two digits and the space");
+}
+
+/// The census's reading of `TEXTWIDTH(TheText)` on a rectangle in Calibri Bold 12 pt with margins of 4 pt, the texts typed (no line feed), 2026-12-10:
+/// `Customer` 0.8191, `Customers` 0.8856, `Customerservice` 1.3022 and `service` 0.6319 inch, and `service` 0.1111 less with the side margins 0. The
+/// face here has the advances of Carlito Bold, Calibri Bold's open twin, for the letters these use, in its 2,048 units to the em: the space is 463 of
+/// them, 0.0377 inch at 12 pt, and every number is the margins, the advances and that space. Without the space each is 0.0377 inch short.
+#[test]
+fn measure_the_census_texts_in_calibri_bolds_widths() {
+    let mut face = SynthFont::new("Census").styled("Bold");
+    face.units_per_em = 2048;
+    for (ch, advance) in [
+        ('C', 1084),
+        ('u', 1099),
+        ('s', 817),
+        ('t', 710),
+        ('o', 1101),
+        ('m', 1666),
+        ('e', 1031),
+        ('r', 728),
+        ('v', 969),
+        ('i', 503),
+        ('c', 857),
+        (' ', 463),
+    ] {
+        face = face.advance(ch, advance);
+    }
+    let fonts = || Fonts::new(db_of(std::slice::from_ref(&face)));
+    let typed = |text: &str, side: f64| {
+        ShapeBuilder::new(1)
+            .text_parts(parts(text))
+            .row_cell("Character", None, RowKey::Ix(0), "Font", "Census")
+            .row_cell("Character", None, RowKey::Ix(0), "Style", "1")
+            .row_cell("Character", None, RowKey::Ix(0), "Size", &pt(12.0).to_string())
+            .cell("LeftMargin", &pt(side).to_string())
+            .cell("RightMargin", &pt(side).to_string())
+    };
+    let measure = |shape: ShapeBuilder| match run(shape, "TEXTWIDTH(TheText)", fonts()) {
+        Value::Number(q) => q.stored,
+        other => panic!("{other:?}"),
+    };
+    for (text, read) in [("Customer", 0.8191), ("Customers", 0.8856), ("Customerservice", 1.3022), ("service", 0.6319)] {
+        let w = measure(typed(text, 4.0));
+        assert!((w - read).abs() < 1e-4, "{text}: {w} against the census's {read}");
+    }
+    let bare = measure(typed("service", 0.0));
+    assert!((bare - (0.6319 - 0.1111)).abs() < 1e-4, "service with no side margins: {bare}");
 }
 
 /// Empty text, 12 pt, `SpLine` -1.2, margins 4 pt, on a 1:1 page: `TEXTHEIGHT` 0.311111, not 0.111111 for zero
@@ -170,9 +240,10 @@ fn measure_the_small_term_sits_inside_the_scale_for_text_that_holds_a_character(
     assert!(exactly(height, (0.2 + m + TERM) * 10.0), "{height}");
     assert!(!exactly(height, (0.2 + m) * 10.0 + TERM), "the term after the scale gives 3.1111611: {height}");
     assert!(!exactly(height, (0.2 + m) * 10.0), "no term gives 3.1111111: {height}");
+    // The width: three em and the space the end of the text measures as, with the margins and the term.
     let width = cell_value(&with_text, "Wide");
-    assert!(exactly(width, (0.5 + m + TERM) * 10.0), "{width}");
-    assert!(!exactly(width, (0.5 + m) * 10.0 + TERM), "{width}");
+    assert!(exactly(width, (0.5 + 1.0 / 6.0 + m + TERM) * 10.0), "{width}");
+    assert!(!exactly(width, (0.5 + 1.0 / 6.0 + m) * 10.0 + TERM), "{width}");
     // Empty text: the margins and one line, with no term.
     let empty = scaled_page(local(""), ("1", "10"));
     assert!(exactly(cell_value(&empty, "TxtHeight"), (0.2 + m) * 10.0), "{}", cell_value(&empty, "TxtHeight"));
@@ -257,7 +328,8 @@ fn the_small_term_is_in_the_formulas_an_instance_inherits_too() {
         let h = cell_value(&doc, "TxtHeight");
         assert!(exactly(h, (0.2 + m + term) * 10.0), "{text:?}: {h}");
         let w = value_at(&doc, w_cell());
-        let advances = if text.is_empty() { 0.0 } else { 0.5 };
+        // Three em and the space the end of the text measures as.
+        let advances = if text.is_empty() { 0.0 } else { 0.5 + 1.0 / 6.0 };
         assert!(exactly(w, (advances + 2.0 * pt(4.0) + term) * 10.0), "{text:?}: {w}");
     }
 }
@@ -275,6 +347,38 @@ fn a_reference_that_is_not_the_text_is_value() {
     assert!(matches!(run(shape("a", 12.0), "TEXTHEIGHT(TheText)", em()), Value::Number(_)));
 }
 
+/// TEXTWIDTH accepts a text literal, and the reference reads it as 0 in the drawing default unit (a census reading, 2026-12-10).
+#[test]
+fn textwidth_of_a_text_literal_is_zero() {
+    match run(shape("a", 12.0), "TEXTWIDTH(\"Customer\")", em()) {
+        Value::Number(q) => {
+            assert_eq!(q.stored, 0.0);
+            assert_eq!(q.unit, diacraft_units::Unit::DrawingDefault);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The same with a `maximumWidth`: the reference reads 0 too.
+#[test]
+fn textwidth_of_a_text_literal_with_a_width_is_zero() {
+    match run(shape("a", 12.0), "TEXTWIDTH(\"Customer\", 2)", em()) {
+        Value::Number(q) => {
+            assert_eq!(q.stored, 0.0);
+            assert_eq!(q.unit, diacraft_units::Unit::DrawingDefault);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A reference that is not `TheText` is still `#VALUE!`, and `TheText` still measures the shape's text.
+#[test]
+fn textwidth_still_refuses_other_references_and_measures_the_text() {
+    assert_eq!(run(shape("a", 12.0), "TEXTWIDTH(Width)", em()), Value::Error(diacraft_calc::CellError::Value));
+    let w = width(shape("Customer", 12.0), "TEXTWIDTH(TheText)");
+    assert!(w > 0.0, "{w}");
+}
+
 /// Three words of three em at 12 pt, and a limit on the block's width (margins in it).
 /// Width 2.0 holds the line (1.8333 inch of text), 1.2 + margins holds two words (1.1667), and 0.6 + margins one word to a line.
 #[test]
@@ -284,11 +388,11 @@ fn a_limit_wraps_the_text_and_the_height_counts_the_lines() {
     assert!(near(height(2.0), 0.2 + m + TERM), "{}", height(2.0));
     assert!(near(height(1.2 + m), 0.4 + m + TERM), "{}", height(1.2 + m));
     assert!(near(height(0.6 + m), 0.6 + m + TERM), "{}", height(0.6 + m));
-    // The width is the longest line that fits: "aaa bbb" without its trailing space.
+    // The width is the longest line that fits: "aaa bbb" without its trailing space, and the space the end of the text measures as.
     let w = width(shape("aaa bbb ccc", 12.0), &format!("TEXTWIDTH(TheText,{})", 1.2 + m));
-    assert!(near(w, 7.0 / 6.0 + m + TERM), "{w}");
+    assert!(near(w, 7.0 / 6.0 + 1.0 / 6.0 + m + TERM), "{w}");
     // With no limit the text is one line.
-    assert!(near(width(shape("aaa bbb ccc", 12.0), "TEXTWIDTH(TheText)"), 11.0 / 6.0 + m + TERM), "unlimited");
+    assert!(near(width(shape("aaa bbb ccc", 12.0), "TEXTWIDTH(TheText)"), 11.0 / 6.0 + 1.0 / 6.0 + m + TERM), "unlimited");
     assert!(near(width(shape("aaa bbb ccc", 12.0), "TEXTHEIGHT(TheText)"), 0.2 + m + TERM), "unlimited");
     // The block's own width is a limit the same way: TEXTHEIGHT(TheText, TxtWidth) is the height the block draws.
     let own = |s: ShapeBuilder| s.cell("TxtWidth", &(1.2 + m).to_string());
@@ -332,15 +436,15 @@ fn lines_paragraphs_and_spacing_stack_as_the_block_does() {
     assert!(near(w, 2.0 * pt(12.0) + 2.0 * pt(8.0) + pt(8.0) + m + TERM), "{w}");
 }
 
-/// `FontScale` widens every letter and `Letterspace` adds to each; `Case` capitals do not change a width in a face of one advance;
-/// a text of fields counts the field's displayed characters.
+/// `FontScale` widens every letter and `Letterspace` adds to each, the space the end of the text measures as too; `Case`
+/// capitals do not change a width in a face of one advance; a text of fields counts the field's displayed characters.
 #[test]
 fn font_scale_letterspace_and_fields_are_measured_as_drawn() {
     let m = 8.0 / 72.0;
     let scaled = |s: ShapeBuilder| s.row_cell("Character", None, RowKey::Ix(0), "FontScale", "2");
-    assert!(near(width(scaled(shape("abc", 12.0)), "TEXTWIDTH(TheText)"), 2.0 * 0.5 + m + TERM));
+    assert!(near(width(scaled(shape("abc", 12.0)), "TEXTWIDTH(TheText)"), 2.0 * (0.5 + 1.0 / 6.0) + m + TERM));
     let spaced = |s: ShapeBuilder| s.row_cell("Character", None, RowKey::Ix(0), "Letterspace", &pt(1.0).to_string());
-    assert!(near(width(spaced(shape("abc", 12.0)), "TEXTWIDTH(TheText)"), 0.5 + 3.0 * pt(1.0) + m + TERM));
+    assert!(near(width(spaced(shape("abc", 12.0)), "TEXTWIDTH(TheText)"), 0.5 + 1.0 / 6.0 + 4.0 * pt(1.0) + m + TERM));
     let field = |s: ShapeBuilder| {
         s.text_parts(vec![
             TextPart::Cp(0),
@@ -369,8 +473,9 @@ fn an_instance_measures_its_masters_text() {
         )
     };
     let own_row = |s: ShapeBuilder| s.row_inh("Field", None, RowKey::Ix(0), "Value", Some("1234"));
-    // The characters the instance shows: `abc` and a line feed of the master's text, the master's `12` where the instance holds no row, and its own `1234`.
-    for (master, own, chars) in [(master_shape, false, 4.0), (field_shape(), false, 2.0), (field_shape(), true, 4.0)] {
+    // The characters the instance shows: `abc` and a line feed of the master's text, the master's `12` where the instance holds no row, and its own `1234`,
+    // each with the space the end of the text measures as.
+    for (master, own, chars) in [(master_shape, false, 4.0), (field_shape(), false, 3.0), (field_shape(), true, 5.0)] {
         let mut instance = ShapeBuilder::new(1)
             .master(1)
             .row_cell("Character", None, RowKey::Ix(0), "Font", "Em")
@@ -585,15 +690,16 @@ fn a_limit_between_a_lines_width_and_its_width_with_the_trailing_space_keeps_the
     };
     let m = 8.0 / 72.0;
     let (first, space, line) = (6659.0 / 6000.0, 228.0 / 6000.0, 0.2);
+    // `TEXTWIDTH` adds the space the end of the text measures as, the same space of 228 units.
     for limit in [m + first + 1e-4, m + first + space / 2.0, m + first + space - 1e-4, m + first + space + 1e-4] {
         let w = value(format!("TEXTWIDTH(TheText,{limit})"));
-        assert!(near(w, m + first + TERM), "limit {limit}: the widest line is `Order received`: {w}");
+        assert!(near(w, m + first + space + TERM), "limit {limit}: the widest line is `Order received`: {w}");
         let h = value(format!("TEXTHEIGHT(TheText,{limit})"));
         assert!(near(h, m + 2.0 * line + TERM), "limit {limit}: two lines: {h}");
     }
     // Just below the first line's width it is `Order`, `received and` and `payment`.
     let limit = m + first - 1e-4;
-    assert!(near(value(format!("TEXTWIDTH(TheText,{limit})")), m + 5667.0 / 6000.0 + TERM));
+    assert!(near(value(format!("TEXTWIDTH(TheText,{limit})")), m + 5667.0 / 6000.0 + space + TERM));
     assert!(near(value(format!("TEXTHEIGHT(TheText,{limit})")), m + 3.0 * line + TERM));
 }
 
@@ -611,6 +717,8 @@ fn calibri_is_measured_in_carlito_where_the_machine_has_it() {
     }
     let size = pt(10.0);
     let sum: f64 = letters.iter().map(|c| carlito.advance(carlito.glyph_for(*c)) / carlito.units_per_em() * size).sum();
+    // The end of the text measures as Carlito's space.
+    let space = carlito.advance(carlito.glyph_for(' ')) / carlito.units_per_em() * size;
     let s = ShapeBuilder::new(1).text_parts(parts("Hello")).row_cell("Character", None, RowKey::Ix(0), "Font", "Calibri").row_cell(
         "Character",
         None,
@@ -623,7 +731,7 @@ fn calibri_is_measured_in_carlito_where_the_machine_has_it() {
     let mut ctx = EvalCtx::new(options(on_machine), Budget::default());
     let outcome = Evaluator::new(&doc, &mut ctx).evaluate_cell(&at);
     let Value::Number(q) = outcome.raw else { panic!("not a number") };
-    assert!((q.stored - (sum + TERM)).abs() < 1e-6, "{} against {}", q.stored, sum + TERM);
+    assert!((q.stored - (sum + space + TERM)).abs() < 1e-6, "{} against {}", q.stored, sum + space + TERM);
     assert!(!outcome.stand_in, "Carlito is Calibri's twin");
 }
 
@@ -905,9 +1013,9 @@ fn vertical_text_measures_as_text_across_in_the_shapes_own_axes() {
     assert!(near(w, 0.5 + 1.0 / 6.0 + 3.0 / 72.0 + TERM), "{w}");
     let h = width(down("abc\n"), "TEXTHEIGHT(TheText,2 in)");
     assert!(near(h, 0.2 + 8.0 / 72.0 + TERM), "{h}");
-    // Two paragraphs are two lines: the longer is the width, and the height is both.
+    // Two paragraphs are two lines: the longer is the width, with the space the end of the text measures as, and the height is both.
     let w = width(down("abc\nde"), "TEXTWIDTH(TheText)");
-    assert!(near(w, 0.5 + 3.0 / 72.0 + TERM), "{w}");
+    assert!(near(w, 0.5 + 1.0 / 6.0 + 3.0 / 72.0 + TERM), "{w}");
     let h = width(down("abc\nde"), "TEXTHEIGHT(TheText,2 in)");
     assert!(near(h, 0.4 + 8.0 / 72.0 + TERM), "{h}");
 }
@@ -935,10 +1043,10 @@ fn an_empty_vertical_text_block_sized_by_its_measures_is_one_line_wide_and_nothi
     let scaled = scaled_page(block(""), ("1", "4"));
     let (w, h) = (cell_value(&scaled, "TxtWidth"), cell_value(&scaled, "TxtHeight"));
     assert!(exactly(w, 0.8) && exactly(h, 0.0), "empty at 1:4: TxtWidth {w}, TxtHeight {h}");
-    // A text of three em: its line is the height of the block, and its one line the width.
+    // A text of three em: its line and the space its end measures as are the height of the block, and its one line the width.
     let three = scaled_page(block("abc"), ("1", "1"));
     let (w, h) = (cell_value(&three, "TxtWidth"), cell_value(&three, "TxtHeight"));
-    assert!(exactly(h, 0.5 + TERM), "abc: TxtHeight {h}");
+    assert!(exactly(h, 0.5 + 1.0 / 6.0 + TERM), "abc: TxtHeight {h}");
     assert!(exactly(w, 0.2 + TERM), "abc: TxtWidth {w}");
 }
 
@@ -1032,4 +1140,92 @@ fn faces_given_on_demand_are_asked_for_only_when_a_text_is_measured() {
     let Value::Number(q) = v else { panic!("{v:?}") };
     assert!(near(q.stored, 0.5 + 1.0 / 6.0 + 8.0 / 72.0 + TERM), "the faces it was given measured: {q:?}");
     assert!(asked.load(Ordering::SeqCst) >= 1, "a measure asks for them");
+}
+
+// ---- a `Font` of 0 names no face ---------------------------------------
+
+/// The line of issue #39: 23 characters.
+const CARD_LINE: &str = "Front Panel Module Card";
+
+/// Two bold faces that a width tells apart, each with every printable ASCII character at one advance: the default one, `Carlito`, and the one the
+/// root style names, `Arial`. At 12 pt [`CARD_LINE`] is 1.729 inch at 451 units and 1.970 inch at 514, the widths of the open faces of those names.
+fn default_and_arial() -> FontDb {
+    let face = |name: &str, advance: u16| SynthFont::new(name).styled("Bold").ascii(advance);
+    db_of(&[face("Carlito", 451), face("Arial", 514)])
+}
+
+/// A box 1.85 inch wide with no margins, showing [`CARD_LINE`] in one bold run of 12 pt whose `Font` cell is `font` (`None`: no such cell).
+fn card(font: Option<&str>) -> ShapeBuilder {
+    let shape = ShapeBuilder::new(1)
+        .text_parts(parts(CARD_LINE))
+        .cell("Width", "1.85")
+        .cell("LeftMargin", "0")
+        .cell("RightMargin", "0")
+        .cell("TopMargin", "0")
+        .cell("BottomMargin", "0")
+        .row_cell("Character", None, RowKey::Ix(0), "Style", "1")
+        .row_cell("Character", None, RowKey::Ix(0), "Size", &pt(12.0).to_string())
+        .row_cell("Paragraph", None, RowKey::Ix(0), "SpLine", "-1.2")
+        .row_cell("Paragraph", None, RowKey::Ix(0), "HorzAlign", "0");
+    match font {
+        Some(font) => shape.row_cell("Character", None, RowKey::Ix(0), "Font", font),
+        None => shape,
+    }
+}
+
+/// A drawing whose root style names `Arial`.
+fn arial_root() -> DocBuilder {
+    DocBuilder::new().root(|r| r.row_cell("Character", None, RowKey::Ix(0), "Font", "Arial"))
+}
+
+/// What `formula` comes to on `shape`, put on a page of `doc` whose font table lists `Arial` alone, in the faces [`default_and_arial`].
+fn measured(doc: DocBuilder, shape: ShapeBuilder, formula: &str) -> f64 {
+    let shape = shape.row_formula("User", None, RowKey::name("Probe"), "Value", formula, "0");
+    let mut doc = doc.page(1, PageBuilder::new().cell("PageScale", "1").cell("DrawingScale", "1").shape(shape)).build();
+    Arc::make_mut(&mut doc.fonts).push(FaceName { name_u: Arc::from("Arial"), raw: Default::default(), ext: Default::default() });
+    let at = CellAddress::new(SheetRef::Shape(ShapeRef::top(Owner::Page(1), 0)), probe_addr());
+    let mut ctx = EvalCtx::new(options(Fonts::new(default_and_arial())), Budget::default());
+    match Evaluator::new(&doc, &mut ctx).evaluate(&at) {
+        Value::Number(q) => q.stored,
+        other => panic!("`{formula}`: {other:?}"),
+    }
+}
+
+/// Issue #39: a `Font` of 0 or empty names no face, so the run is measured in the default face, as the same run whose `Font` names that
+/// face is, and not in the root style's `Arial`. The line then fits the 1.85 inch box, which the root's face breaks in two.
+#[test]
+fn a_font_of_0_measures_in_the_default_face_and_not_the_root_styles() {
+    let default = default_and_arial().default_family().expect("a default face");
+    assert_eq!(default, "Carlito");
+    let width = |font: Option<&str>| measured(arial_root(), card(font), "TEXTWIDTH(TheText)");
+    let height = |font: Option<&str>| measured(arial_root(), card(font), "TEXTHEIGHT(TheText,1.85 in)");
+    // The advances, 1.729 inch, and the space the end of the text measures as: 451 units at 12 pt in these faces.
+    let named = width(Some(&default));
+    assert!((named - (1.729 + 451.0 / 6000.0)).abs() < 0.005, "{named}");
+    assert!(width(Some("Arial")) > 1.85, "the root's face does not fit the box");
+    assert!(height(Some("Arial")) > 1.5 * height(Some(&default)), "it takes two lines, and the default one");
+    for none in ["0", ""] {
+        let w = width(Some(none));
+        assert!(near(w, named), "`Font` {none:?}: {w} against {named} for the default face by name");
+        let h = height(Some(none));
+        assert!(near(h, height(Some(&default))), "`Font` {none:?}: one line, not {h}");
+    }
+    // A shape with no `Font` cell at all still inherits the root style's.
+    assert!(near(width(None), width(Some("Arial"))), "{}", width(None));
+}
+
+/// Holds wherever the 0 comes from: the shape's style, its master or the root style itself.
+#[test]
+fn a_font_of_0_that_a_run_inherits_measures_in_the_default_face() {
+    let default = measured(arial_root(), card(Some("Carlito")), "TEXTWIDTH(TheText)");
+    let styled =
+        arial_root().style(2, StyleBuilder::new().name("Quiet").links(None, None, Some(0)).row_cell("Character", None, RowKey::Ix(0), "Font", "0"));
+    let from_style = measured(styled, card(None).links(None, None, Some(2)), "TEXTWIDTH(TheText)");
+    assert!(near(from_style, default), "from the style: {from_style} against {default}");
+    let mastered = arial_root().master(1, MasterBuilder::new().shape(card(Some("0"))));
+    let from_master = measured(mastered, ShapeBuilder::new(1).master(1), "TEXTWIDTH(TheText)");
+    assert!(near(from_master, default), "from the master: {from_master} against {default}");
+    let rooted = DocBuilder::new().root(|r| r.row_cell("Character", None, RowKey::Ix(0), "Font", "0"));
+    let from_root = measured(rooted, card(None), "TEXTWIDTH(TheText)");
+    assert!(near(from_root, default), "from the root: {from_root} against {default}");
 }

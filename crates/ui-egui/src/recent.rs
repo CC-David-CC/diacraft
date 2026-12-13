@@ -30,6 +30,7 @@ use egui::{Color32, CornerRadius, FontId, Key, Rect, Sense, Stroke, StrokeKind, 
 use serde_json::{Map, Value, json};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::icons::{self, Base, Icon};
 use crate::recent_menu::RowList;
 use crate::theme::{self, Tokens, size};
@@ -176,7 +177,7 @@ impl DiacraftApp {
 
     /// Opens the File view on its Open page with Recent chosen and the first row focused (`window.openView`, Ctrl+O).
     pub(crate) fn show_open_page(&mut self) {
-        self.ui.new_page.detail = None;
+        self.ui.new_page.close_detail();
         self.ui.backstage = Some(crate::state::BackstagePage::Open);
         self.ui.open_place = crate::state::OpenPlace::Recent;
         self.ui.recent_focus_first = true;
@@ -207,8 +208,10 @@ impl DiacraftApp {
                 if tab == chosen {
                     ui.painter().hline(r.x_range().shrink(6.0), r.bottom() - 1.5, Stroke::new(3.0, t.accent));
                 }
-                self.note(format!("{prefix}.tab.{name}"), r, true);
-                if resp.on_hover_text(name).clicked() {
+                let element = format!("{prefix}.tab.{name}");
+                self.keytips_row(&element, resp.id, true);
+                self.note(element, r, true);
+                if resp.menu_tip(name).clicked() {
                     now = tab;
                 }
             }
@@ -236,8 +239,10 @@ impl DiacraftApp {
                 resp.scroll_to_me(None);
             }
             self.paint_row(ui, t, r, row, &resp);
-            self.note(format!("{prefix}.row.{n}"), r, true);
-            let resp = resp.on_hover_text(shown(&row.path, TOOLTIP_CHARS));
+            let element = format!("{prefix}.row.{n}");
+            self.keytips_row(&element, id, true);
+            self.note(element, r, true);
+            let resp = resp.menu_tip(shown(&row.path, TOOLTIP_CHARS));
             if resp.clicked() {
                 opened = Some(row.path.clone());
             }
@@ -327,8 +332,8 @@ impl DiacraftApp {
         let more = ui.add(egui::Button::new(egui::RichText::new("More drawings").font(theme::font(size::LABEL + 1.0)).color(t.accent)).frame(false));
         widgets::name_button(&more, true, "More drawings");
         self.note("home.recent.more", more.rect, true);
-        if more.on_hover_text("All the recent drawings, on the Open page").clicked() {
-            self.ui.new_page.detail = None;
+        if more.menu_tip("All the recent drawings, on the Open page").clicked() {
+            self.ui.new_page.close_detail();
             self.ui.backstage = Some(crate::state::BackstagePage::Open);
             self.ui.open_place = crate::state::OpenPlace::Recent;
         }
@@ -417,7 +422,7 @@ impl DiacraftApp {
         let resp = ui.add_enabled(enabled, button.min_size(vec2(110.0, 30.0)));
         widgets::name_button(&resp, enabled, "Browse");
         self.note("open.browse", resp.rect, enabled);
-        if resp.on_hover_text(widgets::tip("Browse for a drawing with the Open dialog (Ctrl+F12)", enabled)).clicked() {
+        if resp.menu_tip(widgets::tip("Browse for a drawing with the Open dialog (Ctrl+F12)", enabled)).clicked() {
             let ctx = ui.ctx().clone();
             self.pick_and_open(&ctx);
         }

@@ -1,6 +1,6 @@
 //! `diacraft-cli export`: the binary, run over drawings built in code (`diacraft-testkit`), and the files it writes.
 
-use diacraft_testkit::package::{PageSpec, VsdxBuilder, shape};
+use diacraft_testkit::package::{PageSpec, VsdxBuilder, shape, web_page_drawing};
 
 use crate::{TempDir, cli, json_lines, s, text};
 
@@ -44,6 +44,23 @@ fn drawing_saying(font: &str, words: &str) -> Vec<u8> {
 
 fn be32(bytes: &[u8], at: usize) -> u32 {
     u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+#[test]
+fn export_and_convert_keep_unicode_line_breaks_in_the_path_inside_one_json_record() {
+    let dir = TempDir::new("export-json-line");
+    let drawing = dir.write("d.vsdx", &drawing());
+    for (command, name) in [("export", "a\u{2028}b\u{2029}c.svg"), ("convert", "a\u{2028}b\u{2029}c.diacraft")] {
+        let out = dir.path(name);
+        let run = cli(&[command, s(&drawing), "--out", s(&out)], None);
+        assert!(run.status.success(), "{}", text(&run.stderr));
+        let stdout = text(&run.stdout);
+        assert!(!stdout.contains(['\u{2028}', '\u{2029}']), "{command} broke JSON line framing");
+        let lines = json_lines(&run.stdout);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["out"], s(&out));
+        assert!(out.is_file());
+    }
 }
 
 #[test]
@@ -329,4 +346,58 @@ fn an_export_with_no_page_draws_page_1_and_page_n_counts_the_foreground_pages_fi
     let run = cli(&["convert", s(&drawing), "--out", s(&picture)], None);
     assert!(run.status.success(), "{}", text(&run.stderr));
     assert_eq!(json_lines(&run.stdout)[0]["page"]["name"], "Main");
+}
+
+/// The file: `export plan.vsdx --out plan.html` writes every page as one web page, prints one line that says what it wrote, and exits 0.
+#[test]
+fn a_web_page_is_written_with_every_page_and_the_line_says_the_pages_and_the_links() {
+    let dir = TempDir::new("export-html");
+    let drawing = dir.write("plan.vsdx", &web_page_drawing());
+    let out = dir.path("plan.html");
+    let run = cli(&["export", s(&drawing), "--out", s(&out)], None);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let lines = json_lines(&run.stdout);
+    assert_eq!(lines.len(), 1);
+    let r = &lines[0];
+    assert_eq!(r["format"], "html");
+    assert_eq!(r["out"], s(&out));
+    assert_eq!(r["pages"], serde_json::json!([{"id": 1, "name": "Ground"}, {"id": 2, "name": "First"}]));
+    assert_eq!(r["links"], serde_json::json!({"written": 2, "refused": 1}));
+    assert_eq!((r["data_rows"].as_u64(), r["data_rows_left_out"].as_u64()), (Some(1), Some(0)));
+    let file = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(r["bytes"].as_u64(), Some(file.len() as u64));
+    assert!(file.starts_with("<!DOCTYPE html>") && file.contains("<title>plan</title>") && file.contains("<h1>plan</h1>"));
+    assert!(file.contains("<a href=\"https://example.org/a?b=1\"") && file.contains("<a href=\"#page-2\""));
+    assert!(file.contains("<tr><td>Room A</td><td>Area</td><td>12 m²</td></tr>"));
+    for forbidden in ["<script", "<iframe", "<object", "<embed", "<link", "<?xml", "javascript:"] {
+        assert!(!file.contains(forbidden), "{forbidden}");
+    }
+    assert_eq!(std::fs::read_dir(dir.path("")).unwrap().count(), 2, "the drawing and the page, no other file");
+}
+
+/// `--page N` is one page (its number counts the foreground pages first), `--text outlines` leaves no text element, and a mistake is status 2 with nothing written.
+#[test]
+fn a_web_page_takes_one_page_and_the_text_option_and_refuses_the_choices_of_a_picture() {
+    let dir = TempDir::new("export-html-options");
+    let drawing = dir.write("plan.vsdx", &web_page_drawing());
+    let out = dir.path("one.html");
+    let run = cli(&["export", s(&drawing), "--page", "2", "--text", "outlines", "--out", s(&out)], None);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(json_lines(&run.stdout)[0]["pages"], serde_json::json!([{"id": 2, "name": "First"}]));
+    let file = std::fs::read_to_string(&out).unwrap();
+    assert!(!file.contains("<nav") && !file.contains("<text") && file.matches("<section ").count() == 1);
+    let none = dir.path("none.html");
+    for args in [vec!["export", s(&drawing), "--out", s(&none), "--dpi", "96"], vec!["export", s(&drawing), "--out", s(&none), "--transparent"]] {
+        let run = cli(&args, None);
+        assert_eq!(run.status.code(), Some(2), "{args:?}: {}", text(&run.stderr));
+    }
+    // A page the drawing does not have is a failure in words, and nothing is written.
+    let run = cli(&["export", s(&drawing), "--page", "9", "--out", s(&none)], None);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run.stderr));
+    assert!(text(&run.stderr).contains("there is no page 9"), "{}", text(&run.stderr));
+    assert!(!none.exists());
+    // `convert` does not write a web page.
+    let run = cli(&["convert", s(&drawing), "--out", s(&none)], None);
+    assert_eq!(run.status.code(), Some(2), "{}", text(&run.stderr));
+    assert!(!none.exists());
 }

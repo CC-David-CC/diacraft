@@ -14,6 +14,32 @@ pub(crate) enum StopWhat {
     Position,
 }
 
+/// A cell of the effects a theme answers (21 cells; `theme_effects.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    GlowColour,
+    GlowTrans,
+    GlowSize,
+    ReflectionBlur,
+    ReflectionDist,
+    ReflectionSize,
+    ReflectionTrans,
+    SoftEdges,
+    SketchAmount,
+    SketchEnabled,
+    SketchFillChange,
+    SketchLineChange,
+    SketchLineWeight,
+    BevelTopType,
+    BevelTopWidth,
+    BevelTopHeight,
+    BevelContourColour,
+    BevelContourSize,
+    BevelMaterial,
+    BevelLightingType,
+    BevelLightingAngle,
+}
+
 /// A property, in the sense the evaluator answers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum P {
@@ -62,7 +88,9 @@ pub(crate) enum P {
     ShadowBlur,
     LatinFont,
     TextStyle,
-    /// A name of the table that this evaluator does not compute from a theme (bevel, glow, reflection, soft edges, sketch, the other fonts).
+    /// A glow, reflection, soft edge, bevel or sketch property.
+    Effect(Effect),
+    /// A name of the table that this evaluator does not compute from a theme (the other two fonts, `UseGroupGradient`).
     Other,
 }
 
@@ -130,29 +158,29 @@ const NAMES: &[(&str, P)] = &[
     ("AsianFont", P::Other),
     ("ComplexFont", P::Other),
     ("UseGroupGradient", P::Other),
-    ("BevelTopType", P::Other),
-    ("BevelTopWidth", P::Other),
-    ("BevelTopHeight", P::Other),
-    ("BevelContourColor", P::Other),
-    ("BevelContourSize", P::Other),
-    ("BevelLightingAngle", P::Other),
-    ("BevelMaterial", P::Other),
-    ("BevelLighting", P::Other),
-    ("BevelLightingType", P::Other),
-    ("GlowSize", P::Other),
-    ("GlowColor", P::Other),
-    ("GlowColorTrans", P::Other),
-    ("GlowTransparency", P::Other),
-    ("ReflectionBlur", P::Other),
-    ("ReflectionDist", P::Other),
-    ("ReflectionSize", P::Other),
-    ("ReflectionTrans", P::Other),
-    ("SoftEdgesSize", P::Other),
-    ("SketchAmount", P::Other),
-    ("SketchEnabled", P::Other),
-    ("SketchFillChange", P::Other),
-    ("SketchLineChange", P::Other),
-    ("SketchLineWeight", P::Other),
+    ("BevelTopType", P::Effect(Effect::BevelTopType)),
+    ("BevelTopWidth", P::Effect(Effect::BevelTopWidth)),
+    ("BevelTopHeight", P::Effect(Effect::BevelTopHeight)),
+    ("BevelContourColor", P::Effect(Effect::BevelContourColour)),
+    ("BevelContourSize", P::Effect(Effect::BevelContourSize)),
+    ("BevelLightingAngle", P::Effect(Effect::BevelLightingAngle)),
+    ("BevelMaterial", P::Effect(Effect::BevelMaterial)),
+    ("BevelLighting", P::Effect(Effect::BevelLightingType)),
+    ("BevelLightingType", P::Effect(Effect::BevelLightingType)),
+    ("GlowSize", P::Effect(Effect::GlowSize)),
+    ("GlowColor", P::Effect(Effect::GlowColour)),
+    ("GlowColorTrans", P::Effect(Effect::GlowTrans)),
+    ("GlowTransparency", P::Effect(Effect::GlowTrans)),
+    ("ReflectionBlur", P::Effect(Effect::ReflectionBlur)),
+    ("ReflectionDist", P::Effect(Effect::ReflectionDist)),
+    ("ReflectionSize", P::Effect(Effect::ReflectionSize)),
+    ("ReflectionTrans", P::Effect(Effect::ReflectionTrans)),
+    ("SoftEdgesSize", P::Effect(Effect::SoftEdges)),
+    ("SketchAmount", P::Effect(Effect::SketchAmount)),
+    ("SketchEnabled", P::Effect(Effect::SketchEnabled)),
+    ("SketchFillChange", P::Effect(Effect::SketchFillChange)),
+    ("SketchLineChange", P::Effect(Effect::SketchLineChange)),
+    ("SketchLineWeight", P::Effect(Effect::SketchLineWeight)),
 ];
 
 /// The property a name is, or `None` for a name that is not in the table (`#VALUE!`).
@@ -222,6 +250,27 @@ const CELLS: &[(Option<&str>, &str, P)] = &[
     (None, "EndArrow", P::LineEnd),
     (None, "EndArrowSize", P::LineEndSize),
     (None, "LineColorTrans", P::LineTrans),
+    (None, "GlowColor", P::Effect(Effect::GlowColour)),
+    (None, "GlowColorTrans", P::Effect(Effect::GlowTrans)),
+    (None, "GlowSize", P::Effect(Effect::GlowSize)),
+    (None, "ReflectionBlur", P::Effect(Effect::ReflectionBlur)),
+    (None, "ReflectionDist", P::Effect(Effect::ReflectionDist)),
+    (None, "ReflectionSize", P::Effect(Effect::ReflectionSize)),
+    (None, "ReflectionTrans", P::Effect(Effect::ReflectionTrans)),
+    (None, "SoftEdgesSize", P::Effect(Effect::SoftEdges)),
+    (None, "SketchAmount", P::Effect(Effect::SketchAmount)),
+    (None, "SketchEnabled", P::Effect(Effect::SketchEnabled)),
+    (None, "SketchFillChange", P::Effect(Effect::SketchFillChange)),
+    (None, "SketchLineChange", P::Effect(Effect::SketchLineChange)),
+    (None, "SketchLineWeight", P::Effect(Effect::SketchLineWeight)),
+    (None, "BevelTopType", P::Effect(Effect::BevelTopType)),
+    (None, "BevelTopWidth", P::Effect(Effect::BevelTopWidth)),
+    (None, "BevelTopHeight", P::Effect(Effect::BevelTopHeight)),
+    (None, "BevelContourColor", P::Effect(Effect::BevelContourColour)),
+    (None, "BevelContourSize", P::Effect(Effect::BevelContourSize)),
+    (None, "BevelMaterialType", P::Effect(Effect::BevelMaterial)),
+    (None, "BevelLightingType", P::Effect(Effect::BevelLightingType)),
+    (None, "BevelLightingAngle", P::Effect(Effect::BevelLightingAngle)),
     (Some("Character"), "Color", P::TextColour),
     (Some("Character"), "Font", P::LatinFont),
     (Some("Character"), "Style", P::TextStyle),
@@ -274,33 +323,9 @@ pub(crate) fn mapped_root_cell(name: &str) -> Option<CellAddr> {
     }
 }
 
-/// The root style's cell of a name the table holds and this evaluator does not work out from a theme (the other two fonts, `UseGroupGradient`,
-/// and the effects): the cell of the same name, but for `BevelMaterial` (`BevelMaterialType`), `BevelLighting` (`BevelLightingType`),
-/// `GlowTransparency` (`GlowColorTrans`), `ComplexFont` (`ComplexScriptFont`) and `AsianFont`, which are cells of the first `Character` row.
+/// The root style's cell of a name the table holds and this evaluator does not work out from a theme: `UseGroupGradient` (the cell of the same
+/// name), `ComplexFont` (`ComplexScriptFont`) and `AsianFont`, which are cells of the first `Character` row.
 fn other_root_cell(name: &str) -> Option<CellAddr> {
-    const SAME: &[&str] = &[
-        "UseGroupGradient",
-        "BevelTopType",
-        "BevelTopWidth",
-        "BevelTopHeight",
-        "BevelContourColor",
-        "BevelContourSize",
-        "BevelLightingAngle",
-        "BevelLightingType",
-        "GlowSize",
-        "GlowColor",
-        "GlowColorTrans",
-        "ReflectionBlur",
-        "ReflectionDist",
-        "ReflectionSize",
-        "ReflectionTrans",
-        "SoftEdgesSize",
-        "SketchAmount",
-        "SketchEnabled",
-        "SketchFillChange",
-        "SketchLineChange",
-        "SketchLineWeight",
-    ];
     let character = |cell: &str| CellAddr::in_row("Character", None, RowKey::Ix(0), cell);
     // Compared in place and in any case: a name is not copied to be lower-cased.
     let is = |spelled: &str| name.eq_ignore_ascii_case(spelled);
@@ -310,16 +335,7 @@ fn other_root_cell(name: &str) -> Option<CellAddr> {
     if is("ComplexFont") {
         return Some(character("ComplexScriptFont"));
     }
-    if is("BevelMaterial") {
-        return Some(CellAddr::direct("BevelMaterialType"));
-    }
-    if is("BevelLighting") {
-        return Some(CellAddr::direct("BevelLightingType"));
-    }
-    if is("GlowTransparency") {
-        return Some(CellAddr::direct("GlowColorTrans"));
-    }
-    SAME.iter().find(|n| is(n)).map(|n| CellAddr::direct(n))
+    is("UseGroupGradient").then(|| CellAddr::direct("UseGroupGradient"))
 }
 
 /// The root style's cell that a call naming no property reads, in a cell the table holds and this evaluator does not work out from a theme

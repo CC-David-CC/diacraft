@@ -110,7 +110,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             ["Container Format", "Size"],
             None,
             "ids: array of whole numbers, the containers (a cross-functional frame gives the length to every lane of its structure, in the frame's User.visMargins and each lane's \
-             User.msvSDContainerMargin besides DiaCraft's own row); margin: a number (inches, 0 or more) or text, one of none, narrow, medium or wide (the room kept round the members, 0, 0.1, \
+             User.msvSDContainerMargin); margin: a number (inches, 0 or more) or text, one of none, narrow, medium or wide (the room kept round the members, 0, 0.1, \
              0.25 and 0.5 inches, a container that has it already is not written); \
              page: whole number, optional, the id of the page (default: the first page holding all the shapes)",
             has_document,
@@ -298,13 +298,15 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let (width, height) = (optional_number(p, "width", ID)?.unwrap_or(default.0), optional_number(p, "height", ID)?.unwrap_or(default.1));
     let above = s.id_floor(page);
+    let follow = s.apply_theme_to_new_shapes();
     let added = s.edit(undo_label::ADD_CONTAINER, |doc| {
         let added = container::add(doc, page, Add { style, heading, around: &around, centre: (x * k, y * k), size: (width * k, height * k), above })
             .map_err(|e| e.into_engine(ID))?;
         let mut passed = Vec::new();
         let mut tidy = |doc: &mut diacraft_doc::Document| -> std::result::Result<(), Problem> {
-            // A page that has a theme gives it to the new shape, and the layers take it, in the same undo step; a page with Auto Size on grows to take it in.
-            crate::theme::follow_page_theme(doc, page, added.id)?;
+            // A page that has a theme gives it to the new shape (unless Apply Theme to New Shapes is off), and the layers take it, in the same undo step; a page with Auto Size on grows to
+            // take it in.
+            crate::theme::new_shapes(doc, page, &[added.id], follow)?;
             // A gallery style's container goes on the layer Container, as the reference's does, before the active layers.
             if reference::of(added.style).is_some() {
                 passed = draw::layers::join_named(doc, page, added.id, &[reference::LAYER])?;

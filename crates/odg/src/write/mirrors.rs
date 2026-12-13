@@ -32,7 +32,7 @@ fn attr_of<'a>(el: &'a RawElement, local: &str) -> Option<&'a str> {
 /// The prefix a drawing attribute is written under on the element, and the declaration to add with it when it has none: the element's own name's; for a name with none, one the element
 /// declares for the drawing namespace; else `draw`, or the first of `draw1`, `draw2` and on that no declaration and no attribute of the element uses, declared on it (the
 /// bullet on flips, item 1).
-fn prefix_for(el: &RawElement) -> (String, Option<(String, String)>) {
+pub(super) fn prefix_for(el: &RawElement) -> (String, Option<(String, String)>) {
     if let Some((prefix, _)) = el.name.split_once(':') {
         return (prefix.to_owned(), None);
     }
@@ -50,13 +50,14 @@ fn prefix_for(el: &RawElement) -> (String, Option<(String, String)>) {
     (prefix, Some(declaration))
 }
 
-/// The words of the refusal of a text on a shape whose geometry is such an object: the reader reads no text from it (the shape is a foreign object on its frame), so
+/// The words of the refusal of a text on a shape whose geometry is a fontwork: the reader reads no text from it (the shape is a foreign object on its frame), so
 /// a text written would be read back as none. The save into a file refuses the same text on an object frame (`own::WORDS_FRAME_TEXT`).
-pub(crate) const WORDS_OBJECT_TEXT: &str = "a text on a shape whose geometry is a 3-D extrusion or a fontwork (the file's readers read no text from such a shape, so the text would be lost)";
+pub(crate) const WORDS_OBJECT_TEXT: &str =
+    "a text on a shape whose geometry is a fontwork (the file's readers read no text from such a shape, so the text would be lost)";
 
-/// Whether the element is an object the reader does not draw: a 3-D extrusion or a fontwork (`draw:extrusion` or `draw:text-path` true).
+/// Whether the element is an object the reader does not draw: a fontwork (`draw:text-path` true). An extrusion is an ordinary custom shape.
 pub(crate) fn is_object(el: &RawElement) -> bool {
-    ["extrusion", "text-path"].iter().any(|local| attr_of(el, local).and_then(boolean).unwrap_or(false))
+    attr_of(el, "text-path").and_then(boolean).unwrap_or(false)
 }
 
 /// The two mirrors an element says as the reader reads them: `false` for an attribute that is not `true`.
@@ -238,7 +239,9 @@ mod tests {
     /// An object the reader reads no text from keeps its text turn as it was.
     #[test]
     fn an_object_gets_its_mirrors_and_keeps_its_text_turn() {
-        let el = element(&[("draw:extrusion", "true"), ("draw:text-rotate-angle", "30")]);
+        let el = element(&[("draw:text-path", "true"), ("draw:text-rotate-angle", "30")]);
+        assert!(is_object(&el), "a fontwork");
+        assert!(!is_object(&element(&[("draw:extrusion", "true")])), "an extrusion is an ordinary custom shape");
         let made = mirrored(&el, (true, true), None).unwrap();
         assert_eq!(made.attrs.get("draw:text-rotate-angle"), Some("30"));
         assert_eq!(mirrors_of(&made), (true, true));

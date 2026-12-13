@@ -20,11 +20,8 @@
 //! `GlueEnabled`) are stored as that flag, so they are ours until that is confirmed: a child `snap` of the part's data holding `snap` and `glue` as 1 or 0,
 //! written when either is off and taken out when both are on. The flag 32768 is kept as read and is neither read as the switch nor set or cleared.
 //!
-//! **A file that saved** has the other options in that child. They are read as the options' values **when the option's word is absent or is not a number**;
-//! when the word is there, the word wins, and the part's attribute for that option is ignored. The next change of any option writes the child again with the two
-//! switches only; a value that came from the part for a word the file lacks is first written into that word, so that it is not lost, and one for a word that is
-//! text (which can be written nowhere) stays in the part. (A file made
-//! whose `SnapSettings` word was made by it from nothing holds flags 1 and 2 alone, and now reads the other options of that word as off.)
+//! Any other attribute of that child is not read, an option of a word among them (an early build kept every option there; nothing is owed to an older DiaCraft
+//! before 1.0.0, owner 2026-12-05), and the next change of any option writes the child again without it.
 //!
 //! **Defaults** (they are what a new drawing is written with and what a word, or a file, that gives none reads as): where a page documents a
 //! default, that; where it does not, the value most files saved by the reference app hold **for that flag** (1,906 files, 277 sources), which is
@@ -363,13 +360,14 @@ impl SnapSettings {
         }
     }
 
-    /// The settings a document holds: the defaults, then the values of DiaCraft's part (the switches, and the options an earlier build kept there), then the
-    /// options of every word the document holds as a number (or boolean), which win over the part.
+    /// The settings a document holds: the defaults, then what DiaCraft's part holds (the switches and the strengths), then the options of every word the document
+    /// holds as a number (or boolean).
     pub fn of(doc: &Document) -> SnapSettings {
         let mut settings = SnapSettings::default();
         if let Some(child) = doc.diacraft_child(PART_CHILD) {
             for (name, value) in child.attrs.iter() {
-                if let (Some(index), Some(on)) = (SnapSettings::index_of(name), part_value(value)) {
+                let switch = SnapSettings::index_of(name).filter(|i| OPTIONS.get(*i).is_some_and(|o| o.home == Home::Part));
+                if let (Some(index), Some(on)) = (switch, part_value(value)) {
                     settings.put(index, on);
                 } else if let (Some(index), Some(pixels)) = (Strength::index_of(name), strength_pixels(value)) {
                     settings.strength.put(index, pixels);
@@ -439,23 +437,14 @@ impl SnapSettings {
         words
     }
 
-    /// The attributes DiaCraft's part should hold for these settings, for a document whose words are `now`: the two switches when either is off, and, for an
-    /// option whose word is text that is not a number (so that the option can be written nowhere else), its value when it is not the default. None when
+    /// The attributes DiaCraft's part should hold for these settings: the two switches when either is off, and the strengths that are not the defaults. None when
     /// there is nothing to hold.
-    fn part_attrs(&self, now: &SnapWords) -> Vec<(&'static str, String)> {
+    fn part_attrs(&self) -> Vec<(&'static str, String)> {
         let value = |on: bool| (if on { "1" } else { "0" }).to_owned();
         let mut attrs = Vec::new();
         if !(self.snap && self.glue) {
             attrs.push(("snap", value(self.snap)));
             attrs.push(("glue", value(self.glue)));
-        }
-        for (i, option) in OPTIONS.iter().enumerate() {
-            if let Home::Word(word) = option.home
-                && word.held(now) == Held::Unreadable
-                && self.get(i) != option.default
-            {
-                attrs.push((option.name, value(self.get(i))));
-            }
         }
         // The snap strengths that are not the defaults, in the order of the Advanced tab.
         for (i, def) in STRENGTHS.iter().enumerate() {
@@ -469,29 +458,22 @@ impl SnapSettings {
 
     /// Makes the document hold these settings. **Each word whose options changed is changed in its flags and its flags alone**; a word no option of which changed
     /// is not touched, even when it is not there. The switches go into DiaCraft's part (or out of it when both are on), and the part's child is written again
-    /// with those two attributes (and the strengths that are not the defaults) only when it differs from them, so the options an earlier build kept there go with the next change (a value that was the
-    /// part's alone, for a word the file lacks, is written into the word first; one for a word that is text stays in the part, as it can be written nowhere
-    /// else). → `false`, and nothing written, for a word that is text and not a number (or a
-    /// boolean) when one of its options changes, and for a document with data of another version in its part when a switch changes.
+    /// with those two attributes (and the strengths that are not the defaults) only when it differs from them. → `false`, and nothing written, for a word that
+    /// is text and not a number (or a boolean) when one of its options changes, and for a document with data of another version in its part when a switch changes.
     pub fn apply(&self, doc: &mut Document) -> bool {
         let was = SnapSettings::of(doc);
         if was == *self {
             return true;
         }
         let now = doc.snap_words();
-        let wanted = self.part_attrs(&now);
+        let wanted = self.part_attrs();
         let held: Vec<(String, String)> =
             doc.diacraft_child(PART_CHILD).map(|c| c.attrs.iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect()).unwrap_or_default();
         let clean = held.len() == wanted.len() && held.iter().zip(&wanted).all(|((k, v), (wk, wv))| k == wk && v == wv);
-        let defaults = SnapSettings::default();
         let mut next = now.clone();
         for word in Word::ALL {
-            let in_word = |o: &OptionDef| o.home == Home::Word(word);
-            let changed = OPTIONS.iter().enumerate().any(|(i, o)| in_word(o) && was.get(i) != self.get(i));
-            // A word the file lacks, whose options hold values only the part gave, is made when the part is rewritten, so that they are not lost.
-            let carried =
-                !clean && word.held(&now) == Held::Absent && OPTIONS.iter().enumerate().any(|(i, o)| in_word(o) && self.get(i) != defaults.get(i));
-            if !(changed || carried) {
+            let changed = OPTIONS.iter().enumerate().any(|(i, o)| o.home == Home::Word(word) && was.get(i) != self.get(i));
+            if !changed {
                 continue;
             }
             match self.word_change(word, &now) {
@@ -758,38 +740,17 @@ mod tests {
     }
 
     #[test]
-    fn a_part_from_m323_gives_its_options_where_the_word_is_absent_and_the_word_wins_where_it_is_there() {
-        let part = [
-            ("snap", "0"),
-            ("alignment_box", "1"),
-            ("intersections", "1"),
-            ("guides", "0"),
-            ("glue_geometry", "1"),
-            ("glue_guides", "0"),
-            ("dynamic_grid", "0"),
-            ("from_a_later_build", "1"),
-        ];
-        // Only the part: its values stand for the options now in words.
+    fn a_part_gives_the_switches_and_the_strengths_and_no_option_of_a_word() {
+        // The options of the words are the file's own. An attribute of the part for one of them, as wrote, is not read (no compatibility with older
+        // DiaCraft before 1.0.0), and the next change writes the child without it.
         let mut doc = Document::new_blank();
-        assert!(doc.set_diacraft_child("snap", Some(&part)));
-        let s = SnapSettings::of(&doc);
-        assert!(!s.snap && s.alignment_box && s.intersections && !s.guides && s.glue_geometry && !s.glue_guides && !s.dynamic_grid);
-        // Both, and they disagree: the word's bit, whatever the part says. SnapSettings 773 has guides on and intersections off; GlueSettings 9 has glue to
-        // guides on and to geometry off; the boolean is true.
-        doc.set_snap_words(&words(Some("9"), Some("773"), None, Some("true")));
-        let s = SnapSettings::of(&doc);
-        assert!(s.guides && s.alignment_box && !s.intersections, "SnapSettings 773 is read: {s:?}");
-        assert!(!s.glue_geometry && s.glue_guides && s.dynamic_grid, "GlueSettings 9 and the boolean are read, not the part: {s:?}");
-        assert!(!s.snap, "the switch has no word, and is the part's");
-        // A word that is absent leaves the part's value for its options.
-        doc.set_snap_words(&words(Some("9"), Some("773"), None, None));
-        assert!(!SnapSettings::of(&doc).dynamic_grid);
-        // The next change of any option writes the child again with the switches only, and the part's value for the absent word goes into the word.
-        assert!(SnapSettings { grid: true, ..SnapSettings::of(&doc) }.apply(&mut doc));
-        let child = doc.diacraft_child("snap").unwrap();
-        assert_eq!((child.attrs.get("snap"), child.attrs.get("glue"), child.attrs.len()), (Some("0"), Some("1"), 2), "the old attributes are gone");
-        assert_eq!(doc.snap_words().dynamic_grid.as_deref(), Some("0"), "and the dynamic grid the part turned off is off in its word");
-        assert!(!SnapSettings::of(&doc).dynamic_grid && SnapSettings::of(&doc).grid);
+        assert!(doc.set_diacraft_child("snap", Some(&[("snap", "0"), ("alignment_box", "1"), ("guides", "0"), ("dynamic_grid", "0")])));
+        let was = SnapSettings::of(&doc);
+        assert_eq!(was, SnapSettings { snap: false, ..SnapSettings::default() });
+        assert!(SnapSettings { glue: false, ..was }.apply(&mut doc));
+        let held: Vec<(&str, &str)> = doc.diacraft_child("snap").unwrap().attrs.iter().collect();
+        assert_eq!(held, [("snap", "0"), ("glue", "0")]);
+        assert_eq!(doc.snap_words(), SnapWords::default(), "no word is made from what the part held");
     }
 
     #[test]
@@ -815,45 +776,11 @@ mod tests {
     }
 
     #[test]
-    fn a_value_the_part_gives_to_a_word_that_is_text_stays_in_the_part_through_a_change_elsewhere() {
-        // L3b: the part's guides=0 is read for a SnapSettings that is text; the next change of an option of another word rewrote the child
-        // with the switches only and dropped it, so guides came back on.
-        let mut doc = doc_with(&words(Some("9"), Some("junk"), Some("34"), Some("1")));
-        assert!(doc.set_diacraft_child("snap", Some(&[("guides", "0"), ("alignment_box", "1"), ("glue", "1")])));
-        let was = SnapSettings::of(&doc);
-        assert!(!was.guides && was.alignment_box, "the part's values are read, the word being text");
-        assert!(SnapSettings { glue_geometry: true, ..was }.apply(&mut doc));
-        let child = doc.diacraft_child("snap").unwrap();
-        let held: Vec<(&str, &str)> = child.attrs.iter().collect();
-        assert_eq!(
-            held,
-            [("guides", "0"), ("alignment_box", "1")],
-            "the values that cannot go in a word stay, in the table's order; the switches are on and not there"
-        );
-        let after = SnapSettings::of(&doc);
-        assert!(!after.guides && after.alignment_box && after.glue_geometry);
-        assert_eq!(doc.snap_words().snap.as_deref(), Some("junk"));
-        assert_eq!(doc.snap_words().glue.as_deref(), Some("41"));
-        // With a switch off as well: the switches first. And a value back at its default is not kept.
-        assert!(SnapSettings { snap: false, ..after }.apply(&mut doc));
-        let held: Vec<(String, String)> = doc.diacraft_child("snap").unwrap().attrs.iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        assert_eq!(held.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["snap", "glue", "guides", "alignment_box"]);
-        let again = SnapSettings::of(&doc);
-        assert!(
-            !SnapSettings { guides: true, alignment_box: false, snap: true, ..again }.apply(&mut doc),
-            "a change to an option of the text word is refused"
-        );
-        assert!(SnapSettings { snap: true, ..again }.apply(&mut doc));
-        let held: Vec<(&str, &str)> = doc.diacraft_child("snap").unwrap().attrs.iter().collect();
-        assert_eq!(held, [("guides", "0"), ("alignment_box", "1")]);
-    }
-
-    #[test]
     fn an_attribute_that_is_not_a_choice_is_left_and_not_read() {
         let mut doc = Document::new_blank();
-        assert!(doc.set_diacraft_child("snap", Some(&[("alignment_box", "1"), ("glue", "maybe"), ("from_a_later_build", "1"), ("guides", "0")])));
+        assert!(doc.set_diacraft_child("snap", Some(&[("glue", "maybe"), ("from_a_later_build", "1"), ("snap", "0")])));
         let s = SnapSettings::of(&doc);
-        assert!(s.alignment_box && s.glue && !s.guides);
+        assert!(!s.snap && s.glue);
     }
 
     #[test]

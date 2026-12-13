@@ -243,7 +243,7 @@ fn a_stencil_files_group_is_kept_by_its_place() {
     assert_eq!(all(&mut back, [&a, &b, &c]), expected);
 }
 
-/// A drawing that holds a file's group by its name alone (as earlier builds wrote it) gives it to a file of that name that has none of its own; a
+/// A drawing that holds a file's group by its name alone (as the browser build writes it: the browser-to-desktop bridge) gives it to a file of that name that has none of its own; a
 /// change makes the file's own, and Reset Stencil empties it for that file and leaves the others theirs.
 #[test]
 fn a_group_held_by_name_alone_is_read_until_the_file_has_one_of_its_own() {

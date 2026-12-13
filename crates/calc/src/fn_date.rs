@@ -420,8 +420,9 @@ fn doclastedit(ev: &mut Evaluator<'_, '_>, _: &Site<'_>, _: Slots<'_>) -> Value 
     doc_date(ev, "DOCLASTEDIT", |p| p.modified.as_ref())
 }
 
+/// The last save time, or the creation time of a drawing that was never saved: every save of a changed drawing records `modified`.
 fn doclastsave(ev: &mut Evaluator<'_, '_>, _: &Site<'_>, _: Slots<'_>) -> Value {
-    doc_date(ev, "DOCLASTSAVE", |p| p.modified.as_ref())
+    doc_date(ev, "DOCLASTSAVE", |p| p.modified.as_ref().or(p.created.as_ref()))
 }
 
 fn doclastprint(ev: &mut Evaluator<'_, '_>, _: &Site<'_>, _: Slots<'_>) -> Value {

@@ -30,6 +30,7 @@ mod walk;
 mod xml;
 
 use diacraft_doc::Document;
+use diacraft_sort::SharedSort as _;
 use kurbo::Affine;
 
 pub use error::{Feature, Note, NoteKind, ReadError};
@@ -178,7 +179,7 @@ fn read_laid(bytes: &[u8], limits: &Limits, stretch: Stretch) -> Result<Selectio
     }
     let items = tidy::merge(items);
     if !walker.unsupported.is_empty() {
-        walker.unsupported.sort_unstable();
+        walker.unsupported.shared_sort();
         return Err(ReadError::Unsupported { features: walker.unsupported });
     }
     if items.is_empty() {
@@ -191,7 +192,7 @@ fn read_laid(bytes: &[u8], limits: &Limits, stretch: Stretch) -> Result<Selectio
     let work = walker.work();
     let mut notes = std::mem::take(&mut walker.notes);
     let (document, ids) = build::document(items, size, &mut notes)?;
-    notes.sort_by_key(|n| n.kind);
+    notes.shared_sort_by_key(|n| n.kind);
     let page = document.pages.get(0).map_or(1, |p| p.id);
     Ok(Selection { document, page, ids, size: (size.0 / values::PX_PER_IN, size.1 / values::PX_PER_IN), notes, work })
 }

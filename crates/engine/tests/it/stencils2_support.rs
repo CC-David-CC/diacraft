@@ -182,6 +182,14 @@ pub(crate) fn drop_edit_undo(stencil: &str) {
                     frame.height,
                     after.height
                 );
+            } else if master.id == "uml-sequence.alternative-fragment" {
+                // The alternative fragment is as tall as its header and operands: it takes the width, and a drag of its height snaps back with its top edge where it was
+                // (the owner's ruling (a)).
+                let top = |f: &diacraft_engine::draw::Frame| f.pin_y + f.height / 2.0;
+                assert!(
+                    (after.width - w).abs() < 1e-6 && (after.height - frame.height).abs() < 1e-6 && (top(&after) - top(&frame)).abs() < 1e-6,
+                    "{key}: takes the width {w} and keeps its height and top edge: {after:?}"
+                );
             } else {
                 assert!((after.width - w).abs() < 1e-6 && (after.height - h).abs() < 1e-6, "{key}: sized to {w} by {h}: {after:?}");
             }
@@ -384,8 +392,10 @@ pub(crate) fn round_trips(stencil: &str) -> Vec<String> {
         assert_eq!(again.document().unwrap().pages.get(0).unwrap().shapes.len(), made, "{key} as odg: the four rectangles and the shape");
         assert_reads_back_as_made(s.document().unwrap(), again.document().unwrap(), 4, &format!("{key} as odg"));
         assert_link_holds(s.document().unwrap(), again.document().unwrap(), 4, &format!("{key} as odg"));
-        // A UML classifier holds no text of its own: its name is its master's, which an `.odg` writes as the group's own text, so what the two show is compared.
-        let text = if diacraft_engine::schedule::builds_on_drop(master.id) { shown_at } else { text_at };
+        // A UML classifier holds no text of its own: its name is its master's, which an `.odg` writes as the group's own text, so what the two show is compared. So does
+        // any group whose words are its master's (a sequence fragment's guard beside its tag member).
+        let grouped = s.document().unwrap().pages.get(0).unwrap().shapes.get(4).is_some_and(|x| !x.children.is_empty());
+        let text = if diacraft_engine::schedule::builds_on_drop(master.id) || grouped { shown_at } else { text_at };
         assert_reopens_with_text(&dir, &mut s, "a.odg", 0, text);
         assert_saves_again_as_no_edit(&dir, &mut s, "a.odg");
     }

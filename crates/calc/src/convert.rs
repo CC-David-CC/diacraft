@@ -67,7 +67,7 @@ impl Evaluator<'_, '_> {
             Value::Text(s) => self.text_to_number(s, env, unreadable),
             // A colour, a point, a path and a sheet are not numbers:
             // project rule, `#VALUE!`.
-            Value::Color(_) | Value::Point(_) | Value::Constructor(_) | Value::Sheet(_) => Err(Value::Error(BAD_ARGUMENT_ERROR)),
+            Value::Color(_) | Value::Point(_) | Value::Constructor(_) | Value::Sheet(_) | Value::Set(_) => Err(Value::Error(BAD_ARGUMENT_ERROR)),
             Value::Error(_) | Value::Unsupported(_) => Err(v.clone()),
         }
     }
@@ -133,7 +133,7 @@ impl Evaluator<'_, '_> {
             Value::Currency { amount, .. } => Ok(*amount != 0.0),
             Value::Text(s) => self.text_to_bool(s, env),
             // `unknown`: project rule, as an unreadable string.
-            Value::Color(_) | Value::Point(_) | Value::Constructor(_) | Value::Sheet(_) => Ok(false),
+            Value::Color(_) | Value::Point(_) | Value::Constructor(_) | Value::Sheet(_) | Value::Set(_) => Ok(false),
             Value::Error(_) | Value::Unsupported(_) => Err(v.clone()),
         }
     }
@@ -172,7 +172,7 @@ impl Evaluator<'_, '_> {
             // A colour joined to text reads as `RGB(r, g, b)`.
             Value::Color(c) => Ok(Arc::from(format!("RGB({}, {}, {})", c.r, c.g, c.b))),
             Value::Currency { .. } | Value::Point(_) | Value::Constructor(_) => Ok(Arc::from(encode(v).map(|e| e.v).unwrap_or_default())),
-            Value::Sheet(_) => Err(Value::Error(BAD_ARGUMENT_ERROR)),
+            Value::Sheet(_) | Value::Set(_) => Err(Value::Error(BAD_ARGUMENT_ERROR)),
             Value::Error(_) | Value::Unsupported(_) => Err(v.clone()),
         }
     }

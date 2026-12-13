@@ -3,11 +3,11 @@
 //! kinds of Change Position Type change the position's master to the kind's, and Properties opens the Shape Data window. Hide Subordinates is greyed as it was dropped, and Synchronize Subordinates and Create
 //! Synchronized Copy... are greyed with no effect: hiding a subtree and synchronized copies are not built (`docs/gaps.md`). The rows a flyout holds are marked by the finisher (`FlyoutChild`).
 
-use diacraft_doc::Document;
-
 use super::spec::Kind;
-use crate::draw::Problem;
-use crate::draw::actions::{Behaviour, Dialog, Handler, Maker};
+use crate::draw::actions::{Behaviour, Dialog, Maker};
+use crate::stencil::hooks::org::{
+    DELETE_PICTURE, HIDE_PICTURE, TO_ASSISTANT, TO_CONSULTANT, TO_EXECUTIVE, TO_MANAGER, TO_POSITION, TO_STAFF, TO_VACANCY,
+};
 use crate::stencil::meta::ActionRow;
 
 /// The rows of a position's menu that stand in a flyout of the row before them, by name.
@@ -27,36 +27,9 @@ pub(crate) const FLYOUT: [&str; 13] = [
     "Staff",
 ];
 
-fn delete_picture(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
-    crate::draw::relayout::org_picture::delete_picture(doc, page, id).map(|_| ())
-}
-
-fn toggle_picture(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
-    crate::draw::relayout::org_family::toggle_picture(doc, page, id).map(|_| ())
-}
-
-macro_rules! to_kind {
-    ($name:ident, $kind:expr) => {
-        fn $name(doc: &mut Document, page: u32, id: u32, above: u32) -> Result<(), Problem> {
-            crate::draw::relayout::org_family::change_type(doc, page, &[id], $kind, above).map(|_| ())
-        }
-    };
-}
-
-to_kind!(to_executive, Kind::Executive);
-to_kind!(to_manager, Kind::Manager);
-to_kind!(to_position, Kind::Position);
-to_kind!(to_assistant, Kind::Assistant);
-to_kind!(to_consultant, Kind::Consultant);
-to_kind!(to_vacancy, Kind::Vacancy);
-to_kind!(to_staff, Kind::Staff);
-
-const DELETE_PICTURE: Handler = Handler { word: "org_picture_delete", run: delete_picture };
-const HIDE_PICTURE: Handler = Handler { word: "org_picture_hide", run: toggle_picture };
-
 /// The row of the kind `kind` in the Change Position Type flyout, ticked on the master of that kind.
-const fn kind_row(row: &'static str, run: fn(&mut Document, u32, u32, u32) -> Result<(), Problem>, ticked: bool) -> ActionRow {
-    let made = ActionRow::new(row, row).does(Behaviour::Make(Maker { word: "org_change_type", run }));
+const fn kind_row(row: &'static str, maker: Maker, ticked: bool) -> ActionRow {
+    let made = ActionRow::new(row, row).does(Behaviour::Make(maker));
     if ticked { made.checked() } else { made }
 }
 
@@ -72,13 +45,13 @@ const fn position(kind: Kind) -> [ActionRow; 18] {
         ActionRow::new("DeletePicture", "Delete Picture").does(Behaviour::Run(DELETE_PICTURE)),
         ActionRow::new("ShowPicture", "Hide Picture").does(Behaviour::Run(HIDE_PICTURE)),
         ActionRow::new("ChangeType", "Change Position Type"),
-        kind_row("Executive", to_executive, matches!(kind, Kind::Executive)),
-        kind_row("Manager", to_manager, matches!(kind, Kind::Manager)),
-        kind_row("Position", to_position, matches!(kind, Kind::Position)),
-        kind_row("Assistant", to_assistant, matches!(kind, Kind::Assistant)),
-        kind_row("Consultant", to_consultant, matches!(kind, Kind::Consultant)),
-        kind_row("Vacancy", to_vacancy, matches!(kind, Kind::Vacancy)),
-        kind_row("Staff", to_staff, matches!(kind, Kind::Staff)),
+        kind_row("Executive", TO_EXECUTIVE, matches!(kind, Kind::Executive)),
+        kind_row("Manager", TO_MANAGER, matches!(kind, Kind::Manager)),
+        kind_row("Position", TO_POSITION, matches!(kind, Kind::Position)),
+        kind_row("Assistant", TO_ASSISTANT, matches!(kind, Kind::Assistant)),
+        kind_row("Consultant", TO_CONSULTANT, matches!(kind, Kind::Consultant)),
+        kind_row("Vacancy", TO_VACANCY, matches!(kind, Kind::Vacancy)),
+        kind_row("Staff", TO_STAFF, matches!(kind, Kind::Staff)),
         ActionRow::new("Row_17", "Create Synchronized Copy..."),
         ActionRow::new("Row_18", "%Properties").runs("DOCMD(1312)"),
     ]

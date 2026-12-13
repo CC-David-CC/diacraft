@@ -18,8 +18,9 @@
 
 use diacraft_color::{ColorTransform, Rgba};
 use diacraft_doc::{
-    ColourVariant, EffectEntry, FillEntry, FillProps, FontProps, GradientKind, LineEntry, LineEx, MAX_THEME_ENTRIES, MAX_THEME_MODIFIERS,
-    MAX_THEME_STOPS, SchemeId, ShadowEntry, StyleLists, StyleVariant, ThemeBase, ThemeColour, ThemeEntries,
+    BevelEntry, ColourVariant, EffectEntry, FillEntry, FillProps, FontProps, GradientKind, LineEntry, LineEx, MAX_THEME_ENTRIES, MAX_THEME_MODIFIERS,
+    MAX_THEME_STOPS, ReflectionEntry, Rotation3d, Scene3dEntry, SchemeId, ShadowEntry, Shape3dEntry, SketchEntry, StyleLists, StyleVariant,
+    ThemeBase, ThemeColour, ThemeEntries,
 };
 use diacraft_opc::xml::{El, Node, XmlWriteError, to_bytes};
 
@@ -29,8 +30,8 @@ use crate::theme::NS_VT;
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 /// The `uri` of each extension.
-const URI_BKGND: &str = "{093E89EA-6996-430E-BFF9-83A9FAAAAB73}";
-const URI_COLOUR_ID: &str = "{2703A3B3-D2E1-43D9-8057-6E9D74E0F44A}";
+pub(crate) const URI_BKGND: &str = "{093E89EA-6996-430E-BFF9-83A9FAAAAB73}";
+pub(crate) const URI_COLOUR_ID: &str = "{2703A3B3-D2E1-43D9-8057-6E9D74E0F44A}";
 const URI_COLOUR_VARIANTS: &str = "{DDD2D869-C2EF-471E-B8FA-914AFA308C9F}";
 const URI_FONT_ID: &str = "{B3C0788F-89CC-4CDB-A57D-0664CFDA821B}";
 const URI_CONNECTOR: &str = "{1342405F-259F-4C95-8CDF-A9DCE2D418A2}";
@@ -220,13 +221,103 @@ fn line_el(l: &LineEntry) -> R<El> {
     Ok(el("a:ln", attrs, kids))
 }
 
-/// An `a:effectStyle`: an empty `a:effectLst`, or one with an outer shadow.
+/// An `a:effectStyle`, in the order DrawingML's schema asks for: `a:effectLst` (`a:glow`, `a:outerShdw`, `a:reflection`, `a:softEdge`), then
+/// `a:scene3d` and `a:sp3d`, each only where the entry holds it. An inner shadow is not written, as nothing of one is read.
 fn effect_el(e: &EffectEntry) -> R<El> {
     let mut list = Vec::new();
+    if let Some(glow) = &e.glow {
+        list.push(el("a:glow", vec![("rad", glow.radius_emu.to_string())], vec![colour_el(&glow.colour)?]));
+    }
     if let Some(s) = &e.outer_shadow {
         list.push(shadow_el(s)?);
     }
-    Ok(el("a:effectStyle", Vec::new(), vec![el("a:effectLst", Vec::new(), list)]))
+    if let Some(r) = &e.reflection {
+        list.push(reflection_el(r));
+    }
+    if let Some(radius) = e.soft_edge_emu {
+        list.push(el("a:softEdge", vec![("rad", radius.to_string())], Vec::new()));
+    }
+    let mut kids = vec![el("a:effectLst", Vec::new(), list)];
+    if let Some(scene) = &e.scene3d {
+        kids.push(scene3d_el(scene));
+    }
+    if let Some(shape) = &e.sp3d {
+        kids.push(shape_3d_el(shape)?);
+    }
+    Ok(el("a:effectStyle", Vec::new(), kids))
+}
+
+/// An `a:reflection`: the attributes that differ from the schema's defaults, which the reader takes for the ones that are not there.
+fn reflection_el(r: &ReflectionEntry) -> El {
+    let default = ReflectionEntry::default();
+    let numbers = [
+        ("blurRad", r.blur_emu, default.blur_emu),
+        ("stA", r.start_alpha, default.start_alpha),
+        ("stPos", r.start_pos, default.start_pos),
+        ("endA", r.end_alpha, default.end_alpha),
+        ("endPos", r.end_pos, default.end_pos),
+        ("dist", r.dist_emu, default.dist_emu),
+        ("dir", r.dir, default.dir),
+        ("fadeDir", r.fade_dir, default.fade_dir),
+        ("sx", r.scale_x, default.scale_x),
+        ("sy", r.scale_y, default.scale_y),
+        ("kx", r.skew_x, default.skew_x),
+        ("ky", r.skew_y, default.skew_y),
+    ];
+    let mut attrs: Vec<(&str, String)> =
+        numbers.iter().filter(|(_, value, or)| value != or).map(|(name, value, _)| (*name, value.to_string())).collect();
+    if r.align != default.align {
+        attrs.push(("algn", r.align.clone()));
+    }
+    if r.rotate_with_shape != default.rotate_with_shape {
+        attrs.push(("rotWithShape", u8::from(r.rotate_with_shape).to_string()));
+    }
+    el("a:reflection", attrs, Vec::new())
+}
+
+/// The `a:rot` of a camera or a light rig, where it has one.
+fn rotation_el(turn: Option<Rotation3d>) -> Vec<El> {
+    turn.map(|t| el("a:rot", vec![("lat", t.lat.to_string()), ("lon", t.lon.to_string()), ("rev", t.rev.to_string())], Vec::new()))
+        .into_iter()
+        .collect()
+}
+
+fn scene3d_el(scene: &Scene3dEntry) -> El {
+    let camera = el("a:camera", vec![("prst", scene.camera.preset.clone())], rotation_el(scene.camera.rotation));
+    let light = el(
+        "a:lightRig",
+        vec![("rig", scene.light_rig.rig.clone()), ("dir", scene.light_rig.direction.clone())],
+        rotation_el(scene.light_rig.rotation),
+    );
+    el("a:scene3d", Vec::new(), vec![camera, light])
+}
+
+fn bevel_el(name: &str, bevel: &BevelEntry) -> El {
+    el(name, vec![("w", bevel.width_emu.to_string()), ("h", bevel.height_emu.to_string()), ("prst", bevel.preset.clone())], Vec::new())
+}
+
+fn shape_3d_el(shape: &Shape3dEntry) -> R<El> {
+    let mut attrs = Vec::new();
+    for (name, value) in [("z", shape.z_emu), ("extrusionH", shape.extrusion_height_emu), ("contourW", shape.contour_width_emu)] {
+        if let Some(value) = value {
+            attrs.push((name, value.to_string()));
+        }
+    }
+    if let Some(material) = &shape.material {
+        attrs.push(("prstMaterial", material.clone()));
+    }
+    let mut kids = Vec::new();
+    for (name, bevel) in [("a:bevelT", &shape.bevel_top), ("a:bevelB", &shape.bevel_bottom)] {
+        if let Some(bevel) = bevel {
+            kids.push(bevel_el(name, bevel));
+        }
+    }
+    for (name, colour) in [("a:extrusionClr", &shape.extrusion_colour), ("a:contourClr", &shape.contour_colour)] {
+        if let Some(colour) = colour {
+            kids.push(el(name, Vec::new(), vec![colour_el(colour)?]));
+        }
+    }
+    Ok(el("a:sp3d", attrs, kids))
 }
 
 fn shadow_el(s: &ShadowEntry) -> R<El> {
@@ -340,9 +431,20 @@ fn line_ex_list(name: &str, list: &[Option<LineEx>]) -> R<El> {
                 attrs.push((name, v.to_string()));
             }
         }
-        kids.push(el("vt:lineStyle", Vec::new(), vec![el("vt:lineEx", attrs, Vec::new())]));
+        let mut parts = vec![el("vt:lineEx", attrs, Vec::new())];
+        if let Some(sketch) = ex.sketch {
+            parts.push(sketch_el(sketch));
+        }
+        kids.push(el("vt:lineStyle", Vec::new(), parts));
     }
     Ok(el(name, Vec::new(), kids))
+}
+
+/// A `vt:sketch` with the attributes it holds.
+fn sketch_el(sketch: SketchEntry) -> El {
+    let attrs =
+        [("numPts", sketch.points.map(i64::from)), ("lnAmp", sketch.line_amp), ("fillAmp", sketch.fill_amp), ("lnWeight", sketch.line_weight_emu)];
+    el("vt:sketch", attrs.into_iter().filter_map(|(name, value)| Some((name, value?.to_string()))).collect(), Vec::new())
 }
 
 fn fill_props_list(list: &[Option<FillProps>]) -> R<El> {

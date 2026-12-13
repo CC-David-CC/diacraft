@@ -1,6 +1,6 @@
 //! The header of a topic: `key: value` lines between two lines of three dashes.
 //!
-//! The keys are `id`, `title`, `summary` and `keywords`, `unlisted`, and the fields only the website reads: `site`, `path`, `description`, `seo_title` and `picture`. A key
+//! The keys are `id`, `title`, `summary` and `keywords`, `unlisted`, and the fields only the website reads: `site`, `path`, `description`, `seo_title`, `picture` and `h1`. A key
 //! the format does not have is a problem and is ignored; a topic with no usable `id` or `title` is refused, since nothing can address or name it.
 
 use std::collections::HashSet;
@@ -21,12 +21,26 @@ pub struct SiteFields {
     pub seo_title: Option<String>,
     /// `picture`: the name of the page's social picture.
     pub picture: Option<String>,
+    /// `h1`: the page's heading where it differs from the title, at most 80 characters, with at most `*emphasis*` in it.
+    pub h1: Option<String>,
 }
 
 impl SiteFields {
-    /// Where the page is: `path`, or `help/<id>`.
+    /// Where the page is: `path`, or `help/<id>`, and `help/index` for the help home (`home`).
     pub fn path_or_default(&self, id: &str) -> String {
-        self.path.clone().unwrap_or_else(|| format!("help/{id}"))
+        self.path.clone().unwrap_or_else(|| match id {
+            "home" => "help/index".to_owned(),
+            _ => format!("help/{id}"),
+        })
+    }
+
+    /// The page's address on the website, after the host's `/`: where the page is, and an `index` page at its folder (`help/`, `guides/`).
+    pub fn address(&self, id: &str) -> String {
+        let mut path = self.path_or_default(id);
+        if path.ends_with("/index") {
+            path.truncate(path.len() - "index".len());
+        }
+        path
     }
 }
 
@@ -179,6 +193,10 @@ fn set_field(header: &mut Header, key: &str, value: &str, n: usize, problems: &m
             header.lines.seo_title = n;
             length(problems, n, "seo_title", value, 1..=MAX_SEO_TITLE);
             header.site.seo_title = Some(value.to_owned());
+        }
+        "h1" => {
+            length(problems, n, "h1", value, 1..=MAX_TITLE);
+            header.site.h1 = Some(value.to_owned());
         }
         "picture" => {
             if valid_id(value) {

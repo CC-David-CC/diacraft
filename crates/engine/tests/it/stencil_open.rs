@@ -981,7 +981,8 @@ fn the_command_sweep_names_stay_in_step() {
             "stencil.add_quick",
             "stencil.remove_quick",
             "stencil.reset",
-            "stencil.icon"
+            "stencil.icon",
+            "stencil.copy"
         ]
     );
     let e = Session::isolated().execute("stencil.open", &json!({"path": "x", "colour": 1})).unwrap_err();

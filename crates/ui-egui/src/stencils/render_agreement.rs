@@ -10,11 +10,12 @@
 //! * **Everything the page draws, except a line's ends.** Every point a path the renderer stroked or filled passes through (where its curves join, not the points between) lies on a path of
 //!   the tile. A one-dimensional master is left out of this half: the arrowheads of its ends are marks the tile draws apart (`tile_ends.rs`).
 //!
-//! The letters of a shape are left out of both: a tile has none, and the renderer is held to no text.
+//! The letters of a shape are left out of both: a tile has none, and the renderer is held to no text. **So is a fill of the paper's own white with no colour under it**: white on white shows
+//! nothing, and a tile that outlines it draws a box where the page has none (the box behind a valve of Pipes and Valves).
 #![allow(clippy::unwrap_used)]
 
 use diacraft_render::{Limits, Paint, Renderer, SkipKind, Target};
-use kurbo::{Affine, BezPath, PathEl, Point, Stroke};
+use kurbo::{Affine, BezPath, PathEl, Point, Shape as _, Stroke};
 
 use super::*;
 
@@ -22,10 +23,28 @@ use super::*;
 /// walked in pieces, so a point that is on one is a few thousandths from the other.
 const NEAR: f64 = 0.01;
 
-/// A target that keeps the geometry it is told to stroke and to fill: paper inches, as the renderer hands it over. Nothing is kept that is painted with a colour that is clear.
+/// The lowest channel of a colour that white paper hides: the paper's own white, and a theme's near-white (`#fcfbf8`).
+const PAPER: u8 = 245;
+
+/// A target that keeps the geometry it is told to stroke and to fill: paper inches, as the renderer hands it over. Nothing is kept that is painted with a colour that is clear, **and a white
+/// fill with no colour under it is kept apart** (`blank`).
 struct Recorder {
     size: (f64, f64),
     painted: Vec<BezPath>,
+    blank: Vec<BezPath>,
+    /// The box round everything filled with a colour so far: what a white fill must lie over to be seen.
+    colours: Option<kurbo::Rect>,
+}
+
+impl Recorder {
+    fn new(size: (f64, f64)) -> Recorder {
+        Recorder { size, painted: Vec::new(), blank: Vec::new(), colours: None }
+    }
+
+    /// What the page shows. A page that has nothing but white on white (a label's box) shows that.
+    fn shown(&self) -> &[BezPath] {
+        if self.painted.is_empty() { &self.blank } else { &self.painted }
+    }
 }
 
 impl Target for Recorder {
@@ -36,8 +55,18 @@ impl Target for Recorder {
         self.size
     }
     fn fill(&mut self, path: &BezPath, paint: &Paint, _: bool) {
-        if !matches!(paint, Paint::Solid(c) if c.a == 0) {
-            self.painted.push(path.clone());
+        let here = path.bounding_box();
+        match paint {
+            Paint::Solid(c) if c.a == 0 => {}
+            Paint::Solid(c) if c.r.min(c.g).min(c.b) >= PAPER => {
+                let seen = self.colours.is_some_and(|under| under.intersect(here).area() > 0.0);
+                let kept = if seen { &mut self.painted } else { &mut self.blank };
+                kept.push(path.clone());
+            }
+            _ => {
+                self.colours = Some(self.colours.map_or(here, |under| under.union(here)));
+                self.painted.push(path.clone());
+            }
         }
     }
     fn fill_with_paint_transform(&mut self, path: &BezPath, paint: &Paint, even_odd: bool, _: Affine) {
@@ -119,6 +148,17 @@ fn flattened(path: &BezPath) -> (Vec<Vec<P>>, Vec<P>) {
     (lines, joins)
 }
 
+/// What the renderer draws of the page `page`, and what it says it left out. The letters are no geometry: a frame that may lay out no text leaves them out, and says so.
+fn recorded(doc: &diacraft_engine::doc::Document, page: u32) -> (Recorder, Vec<diacraft_render::Skipped>) {
+    let (w, h) = diacraft_render::page_paper_size(doc, page).unwrap();
+    let mut recorder = Recorder::new((w * 100.0, h * 100.0));
+    let mut renderer = Renderer::new();
+    renderer.set_limits(Limits { max_text_chars: 0, ..Limits::default() });
+    renderer.set_paper(None);
+    let skipped = renderer.draw_onto(doc, page, &mut recorder).into_iter().filter(|s| s.kind != SkipKind::TextCharBudget).collect();
+    (recorder, skipped)
+}
+
 /// What the renderer strokes and fills of `master` dropped on a drawing, and what its tile is drawn from, held to each other; the words of the first disagreement.
 fn disagreement(master: &MasterInfo) -> Option<String> {
     let mut session = Session::new();
@@ -139,18 +179,12 @@ fn disagreement(master: &MasterInfo) -> Option<String> {
     let scene = Scene::build_all(doc, page, session.revision()).unwrap();
     let (_, tile) = drawn(&scene, scene.get(id).unwrap());
 
-    let (w, h) = diacraft_render::page_paper_size(doc, page).unwrap();
-    let mut recorder = Recorder { size: (w * 100.0, h * 100.0), painted: Vec::new() };
-    // The letters are no geometry: a frame that may lay out no text leaves them out, and says so.
-    let mut renderer = Renderer::new();
-    renderer.set_limits(Limits { max_text_chars: 0, ..Limits::default() });
-    renderer.set_paper(None);
-    let skipped: Vec<_> = renderer.draw_onto(doc, page, &mut recorder).into_iter().filter(|s| s.kind != SkipKind::TextCharBudget).collect();
+    let (recorder, skipped) = recorded(doc, page);
     if !skipped.is_empty() {
         return Some(format!("the page is drawn with a skip: {skipped:?}"));
     }
     let (mut lines, mut joins) = (Vec::new(), Vec::new());
-    for path in &recorder.painted {
+    for path in recorder.shown() {
         let (l, j) = flattened(path);
         lines.extend(l);
         joins.extend(j);
@@ -221,4 +255,89 @@ fn the_tiles_of_the_bpmn_and_the_other_notation_shapes_are_their_default_figures
     }
     // A label that has no line and no fill paints nothing, and has no figure: the window draws it as a plain box.
     assert!(figure_of(masters.iter().find(|m| m.id == "c4.title").unwrap()).is_none());
+}
+
+/// The stencils of pipes, valves and fittings: the four Pipes and Valves stencils of Building Plan and the eight of Process Engineering (`/`).
+const PIPES_AND_VALVES: [&str; 12] = [
+    "pipes-1",
+    "pipes-2",
+    "valves-1",
+    "valves-2",
+    "pe-equipment-general",
+    "pe-heat-exchangers",
+    "pe-pumps",
+    "pe-vessels",
+    "pe-instruments",
+    "pe-pipelines",
+    "pe-valves-fittings",
+    "pe-annotations",
+];
+
+/// A session with a drawing and the bundled stencil `id` open, and the stencil's masters as the window lists them.
+fn opened(id: &str) -> (Session, Vec<MasterInfo>) {
+    let mut session = Session::new();
+    session.execute("file.new", &json!({})).unwrap();
+    session.execute("stencil.open", &json!({"id": id})).unwrap();
+    let listed = parse(&session.execute("stencil.list", &json!({})).unwrap());
+    let masters = listed.into_iter().find(|s| s.id == id).unwrap_or_else(|| panic!("no stencil {id}")).masters;
+    (session, masters)
+}
+
+/// The first piece of `master`'s tile that the page draws nothing under: the master of the stencil `stencil` is dropped on the drawing of `session`, read as its tile reads it and drawn by
+/// the renderer, and the drop is taken back. A point a quarter, a half and three quarters along each piece must be on something the page shows.
+fn a_line_the_page_lacks(session: &mut Session, stencil: &str, master: &MasterInfo) -> Option<String> {
+    let page = session.document().unwrap().pages.iter().next().unwrap().id;
+    let params = json!({"stencil": stencil, "master": master.id, "page": page, "x": 4.0, "y": 5.0});
+    let id = u32::try_from(session.execute("shape.drop", &params).unwrap()["id"].as_u64().unwrap()).unwrap();
+    let doc = session.document().unwrap();
+    let scene = Scene::build_all(doc, page, session.revision()).unwrap();
+    let (_, tile) = drawn(&scene, scene.get(id).unwrap());
+    let (recorder, _) = recorded(doc, page);
+    session.execute("edit.undo", &json!({})).unwrap();
+    let lines: Vec<Vec<P>> = recorder.shown().iter().flat_map(|path| flattened(path).0).collect();
+    if tile.is_empty() {
+        return (!lines.is_empty()).then(|| "the page draws it and its tile has no figure".to_owned());
+    }
+    // The ends of a line with marks stop short under them (`tile_ends.rs`), so its first and last pieces are not asked.
+    let ends_apart = master.directed_preview();
+    for path in &tile {
+        let pieces = path.len().saturating_sub(1);
+        for (at, pair) in path.windows(2).enumerate() {
+            let [a, b] = pair else { continue };
+            if ends_apart && (at == 0 || at + 1 == pieces) {
+                continue;
+            }
+            let along = |t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            if let Some(p) = [0.25, 0.5, 0.75].into_iter().map(along).find(|p| !on_a_line(*p, &lines)) {
+                return Some(format!("the tile draws a line through ({:.3}, {:.3}) where the page draws none", p.0, p.1));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn the_tile_of_every_pipes_and_valves_master_draws_no_line_the_page_does_not_draw() {
+    let (mut failed, mut looked) = (Vec::new(), 0);
+    for stencil in PIPES_AND_VALVES {
+        let (mut session, masters) = opened(stencil);
+        // A report master places a report's table and no shape of its own.
+        for master in masters.iter().filter(|m| !m.report) {
+            looked += 1;
+            failed.extend(a_line_the_page_lacks(&mut session, stencil, master).map(|why| format!("{}: {why}", master.id)));
+        }
+    }
+    assert!(looked > 200, "{looked} masters");
+    assert!(failed.is_empty(), "{} of {looked} tiles draw a line the page does not:\n{}", failed.len(), failed.join("\n"));
+}
+
+/// The gate valve of Pipes and Valves - Valves 1 is two triangles that meet at a point, and its stem, as the page draws it: the white box it stands on, which has no line, is no part
+/// of its tile.
+#[test]
+fn the_tile_of_a_gate_valve_is_its_bow_tie_and_stem_with_no_box_round_them() {
+    let (_, masters) = opened("valves-1");
+    let gate = masters.iter().find(|m| m.id == "valves-1.gate-valve").unwrap();
+    let figure = figure_of(gate).unwrap();
+    assert_eq!((figure.areas.len(), figure.lines.len()), (2, 1), "{figure:?}");
+    assert!(figure.areas.iter().all(|(corners, _)| corners.len() == 4), "two triangles, each closed on its first corner: {figure:?}");
 }

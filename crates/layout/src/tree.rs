@@ -7,6 +7,7 @@
 use crate::forest::{Forest, forest, forest_with, preorder};
 use crate::frame::Item;
 use crate::model::{Align, Error, Node, Side, Work, size};
+use diacraft_sort::SharedSort as _;
 
 /// A hierarchy in the frame: each subtree has the width its own children need (or its own, if that is more), a parent is over its children as `align` says, and a
 /// layer is as thick as its thickest shape. → the middle of each shape, `(across, along)`.
@@ -120,7 +121,7 @@ pub(crate) fn compact(
         .collect();
     // The roots are met in the order of their places along the run.
     let mut reading: Vec<u32> = (0..items.len() as u32).collect();
-    reading.sort_by(|&a, &b| {
+    reading.shared_sort_by(|&a, &b| {
         let (p, q) = (&items[a as usize], &items[b as usize]);
         p.c0.total_cmp(&q.c0).then(p.m0.total_cmp(&q.m0)).then(a.cmp(&b))
     });

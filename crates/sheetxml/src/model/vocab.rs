@@ -73,6 +73,7 @@ pub mod el {
     pub const STYLE: &str = "style";
     pub const THEME: &str = "theme";
     pub const SOLUTION: &str = "solution";
+    pub const SHAPE_DATA_SETS: &str = "shape-data-sets";
     pub const SHEET: &str = "sheet";
     pub const SAME: &str = "same";
     pub const CELL: &str = "Cell";
@@ -111,6 +112,24 @@ pub mod el {
     pub const COMMENT_LIST: &str = "comment-list";
     pub const COMMENT_AUTHOR: &str = "comment-author";
     pub const COMMENT_ENTRY: &str = "comment-entry";
+    pub const VALIDATION: &str = "validation";
+    pub const RULE_SET: &str = "rule-set";
+    pub const RULE: &str = "rule";
+    pub const ISSUE: &str = "issue";
+    pub const DATA_RECORDSETS: &str = "data-recordsets";
+    pub const DATA_CONNECTIONS: &str = "data-connections";
+    pub const DATA_CONNECTION: &str = "data-connection";
+    pub const DATA_SORT: &str = "data-sort";
+    pub const DATA_SET: &str = "data-set";
+    pub const DATA_SOURCE: &str = "data-source";
+    pub const DATA_KEPT: &str = "data-kept";
+    pub const DATA_LEFT_OUT: &str = "data-left-out";
+    pub const DATA_COLUMNS: &str = "data-columns";
+    pub const DATA_COLUMN: &str = "data-column";
+    pub const DATA_ROW: &str = "data-row";
+    pub const DATA_LINK: &str = "data-link";
+    pub const DATA_CONFLICT: &str = "data-conflict";
+    pub const DATA_RULE: &str = "data-rule";
     pub const ODF_ROOT: &str = "root";
     pub const MANIFEST_ROW: &str = "manifest-row";
     pub const META: &str = "meta";
@@ -235,6 +254,52 @@ pub mod at {
     pub const DATE: &str = "date";
     pub const EDIT_DATE: &str = "edit-date";
     pub const DONE: &str = "done";
+    pub const PROPS: &str = "props";
+    pub const LAST_VALIDATED: &str = "last-validated";
+    pub const SHOW_IGNORED: &str = "show-ignored";
+    pub const ENABLED: &str = "enabled";
+    pub const HIDDEN: &str = "hidden";
+    pub const IGNORED: &str = "ignored";
+    pub const FILTER: &str = "filter";
+    pub const TEST: &str = "test";
+    pub const RULE_SET_ID: &str = "rule-set";
+    pub const RULE_ID: &str = "rule";
+    pub const NEXT_ID: &str = "next-id";
+    pub const TABS: &str = "tabs";
+    pub const ACTIVE: &str = "active";
+    pub const FROM_FILE: &str = "from-file";
+    pub const REFRESH_ON_OPEN: &str = "refresh-on-open";
+    pub const SET: &str = "set";
+    pub const COLUMN: &str = "column";
+    pub const DESCENDING: &str = "descending";
+    pub const NEXT_ROW: &str = "next-row";
+    pub const INTERVAL: &str = "interval";
+    pub const OVERWRITE: &str = "overwrite";
+    pub const NO_CONFLICT_WINDOW: &str = "no-conflict-window";
+    pub const REPLACE_LINKS: &str = "replace-links";
+    pub const OPTIONS: &str = "options";
+    pub const REFRESHED: &str = "refreshed";
+    pub const READ_ONLY: &str = "read-only";
+    pub const COMMAND: &str = "command";
+    pub const ROWSET: &str = "rowset";
+    pub const SELECTION: &str = "selection";
+    pub const NAMED: &str = "named";
+    pub const NO_HEADERS: &str = "no-headers";
+    pub const DELIMITER: &str = "delimiter";
+    pub const ENCODING: &str = "encoding";
+    pub const SOME_COLUMNS: &str = "some-columns";
+    pub const FIELD: &str = "field";
+    pub const LABEL: &str = "label";
+    pub const ORDER: &str = "order";
+    pub const WIDTH: &str = "width";
+    pub const COLUMN_TYPE: &str = "column-type";
+    pub const UNIT: &str = "unit";
+    pub const CURRENCY: &str = "currency";
+    pub const CALENDAR: &str = "calendar";
+    pub const HYPERLINK: &str = "hyperlink";
+    pub const CELLS: &str = "cells";
+    pub const ROW_REF: &str = "row";
+    pub const REPEATED: &str = "repeated";
     /// The suffix of a text attribute whose text is base64.
     pub const B64_SUFFIX: &str = "-b64";
 }
@@ -265,7 +330,7 @@ pub const ELEMENTS: &[ElDef] = &[
         name: el::DOCUMENT,
         inside: ROOT,
         attrs: &[u32_(at::VERSION, Some("1"), "the model version"), text(at::TITLE, Some(""), "the document's title")],
-        holds: "props, color, font, sheet, style, theme, solution, comment-list, kept, ext, part, vsdx-held, page-ref, master-ref and blob, in this order",
+        holds: "props, color, font, sheet, style, theme, solution, comment-list, validation, shape-data-sets, data-recordsets, kept, ext, part, vsdx-held, page-ref, master-ref and blob, in this order",
     },
     ElDef {
         name: el::PAGE_REF,
@@ -340,6 +405,12 @@ pub const ELEMENTS: &[ElDef] = &[
         holds: "nothing",
     },
     ElDef { name: el::SOLUTION, inside: &[el::DOCUMENT], attrs: &[], holds: "one el: the application's own data element, kept whole" },
+    ElDef {
+        name: el::SHAPE_DATA_SETS,
+        inside: &[el::DOCUMENT],
+        attrs: &[],
+        holds: "one el: the `Custom_Property_Sets` element of the drawing's shape data sets, kept whole; absent when the drawing never held any",
+    },
     ElDef {
         name: el::PAGE,
         inside: ROOT,
@@ -527,6 +598,16 @@ pub const ELEMENTS: &[ElDef] = &[
             el::COMMENT_LIST,
             el::COMMENT_AUTHOR,
             el::COMMENT_ENTRY,
+            el::VALIDATION,
+            el::RULE_SET,
+            el::RULE,
+            el::ISSUE,
+            el::DATA_RECORDSETS,
+            el::DATA_CONNECTIONS,
+            el::DATA_CONNECTION,
+            el::DATA_SET,
+            el::DATA_COLUMNS,
+            el::DATA_COLUMN,
             el::ODF_ROOT,
             el::MANIFEST_ROW,
             el::MASTER_PAGE_ATTRS,
@@ -543,6 +624,13 @@ pub const ELEMENTS: &[ElDef] = &[
         name: el::KEPT,
         inside: &[
             el::DOCUMENT,
+            el::VALIDATION,
+            el::RULE_SET,
+            el::RULE,
+            el::ISSUE,
+            el::DATA_RECORDSETS,
+            el::DATA_CONNECTIONS,
+            el::DATA_SET,
             el::STYLE,
             el::PAGE,
             el::MASTER,
@@ -567,6 +655,7 @@ pub const ELEMENTS: &[ElDef] = &[
         inside: &[
             el::KEPT,
             el::SOLUTION,
+            el::SHAPE_DATA_SETS,
             el::KEPT_EL,
             el::WINDOWS,
             el::SETTINGS,
@@ -791,6 +880,226 @@ pub const ELEMENTS: &[ElDef] = &[
             flag(at::DONE, "the comment is marked as done"),
         ],
         holds: "attr",
+    },
+    ElDef {
+        name: el::VALIDATION,
+        inside: &[el::DOCUMENT],
+        attrs: &[
+            text(
+                at::PART,
+                None,
+                "the name of the package part the validation was read from, as the source package gave it; the only part a save into that package rewrites",
+            ),
+            flag(at::PROPS, "the validation part has its `ValidationProperties` element, which the next two attributes belong to"),
+            text(at::LAST_VALIDATED, None, "when the drawing was last checked, as the source format wrote it"),
+            text(at::SHOW_IGNORED, None, "1 or 0: whether ignored issues show; absent, they do not"),
+        ],
+        holds: "attr and kept for what the part's root holds beside the rest, then rule-set and issue, in order; absent when there is no rule set, no issue and nothing kept, and no part was read",
+    },
+    ElDef {
+        name: el::RULE_SET,
+        inside: &[el::VALIDATION],
+        attrs: &[
+            required(at::ID, Kind::U32, "the rule set's number, unique among the rule sets"),
+            text(at::NAME, Some(""), "its name"),
+            text(at::NAME_U, Some(""), "its universal name, by which an import finds the set it replaces"),
+            text(at::DESCRIPTION, Some(""), "its description"),
+            flag(at::ENABLED, "the set is active: only an active set is checked"),
+            text(at::HIDDEN, None, "1 or 0: the set's `Hidden` flag, which keeps it out of the list of rules to check; absent, the set has no flags"),
+        ],
+        holds: "attr and kept, then rule, in order",
+    },
+    ElDef {
+        name: el::RULE,
+        inside: &[el::RULE_SET],
+        attrs: &[
+            required(at::ID, Kind::U32, "the rule's number, unique in its rule set"),
+            text(at::NAME_U, Some(""), "its universal name"),
+            text(at::CATEGORY, Some(""), "its category"),
+            text(at::DESCRIPTION, Some(""), "its description, the text of the Rule column"),
+            u32_(at::TARGET, Some("0"), "what the rule is for: 0 a shape, 1 a page, 2 the document"),
+            flag(at::IGNORED, "the rule is ignored: its issues are made and hidden"),
+            text(at::FILTER, Some(""), "the expression that says whether the rule applies to a target, as text"),
+            text(at::TEST, Some(""), "the expression whose false result raises an issue, as text"),
+        ],
+        holds: "attr and kept",
+    },
+    ElDef {
+        name: el::ISSUE,
+        inside: &[el::VALIDATION],
+        attrs: &[
+            required(at::ID, Kind::U32, "the issue's number, unique among the issues"),
+            flag(at::IGNORED, "the issue is ignored"),
+            u32_(at::PAGE_ID, None, "the ID of the page of the issue's target; absent for an issue of the document"),
+            u32_(at::SHAPE_ID, None, "the ID of the shape of the issue's target; absent for an issue of a page or the document"),
+            u32_(at::RULE_SET_ID, Some("0"), "the number of the rule set of the rule that raised it"),
+            u32_(at::RULE_ID, Some("0"), "the number of the rule that raised it"),
+        ],
+        holds: "attr and kept",
+    },
+    ElDef {
+        name: el::DATA_RECORDSETS,
+        inside: &[el::DOCUMENT],
+        attrs: &[
+            u32_(at::NEXT_ID, Some("1"), "the number the next data set takes; no data set is given a number a removed one had"),
+            text(at::TABS, Some(""), "the order of the tabs of the External Data window, as the numbers of data sets each followed by `;`"),
+            u32_(at::ACTIVE, None, "the number of the data set whose tab is in front"),
+            flag(at::REFRESH_ON_OPEN, "the Refresh Data dialog shows when the drawing opens"),
+            flag(at::FROM_FILE, "the list holds what a VSDX file said of it: the attributes and elements of its record, and its connections"),
+            text(at::PART, None, "the name of the package part the data sets were read from"),
+        ],
+        holds: "attr and kept for what the record of the list holds beside the rest, then data-connections, data-sort and data-set, in order; absent when the drawing has never had a data set",
+    },
+    ElDef {
+        name: el::DATA_CONNECTIONS,
+        inside: &[el::DATA_RECORDSETS],
+        attrs: &[
+            text(at::PART, None, "the name of the package part the connections were read from"),
+            u32_(at::NEXT_ID, Some("0"), "the number the next connection takes"),
+        ],
+        holds: "attr and kept for what the list of connections holds, then data-connection for each connection no data set names",
+    },
+    ElDef {
+        name: el::DATA_CONNECTION,
+        inside: &[el::DATA_CONNECTIONS, el::DATA_SET],
+        attrs: &[required(at::ID, Kind::U32, "the connection's number")],
+        holds: "attr, one for each other attribute of the connection, in order; a connection may hold a password",
+    },
+    ElDef {
+        name: el::DATA_SORT,
+        inside: &[el::DATA_RECORDSETS],
+        attrs: &[
+            required(at::SET, Kind::U32, "the number of the data set"),
+            required_text(at::COLUMN, "the name of the column the window sorts it by"),
+            flag(at::DESCENDING, "the sort goes from the largest to the smallest"),
+        ],
+        holds: "nothing",
+    },
+    ElDef {
+        name: el::DATA_SET,
+        inside: &[el::DATA_RECORDSETS],
+        attrs: &[
+            required(at::ID, Kind::U32, "the data set's number, unique among the data sets"),
+            text(at::NAME, Some(""), "the name on its tab"),
+            u32_(at::NEXT_ROW, Some("1"), "the number the next row takes; no row is given a number a removed one had"),
+            text(
+                at::KEY,
+                None,
+                "the names of the key columns, as the values of a row are written (`cells`); absent: the rows are told apart by their order",
+            ),
+            u32_(at::INTERVAL, Some("0"), "refresh every this many minutes; 0 for never"),
+            flag(at::OVERWRITE, "a refresh overwrites values a person typed"),
+            flag(at::NO_CONFLICT_WINDOW, "the conflicts of a refresh are not shown"),
+            text(at::REPLACE_LINKS, None, "never or always: what linking a row to a linked shape does; absent, it asks"),
+            u32_(at::OPTIONS, Some("0"), "the option bits of the data set"),
+            text(at::REFRESHED, None, "when it was last imported or refreshed, as YYYY-MM-DDThh:mm:ss"),
+            text(at::READ_ONLY, None, "connection, query, column_type, rows or no_rows: why the data set cannot be changed; absent, it can"),
+            flag(at::FROM_FILE, "the data set holds what a VSDX file said of it"),
+            text(at::COMMAND, None, "the command of the file's record, as read"),
+            text(at::PART, None, "the name of the package part its rows were read from"),
+            text(at::REL_ID, None, "the relationship ID of that part"),
+            text(at::ROWSET, None, "the bytes of that part, in base64, kept for a read-only data set"),
+        ],
+        holds: "attr and kept for what the file's record holds beside the rest, then data-source, data-connection, data-columns, data-row, data-link, data-conflict and data-rule, in order",
+    },
+    ElDef {
+        name: el::DATA_SOURCE,
+        inside: &[el::DATA_SET],
+        attrs: &[
+            required_text(at::KIND, "csv or xlsx"),
+            required_text(at::PATH, "the file's path as the person picked it (its name only in the web app)"),
+            text(at::SELECTION, None, "a workbook's worksheet, named range or range"),
+            flag(at::NAMED, "the selection is a named range of the workbook"),
+            flag(at::NO_HEADERS, "the first row holds no headings"),
+            text(at::DELIMITER, None, "a text file's delimiter, one character"),
+            text(at::ENCODING, None, "a text file's encoding"),
+            flag(at::SOME_COLUMNS, "only the columns of the data-kept elements were imported; without it all were"),
+        ],
+        holds: "data-kept and data-left-out, in order",
+    },
+    ElDef {
+        name: el::DATA_KEPT,
+        inside: &[el::DATA_SOURCE],
+        attrs: &[required_text(at::NAME, "the name of a column the import kept")],
+        holds: "nothing",
+    },
+    ElDef {
+        name: el::DATA_LEFT_OUT,
+        inside: &[el::DATA_SOURCE],
+        attrs: &[text(
+            at::CELLS,
+            Some(""),
+            "the key values of a row the import left out, or its place for a data set keyed by row order, written as `cells`",
+        )],
+        holds: "nothing",
+    },
+    ElDef {
+        name: el::DATA_COLUMNS,
+        inside: &[el::DATA_SET],
+        attrs: &[],
+        holds: "data-column for each column, in the order of the values of a row, and attr for the other attributes of the file's list of columns",
+    },
+    ElDef {
+        name: el::DATA_COLUMN,
+        inside: &[el::DATA_COLUMNS],
+        attrs: &[
+            required_text(at::NAME, "the column's name: its heading in the source as read at import"),
+            required_text(at::FIELD, "the name of the shape data row that holds its value on a linked shape"),
+            required_text(at::LABEL, "the name shown for it"),
+            u32_(at::ORDER, Some("0"), "its place in the window, 0 for the left-most"),
+            u32_(at::WIDTH, Some("100"), "its width in the window, in pixels"),
+            flag(at::HIDDEN, "the column is hidden"),
+            u32_(at::COLUMN_TYPE, Some("0"), "the shape data type of its values, 0 to 7"),
+            text(at::UNIT, None, "the unit of a number column"),
+            text(at::CURRENCY, None, "the currency of a currency column, as its three-letter code"),
+            u32_(at::CALENDAR, None, "the calendar of a date column"),
+            flag(at::HYPERLINK, "the column is marked as a hyperlink"),
+        ],
+        holds: "attr for the other attributes of the file's column",
+    },
+    ElDef {
+        name: el::DATA_ROW,
+        inside: &[el::DATA_SET],
+        attrs: &[
+            required(at::ID, Kind::U32, "the row's number, unique in its data set"),
+            text(
+                at::CELLS,
+                Some(""),
+                "its values, one for each column, with a tab between them: a backslash is written \\\\, a tab \\t, and a blank value \\0",
+            ),
+        ],
+        holds: "nothing",
+    },
+    ElDef {
+        name: el::DATA_LINK,
+        inside: &[el::DATA_SET],
+        attrs: &[
+            u32_(at::ROW_REF, Some("0"), "the number of the row"),
+            u32_(at::PAGE_ID, Some("0"), "the ID of the page of the linked shape"),
+            u32_(at::SHAPE_ID, Some("0"), "the ID of the linked shape"),
+        ],
+        holds: "nothing",
+    },
+    ElDef {
+        name: el::DATA_CONFLICT,
+        inside: &[el::DATA_SET],
+        attrs: &[
+            u32_(at::ROW_REF, Some("0"), "the number of the row"),
+            u32_(at::PAGE_ID, Some("0"), "the ID of the page of the shape in conflict"),
+            u32_(at::SHAPE_ID, Some("0"), "the ID of the shape"),
+            flag(at::REPEATED, "the row cannot be told apart from another; without it the row is gone"),
+        ],
+        holds: "nothing",
+    },
+    ElDef {
+        name: el::DATA_RULE,
+        inside: &[el::DATA_SET],
+        attrs: &[
+            required_text(at::COLUMN, "the name of the column compared"),
+            required_text(at::TARGET, "text, name or field: what of a shape it was compared with, its text, its name or a shape data field"),
+            text(at::LABEL, Some(""), "the label of the shape data field"),
+        ],
+        holds: "nothing",
     },
     ElDef { name: el::ODF_ROOT, inside: &[el::ODF], attrs: &[text(at::NAME, Some(""), "the root element's name")], holds: "attr" },
     ElDef { name: el::MANIFEST_ROW, inside: &[el::ODF], attrs: &[text(at::NAME, Some(""), "the entry the row names")], holds: "attr" },

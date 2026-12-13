@@ -23,6 +23,7 @@ use diacraft_doc::{Cell, FormulaSlot, Row, Section, Sheet};
 use diacraft_formula::Expr;
 use diacraft_geom::kurbo::{Point, Rect, Size as CurveSize};
 use diacraft_geom::{Bound, DrawStep, GeomRow, InfiniteLine, Nurbs, Polyline, build_row_draws, elliptical_arc};
+use diacraft_sort::SharedSort as _;
 
 use crate::read::Affine;
 use crate::read::geometry::ViewBox;
@@ -72,7 +73,7 @@ pub fn matches_flipped_outline(sheet: &Sheet, children: &diacraft_doc::Passthrou
 /// The `Geometry` sections of a sheet in the order of their `IX`.
 fn geometry_sections(sheet: &Sheet) -> Vec<&Section> {
     let mut sections: Vec<&Section> = sheet.sections.iter().filter(|s| s.name.as_str() == "Geometry").map(|s| &**s).collect();
-    sections.sort_by_key(|s| s.ix);
+    sections.shared_sort_by_key(|s| s.ix);
     sections
 }
 
@@ -1591,14 +1592,17 @@ impl GlueFrame {
         Some(GlueFrame { place, size: (size.w?, size.h?) })
     }
 
-    /// The frame of a line (`draw:line`), whose points LibreOffice measures in its own frame: the length of the line and a height that may be 0. `None` for a line of no length.
-    pub(crate) fn of_line(sheet: &Sheet) -> Option<GlueFrame> {
+    /// The frame of a line (`draw:line`) whose page pose is `turn`, whose points LibreOffice measures in the box of its two ends on the page ([`crate::read::Boxed::Line`]): the length of the
+    /// line and a height that may be 0. `None` for a line of no length.
+    ///
+    /// A turn within [`super::own::NO_TURN`] of a quarter turn is that quarter turn: the model may hold an angle at nine places, and an upright line must have a box with no width. With the
+    /// rounding left in, the box gets a width that small and the point gets a share of it, which says nothing and may have either sign.
+    pub(crate) fn of_line(sheet: &Sheet, turn: super::own::PageTurn) -> Option<GlueFrame> {
+        use std::f64::consts::FRAC_PI_2;
         let number = |name: &str| sheet.cell(name).and_then(|c| c.value.as_ref()?.number()).filter(|v| v.is_finite());
-        let place = crate::read::Place {
-            angle: number("Angle").unwrap_or(0.0),
-            flip: (number("FlipX") == Some(1.0), number("FlipY") == Some(1.0)),
-            boxed: crate::read::Boxed::Own,
-        };
+        let quarter = (turn.angle / FRAC_PI_2).round() * FRAC_PI_2;
+        let angle = if (turn.angle - quarter).abs() <= super::own::NO_TURN { quarter } else { turn.angle };
+        let place = crate::read::Place { angle, flip: turn.mirrors(), boxed: crate::read::Boxed::Line };
         Some(GlueFrame { place, size: (Size::of(sheet).w?, number("Height").filter(|h| *h > 0.0).unwrap_or(0.0)) })
     }
 

@@ -54,6 +54,7 @@ use diacraft_doc::{
     Cell, CellAddr, CellName, Document, Links, MAX_CELLS_PER_CONTAINER, MAX_SECTIONS_PER_SHEET, MAX_SHAPE_DEPTH, Origin, Owner, Passthrough,
     Resolved, Resolver, Row, RowKey, Section, SectionKey, Shape, ShapeRef, ShapeType, Sheet, SheetRef, Source, Value, owner_places_after_where,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::connectors::{Which, frame_cells, reconnect_unsettled, release_end};
 use super::local::{below, charge_all, localise_geometry};
@@ -182,8 +183,9 @@ fn bring(doc: &mut Document, page: u32, to: &Replacement<'_>) -> Result<(u32, Op
             if entry.top_shapes == 0 {
                 return Err(Problem::failed(format!("master `{named}` holds no shapes, so no shape can be changed to it")));
             }
-            let brought = stencil::bring_master(doc, stencil.document(), entry.position, stencil.identity(entry))
-                .map_err(|r| Problem::failed(format!("master `{named}` cannot be used: {r}")))?;
+            let refused = |why: String| Problem::failed(format!("master `{named}` cannot be used: {why}"));
+            let (from, position) = stencil.source(entry).map_err(refused)?;
+            let brought = stencil::bring_master(doc, &from, position, stencil.identity(entry)).map_err(|r| refused(r.to_string()))?;
             Ok((brought.id, Some(brought)))
         }
     }
@@ -505,7 +507,7 @@ fn merged_sheet(
             return Err(too_many(what, n, most));
         }
     }
-    let mut cells: BTreeMap<CellName, Cell> = BTreeMap::new();
+    let mut cells = diacraft_doc::Cells::new();
     if let Some(b) = base {
         for (name, cell) in &b.cells {
             put_cell(&mut cells, name.clone(), cell.clone())?;
@@ -741,7 +743,7 @@ fn write_data(doc: &mut Document, page: u32, at: &ShapeRef, rows: &[OwnedRow], l
             if locked && present.is_some() {
                 continue;
             }
-            let mut cells: BTreeMap<CellName, Cell> = BTreeMap::new();
+            let mut cells = diacraft_doc::Cells::new();
             for (name, cell) in &row.cells {
                 let same = present.is_some_and(|p| {
                     cell.formula == diacraft_doc::FormulaSlot::Absent
@@ -793,11 +795,11 @@ fn written(at: &ShapeRef, one_d: bool) -> Vec<(SheetRef, CellAddr)> {
     names.iter().map(|name| (SheetRef::Shape(at.clone()), CellAddr::direct(name))).collect()
 }
 
-fn recalculate(doc: &mut Document, page: u32, cells: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
-    if cells.is_empty() {
+fn recalculate(doc: &mut Document, page: u32, changed: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
+    if changed.is_empty() {
         return Ok(());
     }
-    super::settle::commit(doc, page, &Changes { cells, ..Changes::default() })
+    super::settle::commit(doc, page, &Changes { cells: changed, ..Changes::default() })
 }
 
 /// What a changed shape needs after the recalculation.
@@ -912,7 +914,7 @@ fn nearest_old_place(reader: &Reader<'_>, at: &ShapeRef, was: P) -> Option<u32> 
         })
         .filter(|(_, d)| d.is_finite())
         .collect();
-    points.sort_by_key(|(index, _)| *index);
+    points.shared_sort_by_key(|(index, _)| *index);
     let mut best: Option<(u32, f64)> = None;
     for (index, d) in points {
         if best.is_none_or(|(_, b)| d < b - EPS) {
@@ -1154,8 +1156,8 @@ fn change_with(doc: &mut Document, page: u32, ids: &[u32], to: &Replacement<'_>,
     }
     give_new_ids(doc, page, give, &mut report, &mut done)?;
     // What reads a cell the change wrote is worked out again, then the outline of a member is made local as a group's members have it.
-    let cells: Vec<(SheetRef, CellAddr)> = done.iter().flat_map(|d| written(&d.at, d.old.one_d)).collect();
-    recalculate(doc, page, cells)?;
+    let changed: Vec<(SheetRef, CellAddr)> = done.iter().flat_map(|d| written(&d.at, d.old.one_d)).collect();
+    recalculate(doc, page, changed)?;
     let mut moved: Vec<(SheetRef, CellAddr)> = Vec::new();
     for d in &done {
         if recentre(doc, d)? {
@@ -1191,7 +1193,7 @@ mod tests {
         (0..n).map(|i| Arc::new(Section::new(&format!("{prefix}{i}"), None))).collect()
     }
 
-    fn cells(prefix: &str, n: usize) -> BTreeMap<CellName, Cell> {
+    fn cells(prefix: &str, n: usize) -> diacraft_doc::Cells {
         (0..n).map(|i| (CellName::new(&format!("{prefix}{i}")), Cell::constant(Value::from_text("1")))).collect()
     }
 

@@ -430,13 +430,13 @@ fn the_connectors_of_a_file_keep_their_glue_swapped_with_their_ends_whichever_wa
     assert_eq!(formula(d, 21, "BegTrigger").as_deref(), Some("_XFTRIGGER(Sheet.13!EventXFMod)"));
     assert_eq!(formula(d, 21, "EndTrigger").as_deref(), Some("_XFTRIGGER(Sheet.12!EventXFMod)"));
     assert_eq!(glue_of(d, 21), (Some((13, 3)), Some((12, 3))), "the whole of each shape, swapped");
-    // The end that is glued follows its shape after the reversal: 21's begin is on 13 now, and a move of 13 moves it (the engine places an end that calc cannot work out) while
-    // the end on 12 stays.
+    // The end that is glued follows its shape after the reversal: 21's begin is on 13 now, and a move of 13 moves it (the engine places an end that calc cannot work out). The
+    // move leaves 13's box touching 12's up and down, so the connector leaves 13 by its left side and comes down onto the middle of 12's top.
     let (begin, end) = ends(d, 21);
     run(&mut s, "shape.move", json!({"ids": [13], "dx": 0.0, "dy": 1.0, "page": 1}));
     let (moved_begin, moved_end) = ends(doc(&s), 21);
     assert!(moved_begin.1 > begin.1 + 0.25, "the begin follows 13 (the nearest point of its outline to the other end): {begin:?} {moved_begin:?}");
-    assert!(near_p(moved_end, end), "and the end on 12 stays: {end:?} {moved_end:?}");
+    assert!(near_p(moved_end, (2.0, 7.5)), "and the end on 12 goes to the middle of its top: {end:?} {moved_end:?}");
     assert_eq!(check_session(&s), Ok(()));
     // Saved in place and opened again, each connector has its glue swapped, and 21 its triggers.
     run(&mut s, "file.save", json!({}));

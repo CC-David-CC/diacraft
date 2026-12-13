@@ -2,10 +2,12 @@
 //! (and P7).
 //!
 //! * **`meta.xml`'s generator** is DiaCraft's own string, `DiaCraft/` and the version, on any save that writes: the text of the element
-//!   `meta:generator` is replaced where there is one, and an element is added to `office:meta` where there is none. Nothing else of `meta.xml` is
+//!   `meta:generator` is replaced where there is one, and an element is added to `office:meta` where there is none. **`dc:date`**, the drawing's modified time, is written
+//!   the same way with the time of the save the caller gives (`WriteOptions::modified`). Nothing else of `meta.xml` is
 //!   touched: the creation date, the title and every other field keep their bytes. **The generator is the save's own and no part of the drawing**, and so is the thumbnail; the
-//!   modification date, the editing cycles and the duration are not renewed. The model's package data follows the file where a model writer needs it (`package_data.rs`). An unedited save leaves `meta.xml` as it is. A package
-//!   with no `meta.xml` gains a small one holding the generator, with the `office:version` the drawing has.
+//!   editing cycles and the duration are not renewed. The model's package data follows the file where a model writer needs it (`package_data.rs`). An unedited save leaves `meta.xml` as it is, but for a Save
+//!   As, which writes `dc:date` and nothing else. A package with no `meta.xml` gains a small one holding the generator and the date, with the
+//!   `office:version` the drawing has.
 //! * **The thumbnail** is the PNG the caller passes, written as `Thumbnails/thumbnail.png` in place of the one the package has,
 //!   or added with a manifest row `image/png`; an unedited save keeps the old bytes, and an edited save passed no picture keeps them too. The
 //!   crate renders nothing.
@@ -31,6 +33,7 @@ pub(crate) const THUMBNAIL: &str = "Thumbnails/thumbnail.png";
 
 const OFFICE_URI: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const META_URI: &str = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0";
+const DC_URI: &str = "http://purl.org/dc/elements/1.1/";
 
 /// The PNG signature: the first eight bytes of every PNG.
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -68,12 +71,16 @@ struct Found {
     root: Option<Element>,
     root_bound: HashSet<Counted<String>>,
     root_meta_prefix: Option<String>,
+    /// The prefix the root binds to Dublin Core.
+    root_dc_prefix: Option<String>,
     /// The first child of the root in DiaCraft's namespace, and how many there are.
     extension: Option<Element>,
     meta: Option<Element>,
     generator: Option<Element>,
-    /// The prefix that names the meta namespace where `office:meta` is, and the prefixes bound there (to choose a new one by).
+    date: Option<Element>,
+    /// The prefixes that name the meta namespace and Dublin Core's where `office:meta` is, and the prefixes bound there (to choose a new one by).
     meta_prefix: Option<String>,
+    dc_prefix: Option<String>,
     bound: HashSet<Counted<String>>,
 }
 
@@ -162,11 +169,14 @@ impl Walker<'_> {
                 .filter(|(p, stack)| !p.0.is_empty() && stack.last().map(String::as_str) == Some(META_URI))
                 .map(|(p, _)| p.0.clone())
                 .min();
+            self.found.root_dc_prefix = self
+                .bound
+                .iter()
+                .filter(|(p, stack)| !p.0.is_empty() && stack.last().map(String::as_str) == Some(DC_URI))
+                .map(|(p, _)| p.0.clone())
+                .min();
         }
-        if tag.depth == 1
-            && self.found.extension.is_none()
-            && (self.is(tag.name, diacraft_doc::DIACRAFT_URN, "") || self.is(tag.name, diacraft_doc::DIACRAFT_URN_LEGACY, ""))
-        {
+        if tag.depth == 1 && self.found.extension.is_none() && self.is(tag.name, diacraft_doc::DIACRAFT_URN, "") {
             self.found.extension = Some(element());
         }
         if tag.depth == 1 && self.found.meta.is_none() && self.is(tag.name, OFFICE_URI, "meta") {
@@ -174,18 +184,31 @@ impl Walker<'_> {
             // The prefixes in force are looked through twice, once for the set and once for the least: each prefix twice.
             self.probes.set(self.probes.get().saturating_add(2 * self.bound.len() as u64));
             self.found.bound = self.bound.iter().filter(|(_, stack)| !stack.is_empty()).map(|(p, _)| p.clone()).collect();
-            self.found.meta_prefix = self
-                .bound
-                .iter()
-                .filter(|(p, stack)| !p.0.is_empty() && stack.last().map(String::as_str) == Some(META_URI))
-                .map(|(p, _)| p.0.clone())
-                .min();
+            // One pass finds the least prefix of each of the two namespaces.
+            let (mut meta_least, mut dc_least): (Option<&String>, Option<&String>) = (None, None);
+            for (p, stack) in self.bound.iter().filter(|(p, _)| !p.0.is_empty()) {
+                let least = match stack.last().map(String::as_str) {
+                    Some(META_URI) => &mut meta_least,
+                    Some(DC_URI) => &mut dc_least,
+                    _ => continue,
+                };
+                if least.is_none_or(|held| p.0 < *held) {
+                    *least = Some(&p.0);
+                }
+            }
+            (self.found.meta_prefix, self.found.dc_prefix) = (meta_least.cloned(), dc_least.cloned());
         } else if tag.depth == 2
             && self.found.meta.as_ref().is_some_and(|m| !m.closed)
             && self.found.generator.is_none()
             && self.is(tag.name, META_URI, "generator")
         {
             self.found.generator = Some(element());
+        } else if tag.depth == 2
+            && self.found.meta.as_ref().is_some_and(|m| !m.closed)
+            && self.found.date.is_none()
+            && self.is(tag.name, DC_URI, "date")
+        {
+            self.found.date = Some(element());
         }
         if empty {
             self.undeclare(made);
@@ -209,7 +232,9 @@ impl Walker<'_> {
             note(&mut self.found.meta);
             note(&mut self.found.extension);
         } else if tag.depth == 2 {
+            // One element of this depth is open at a time, so the one that ends is the open one of these.
             note(&mut self.found.generator);
+            note(&mut self.found.date);
         }
     }
 }
@@ -237,33 +262,75 @@ fn look(bytes: &[u8], limits: &Limits, work: &mut WriteWork) -> Result<(Found, b
     Ok((walker.found, scanned.is_ok()))
 }
 
-/// The edit that writes DiaCraft's generator into `office:meta` at `meta`: the text replaced where there is a generator, an element added where there is none.
-fn put_generator(bytes: &[u8], found: &Found, meta: &Element, splicer: &mut Splicer<'_>, work: &mut WriteWork) {
-    let text = escape_value(GENERATOR, b'"');
-    match &found.generator {
-        Some(g) if !g.empty => splicer.replace(g.open_end, g.close_start, text),
-        Some(g) => splicer.replace(g.start, g.end, format!("{}{text}</{}>", opened(bytes, g), g.name)),
-        None => {
-            // An element of our own, in the prefix the file binds to the meta namespace, or in one declared on it.
-            let (prefix, declare) = match &found.meta_prefix {
-                Some(p) => (p.clone(), String::new()),
-                None => (fresh_meta_prefix(&found.bound, work), String::new()),
-            };
-            let declare = if found.meta_prefix.is_some() { declare } else { format!(" xmlns:{prefix}=\"{META_URI}\"") };
-            let element = format!("<{prefix}:generator{declare}>{text}</{prefix}:generator>");
-            if meta.empty {
-                splicer.replace(meta.start, meta.end, format!("{}{element}</{}>", opened(bytes, meta), meta.name));
-            } else {
-                splicer.insert(meta.open_end, element);
+/// One element an edited save writes in `office:meta`: its name and the namespace it is in, what was found of it, the prefix the file binds to the namespace there, and its text.
+struct Stamp<'a> {
+    local: &'static str,
+    uri: &'static str,
+    base: &'static str,
+    found: Option<&'a Element>,
+    prefix: Option<&'a String>,
+    text: String,
+}
+
+/// The edit that writes DiaCraft's generator (`generator`), and the time of the save (`modified`, `dc:date`) when there is one, into `office:meta` at `meta`: the text replaced where there is an
+/// element, an element added where there is none. The elements added go in together, as one edit, since an empty `office:meta` is replaced whole.
+fn put_stamps(bytes: &[u8], found: &Found, meta: &Element, generator: bool, modified: Option<&str>, splicer: &mut Splicer<'_>, work: &mut WriteWork) {
+    let generator = generator.then(|| Stamp {
+        local: "generator",
+        uri: META_URI,
+        base: "meta",
+        found: found.generator.as_ref(),
+        prefix: found.meta_prefix.as_ref(),
+        text: escape_value(GENERATOR, b'"'),
+    });
+    let date = modified.map(|modified| Stamp {
+        local: "date",
+        uri: DC_URI,
+        base: "dc",
+        found: found.date.as_ref(),
+        prefix: found.dc_prefix.as_ref(),
+        text: escape_value(modified, b'"'),
+    });
+    let mut added = String::new();
+    for stamp in generator.into_iter().chain(date) {
+        let Stamp { local, uri, base, found: held, prefix: bound, text } = stamp;
+        match held {
+            Some(e) if !e.empty => splicer.replace(e.open_end, e.close_start, text),
+            Some(e) => splicer.replace(e.start, e.end, format!("{}{text}</{}>", opened(bytes, e), e.name)),
+            None => {
+                // An element of our own, in the prefix the file binds to the namespace, or in one declared on it. **`dc:date` is declared on the root**: the reader takes it as the drawing's
+                // time only from an element that holds no attribute, a namespace declaration included, so a declaration on it would keep the time out of the drawing it is read as.
+                let (prefix, declare) = match bound {
+                    Some(p) => (p.clone(), String::new()),
+                    None => {
+                        let free = fresh_prefix(base, &found.bound, work);
+                        let declaration = format!(" xmlns:{free}=\"{uri}\"");
+                        match &found.root {
+                            Some(root) if uri == DC_URI => {
+                                splicer.insert(root.open_end.saturating_sub(1), declaration);
+                                (free, String::new())
+                            }
+                            _ => (free, declaration),
+                        }
+                    }
+                };
+                added.push_str(&format!("<{prefix}:{local}{declare}>{text}</{prefix}:{local}>"));
             }
+        }
+    }
+    if !added.is_empty() {
+        if meta.empty {
+            splicer.replace(meta.start, meta.end, format!("{}{added}</{}>", opened(bytes, meta), meta.name));
+        } else {
+            splicer.insert(meta.open_end, added);
         }
     }
 }
 
-/// A prefix for the meta namespace that no element in scope binds: `meta`, or `meta` and the first number that is free. Each prefix looked at is a probe.
-fn fresh_meta_prefix(bound: &HashSet<Counted<String>>, work: &mut WriteWork) -> String {
+/// A prefix for a namespace that no element in scope binds: `base`, or `base` and the first number that is free. Each prefix looked at is a probe.
+fn fresh_prefix(base: &str, bound: &HashSet<Counted<String>>, work: &mut WriteWork) -> String {
     (0usize..)
-        .map(|n| if n == 0 { "meta".to_owned() } else { format!("meta{n}") })
+        .map(|n| if n == 0 { base.to_owned() } else { format!("{base}{n}") })
         .find(|c| {
             work.meta_probes = work.meta_probes.saturating_add(1);
             let before = count::compared();
@@ -271,18 +338,27 @@ fn fresh_meta_prefix(bound: &HashSet<Counted<String>>, work: &mut WriteWork) -> 
             work.meta_compares = work.meta_compares.saturating_add(count::compared().saturating_sub(before));
             !taken
         })
-        .unwrap_or_else(|| "meta".to_owned())
+        .unwrap_or_else(|| base.to_owned())
 }
 
-/// `meta.xml` with the generator DiaCraft's. `None` when the part cannot be edited (it is not scanned, or has no `office:meta`): the caller keeps
+/// `meta.xml` with the generator DiaCraft's and `dc:date` the time of the save `modified`, when it is given. `None` when the part cannot be edited (it is not scanned, or has no `office:meta`): the caller keeps
 /// it as it is and says so. The part is edited whatever its size (the reader's cap on `meta.xml` is for what it reads, and a generator another
 /// producer wrote must not stay in a file DiaCraft saved, ODF 1.3 section 4.3.2.1): the scan is linear and charged to the
 /// save's bytes, so a part past what the save may scan is refused as `write_limit`.
-pub(crate) fn with_generator(bytes: &[u8], limits: &Limits, work: &mut WriteWork) -> Result<Option<Vec<u8>>, WriteError> {
+pub(crate) fn with_generator(bytes: &[u8], modified: Option<&str>, limits: &Limits, work: &mut WriteWork) -> Result<Option<Vec<u8>>, WriteError> {
     let (found, scanned) = look(bytes, limits, work)?;
     let Some(meta) = found.meta.clone().filter(|_| scanned) else { return Ok(None) };
     let mut splicer = Splicer::new(bytes);
-    put_generator(bytes, &found, &meta, &mut splicer, work);
+    put_stamps(bytes, &found, &meta, true, modified, &mut splicer, work);
+    Ok(Some(splicer.apply(work, limits)?))
+}
+
+/// `meta.xml` with `dc:date` the time of the save and nothing else changed (an unedited Save As). `None` when the part cannot be edited, as for [`with_generator`].
+pub(crate) fn with_date(bytes: &[u8], modified: &str, limits: &Limits, work: &mut WriteWork) -> Result<Option<Vec<u8>>, WriteError> {
+    let (found, scanned) = look(bytes, limits, work)?;
+    let Some(meta) = found.meta.clone().filter(|_| scanned) else { return Ok(None) };
+    let mut splicer = Splicer::new(bytes);
+    put_stamps(bytes, &found, &meta, false, Some(modified), &mut splicer, work);
     Ok(Some(splicer.apply(work, limits)?))
 }
 
@@ -300,28 +376,51 @@ pub(crate) struct FlatPlan<'a> {
     pub extension: Option<(usize, usize, usize)>,
 }
 
-/// Plans the flat drawing `bytes`: with the generator written (`generator`), `office:meta` made as the root's first child when there is none (holding only
-/// `meta:generator`, with the meta namespace declared on it when the root does not declare it); and the places of the root and of the extension. `None` when the
-/// document does not scan.
-pub(crate) fn plan_flat<'a>(bytes: &'a [u8], generator: bool, limits: &Limits, work: &mut WriteWork) -> Result<Option<FlatPlan<'a>>, WriteError> {
+/// Plans the flat drawing `bytes`: with the generator written (`generator`) and `dc:date` the time of the save `modified` when given, either alone or both, `office:meta` made as the root's
+/// first child when there is none (holding only what is written, with a namespace declared on it when the root does not declare it); and the places of the root and of the
+/// extension. `None` when the document does not scan.
+pub(crate) fn plan_flat<'a>(
+    bytes: &'a [u8],
+    generator: bool,
+    modified: Option<&str>,
+    limits: &Limits,
+    work: &mut WriteWork,
+) -> Result<Option<FlatPlan<'a>>, WriteError> {
     let (found, scanned) = look(bytes, limits, work)?;
     let Some(root) = found.root.clone().filter(|_| scanned) else { return Ok(None) };
     let mut splicer = Splicer::new(bytes);
-    if generator {
+    if generator || modified.is_some() {
         match &found.meta {
-            Some(meta) => put_generator(bytes, &found, meta, &mut splicer, work),
+            Some(meta) => put_stamps(bytes, &found, meta, generator, modified, &mut splicer, work),
             None => {
-                let text = escape_value(GENERATOR, b'"');
                 let office = root.name.split_once(':').map_or(String::new(), |(p, _)| format!("{p}:"));
-                let (prefix, declare) = match &found.root_meta_prefix {
-                    Some(p) => (p.clone(), String::new()),
-                    None => {
-                        let free = fresh_meta_prefix(&found.root_bound, work);
-                        let declaration = format!(" xmlns:{free}=\"{META_URI}\"");
-                        (free, declaration)
-                    }
-                };
-                splicer.insert(root.open_end, format!("<{office}meta{declare}><{prefix}:generator>{text}</{prefix}:generator></{office}meta>"));
+                let mut made = String::new();
+                let mut declare = String::new();
+                if generator {
+                    let prefix = match &found.root_meta_prefix {
+                        Some(p) => p.clone(),
+                        None => {
+                            let free = fresh_prefix("meta", &found.root_bound, work);
+                            declare = format!(" xmlns:{free}=\"{META_URI}\"");
+                            free
+                        }
+                    };
+                    made = format!("<{prefix}:generator>{}</{prefix}:generator>", escape_value(GENERATOR, b'"'));
+                }
+                if let Some(modified) = modified {
+                    let prefix = match &found.root_dc_prefix {
+                        Some(p) => p.clone(),
+                        None => {
+                            let free = fresh_prefix("dc", &found.root_bound, work);
+                            declare.push_str(&format!(" xmlns:{free}=\"{DC_URI}\""));
+                            free
+                        }
+                    };
+                    made.push_str(&format!("<{prefix}:date>{}</{prefix}:date>", escape_value(modified, b'"')));
+                    // With the time written, what is declared goes on the root: the reader takes the fields of an `office:meta` that holds no attribute.
+                    splicer.insert(root.open_end.saturating_sub(1), std::mem::take(&mut declare));
+                }
+                splicer.insert(root.open_end, format!("<{office}meta{declare}>{made}</{office}meta>"));
             }
         }
     }
@@ -332,10 +431,13 @@ pub(crate) fn plan_flat<'a>(bytes: &'a [u8], generator: bool, limits: &Limits, w
 
 /// A `meta.xml` made for a package that has none, with the `office:version` of the drawing, and none when the drawing declares none (a save never raises the
 /// version a package declares).
-pub(crate) fn new_meta(version: Option<&str>) -> String {
+pub(crate) fn new_meta(version: Option<&str>, modified: Option<&str>) -> String {
     let version = version.map_or_else(String::new, |v| format!(" office:version=\"{}\"", escape_value(v, b'"')));
+    // (Dublin Core is declared on the root, as [`put_stamps`] does, so that the date reads back as the drawing's time.)
+    let dc = modified.map_or_else(String::new, |_| format!(" xmlns:dc=\"{DC_URI}\""));
+    let date = modified.map_or_else(String::new, |m| format!("<dc:date>{}</dc:date>", escape_value(m, b'"')));
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-meta xmlns:office=\"{OFFICE_URI}\" xmlns:meta=\"{META_URI}\"{version}><office:meta><meta:generator>{}</meta:generator></office:meta></office:document-meta>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-meta xmlns:office=\"{OFFICE_URI}\" xmlns:meta=\"{META_URI}\"{dc}{version}><office:meta><meta:generator>{}</meta:generator>{date}</office:meta></office:document-meta>\n",
         escape_value(GENERATOR, b'"')
     )
 }
@@ -346,7 +448,7 @@ mod tests {
 
     /// The part with its generator written, or `None` when the part cannot be edited.
     fn written(part: &str) -> Option<String> {
-        match with_generator(part.as_bytes(), &Limits::default(), &mut WriteWork::default()) {
+        match with_generator(part.as_bytes(), None, &Limits::default(), &mut WriteWork::default()) {
             Ok(Some(bytes)) => Some(String::from_utf8_lossy(&bytes).into_owned()),
             _ => None,
         }
@@ -466,28 +568,62 @@ mod tests {
         let text = part(&ns, "<office:meta></office:meta>");
         // The reader's cap on a small part is no cap on the edit: a part past it is edited, and one past what a save may scan is refused.
         let tight = Limits { max_small_part_bytes: text.len() as u64 - 1, ..Limits::default() };
-        assert!(matches!(with_generator(text.as_bytes(), &tight, &mut WriteWork::default()), Ok(Some(_))), "past the small-part cap");
+        assert!(matches!(with_generator(text.as_bytes(), None, &tight, &mut WriteWork::default()), Ok(Some(_))), "past the small-part cap");
         let room = Limits { max_write_bytes: 2 * text.len() as u64 + 100, ..Limits::default() };
-        assert!(matches!(with_generator(text.as_bytes(), &room, &mut WriteWork::default()), Ok(Some(_))), "room to scan it and to copy it made");
+        assert!(
+            matches!(with_generator(text.as_bytes(), None, &room, &mut WriteWork::default()), Ok(Some(_))),
+            "room to scan it and to copy it made"
+        );
         let less = Limits { max_write_bytes: text.len() as u64 - 1, ..Limits::default() };
         assert!(
-            matches!(with_generator(text.as_bytes(), &less, &mut WriteWork::default()), Err(WriteError::Limit { .. })),
+            matches!(with_generator(text.as_bytes(), None, &less, &mut WriteWork::default()), Err(WriteError::Limit { .. })),
             "a part past what a save may scan"
         );
         // The scan is charged: bytes scanned and the events walked.
         let mut work = WriteWork::default();
-        assert!(with_generator(text.as_bytes(), &Limits::default(), &mut work).is_ok());
+        assert!(with_generator(text.as_bytes(), None, &Limits::default(), &mut work).is_ok());
         assert_eq!(work.scan_bytes, text.len() as u64);
         assert_eq!(work.elements_walked, 5, "the root, office:meta, its end, the root's end, and the end of the input");
         assert_eq!(work.package.scan_events, 5);
     }
 
+    /// The part with its generator and its date written, or `None` when the part cannot be edited.
+    fn stamped(part: &str) -> Option<String> {
+        let when = "2031-03-07T20:05:09Z";
+        match with_generator(part.as_bytes(), Some(when), &Limits::default(), &mut WriteWork::default()) {
+            Ok(Some(bytes)) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_time_of_the_save_replaces_the_date_there_is_and_is_added_where_there_is_none() {
+        let ns = meta_ns();
+        let g = generator();
+        let dc = format!(" xmlns:dc=\"{DC_URI}\"");
+        let new = "<dc:date>2031-03-07T20:05:09Z</dc:date>";
+        // Replaced, in either form of an element, with nothing else of the part moved.
+        let old = part(&format!("{ns}{dc}"), &format!("<office:meta>{g}<dc:date>2001-02-03T04:05:06</dc:date></office:meta>"));
+        assert_eq!(stamped(&old), Some(part(&format!("{ns}{dc}"), &format!("<office:meta>{g}{new}</office:meta>"))));
+        let empty = part(&format!("{ns}{dc}"), &format!("<office:meta>{g}<dc:date/></office:meta>"));
+        assert_eq!(stamped(&empty), Some(part(&format!("{ns}{dc}"), &format!("<office:meta>{g}{new}</office:meta>"))));
+        // Added, with the generator, in one edit: an empty `office:meta` is replaced whole.
+        let bare = part(&format!("{ns}{dc}"), "<office:meta/>");
+        assert_eq!(stamped(&bare), Some(part(&format!("{ns}{dc}"), &format!("<office:meta>{g}{new}</office:meta>"))));
+        // A part that binds no prefix to Dublin Core has one declared on its root: the reader takes the date only from an element with no attribute.
+        let unbound = part(&ns, &format!("<office:meta>{g}</office:meta>"));
+        assert_eq!(stamped(&unbound), Some(part(&format!("{ns}{dc}"), &format!("<office:meta>{new}{g}</office:meta>"))));
+        // A new part holds it, declared the same way.
+        let made = new_meta(Some("1.3"), Some("2031-03-07T20:05:09Z"));
+        assert!(made.contains(&dc) && made.contains(new), "{made}");
+    }
+
     #[test]
     fn a_meta_part_made_for_a_package_that_has_none_holds_the_generator_and_the_version() {
-        let text = new_meta(Some("1.3"));
+        let text = new_meta(Some("1.3"), None);
         assert!(text.contains("office:version=\"1.3\"") && text.contains(&generator()), "{text}");
-        assert!(new_meta(Some("1.\"2")).contains("office:version=\"1.&quot;2\""), "the version is escaped");
-        assert!(!new_meta(None).contains("office:version"), "a drawing that declares none gets a part that declares none");
+        assert!(new_meta(Some("1.\"2"), None).contains("office:version=\"1.&quot;2\""), "the version is escaped");
+        assert!(!new_meta(None, None).contains("office:version"), "a drawing that declares none gets a part that declares none");
         assert_eq!(written(&text).map(|t| t.contains(&generator())), Some(true), "and is a part the writer reads again");
     }
 

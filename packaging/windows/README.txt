@@ -9,6 +9,8 @@ What is in this folder
   diacraft-cli.exe              the command line: convert and export drawings, run commands, serve MCP
   portable                      an empty file: while it is there, DiaCraft keeps its settings and its logs in the config folder
                                 beside diacraft.exe; delete it to use %APPDATA%\diacraft instead
+  stencils\                     the stencils (sets of shapes) that are not built into the program, one file each: the programs read a
+                                file the first time you use a shape of it. Keep the folder beside the programs
   LICENSE-MIT, LICENSE-APACHE   the two licences DiaCraft is offered under; you may choose either
   NOTICE, ATTRIBUTION.md        credits, and where the pictures and fonts come from
   THIRD-PARTY-LICENSES.txt      the licence and notice texts of the libraries DiaCraft is built from (File, About,

@@ -67,6 +67,20 @@ pub fn vsdx_drawing() -> Vec<u8> {
         .build()
 }
 
+/// The content check of two VSDX files that may differ in the time of a save alone: every Save As writes it, edited or not, so the modified time of
+/// `docProps/core.xml` is the one difference allowed.
+pub fn same_but_for_the_save_time(first: &[u8], second: &[u8]) {
+    let found = diacraft_vsdx::compare_content(first, second, &diacraft_vsdx::Limits::default()).unwrap();
+    let time_alone = found.shown.iter().all(|d| d.part == "/docProps/core.xml" && d.path.contains("/modified["));
+    assert!(found.count <= 1 && time_alone, "the content differs in more than the time of the save: {:?}", found.shown);
+}
+
+/// `doc` with the modified time `of` holds: what an undo after a save gives, since a save is no step of the history and its time stays.
+pub fn with_time_of(mut doc: diacraft_doc::Document, of: &diacraft_doc::Document) -> diacraft_doc::Document {
+    std::sync::Arc::make_mut(&mut doc.props).modified = of.props.modified.clone();
+    doc
+}
+
 /// A session with the clock pinned and a blank drawing made with the clock pinned, so that its creation date is [`PINNED_ISO`] and two such drawings are one.
 pub fn pinned() -> Session {
     let mut s = Session::isolated();

@@ -14,22 +14,22 @@
 
 use std::io::Read;
 
-use diacraft_engine::shown;
-use serde_json::{Map, Value};
+use diacraft_engine::{sample, shown};
+use serde_json::Value;
 
 use crate::args::Source;
 
-/// Most steps in one run.
-pub const MAX_STEPS: usize = 100_000;
+/// Most steps in one run. The sample diagrams' scripts are held to the same caps ([`diacraft_engine::sample`]).
+pub const MAX_STEPS: usize = sample::MAX_STEPS;
 
 /// Most bytes of `--commands` text in one run: 64 MiB.
-pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_BYTES: usize = sample::MAX_BYTES;
 
 /// Most bytes of JSON array text in one run, all the arrays together: 16 MiB.
 pub const MAX_ARRAY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Most bytes in one line of JSON Lines: 16 MiB.
-pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_LINE_BYTES: usize = sample::MAX_LINE_BYTES;
 
 /// The most characters of a file name an error repeats.
 const MOST_PATH: usize = 300;
@@ -146,24 +146,7 @@ fn parse(source: &str, text: &str, first: usize, array_left: &mut usize) -> Resu
         .collect()
 }
 
-/// The step an entry stands for: `{"command": ID, "params": {...}}`.
+/// The step an entry stands for: `{"command": ID, "params": {...}}`, read as a sample diagram's script is.
 fn command_step(value: Value) -> Result<Step, String> {
-    let Value::Object(mut entry) = value else {
-        return Err("a step must be an object such as {\"command\": \"file.new\"}".to_owned());
-    };
-    let command = match (entry.remove("command"), entry.remove("id")) {
-        (Some(Value::String(id)), None) | (None, Some(Value::String(id))) => id,
-        (Some(_), Some(_)) => return Err("give `command` or `id`, not both".to_owned()),
-        (None, None) => return Err("no `command`".to_owned()),
-        _ => return Err("`command` must be text: a command id".to_owned()),
-    };
-    let params = match entry.remove("params") {
-        None | Some(Value::Null) => Value::Object(Map::new()),
-        Some(object @ Value::Object(_)) => object,
-        Some(_) => return Err(format!("`params` of `{}` must be a JSON object", shown(&command, 64))),
-    };
-    if let Some(key) = entry.keys().next() {
-        return Err(format!("unknown key `{}`: a step has `command` (or `id`) and `params`", shown(key, 64)));
-    }
-    Ok(Step { command, params })
+    sample::command_step(value).map(|(command, params)| Step { command, params })
 }

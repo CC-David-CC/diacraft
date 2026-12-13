@@ -12,7 +12,10 @@
 use diacraft_calc::Budget;
 use diacraft_doc::Document;
 
-use super::apply::{Applied, Choice, apply_within, set_variants_within};
+use super::apply::{Applied, Choice, apply_within, set_scheme_within, set_variants_within};
+use super::composite::ListKind;
+use super::custom::{CUSTOM_PREFIX, find_custom_set};
+use super::schemes::{OfferedScheme, find_scheme};
 use super::style::Base;
 use crate::draw::Problem;
 
@@ -25,12 +28,14 @@ pub const MAX_PREVIEW_SHAPES: usize = 5_000;
 pub const PREVIEW_STEPS: u64 = Budget::DEFAULT_STEPS / 10;
 
 /// What a preview shows.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub enum PreviewChoice {
     /// A theme and its variant, or no theme.
     Apply(Choice),
     /// A variant of the theme the pages have: the colours' place and the styles' (0 to 3), each optional.
     Variants { colours: Option<u8>, styles: Option<u8> },
+    /// The effect lists or the connector lists of a scheme, as `theme.effects` and `theme.connectors` give them.
+    Scheme { kind: ListKind, scheme: &'static OfferedScheme },
 }
 
 /// What a window asks to be previewed: the tile under the pointer. It is a plain value, so that the window can tell whether the tile it shows is the one it asked for.
@@ -42,25 +47,39 @@ pub enum Request {
     NoTheme,
     /// A variant of the theme the page has: the colours' place and the styles' (0 to 3), each optional.
     Variants { colours: Option<u8>, styles: Option<u8> },
-    /// A colour set by its id (`color_sets.rs`).
+    /// A colour set by its id (`color_sets.rs`), or a custom set of the drawing by `custom:<name>` (`custom.rs`).
     ColorSet { id: String },
+    /// The effects of a scheme by its id (`schemes.rs`).
+    Effects { id: String },
+    /// The connectors of a scheme by its id.
+    Connectors { id: String },
 }
 
 impl Request {
-    /// What the request asks `preview` to apply, or why it cannot be: a theme the catalogue lacks, a variant past the fourth.
-    pub fn choice(&self) -> Result<PreviewChoice, Problem> {
+    /// What the request asks `preview` to apply to `doc`, or why it cannot be: a theme the catalogue lacks, a variant past the fourth, a custom set
+    /// the drawing does not hold.
+    pub fn choice(&self, doc: &Document) -> Result<PreviewChoice, Problem> {
         let place = |n: u8| if n <= 3 { Ok(n) } else { Err(Problem::bad("a variant is 0 to 3, the places of the four variants")) };
+        let scheme = |kind: ListKind, id: &str| {
+            find_scheme(id)
+                .map(|scheme| PreviewChoice::Scheme { kind, scheme })
+                .ok_or_else(|| Problem::bad(format!("no scheme `{}` (see theme.list)", crate::error::shown(id))))
+        };
         match self {
+            Request::Effects { id } => scheme(ListKind::Effects, id),
+            Request::Connectors { id } => scheme(ListKind::Connectors, id),
             Request::Theme { id, variant } => {
-                let found =
-                    super::catalogue::find(id).ok_or_else(|| Problem::bad(format!("no theme `{}` (see theme.list)", crate::error::shown(id))))?;
+                let found = super::catalogue::find(id).ok_or_else(|| Problem::bad(super::schemes::theme_refusal(id)))?;
                 Ok(PreviewChoice::Apply(Choice::Theme(found, place(*variant)?)))
             }
             Request::NoTheme => Ok(PreviewChoice::Apply(Choice::None)),
             Request::ColorSet { id } => {
-                let found = super::color_sets::find_color_set(id)
-                    .ok_or_else(|| Problem::bad(format!("no colour set `{}` (see theme.list)", crate::error::shown(id))))?;
-                Ok(PreviewChoice::Apply(Choice::Colors(found)))
+                let unknown = || Problem::bad(format!("no colour set `{}` (see theme.list)", crate::error::shown(id)));
+                let choice = match id.strip_prefix(CUSTOM_PREFIX) {
+                    Some(name) => Choice::Custom(find_custom_set(doc, name).ok_or_else(unknown)?.master),
+                    None => Choice::Colors(super::color_sets::find_color_set(id).ok_or_else(unknown)?),
+                };
+                Ok(PreviewChoice::Apply(choice))
             }
             Request::Variants { colours, styles } => {
                 colours.map(place).transpose()?;
@@ -95,7 +114,7 @@ fn shapes_up_to(doc: &Document, page: u32, limit: usize) -> Option<usize> {
     Some(counted)
 }
 
-/// A copy of `doc` with `choice` applied to `pages`, as `theme.apply` or `theme.variant` would apply it, or why not. `base` is what a `Theme` style the drawing lacks is based on
+/// A copy of `doc` with `choice` applied to `pages`, as `theme.apply`, `theme.variant`, `theme.effects` or `theme.connectors` would apply it, or why not. `base` is what a `Theme` style the drawing lacks is based on
 /// (`apply`'s).
 pub fn preview(doc: &Document, pages: &[u32], choice: PreviewChoice, base: Base) -> Result<Preview, Problem> {
     let mut held = 0_usize;
@@ -114,6 +133,7 @@ pub fn preview(doc: &Document, pages: &[u32], choice: PreviewChoice, base: Base)
     let applied = match choice {
         PreviewChoice::Apply(choice) => apply_within(&mut document, pages, choice, base, &budget),
         PreviewChoice::Variants { colours, styles } => set_variants_within(&mut document, pages, colours, styles, &budget),
+        PreviewChoice::Scheme { kind, scheme } => set_scheme_within(&mut document, pages, kind, scheme, &budget),
     }
     // The recalculation ran out of its budget: the same refusal, in the words of a preview.
     .map_err(|problem| {

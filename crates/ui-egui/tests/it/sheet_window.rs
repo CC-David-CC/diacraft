@@ -212,6 +212,9 @@ fn the_right_click_menus_open_the_sheet_of_the_shape_or_the_page_while_the_devel
     let empty = w.state().screen_point_at((1.0, 1.0)).unwrap();
     right_click(&mut w, empty);
     assert!(is_drawn(&w, "menu.CanvasShowShapeSheet"));
+    // It stays the first row of the page's menu too: the Grid submenu comes after it, and the clipboard's rows after that.
+    let tops = ["menu.CanvasShowShapeSheet", "menu.CanvasGridMenu", "menu.CanvasCut"].map(|name| rect_of(&w, name).top());
+    assert!(tops.is_sorted(), "Show ShapeSheet, Grid, Cut, from the top down: {tops:?}");
     press(&mut w, "menu.CanvasShowShapeSheet");
     w.rest();
     assert_eq!(sheet(&w)["tabs"][0]["sheet"], json!({"kind": "page", "page": 1}), "nothing under the click: the page's sheet");

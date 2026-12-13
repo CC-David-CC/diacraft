@@ -500,3 +500,82 @@ fn a_row_made_in_a_section_other_than_geometry_goes_after_the_others() {
     let ixs: Vec<Option<u32>> = held_rows(&doc, &at, &diacraft_doc::SectionKey::new("Scratch", None)).into_iter().map(|(ix, _)| ix).collect();
     assert_eq!(ixs, [Some(1), Some(0)]);
 }
+
+// ---- a cell that holds its value as the text of its element ---------------------------------------------
+
+fn held_as_text(value: &str) -> Cell {
+    let mut cell = Cell::inherited(Some(Value::from_text(value)));
+    cell.extra = Some(Arc::new(diacraft_doc::CellExtra { text: Some(Arc::from(value)), ..Default::default() }));
+    cell
+}
+
+#[test]
+fn a_cell_holds_its_value_as_text_when_it_is_called_value_and_its_value_is_the_text_inside_it() {
+    let cell = held_as_text("Seats left");
+    assert!(cell.value_is_text("Value"));
+    assert!(!cell.value_is_text("Prompt") && !cell.value_is_text("value"), "only the cell called Value");
+    let mut other = cell.clone();
+    other.value = Some(Value::from_text("Held"));
+    assert!(!other.value_is_text("Value"), "a value that is not the text");
+    other.value = None;
+    assert!(!other.value_is_text("Value"), "no value");
+    assert!(!Cell::inherited(Some(Value::from_text("Seats left"))).value_is_text("Value"), "no text");
+    // An empty value beside an empty text is no text held as a value: the reader reads no value from an empty text, so a writer must keep the `V`.
+    assert!(!held_as_text("").value_is_text("Value"));
+}
+
+#[test]
+fn dropping_the_text_leaves_the_other_content_and_an_extra_left_empty_is_none() {
+    let mut cell = held_as_text("Seats left");
+    cell.drop_text();
+    assert_eq!(cell.extra, None);
+    assert_eq!(cell.value.as_ref().map(Value::text), Some("Seats left"));
+    // Content that is not text stays, and a cell with no text is as it was.
+    let mut kept = held_as_text("Seats left");
+    let mut inside = (**kept.extra.as_ref().unwrap()).clone();
+    inside.passthrough.push(0, diacraft_doc::RawNode::Text(Arc::from("note")));
+    kept.extra = Some(Arc::new(inside));
+    kept.drop_text();
+    assert_eq!(kept.text(), None);
+    assert_eq!(kept.extra.as_ref().map(|e| e.passthrough.len()), Some(1));
+    let mut plain = Cell::constant(Value::from_text("1"));
+    plain.drop_text();
+    assert_eq!(plain, Cell::constant(Value::from_text("1")));
+}
+
+#[test]
+fn a_write_of_another_value_to_a_cell_that_holds_its_value_as_text_drops_the_text_and_one_of_the_same_value_keeps_it() {
+    let at = shape(&[0]);
+    let mut doc = doc_with(ShapeBuilder::new(10).set(CellAddr::direct("Value"), held_as_text("Seats left")));
+    // The same value again (a result that equals the text): the cell is still the text.
+    let same = CellEdit::Cached { value: Value::from_text("Seats left"), error: None, unit: None };
+    write(&mut doc, &at, "Value", same, WriteOrigin::Evaluation);
+    assert_eq!(local(&doc, &at, "Value").and_then(Cell::text), Some("Seats left"));
+    // Another value, whatever writes it: the old value's text goes, so a writer gives the value once, as `V`.
+    for (name, edit, origin) in [
+        ("a value", CellEdit::Value(Value::from_text("Gone")), WriteOrigin::Drawing),
+        ("a result", CellEdit::Cached { value: Value::from_text("Gone"), error: None, unit: None }, WriteOrigin::Evaluation),
+        (
+            "a formula with a result",
+            CellEdit::Formula { formula: Arc::new(diacraft_formula_parse("1+1")), value: Some(Value::from_text("Gone")) },
+            WriteOrigin::Automation,
+        ),
+    ] {
+        let mut doc = doc_with(ShapeBuilder::new(10).set(CellAddr::direct("Value"), held_as_text("Seats left")));
+        write(&mut doc, &at, "Value", edit, origin);
+        let cell = local(&doc, &at, "Value").unwrap();
+        assert_eq!((cell.value.as_ref().map(Value::text), cell.text()), (Some("Gone"), None), "{name}");
+        assert_eq!(cell.extra, None, "{name}");
+    }
+    // A cell that is not called Value keeps the text beside its value: only the `Value` cell reads a text as its value.
+    let mut doc = doc_with(ShapeBuilder::new(10).set(CellAddr::direct("Prompt"), held_as_text("Seats left")));
+    write(&mut doc, &at, "Prompt", CellEdit::Value(Value::from_text("Gone")), WriteOrigin::Drawing);
+    assert_eq!(local(&doc, &at, "Prompt").and_then(Cell::text), Some("Seats left"));
+    // A whole cell is the caller's own, kept as given.
+    let mut doc = doc_with(ShapeBuilder::new(10).set(CellAddr::direct("Value"), held_as_text("Seats left")));
+    let mut whole = held_as_text("Seats left");
+    whole.value = Some(Value::from_text("Gone"));
+    write(&mut doc, &at, "Value", CellEdit::Cell(whole), WriteOrigin::Drawing);
+    let cell = local(&doc, &at, "Value").unwrap();
+    assert_eq!((cell.value.as_ref().map(Value::text), cell.text()), (Some("Gone"), Some("Seats left")));
+}

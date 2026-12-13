@@ -20,7 +20,7 @@ fn text(n: usize) -> String {
 fn every_key_is_read() {
     let description = text(150);
     let lines = format!(
-        "{BASE}unlisted: yes\nsite: yes\npath: guides/getting-started\ndescription: {description}\nseo_title: A short title\npicture: start-picture\n"
+        "{BASE}unlisted: yes\nsite: yes\npath: guides/getting-started\ndescription: {description}\nseo_title: A short title\npicture: start-picture\nh1: A *short* head\n"
     );
     let parsed = parse(&file(&lines)).unwrap();
     assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
@@ -32,6 +32,15 @@ fn every_key_is_read() {
     assert_eq!(h.site.description.as_deref(), Some(description.as_str()));
     assert_eq!(h.site.seo_title.as_deref(), Some("A short title"));
     assert_eq!(h.site.picture.as_deref(), Some("start-picture"));
+    assert_eq!(h.site.h1.as_deref(), Some("A *short* head"));
+}
+
+#[test]
+fn the_pages_heading_is_at_most_80_characters_of_the_title_s_kind() {
+    assert!(codes(&format!("{BASE}site: no\nh1: {}\n", text(80))).is_empty());
+    assert_eq!(codes(&format!("{BASE}site: no\nh1: {}\n", text(81))), [(7, Code::HeaderLength)]);
+    let plain = parse(&file(&format!("{BASE}site: no\n"))).unwrap().topic.header;
+    assert_eq!(plain.site.h1, None, "the page's heading is the title unless it says otherwise");
 }
 
 #[test]
@@ -44,6 +53,18 @@ fn a_topic_is_published_unless_it_says_site_no_and_its_path_defaults_to_its_id()
     let guide = parse(&file(&format!("{BASE}site: no\npath: guides/x\n"))).unwrap().topic.header;
     assert!(!guide.site.publish);
     assert_eq!(guide.site.path_or_default(&guide.id), "guides/x");
+    assert_eq!((h.site.address(&h.id), guide.site.address(&guide.id)), ("help/sample".to_owned(), "guides/x".to_owned()));
+}
+
+#[test]
+fn the_help_home_and_an_index_page_are_at_the_address_of_their_folder() {
+    let home = parse(&file("id: home\ntitle: Home\nsummary: The start.\nkeywords: help\nsite: no\n")).unwrap().topic.header;
+    assert_eq!((home.site.path_or_default(&home.id).as_str(), home.site.address(&home.id).as_str()), ("help/index", "help/"));
+    let guides = parse(&file(&format!("{BASE}site: no\npath: guides/index\n"))).unwrap().topic.header;
+    assert_eq!(guides.site.address(&guides.id), "guides/");
+    // Only a whole last part is an index.
+    let reindex = parse(&file(&format!("{BASE}site: no\npath: help/reindex\n"))).unwrap().topic.header;
+    assert_eq!(reindex.site.address(&reindex.id), "help/reindex");
 }
 
 #[test]

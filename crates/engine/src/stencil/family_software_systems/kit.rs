@@ -7,6 +7,7 @@ use diacraft_doc::Cell;
 
 use crate::stencil::MASTER_SHAPE_ID;
 use crate::stencil::family_general::figure::{E, Member, Path, f, h, w};
+use crate::stencil::maths::SameMaths;
 
 /// A closed rectangle from `(x0, y0)` to `(x1, y1)`, in shares of the box.
 pub(in crate::stencil) fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
@@ -84,7 +85,7 @@ pub(in crate::stencil) fn cloud(x0: f64, y0: f64, x1: f64, y1: f64, n: usize) ->
     let n = n.max(3);
     let at = |k: usize| {
         let a = TAU * k as f64 / n as f64;
-        (cx + rx * a.cos(), cy + ry * a.sin())
+        (cx + rx * a.same_cos(), cy + ry * a.same_sin())
     };
     let (sx, sy) = at(0);
     let mut path = Path::from(w(sx), h(sy));
@@ -92,8 +93,8 @@ pub(in crate::stencil) fn cloud(x0: f64, y0: f64, x1: f64, y1: f64, n: usize) ->
         let (bx, by) = at(k + 1);
         // The bulge's top: the middle of the chord pushed out from the middle of the cloud.
         let mid = TAU * (k as f64 + 0.5) / n as f64;
-        let bulge = 1.0 + (TAU / n as f64 / 2.0).sin() * 0.9;
-        let (vx, vy) = (cx + rx * bulge * mid.cos(), cy + ry * bulge * mid.sin());
+        let bulge = 1.0 + (TAU / n as f64 / 2.0).same_sin() * 0.9;
+        let (vx, vy) = (cx + rx * bulge * mid.same_cos(), cy + ry * bulge * mid.same_sin());
         path = path.arc((w(bx), h(by)), (w(vx), h(vy)), E::N(1.0));
     }
     path.line(w(sx), h(sy))

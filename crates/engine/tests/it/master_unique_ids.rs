@@ -4,7 +4,6 @@
 //! holds), `BaseID` stays the master's fixed identity, and a master a file already had keeps both as the file had them. These tests read the XML a save writes.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use diacraft_engine::Session;
 use diacraft_engine::stencil::{ensure_master, stencils};
@@ -80,21 +79,6 @@ fn session_with(ids: &[&str]) -> Session {
     s
 }
 
-/// The drawing as a build before this fix saved it: each master's `UniqueID` is its `BaseID`.
-fn as_an_old_build_saved_it(s: &mut Session) {
-    s.edit("Old UniqueIDs", |doc| {
-        for at in 0..doc.masters.len() {
-            let master = Arc::make_mut(doc.masters.get_mut(at).unwrap());
-            let base = master.raw.get("BaseID").map(str::to_owned);
-            if let Some(base) = base {
-                master.unique_id = Some(Arc::from(base.as_str()));
-            }
-        }
-        Ok(())
-    })
-    .unwrap();
-}
-
 #[test]
 fn a_stencil_file_of_each_built_in_stencil_holds_masters_whose_unique_ids_differ_in_their_first_three_groups() {
     let dir = Dir::new();
@@ -140,7 +124,7 @@ fn two_drawings_with_different_built_in_masters_at_the_same_place_write_unique_i
 #[test]
 fn the_same_built_in_master_in_two_new_drawings_has_the_same_unique_id_and_base_id() {
     let dir = Dir::new();
-    // A master whose identity no build changed (no US and metric variants): see the note before `SIMPLE_ARROW`.
+    // A master with one size (no US and metric variants), so its `BaseID` is the one of its descriptor.
     let (mut one, mut two) = (session_with(&["arrows.simple"]), session_with(&["arrows.flexible", "arrows.simple"]));
     let (a, b) = (rows(&saved(&mut one, &dir, "one.vsdx")), rows(&saved(&mut two, &dir, "two.vsdx")));
     let again = b.iter().find(|r| r.name_u == "Simple Arrow").expect("the second drawing has a Simple Arrow");
@@ -204,41 +188,49 @@ fn model_unique(s: &Session, name: &str) -> Option<String> {
     s.document().unwrap().masters.iter().find(|m| m.name_u.as_deref() == Some(name)).and_then(|m| m.unique_id.as_deref().map(str::to_owned))
 }
 
+// The built-in masters of these files are three arrows of one series with one size each, so that `guid_for` is `guid`.
+const SIMPLE_ARROW: &str = "{D1AC0005-0000-4000-8000-000000000009}";
+const SIMPLE_DOUBLE_ARROW: &str = "{D1AC0005-0000-4000-8000-00000000000A}";
+const MODERN_ARROW: &str = "{D1AC0005-0000-4000-8000-00000000000B}";
+
+/// A file whose masters of three built-in arrows hold the `BaseID`'s text as their `UniqueID`, as another program may write a master. The page holds one instance of the first.
+fn old_form_file(stencil: bool) -> Vec<u8> {
+    let rows: [(&str, &str); 3] = [("Simple Arrow", SIMPLE_ARROW), ("Simple Double Arrow", SIMPLE_DOUBLE_ARROW), ("Modern Arrow", MODERN_ARROW)];
+    let mut b = VsdxBuilder::new();
+    if stencil {
+        b = b.document_type(CT_STENCIL);
+    }
+    for (n, (name, guid)) in rows.iter().enumerate() {
+        let id = u32::try_from(n + 1).unwrap();
+        b = b.master(MasterSpec::new(id, name).attrs(&format!(r#" UniqueID="{guid}" BaseID="{guid}""#)).shapes(&shape(5, &box_cells(1.0, 1.0))));
+    }
+    b.page(PageSpec::new(1, "Page-1").shapes(&shape_with(7, r#" Master="1""#, &box_cells(1.0, 1.0)))).build()
+}
+
+/// No compatibility with older DiaCraft before 1.0.0 (owner, 2026-12-05): a master whose `UniqueID` is its `BaseID`'s text, as 0.2.3 wrote it, is not repaired. A save writes it as read, and a
+/// drop still finds it by its `BaseID`.
 #[test]
-fn a_drawing_of_0_2_3_is_found_by_its_base_ids_while_it_is_open_and_every_master_has_an_id_of_its_own_once_it_is_saved() {
+fn a_master_whose_unique_id_is_its_base_id_is_written_as_read_and_a_drop_finds_it_by_the_base_id() {
     let dir = Dir::new();
+    let old = rows(&old_form_file(false));
+    let path = dir.write("old.vsdx", &old_form_file(false));
     let mut s = Session::isolated();
-    run(&mut s, "file.open", json!({ "path": dir.write("old.vsdx", &old_form_file(false)) }));
-    // Opened in this build: a drop of a master the drawing holds uses it (no second master), the ids it holds are as the file had them, and a drop of another adds one with the new form.
+    run(&mut s, "file.open", json!({ "path": path }));
     run(&mut s, "shape.drop", json!({"master": "arrows.simple", "page": 1, "x": 4.0, "y": 4.0}));
     run(&mut s, "shape.drop", json!({"master": "arrows.modern", "page": 1, "x": 6.0, "y": 4.0}));
-    assert_eq!(s.document().unwrap().masters.len(), 6, "two drops of masters the drawing held add none");
-    assert_eq!(
-        (model_unique(&s, "Simple Arrow").as_deref(), model_unique(&s, "Modern Arrow").as_deref()),
-        (Some(SIMPLE_ARROW), Some(MODERN_ARROW)),
-        "as read"
-    );
-    run(&mut s, "shape.drop", json!({"master": "decision", "page": 1, "x": 8.0, "y": 4.0}));
-    let decision = model_unique(&s, "Decision").expect("a master was added");
-    assert_ne!(
-        Some(decision.as_str()),
-        s.document().unwrap().masters.iter().next_back().and_then(|m| m.raw.get("BaseID")),
-        "the new master has the new form"
-    );
-    // Saved: the three of 0.2.3 and the new one have an id of their own, and the file's other masters are as they were.
-    let saved_rows = rows(&saved(&mut s, &dir, "after.vsdx"));
-    assert_eq!(saved_rows.len(), 7);
-    let old = rows(&old_form_file(false));
-    assert_repaired("the drawing after the drops", &saved_rows[..6], &old);
-    assert_eq!(saved_rows[6].unique, decision, "the master the drop added keeps the id it was made with");
-    let keys: std::collections::BTreeSet<String> = [0, 1, 2, 6].iter().map(|at| prefix(&saved_rows[*at].unique)).collect();
-    assert_eq!(keys.len(), 4, "told apart in the first three groups: {saved_rows:?}");
+    assert_eq!(s.document().unwrap().masters.len(), 3, "two drops of masters the drawing held add none");
+    assert_eq!(model_unique(&s, "Simple Arrow").as_deref(), Some(SIMPLE_ARROW), "as read");
+    run(&mut s, "file.save", json!({}));
+    assert_eq!(rows(&std::fs::read(&path).unwrap()), old, "a Save into the file");
+    for name in ["as.vsdx", "as.vssx", "as.vstx"] {
+        assert_eq!(rows(&saved(&mut s, &dir, name)), old, "{name}");
+    }
 }
 
 #[test]
-fn a_drop_from_an_opened_stencil_of_either_form_finds_the_master_the_drawing_holds_by_its_base_id() {
+fn a_drop_from_an_opened_stencil_of_either_form_of_unique_id_finds_the_master_the_drawing_holds_by_its_base_id() {
     let dir = Dir::new();
-    // A stencil file as 0.2.3 wrote it, and one as this build does, each with the Simple Arrow.
+    // A stencil file whose masters hold the `BaseID`'s text as their `UniqueID`, and one DiaCraft writes, each with the Simple Arrow.
     let old_stencil = dir.write("old.vssx", &old_form_file(true));
     let new_stencil = saved(&mut session_with(&["arrows.simple"]), &dir, "new.vssx");
     assert_ne!(rows(&new_stencil)[0].unique, rows(&new_stencil)[0].base);
@@ -284,192 +276,4 @@ fn a_stencil_file_of_another_program_whose_masters_share_three_groups_is_opened_
         ("{AB000001-0000-4000-8E40-00608CF305B2}", "{BA5E0001-1111-4222-8333-444444444444}"),
         "a master brought in keeps its ids"
     );
-}
-
-// ---- the repair on save (owner ruling 2026-11-28) -------------------------------------------------------------------------------------
-
-// The built-in masters of the old-form drawing and stencil are three arrows of one series that keep the identity they were first written under (no US and metric sizes: `guid_for` is
-// `guid`). No master 0.2.3 shipped is left that does: 0.2.6 gave each a US and a metric variant (`stencil::catalogue_tests::old_masters`) or a new identity with no old one
-// kept (owner 2026-12-05: Right, Left and Up Arrow, which these tests used, among them), so three connector arrows of 0.2.6 stand for them: the repair and the
-// match by the `BaseID` are the same whatever the master.
-const SIMPLE_ARROW: &str = "{D1AC0005-0000-4000-8000-000000000009}";
-const SIMPLE_DOUBLE_ARROW: &str = "{D1AC0005-0000-4000-8000-00000000000A}";
-const MODERN_ARROW: &str = "{D1AC0005-0000-4000-8000-00000000000B}";
-const ELLIPSE: &str = "{D1AC0001-0000-4000-8000-000000000003}";
-
-/// A file as 0.2.3 wrote one (and the first builds of 0.2.4): the built-in masters' `UniqueID` is their `BaseID`'s text, whose first three groups the VSDX application takes for one. After the three of
-/// DiaCraft's, three masters that are not: one that has passed through that application (its last two groups are its own), one that holds a built-in text as its `UniqueID` and another `BaseID`, and one
-/// of another program. The page holds one instance of the first master. Built by hand: a save of this build would repair it.
-fn old_form_file(stencil: bool) -> Vec<u8> {
-    let rows: [(&str, &str, &str); 6] = [
-        ("Simple Arrow", SIMPLE_ARROW, SIMPLE_ARROW),
-        ("Simple Double Arrow", SIMPLE_DOUBLE_ARROW, SIMPLE_DOUBLE_ARROW),
-        ("Modern Arrow", MODERN_ARROW, MODERN_ARROW),
-        ("Passed", "{D1AC0001-0000-4000-8E40-00608CF305B2}", "{D1AC0001-0000-4000-8E40-00608CF305B2}"),
-        ("Lookalike", ELLIPSE, "{BA5E0004-1111-4222-8333-444444444444}"),
-        ("Other", "{CC000001-0000-4000-8000-000000000001}", "{CC000002-0000-4000-8000-000000000001}"),
-    ];
-    let mut b = VsdxBuilder::new();
-    if stencil {
-        b = b.document_type(CT_STENCIL);
-    }
-    for (n, (name, unique, base)) in rows.iter().enumerate() {
-        let id = u32::try_from(n + 1).unwrap();
-        b = b.master(MasterSpec::new(id, name).attrs(&format!(r#" UniqueID="{unique}" BaseID="{base}""#)).shapes(&shape(5, &box_cells(1.0, 1.0))));
-    }
-    b.page(PageSpec::new(1, "Page-1").shapes(&shape_with(7, r#" Master="1""#, &box_cells(1.0, 1.0)))).build()
-}
-
-/// The `UniqueID` a master gets today, by name: what the repair must write for the three built-in masters of [`old_form_file`].
-fn today() -> BTreeMap<String, String> {
-    let dir = Dir::new();
-    let mut s = session_with(&["arrows.simple", "arrows.simple-double", "arrows.modern"]);
-    rows(&saved(&mut s, &dir, "today.vsdx")).into_iter().map(|r| (r.name_u, r.unique)).collect()
-}
-
-/// A saved file holds what the old one did, but for the `UniqueID` of the built-in masters of 0.2.3, which are the ones of today (`BaseID`s as they were, and every other master as it was).
-#[track_caller]
-fn assert_repaired(what: &str, got: &[Row], old: &[Row]) {
-    let wanted = today();
-    assert_eq!(got.len(), old.len(), "{what}: the same masters");
-    for (g, o) in got.iter().zip(old) {
-        assert_eq!((&g.name_u, &g.base), (&o.name_u, &o.base), "{what}: the BaseID is kept");
-        match wanted.get(&o.name_u) {
-            Some(new) => {
-                assert_eq!(&g.unique, new, "{what}: {} has the UniqueID a master has today", o.name_u);
-                assert_ne!(g.unique, o.unique, "{what}: {} is no more the old text", o.name_u);
-            }
-            None => assert_eq!(g.unique, o.unique, "{what}: {} is no master of the built-in stencils and keeps its UniqueID as written", o.name_u),
-        }
-    }
-    assert_distinct_prefixes(what, &got.iter().filter(|r| wanted.contains_key(&r.name_u)).cloned().collect::<Vec<_>>());
-}
-
-#[test]
-fn the_file_of_0_2_3_holds_what_the_tests_below_assume() {
-    let old = rows(&old_form_file(false));
-    assert_eq!(
-        old.iter().map(|r| r.name_u.as_str()).collect::<Vec<_>>(),
-        ["Simple Arrow", "Simple Double Arrow", "Modern Arrow", "Passed", "Lookalike", "Other"]
-    );
-    assert!(old[..3].iter().all(|r| r.unique == r.base), "the built-in three have the text of their BaseID as their UniqueID");
-    assert_eq!(prefix(&old[0].unique), prefix(&old[1].unique), "and the VSDX application takes the first two for one master");
-    assert_eq!(today().len(), 3);
-}
-
-#[test]
-fn a_save_into_the_file_of_0_2_3_repairs_the_unique_ids_of_its_built_in_masters_only_edited_or_not() {
-    let dir = Dir::new();
-    let old = rows(&old_form_file(false));
-    for edited in [false, true] {
-        let path = dir.write(&format!("own-{edited}.vsdx"), &old_form_file(false));
-        let mut s = Session::isolated();
-        run(&mut s, "file.open", json!({ "path": path }));
-        if edited {
-            run(&mut s, "shape.move", json!({"ids": [7], "page": 1, "dx": 1.0, "dy": 0.5}));
-        }
-        run(&mut s, "file.save", json!({}));
-        let first = rows(&std::fs::read(&path).unwrap());
-        assert_repaired(&format!("a Save, edited {edited}"), &first, &old);
-        // Saved again after an edit: the same ids (the repair is done once).
-        run(&mut s, "shape.move", json!({"ids": [7], "page": 1, "dx": 0.5, "dy": 0.5}));
-        run(&mut s, "file.save", json!({}));
-        assert_eq!(rows(&std::fs::read(&path).unwrap()), first, "a second Save, edited {edited}");
-    }
-}
-
-/// The owner's ruling of 2026-12-05 (`docs/gaps.md` F232): a master renewed keeps no old identity, so the 0.2.3 form of one is no master of DiaCraft's to the
-/// repair, and is written as it was read.
-#[test]
-fn a_master_of_0_2_3_that_cat_r16_renewed_is_not_repaired() {
-    let dir = Dir::new();
-    let was = "{D1AC0005-0000-4000-8000-000000000001}";
-    let file = VsdxBuilder::new()
-        .master(MasterSpec::new(1, "Right Arrow").attrs(&format!(r#" UniqueID="{was}" BaseID="{was}""#)).shapes(&shape(5, &box_cells(1.0, 1.0))))
-        .page(PageSpec::new(1, "Page-1").shapes(&shape_with(7, r#" Master="1""#, &box_cells(1.0, 1.0))))
-        .build();
-    let mut s = Session::new();
-    run(&mut s, "file.open", json!({ "path": dir.write("renewed.vsdx", &file) }));
-    let after = rows(&saved(&mut s, &dir, "renewed-after.vsdx"));
-    assert_eq!((after.len(), after[0].unique.as_str(), after[0].base.as_str()), (1, was, was));
-}
-
-#[test]
-fn a_save_as_of_the_file_of_0_2_3_to_a_vsdx_a_vssx_and_a_vstx_repairs_them_too() {
-    let dir = Dir::new();
-    let old = rows(&old_form_file(false));
-    for name in ["as.vsdx", "as.vssx", "as.vstx"] {
-        let mut s = Session::isolated();
-        run(&mut s, "file.open", json!({ "path": dir.write("from.vsdx", &old_form_file(false)) }));
-        assert_repaired(name, &rows(&saved(&mut s, &dir, name)), &old);
-    }
-    // A stencil file of 0.2.3, saved as a stencil.
-    let mut s = Session::isolated();
-    run(&mut s, "file.open", json!({ "path": dir.write("from.vssx", &old_form_file(true)) }));
-    assert_repaired("a stencil of 0.2.3", &rows(&saved(&mut s, &dir, "again.vssx")), &old);
-}
-
-#[test]
-fn the_model_writer_repairs_a_drawing_of_0_2_3_that_went_through_dot_diacraft_and_one_made_in_memory() {
-    let dir = Dir::new();
-    let old = rows(&old_form_file(false));
-    for name in ["model.vsdx", "model.vssx"] {
-        let mut s = Session::isolated();
-        run(&mut s, "file.open", json!({ "path": dir.write("from.vsdx", &old_form_file(false)) }));
-        run(&mut s, "file.save_as", json!({ "path": dir.path("mid.diacraft") }));
-        assert_repaired(name, &rows(&saved(&mut s, &dir, name)), &old);
-    }
-    // A drawing a session holds in the old form (its masters as 0.2.3 made them) and saves for the first time.
-    for name in ["new.vsdx", "new.vssx"] {
-        let mut s = session_with(&["arrows.simple", "arrows.simple-double", "arrows.modern"]);
-        as_an_old_build_saved_it(&mut s);
-        let got = rows(&saved(&mut s, &dir, name));
-        let wanted = today();
-        assert_eq!(got.len(), 3);
-        for r in &got {
-            assert_eq!(r.unique, wanted[&r.name_u], "{name}: {}", r.name_u);
-            assert_ne!(r.unique, r.base);
-        }
-    }
-}
-
-#[test]
-fn a_repaired_drawing_finds_its_masters_by_the_base_id_when_it_is_opened_dropped_on_and_copied_from() {
-    let dir = Dir::new();
-    let mut s = Session::isolated();
-    run(&mut s, "file.open", json!({ "path": dir.write("from.vsdx", &old_form_file(false)) }));
-    run(&mut s, "file.save_as", json!({ "path": dir.path("repaired.vsdx") }));
-    let repaired = rows(&std::fs::read(dir.path("repaired.vsdx")).unwrap());
-    // Opened again: a drop of each built-in master the file holds adds none and changes none.
-    let mut t = Session::isolated();
-    run(&mut t, "file.open", json!({ "path": dir.path("repaired.vsdx") }));
-    for (n, master) in ["arrows.simple", "arrows.simple-double", "arrows.modern"].iter().enumerate() {
-        run(&mut t, "shape.drop", json!({"master": master, "page": 1, "x": 2.0 + n as f64, "y": 5.0}));
-    }
-    assert_eq!(t.document().unwrap().masters.len(), 6, "no master was added: the six of the file");
-    // A copy and a paste of the shape that is an instance of the first master uses that master.
-    run(&mut t, "edit.copy", json!({"ids": [7]}));
-    run(&mut t, "edit.paste", json!({}));
-    assert_eq!(t.document().unwrap().masters.len(), 6, "a paste of an instance adds no master");
-    run(&mut t, "file.save_as", json!({ "path": dir.path("again.vsdx") }));
-    assert_eq!(rows(&std::fs::read(dir.path("again.vsdx")).unwrap()), repaired, "and a save of it holds the ids it had");
-    // The drawing of 0.2.3 itself, not saved: a drop of a built-in master finds it by its BaseID, and the ids it holds are as it read them until a save repairs them.
-    let mut u = Session::isolated();
-    run(&mut u, "file.open", json!({ "path": dir.write("from2.vsdx", &old_form_file(false)) }));
-    run(&mut u, "shape.drop", json!({"master": "arrows.simple-double", "page": 1, "x": 5.0, "y": 5.0}));
-    let doc = u.document().unwrap();
-    assert_eq!(doc.masters.len(), 6);
-    assert!(doc.masters.iter().take(3).all(|m| m.unique_id.as_deref() == m.raw.get("BaseID")), "read as written");
-}
-
-#[test]
-fn a_stencil_of_0_2_3_opened_beside_a_repaired_drawing_drops_the_masters_the_drawing_holds() {
-    let dir = Dir::new();
-    let mut s = Session::isolated();
-    run(&mut s, "file.open", json!({ "path": dir.write("from.vsdx", &old_form_file(false)) }));
-    run(&mut s, "file.save_as", json!({ "path": dir.path("repaired.vsdx") }));
-    run(&mut s, "stencil.open", json!({ "path": dir.write("old.vssx", &old_form_file(true)) }));
-    run(&mut s, "shape.drop", json!({"master": "Simple Arrow", "stencil": "file-1", "page": 1, "x": 5.0, "y": 5.0}));
-    run(&mut s, "shape.drop", json!({"master": "Modern Arrow", "stencil": "file-1", "page": 1, "x": 7.0, "y": 5.0}));
-    assert_eq!(s.document().unwrap().masters.len(), 6, "the drawing's own Simple Arrow and Modern Arrow were used");
 }

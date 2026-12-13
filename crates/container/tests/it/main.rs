@@ -8,7 +8,6 @@
 #![forbid(unsafe_code)]
 
 mod canon;
-mod canon_alias;
 mod canon_align;
 mod canon_empty;
 mod canon_extra;

@@ -8,7 +8,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use diacraft_doc::{CellAddr, Owner, Resolver, SheetRef};
-use diacraft_engine::{EngineError, Session};
+use diacraft_engine::Session;
 use diacraft_testkit::package::{PageSpec, VsdxBuilder, shape, shape_with};
 use serde_json::{Value, json};
 
@@ -462,14 +462,28 @@ fn a_resize_with_snap_keeps_the_hold_of_an_edge_it_does_not_move_and_one_without
 #[test]
 fn deleting_a_held_shape_takes_its_rows_and_frees_the_guide() {
     let (mut s, g, id) = held_by_its_left_edge();
-    let kept = snapshot(&s);
-    let err = s.execute("guide.delete", &json!({"id": g})).unwrap_err();
-    assert!(matches!(err, EngineError::Failed { .. }), "{err}");
-    assert_eq!(snapshot(&s).document, kept.document, "refused, nothing changed");
     run(&mut s, "shape.delete", json!({"ids": [id]}));
     assert!(s.document().unwrap().page(1).unwrap().connects.is_empty());
     run(&mut s, "guide.delete", json!({"id": g}));
     assert_eq!(check_session(&s), Ok(()));
+}
+
+#[test]
+fn deleting_a_guide_a_shape_is_held_to_releases_the_shape_where_it_is_and_one_undo_brings_the_hold_back() {
+    // Census, addendum: the guide goes with no prompt and the shape stays; as `shape.delete` of the guide does it.
+    let (mut s, g, id) = held_by_its_left_edge();
+    let (x, y) = (value(&s, id, "PinX"), value(&s, id, "PinY"));
+    assert_eq!(rows_from(&s, id).len(), 1);
+    run(&mut s, "guide.delete", json!({"id": g}));
+    assert!(near(value(&s, id, "PinX"), x) && near(value(&s, id, "PinY"), y), "the shape stays where it is");
+    assert!(rows_from(&s, id).is_empty());
+    assert_eq!(formula(&s, id, "AlignLeft"), None);
+    assert!(!named_anywhere(&s, g));
+    assert_eq!(check_session(&s), Ok(()));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(rows_from(&s, id).len(), 1, "the hold is back");
+    run(&mut s, "guide.move", json!({"id": g, "at": 2.0}));
+    assert!(value(&s, id, "PinX") < x - 0.9, "and the shape follows the guide again");
 }
 
 #[test]
@@ -1107,7 +1121,7 @@ fn a_half_turned_shape_whose_pin_is_off_its_middle_is_released() {
 #[test]
 fn deleting_a_guide_freezes_every_alignment_cell_that_names_it_whatever_its_formula() {
     // The re-review: a cell `GUARD(INTERSECTX(Sheet.7!...))` (box 1, with its row) and one `INTERSECTX(Sheet.7!...)+0` (box 2, no row) name guide 7; deleted
-    // as a shape, the guide leaves no formula naming it, the guard going with the formula, and the boxes stay where they are.
+    // as a guide or as a shape, the guide leaves no formula naming it, the guard going with the formula, and the boxes stay where they are.
     let size = r#"<Cell N="Width" V="2"/><Cell N="Height" V="1"/><Cell N="LocPinX" V="1"/><Cell N="LocPinY" V="0.5"/>"#;
     let guide_cells = r#"<Cell N="PinX" V="3"/><Cell N="PinY" V="0"/><Cell N="Width" V="0"/><Cell N="Height" V="0"/><Cell N="LocPinX" V="0"/><Cell N="LocPinY" V="0"/><Cell N="Angle" V="1.5707963267949"/><Section N="Geometry" IX="0"><Cell N="NoFill" V="1"/><Row T="InfiniteLine" IX="1"><Cell N="X" V="0"/><Cell N="Y" V="0"/><Cell N="A" V="1"/><Cell N="B" V="0"/></Row></Section>"#;
     let call = "INTERSECTX(Sheet.7!PinX,Sheet.7!PinY,Sheet.7!Angle,4 DL,1.5 DL,Sheet.7!Angle+90 deg)";
@@ -1124,8 +1138,7 @@ fn deleting_a_guide_freezes_every_alignment_cell_that_names_it_whatever_its_form
     std::fs::write(&path, bytes).unwrap();
     let mut s = Session::isolated();
     run(&mut s, "file.open", json!({"path": path}));
-    assert!(s.execute("guide.delete", &json!({"id": 7})).is_err(), "refused while a row and formulas name it");
-    run(&mut s, "shape.delete", json!({"ids": [7]}));
+    run(&mut s, "guide.delete", json!({"id": 7}));
     assert!(!named_anywhere(&s, 7));
     assert_eq!(local(&s, 1, "AlignLeft"), (None, Some(3.0), None), "the guard goes with the formula");
     assert_eq!(local(&s, 2, "AlignLeft"), (None, Some(3.0), None));

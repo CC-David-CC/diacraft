@@ -170,6 +170,18 @@ fn the_fixed_theme() {
 }
 
 #[test]
+fn theme_with_a_colour_as_its_argument_is_unsupported_and_with_a_text_that_is_no_property_it_is_an_error() {
+    // The reference's Color by Value rows call THEME with an RGB colour, which no page documents; the saved value stands.
+    let setup = |s: ShapeBuilder| s.row_cell("User", None, RowKey::name("msvThemeColors"), "Value", "5");
+    check_table_on(setup, &[("THEME", "THEME(RGB(191,64,64))", E::Unsupported), ("THEME", "THEME(RGB(0,0,0))", E::Unsupported)]);
+    check_table(&[
+        ("THEME", "THEME(RGB(191,159,64))", E::Unsupported),
+        ("THEME", "THEME(\"#bf4040\")", E::Err(Value)),
+        ("THEME", "THEME(1)", E::Err(Value)),
+    ]);
+}
+
+#[test]
 fn themeval_with_no_theme() {
     // All five cells 0.
     let none = |s: ShapeBuilder| {

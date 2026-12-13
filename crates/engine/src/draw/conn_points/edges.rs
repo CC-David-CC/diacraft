@@ -21,6 +21,7 @@ use std::sync::Arc;
 use diacraft_doc::{CellAddr, EffectiveRow, FormulaSlot, RowKey, SectionKey, ShapeRef, SheetRef};
 use diacraft_geom::kurbo::{ParamCurve, ParamCurveArclen, ParamCurveArea, ParamCurveDeriv, ParamCurveNearest, PathSeg, Point, Rect, Size, Vec2};
 use diacraft_geom::{Bound, DrawStep, GeomError, MAX_ROWS, RowDraw, build_row_draws, is_closed};
+use diacraft_sort::SharedSort as _;
 
 use super::{MAX_CONNECTION_ROWS_READ, Skip};
 use crate::draw::Reader;
@@ -927,7 +928,7 @@ pub(crate) fn points_on(outline: &Outline, rows: &[PointRow], work: &mut Outline
         }
     }
     for list in &mut edges {
-        list.sort_by(|a, b| a.along.total_cmp(&b.along).then(a.index.cmp(&b.index)));
+        list.shared_sort_by(|a, b| a.along.total_cmp(&b.along).then(a.index.cmp(&b.index)));
     }
     Ok(OnEdges { edges, other })
 }

@@ -322,13 +322,6 @@ pub struct Rules {
     /// Children that name their own place by an attribute and may say nothing in one ([`Placed`]): an absent attribute is read as the count of the children of
     /// the name before it, so that `<s><r/><r/></s>` is `<s><r i="0"/><r i="1"/></s>`. A format lists one only on a source that says an absent place means the count.
     pub placed: &'static [Placed],
-    /// **Spellings of one name** (APPID): each pair `(old, new)` reads every `old` in an XML part (a namespace a declaration binds, an attribute value, a text, a name) as `new`, on both
-    /// sides, before the part is read as XML. A format lists the namespace that its earlier writers wrote beside the one it writes, so that a document that one program wrote
-    /// and another program wrote again in the new spelling are the same content and every other difference between them is still one. **Only a part meant as XML and valid UTF-8 is read
-    /// so, and `new` must not be longer than `old`** (a pair that is longer is not applied: the copy of a part is never larger than the part). Applied one pair of parts at a time, so
-    /// that what is held beside the parts is one pair's copy. It is a rule of the text and never of a name: the spelling is read wherever it stands, in a value or a text as in a
-    /// namespace, and a format lists only a spelling that no document uses for anything else (a URN of its own).
-    pub aliases: &'static [(&'static str, &'static str)],
     /// **What says which thing an element is**: the attributes whose values name an element among its siblings (a page's, a shape's or a style's name, an identifier). An
     /// element that has any of them is told from its siblings by its name and the values of those it has, in this list's order: **the second key of the alignment** of the children that are
     /// not keyed ([`MAX_ALIGNED`], `align.rs`), so that a page or a shape that changed, put in, taken out or written in another place is still matched with the page or the shape it is. A format
@@ -495,7 +488,6 @@ impl Rules {
         twinned: &[],
         free_names: &[],
         placed: &[],
-        aliases: &[],
         identified_by: &[],
         doctype_parts: &[],
     };
@@ -2422,34 +2414,8 @@ fn is_limit(e: &XmlError) -> bool {
     matches!(e, XmlError::TooDeep { .. } | XmlError::TooManyNodes { .. } | XmlError::AttributeTooLarge { .. })
 }
 
-/// The bytes of a part with every spelling of [`Rules::aliases`] put as its other, when the part is XML meant as such, is valid UTF-8 and holds one; `None` otherwise. The text is
-/// searched once for each pair, in time linear in its length. **The pass is not counted in [`Work`]**: it reads a part once and no part twice, and the parts of a comparison are held to
-/// [`MAX_COMPARE_BYTES`] before it begins, so that what it costs is bounded by what the comparison already holds; the counts are those of the comparison itself, which the pinned costs of
-/// the formats hold to a pass and to `n log n`.
-fn aliased(entry: &Entry<'_>, rules: &Rules) -> Option<Vec<u8>> {
-    if !entry.xml || rules.aliases.is_empty() {
-        return None;
-    }
-    let text = std::str::from_utf8(entry.bytes).ok()?;
-    let mut out: Option<String> = None;
-    for (old, new) in rules.aliases {
-        if old.is_empty() || new.len() > old.len() {
-            continue;
-        }
-        let current = out.as_deref().unwrap_or(text);
-        if current.contains(old) {
-            out = Some(current.replace(old, new));
-        }
-    }
-    out.map(String::into_bytes)
-}
-
 fn compare_pair(a: &Entry<'_>, b: &Entry<'_>, rules: &Rules, limits: &XmlLimits, work: &mut Work, sink: &mut Sink) -> Result<(), Refusal> {
     sink.part = label(a.name);
-    // The spellings the format lists as one (`Rules::aliases`): this pair of parts, read in the one spelling, for the rest of the comparison.
-    let (owned_a, owned_b) = (aliased(a, rules), aliased(b, rules));
-    let (as_a, as_b) = (owned_a.as_deref().map(|bytes| Entry { bytes, ..*a }), owned_b.as_deref().map(|bytes| Entry { bytes, ..*b }));
-    let (a, b) = (as_a.as_ref().unwrap_or(a), as_b.as_ref().unwrap_or(b));
     // The same bytes are the same content, under any rule.
     if a.bytes == b.bytes {
         Work::add(&mut work.canon_bytes, a.bytes.len());

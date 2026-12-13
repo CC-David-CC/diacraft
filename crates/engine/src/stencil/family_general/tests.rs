@@ -351,7 +351,7 @@ fn a_blocks_instance_write_to_a_deleted_row_is_reported_not_panicking() {
         row.del = true;
         row.cells.clear();
     }
-    let change = crate::stencil::member_change("blocks", spec).expect("Blocks lists the connector");
+    let change = crate::stencil::hooks::member_change("blocks", spec).expect("Blocks lists the connector");
     change(spec, Units::Metric, shape);
     let sheet = &shape.sheet;
     let section = sheet.sections.iter().find(|s| s.name.as_str() == "Actions").expect("the menu rows");

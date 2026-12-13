@@ -1,43 +1,58 @@
-use std::borrow::Cow;
+use crate::{Cell, Error, MAX_CELLS, MAX_COLUMNS, MAX_FIELD_CHARS, MAX_ROWS};
 
-use crate::{Cell, Error, MAX_CELL_BYTES, MAX_CELLS, MAX_COLUMNS, MAX_ROWS, MAX_TABLE_TEXT_BYTES};
+/// The most bytes a delimited cell holds: a field of [`MAX_FIELD_CHARS`] four-byte characters, with room for the quotes a writer adds.
+const MAX_DELIMITED_CELL_BYTES: usize = 4 * MAX_FIELD_CHARS + 64;
 
-fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
-    let little = bytes.starts_with(&[0xff, 0xfe]);
-    if !little && !bytes.starts_with(&[0xfe, 0xff]) {
-        return std::str::from_utf8(bytes).map(Cow::Borrowed).map_err(|_| Error::Invalid("expected UTF-8 or byte-order-marked UTF-16 text"));
-    }
-    let (units, remainder) = bytes.get(2..).unwrap_or_default().as_chunks::<2>();
-    if !remainder.is_empty() {
-        return Err(Error::Invalid("incomplete UTF-16 code unit"));
-    }
-    let units = units.iter().map(|&pair| if little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) });
-    let mut text = String::new();
-    for ch in char::decode_utf16(units) {
-        let ch = ch.map_err(|_| Error::Invalid("invalid UTF-16 text"))?;
-        if text.len() + ch.len_utf8() > MAX_TABLE_TEXT_BYTES {
-            return Err(Error::Limit("decoded text bytes"));
+/// The delimiter of a text file nobody chose one for: a comma, unless the first line that holds anything has no comma outside quotes and has a semicolon (then a
+/// semicolon) or a tab (then a tab).
+pub(crate) fn default_delimiter(text: &str) -> char {
+    let (mut comma, mut semicolon, mut tab) = (false, false, false);
+    let (mut quoted, mut any) = (false, false);
+    for ch in text.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            '\r' | '\n' if !quoted => {
+                if any {
+                    break;
+                }
+                continue;
+            }
+            ',' if !quoted => comma = true,
+            ';' if !quoted => semicolon = true,
+            '\t' if !quoted => tab = true,
+            _ => {}
         }
-        text.push(ch);
+        any = true;
     }
-    Ok(Cow::Owned(text))
+    match (comma, semicolon, tab) {
+        (false, true, _) => ';',
+        (false, false, true) => '\t',
+        _ => ',',
+    }
 }
 
-/// Delimiters and record ends belong to the field inside quotes.
-pub(crate) fn read(bytes: &[u8], delimiter: char) -> Result<Vec<Vec<Cell>>, Error> {
-    let text = decode(bytes)?;
-    let mut chars = text.strip_prefix('\u{feff}').unwrap_or(&text).chars().peekable();
+/// Delimiters and record ends belong to the field inside quotes. A line with nothing on it is skipped. A refusal names the line its record starts on.
+pub(crate) fn read(text: &str, delimiter: char) -> Result<Vec<Vec<Cell>>, Error> {
+    let mut chars = text.chars().peekable();
     let mut records = Records::default();
     let mut field = String::new();
     let mut quoted = false;
     let mut closed = false;
-    let mut started = false;
+    // Whether the record being read holds a character: a line with none is no record.
+    let mut open = false;
+    // The line being read, and the line the record being read starts on.
+    let mut line = 1usize;
+    let mut start = 1usize;
     while let Some(ch) = chars.next() {
         if ch == '\0' {
-            return Err(Error::Invalid("NUL in delimited text"));
+            return Err(Error::Line { line: start, problem: "NUL in delimited text" });
         }
         if quoted {
             if ch != '"' {
+                // CRLF is one line end: it is counted at its LF.
+                if ch == '\n' || (ch == '\r' && chars.peek() != Some(&'\n')) {
+                    line += 1;
+                }
                 push(&mut field, ch)?;
             } else if chars.next_if_eq(&'"').is_some() {
                 push(&mut field, '"')?;
@@ -45,37 +60,38 @@ pub(crate) fn read(bytes: &[u8], delimiter: char) -> Result<Vec<Vec<Cell>>, Erro
                 quoted = false;
                 closed = true;
             }
-            continue;
-        }
-        if ch == delimiter || ch == '\n' || ch == '\r' {
-            records.field(std::mem::take(&mut field), closed)?;
-            closed = false;
-            started = ch == delimiter;
-            if ch != delimiter {
-                if ch == '\r' {
-                    chars.next_if_eq(&'\n');
-                }
-                records.end_row()?;
+        } else if ch == '\n' || ch == '\r' {
+            if ch == '\r' {
+                chars.next_if_eq(&'\n');
             }
+            if open {
+                records.field(std::mem::take(&mut field), closed)?;
+                records.end_row(start)?;
+            }
+            (open, closed) = (false, false);
+            line += 1;
+            start = line;
+        } else if ch == delimiter {
+            records.field(std::mem::take(&mut field), closed)?;
+            (open, closed) = (true, false);
         } else if closed {
-            return Err(Error::Invalid("unexpected text after a closing quote"));
+            return Err(Error::Line { line: start, problem: "unexpected text after a closing quote" });
         } else if ch == '"' {
             if !field.is_empty() {
-                return Err(Error::Invalid("quote inside an unquoted field"));
+                return Err(Error::Line { line: start, problem: "quote inside an unquoted field" });
             }
-            quoted = true;
-            started = true;
+            (open, quoted) = (true, true);
         } else {
             push(&mut field, ch)?;
-            started = true;
+            open = true;
         }
     }
     if quoted {
-        return Err(Error::Invalid("unterminated quoted field"));
+        return Err(Error::Line { line: start, problem: "unterminated quoted field" });
     }
-    if started {
+    if open {
         records.field(field, closed)?;
-        records.end_row()?;
+        records.end_row(start)?;
     }
     if records.rows.is_empty() {
         return Err(Error::Empty);
@@ -84,7 +100,7 @@ pub(crate) fn read(bytes: &[u8], delimiter: char) -> Result<Vec<Vec<Cell>>, Erro
 }
 
 fn push(s: &mut String, ch: char) -> Result<(), Error> {
-    if s.len() + ch.len_utf8() > MAX_CELL_BYTES {
+    if s.len() + ch.len_utf8() > MAX_DELIMITED_CELL_BYTES {
         return Err(Error::Limit("cell text bytes"));
     }
     s.push(ch);
@@ -111,14 +127,74 @@ impl Records {
         Ok(())
     }
 
-    fn end_row(&mut self) -> Result<(), Error> {
+    /// Ends the record that starts on `line`. One with fewer fields than the first is filled with blanks; one with more is refused.
+    fn end_row(&mut self, line: usize) -> Result<(), Error> {
         if self.rows.len() == MAX_ROWS {
             return Err(Error::Limit("rows"));
         }
-        if self.rows.first().is_some_and(|first| self.row.len() != first.len()) {
-            return Err(Error::Invalid("inconsistent number of delimited fields"));
+        if let Some(first) = self.rows.first().map(Vec::len) {
+            let found = self.row.len();
+            if found > first {
+                return Err(Error::Fields { line, found, first });
+            }
+            while self.row.len() < first {
+                self.field(String::new(), false)?;
+            }
         }
         self.rows.push(std::mem::take(&mut self.row));
         Ok(())
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! The delimiter of a text file nobody chose one for, on short ASCII texts.
+    //!
+    //! **Not proved here:** texts with characters past ASCII, and longer texts; the unit tests hold them. `read` is out of Kani's reach: with
+    //! the rows, cells and texts it builds, every ASCII text of four characters ran past 600 s, and so did every one with no quote and no NUL. Its limits (rows,
+    //! columns, cells, cell bytes) are each checked before the push they guard; the unit tests hold its records.
+    use super::*;
+
+    fn line_end(b: u8) -> bool {
+        b == b'\r' || b == b'\n'
+    }
+
+    /// Whether the byte at `i` stands outside quotes: an even number of double quotes come before it.
+    fn outside_quotes(bytes: &[u8], i: usize) -> bool {
+        bytes[..i].iter().filter(|&&b| b == b'"').count() % 2 == 0
+    }
+
+    /// `default_delimiter` for **every** ASCII text of six characters. The first line that holds anything runs from its first character that is no line end to
+    /// the next line end outside quotes. The delimiter is a semicolon exactly when that line has no comma outside quotes and has a semicolon outside quotes; a tab
+    /// exactly when it has a tab and neither of those; a comma otherwise.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn the_default_delimiter_of_six_characters_is_told_from_the_first_line_that_holds_anything() {
+        let bytes: [u8; 6] = kani::any();
+        kani::assume(bytes.is_ascii());
+        let Ok(text) = core::str::from_utf8(&bytes) else { return };
+        let found = default_delimiter(text);
+        let (mut comma, mut semicolon, mut tab) = (false, false, false);
+        if let Some(start) = bytes.iter().position(|&b| !line_end(b)) {
+            let end = (start + 1..bytes.len()).find(|&i| line_end(bytes[i]) && outside_quotes(&bytes, i)).unwrap_or(bytes.len());
+            for i in start..end {
+                if outside_quotes(&bytes, i) {
+                    comma |= bytes[i] == b',';
+                    semicolon |= bytes[i] == b';';
+                    tab |= bytes[i] == b'\t';
+                }
+            }
+        }
+        assert!(matches!(found, ',' | ';' | '\t'));
+        assert!((found == ';') == (!comma && semicolon));
+        assert!((found == '\t') == (!comma && !semicolon && tab));
+        let blank_first = line_end(bytes[0]);
+        let any_comma = bytes.iter().any(|&b| b == b',');
+        let any_semicolon = bytes.iter().any(|&b| b == b';');
+        kani::cover!((found == ';') & blank_first, "a semicolon after a blank line");
+        kani::cover!((found == ';') & any_comma, "a semicolon, with a comma inside quotes or on a later line");
+        kani::cover!((found == ',') & semicolon, "a comma and a semicolon: the comma");
+        kani::cover!((found == ',') & !semicolon & any_semicolon, "a semicolon inside quotes or on a later line: the comma");
+        kani::cover!(found == '\t', "a tab");
     }
 }

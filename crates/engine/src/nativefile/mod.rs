@@ -36,6 +36,7 @@ use diacraft_sheetxml::model::cost::{BASE_BYTES, TREE_ITEM_BYTES};
 use diacraft_sheetxml::model::{ADDRESS_SPACE_BYTES, Budget, SECTION_STREAM_BYTES, StampCost, content_stamp_counted, open_limits};
 
 pub use diacraft_native::{Kind, Limits, sniff};
+pub(crate) use open::read_stencil;
 pub use open::{Read, read_native};
 
 /// What the engine keeps of a drawing read from a `.diacraft` file or saved as one: its kind, and what a later write copies from the package. Cloning it copies a pointer.

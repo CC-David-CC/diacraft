@@ -1071,3 +1071,6 @@ mod tests {
         assert_eq!(stencils.defs.len(), 1);
     }
 }
+
+#[cfg(kani)]
+mod kani_k7;

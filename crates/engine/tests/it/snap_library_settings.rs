@@ -31,13 +31,13 @@ pub fn rect(id: u32, x0: f64, y0: f64, x1: f64, y1: f64) -> ShapeBuilder {
     turned(id, ((x0 + x1) / 2.0, (y0 + y1) / 2.0), x1 - x0, y1 - y0, 0.0)
 }
 
-/// A guide (the line through `pin` along `degrees`), which is a page shape of kind `Guide`.
+/// A guide (the line through `pin` along `degrees`), which is a page shape of kind `Guide` with no `Geometry` section and a width: one with no width is a guide point.
 pub fn guide_at(id: u32, pin: (f64, f64), degrees: f64) -> ShapeBuilder {
     ShapeBuilder::new(id)
         .kind(ShapeType::Guide)
         .cell("PinX", &pin.0.to_string())
         .cell("PinY", &pin.1.to_string())
-        .cell("Width", "0")
+        .cell("Width", "1")
         .cell("Height", "0")
         .cell("LocPinX", "0")
         .cell("LocPinY", "0")

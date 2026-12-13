@@ -128,7 +128,7 @@ fn the_drawing_tools_menu_lists_the_six_tools_and_its_button_shows_the_last_one_
 // ---- the split button: its own part is the tool picked last (ribbon map) -------------------------------------
 
 /// What the part `part` (`main` or `menu`) of the split button `name` is called to assistive technology: the caption it shows.
-fn part_caption(w: &Window, name: &str, part: &str) -> Option<String> {
+pub(crate) fn part_caption(w: &Window, name: &str, part: &str) -> Option<String> {
     let rect = w.state().element(&format!("{name}.{part}"))?.rect;
     w.query_all(By::new().role(Role::Button))
         .filter(|n| rect.contains(n.rect().center()))
@@ -461,6 +461,8 @@ fn the_freeform_tool_makes_a_smooth_curve_and_its_smoothing_is_a_window_setting(
     stroke(&mut w, &wave, Modifiers::NONE);
     let id = shape_ids(&w)[0];
     assert_eq!(kinds(&w, id), ["MoveTo", "NURBSTo"]);
+    let doc = w.state().session().document().unwrap();
+    assert!(diacraft_engine::draw::pen::is_drawn_line(doc, doc.pages.get(0).unwrap().id, id), "a freehand curve is a line with two ends");
     assert_eq!(w.state().window_state()["freeformSmoothing"], json!(5.0), "5 at first");
     run_command(&mut w, "window.freeformSmoothing", json!({"smoothing": 8}));
     assert_eq!(w.state().window_state()["freeformSmoothing"], json!(8.0));
@@ -475,6 +477,331 @@ fn the_freeform_tool_makes_a_smooth_curve_and_its_smoothing_is_a_window_setting(
         assert!(near(w.state().freeform_smoothing(), want), "smoothing {value}");
         assert_eq!(w.state().window_state()["freeformSmoothing"], json!(value));
     }
+}
+
+/// A drawn line has two end handles, and its end let go on a connection point is glued to it.
+#[test]
+fn dragging_the_end_of_a_drawn_line_onto_a_connection_point_glues_it() {
+    let mut w = edit_window([1600.0, 900.0]);
+    let dropped = w.state_mut().execute("shape.drop", &json!({"master": "rectangle", "page": 1, "x": 7.0, "y": 3.0})).unwrap();
+    let rectangle = u32::try_from(dropped["id"].as_u64().unwrap()).unwrap();
+    run_command(&mut w, "tool.line", json!({}));
+    stroke(&mut w, &along((2.0, 5.0), (4.0, 5.0), 8), Modifiers::NONE);
+    let line = *shape_ids(&w).last().unwrap();
+    run_command(&mut w, "tool.pointer", json!({}));
+    w.state_mut().select(&[line]);
+    w.rest();
+    let doc = w.state().session().document().unwrap();
+    let page = doc.pages.get(0).unwrap().id;
+    let points = diacraft_engine::draw::connection_points(doc, page, rectangle);
+    let top = points.iter().max_by(|a, b| a.y.total_cmp(&b.y)).copied().unwrap();
+    drag_with(&mut w, (4.0, 5.0), (top.x, top.y), Modifiers::NONE);
+    let doc = w.state().session().document().unwrap();
+    let glued: Vec<(Option<&str>, u32)> =
+        doc.pages.get(0).unwrap().connects.iter().filter(|c| c.from_sheet == line).map(|c| (c.from_cell.as_deref(), c.to_sheet)).collect();
+    assert_eq!(glued, [(Some("EndX"), rectangle)]);
+    assert_eq!(kinds(&w, line), ["MoveTo", "LineTo"], "the glued line stays straight");
+}
+
+// ---- the ends glued as the shape is drawn ------------------------------------------------------------------------------------
+
+/// The cell each glued end of shape `id` starts from, and the shape it goes to.
+fn glued(w: &Window, id: u32) -> Vec<(String, u32)> {
+    let doc = w.state().session().document().unwrap();
+    let rows = doc.pages.get(0).unwrap().connects.iter().filter(|c| c.from_sheet == id);
+    rows.map(|c| (c.from_cell.as_deref().unwrap_or("").to_owned(), c.to_sheet)).collect()
+}
+
+/// The glued ends in the order of their cells, so that a test need not know the order of the document's rows.
+fn sorted(mut ends: Vec<(String, u32)>) -> Vec<(String, u32)> {
+    ends.sort();
+    ends
+}
+
+fn begin_of(shape: u32) -> (String, u32) {
+    ("BeginX".to_owned(), shape)
+}
+
+fn end_of(shape: u32) -> (String, u32) {
+    ("EndX".to_owned(), shape)
+}
+
+/// A connection point: its number and its place on the page.
+type Spot = (u32, (f64, f64));
+
+/// A rectangle dropped at (7, 3), nothing selected: its id, its right-side connection point and its middle one.
+fn rectangle_with_points(w: &mut Window) -> (u32, Spot, Spot) {
+    rectangle_with_points_at(w, (7.0, 3.0))
+}
+
+/// A rectangle dropped with its pin at `pin`, nothing selected: its id, its right-side connection point and its middle one.
+fn rectangle_with_points_at(w: &mut Window, pin: (f64, f64)) -> (u32, Spot, Spot) {
+    let dropped = w.state_mut().execute("shape.drop", &json!({"master": "rectangle", "page": 1, "x": pin.0, "y": pin.1})).unwrap();
+    let id = u32::try_from(dropped["id"].as_u64().unwrap()).unwrap();
+    clear_selection(w);
+    let doc = w.state().session().document().unwrap();
+    let points = diacraft_engine::draw::connection_points(doc, doc.pages.get(0).unwrap().id, id);
+    let right = points.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    let middle = points.iter().find(|p| near(p.x, pin.0) && near(p.y, pin.1)).unwrap();
+    (id, (right.index, (right.x, right.y)), (middle.index, (middle.x, middle.y)))
+}
+
+/// Millimetres as paper inches.
+fn mm(v: f64) -> f64 {
+    v / 25.4
+}
+
+/// The number held in the direct cell `cell` of shape `id`.
+fn number(w: &Window, id: u32, cell: &str) -> f64 {
+    let doc = w.state().session().document().unwrap();
+    let at = doc.find_shape(Owner::Page(doc.pages.get(0).unwrap().id), id).unwrap();
+    Resolver::new(doc)
+        .resolve(&SheetRef::Shape(at), &CellAddr::direct(cell))
+        .and_then(|found| found.value.cell.and_then(|c| c.value.as_ref()).and_then(|v| v.number()))
+        .unwrap_or(f64::NAN)
+}
+
+/// The place of the begin or the end (`BeginX` and `BeginY`, or `EndX` and `EndY`) of shape `id`, in paper inches.
+fn end_place(w: &Window, id: u32, end: &str) -> (f64, f64) {
+    (number(w, id, &format!("{end}X")), number(w, id, &format!("{end}Y")))
+}
+
+/// A new metric drawing (A4 landscape) at 100% with the rectangle on it, its pin at (100, 100) mm: the window, the rectangle and its right-side and middle points.
+fn metric_rectangle() -> (Window, u32, Spot, Spot) {
+    let mut w = edit_window([1600.0, 900.0]);
+    run_command(&mut w, "file.new", json!({"units": "metric"}));
+    w.rest();
+    run_command(&mut w, "view.zoom", json!({"percent": 100}));
+    let (rectangle, right, middle) = rectangle_with_points_at(&mut w, (mm(100.0), mm(100.0)));
+    (w, rectangle, right, middle)
+}
+
+/// Nothing selected, so that the next stroke starts a shape of its own and goes on from none.
+fn clear_selection(w: &mut Window) {
+    w.state_mut().select(&[]);
+    w.rest();
+}
+
+/// The stroke through `points` with `modifiers` held, begun with nothing selected: the id of the shape it drew.
+fn drawn(w: &mut Window, points: &[(f64, f64)], modifiers: Modifiers) -> u32 {
+    clear_selection(w);
+    let before = shape_ids(w).len();
+    stroke(w, points, modifiers);
+    let (from, to) = (at(w, points[0].0, points[0].1), at(w, points[points.len() - 1].0, points[points.len() - 1].1));
+    assert_eq!(shape_ids(w).len(), before + 1, "the stroke drew one shape (on the screen from {from:?} to {to:?})");
+    *shape_ids(w).last().unwrap()
+}
+
+#[test]
+fn d1d_v11_a_line_dragged_from_or_onto_a_connection_point_is_glued_there() {
+    let mut w = edit_window([1600.0, 900.0]);
+    let (rectangle, (_, right), (_, middle)) = rectangle_with_points(&mut w);
+    run_command(&mut w, "tool.line", json!({}));
+    // From the right-side point to empty paper: the begin is glued.
+    let from = drawn(&mut w, &along(right, (right.0 + 1.5, right.1), 8), Modifiers::NONE);
+    assert_eq!(glued(&w, from), [begin_of(rectangle)]);
+    undo(&mut w);
+    assert_eq!(shape_ids(&w), [rectangle], "one Undo takes the line");
+    assert!(glued(&w, from).is_empty(), "and its glue");
+    // From empty paper onto the middle: the end is glued.
+    let onto = drawn(&mut w, &along((2.0, 6.0), middle, 8), Modifiers::NONE);
+    assert_eq!(glued(&w, onto), [end_of(rectangle)]);
+    assert_eq!(kinds(&w, onto), ["MoveTo", "LineTo"]);
+}
+
+#[test]
+fn an_end_away_from_every_point_or_held_by_shift_is_not_glued() {
+    let mut w = edit_window([1600.0, 900.0]);
+    let (rectangle, (_, right), _) = rectangle_with_points(&mut w);
+    let left = (14.0 - right.0, right.1);
+    run_command(&mut w, "tool.line", json!({}));
+    // Away from every point: off the shape, and on it.
+    let off = drawn(&mut w, &along((2.0, 6.0), (3.5, 6.0), 8), Modifiers::NONE);
+    assert!(glued(&w, off).is_empty());
+    let on = drawn(&mut w, &along((2.0, 5.0), (7.35, 3.25), 8), Modifiers::NONE);
+    assert!(glued(&w, on).is_empty(), "no glue to the whole of a shape as it is drawn");
+    // Shift holds the end to a step of 45 degrees: it is not glued even when it is let go on a point.
+    let level = drawn(&mut w, &along((2.0, left.1), left, 8), Modifiers::SHIFT);
+    assert!(glued(&w, level).is_empty());
+    // The begin, pressed on a point, is glued with Shift held too.
+    let from = drawn(&mut w, &along(right, (right.0 + 1.5, right.1 + 0.05), 8), Modifiers::SHIFT);
+    assert_eq!(glued(&w, from), [begin_of(rectangle)]);
+}
+
+// ---- the ends glued with Alt held -------------------------------------------------------------------------------
+
+/// On a metric A4 page at 100% with a Rectangle 40 by 30 mm at (100, 100) mm, the Line, Arc and Pencil tools dragged from its right-side connection point (120, 100) mm to
+/// (170, 100) mm **with Alt held** glue the begin by point glue, valued at the point, in one undo step. Dragged onto its middle, the end is glued as well.
+#[test]
+fn d1d_v12_with_alt_held_a_drawn_line_is_glued_to_a_connection_point_it_is_pressed_or_let_go_on() {
+    for (name, samples) in [("tool.line", 8), ("tool.arc", 20), ("tool.pencil", 20)] {
+        let (mut w, rectangle, (_, right), (_, middle)) = metric_rectangle();
+        assert!(near(right.0, mm(120.0)) && near(right.1, mm(100.0)), "{name}: the rectangle is 40 mm wide: {right:?}");
+        run_command(&mut w, name, json!({}));
+        let from = drawn(&mut w, &along(right, (mm(170.0), right.1), samples), Modifiers::ALT);
+        assert_eq!(glued(&w, from), [begin_of(rectangle)], "{name}: the begin is glued with Alt held");
+        let begin = end_place(&w, from, "Begin");
+        assert!(near(begin.0, right.0) && near(begin.1, right.1), "{name}: the begin is valued at the point: {begin:?}");
+        let end = end_place(&w, from, "End");
+        assert!((end.0 - mm(170.0)).abs() < 2.0e-3 && (end.1 - right.1).abs() < 2.0e-3, "{name}: the end is where the pointer let go: {end:?}");
+        undo(&mut w);
+        assert_eq!(shape_ids(&w), [rectangle], "{name}: one Undo takes the line");
+        assert!(glued(&w, from).is_empty(), "{name}: and its glue");
+        // From empty paper onto the middle: the end is glued, the begin is where it was pressed.
+        let onto = drawn(&mut w, &along((mm(40.0), mm(130.0)), middle, samples), Modifiers::ALT);
+        assert_eq!(glued(&w, onto), [end_of(rectangle)], "{name}: the end is glued with Alt held");
+        let end = end_place(&w, onto, "End");
+        assert!(near(end.0, middle.0) && near(end.1, middle.1), "{name}: the end is valued at the point: {end:?}");
+        let begin = end_place(&w, onto, "Begin");
+        assert!((begin.0 - mm(40.0)).abs() < 2.0e-3 && (begin.1 - mm(130.0)).abs() < 2.0e-3, "{name}: the begin is where it was pressed: {begin:?}");
+    }
+}
+
+/// With Alt held nothing but a connection point the end is on pulls it: an end pressed 2 mm from a point (7.6 points at 100%, past the 5 points that hit it) is neither glued nor moved
+/// onto it, and a side of the rectangle away from its points, 10 mm right of the middle of its top, is left a value (the pull of the grid, the guides and the other targets is off as well).
+#[test]
+fn with_alt_held_an_end_near_a_point_but_not_on_it_is_not_pulled_onto_it() {
+    for name in ["tool.line", "tool.arc", "tool.pencil"] {
+        let (mut w, rectangle, (_, right), _) = metric_rectangle();
+        run_command(&mut w, name, json!({}));
+        // 2 mm to the right of the right-side point, on the line of the stroke, at 100%: 7.6 points, past the reach that hits it, and within the 10 points the pull of a point reaches with
+        // no Alt. On the line of the stroke, so that the pull a Pencil stroke has no Alt does not bend it into more than a line.
+        let near_by = (right.0 + mm(2.0), right.1);
+        let id = drawn(&mut w, &along(near_by, (mm(170.0), right.1), 20), Modifiers::ALT);
+        assert!(glued(&w, id).is_empty(), "{name}: pressed 2 mm from the point, nothing is glued");
+        let begin = end_place(&w, id, "Begin");
+        assert!(
+            (begin.0 - near_by.0).abs() < 2.0e-3 && (begin.1 - near_by.1).abs() < 2.0e-3,
+            "{name}: the begin stays where it was pressed: {begin:?} for {near_by:?}"
+        );
+        // The same without Alt, the first line taken back: the pull of the point is what glues it.
+        undo(&mut w);
+        assert_eq!(shape_ids(&w), [rectangle], "{name}: one Undo takes the line");
+        let pulled = drawn(&mut w, &along(near_by, (mm(170.0), right.1), 20), Modifiers::NONE);
+        assert_eq!(glued(&w, pulled), [begin_of(rectangle)], "{name}: without Alt the point pulls and glues it");
+    }
+    // The Line tool from (40, 160) mm to (110, 115) mm, on the top side 10 mm right of its middle: the end is the place let go, and glued to nothing.
+    let (mut w, _, _, _) = metric_rectangle();
+    run_command(&mut w, "tool.line", json!({}));
+    let id = drawn(&mut w, &along((mm(40.0), mm(160.0)), (mm(110.0), mm(115.0)), 12), Modifiers::ALT);
+    assert!(glued(&w, id).is_empty());
+    let end = end_place(&w, id, "End");
+    assert!((end.0 - mm(110.0)).abs() < 2.0e-3 && (end.1 - mm(115.0)).abs() < 2.0e-3, "{end:?}");
+}
+
+/// Alt does not change what a connector's end is glued to: the Connector tool glues the begin it is pressed on and the end it is let go on, and an end handle dragged onto a
+/// connection point glues it, as without Alt (connectors still snap to glue targets).
+#[test]
+fn with_alt_held_the_connector_tool_and_an_end_handle_glue_as_without() {
+    let (mut w, first, (_, right), _) = metric_rectangle();
+    let (second, _, (_, second_middle)) = rectangle_with_points_at(&mut w, (mm(200.0), mm(100.0)));
+    run_command(&mut w, "tool.connector", json!({}));
+    let before = shape_ids(&w).len();
+    drag_with(&mut w, right, second_middle, Modifiers::ALT);
+    assert_eq!(shape_ids(&w).len(), before + 1, "the Connector tool made one connector");
+    let made = *shape_ids(&w).last().unwrap();
+    assert_eq!(sorted(glued(&w, made)), [begin_of(first), end_of(second)], "both ends are glued with Alt held");
+    undo(&mut w);
+    assert_eq!(shape_ids(&w), [first, second], "one Undo takes the connector");
+    // An end handle: a connector to bare paper, its end dragged onto the second rectangle's middle with Alt held.
+    drag_with(&mut w, right, (right.0 + mm(40.0), right.1 + mm(40.0)), Modifiers::NONE);
+    let loose = *shape_ids(&w).last().unwrap();
+    assert_eq!(glued(&w, loose), [begin_of(first)]);
+    run_command(&mut w, "tool.pointer", json!({}));
+    w.state_mut().select(&[loose]);
+    w.rest();
+    let end = end_place(&w, loose, "End");
+    drag_with(&mut w, end, second_middle, Modifiers::ALT);
+    assert_eq!(sorted(glued(&w, loose)), [begin_of(first), end_of(second)], "the end handle let go on the point glues it with Alt held");
+}
+
+/// Pictures of a line drawn with Alt held, written to the folder `DRAWALTGLUE_SHOTS` names: pressed on the rectangle's right-side connection point (the drag with the point lit, then the
+/// line drawn and glued), and pressed 2 mm from it (nothing lit, the line begins where it was pressed). Not a test of anything.
+#[test]
+#[ignore = "writes pictures of the Alt glue to DRAWALTGLUE_SHOTS, for a person to look at"]
+fn a_look_at_the_alt_glue() {
+    use crate::stencils::{Textures, paint, save_png};
+    let dir = std::path::PathBuf::from(std::env::var_os("DRAWALTGLUE_SHOTS").expect("DRAWALTGLUE_SHOTS names the folder to write to"));
+    let textures = Textures::default();
+    let mut session = diacraft_engine::Session::new();
+    session.execute("file.new", &json!({"units": "metric"})).unwrap();
+    let app = diacraft_ui_egui::DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+    let mut w: Window = egui_kittest::Harness::builder()
+        .with_size([1600.0, 900.0])
+        .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 60.0)
+        .renderer(textures.clone())
+        .build_eframe(|_| app.with_clock(diacraft_ui_egui::clock::Clock::manual()));
+    w.rest();
+    run_command(&mut w, "view.zoom", json!({"percent": 100}));
+    let (rectangle, (_, right), _) = rectangle_with_points_at(&mut w, (mm(100.0), mm(100.0)));
+    run_command(&mut w, "tool.line", json!({}));
+    for (name, pressed, ends) in [("on", right, mm(170.0)), ("near", (right.0, right.1 + mm(2.0)), mm(170.0))] {
+        clear_selection(&mut w);
+        let (from, to) = (at(&w, pressed.0, pressed.1), at(&w, ends, pressed.1));
+        for _ in 0..3 {
+            move_to(&mut w, from);
+        }
+        hold(&mut w, Modifiers::ALT);
+        button(&mut w, from, true);
+        for step in 1..=5 {
+            move_to(&mut w, from + (to - from) * (step as f32 / 5.0));
+        }
+        save_png(&dir.join(format!("alt-{name}-drag.png")), paint(&w, &textures));
+        button(&mut w, to, false);
+        hold(&mut w, Modifiers::NONE);
+        w.rest();
+        save_png(&dir.join(format!("alt-{name}-drawn.png")), paint(&w, &textures));
+        let made = *shape_ids(&w).last().unwrap();
+        let held = glued(&w, made);
+        assert_eq!(held, if name == "on" { vec![begin_of(rectangle)] } else { Vec::new() }, "{name}");
+    }
+}
+
+#[test]
+fn the_arc_the_pencil_and_the_freeform_tool_glue_an_end_as_the_line_tool_does() {
+    for name in ["tool.arc", "tool.pencil", "tool.freeform"] {
+        let mut w = edit_window([1600.0, 900.0]);
+        let (rectangle, (_, right), _) = rectangle_with_points(&mut w);
+        run_command(&mut w, name, json!({}));
+        let onto = drawn(&mut w, &along((right.0 + 2.0, right.1), right, 20), Modifiers::NONE);
+        assert_eq!(glued(&w, onto), [end_of(rectangle)], "{name}");
+        let from = drawn(&mut w, &along(right, (right.0 + 2.0, right.1 + 1.0), 20), Modifiers::NONE);
+        assert_eq!(glued(&w, from), [begin_of(rectangle)], "{name}");
+    }
+}
+
+#[test]
+fn a_pencil_stroke_of_two_segments_from_a_connection_point_is_not_glued() {
+    let mut w = edit_window([1600.0, 900.0]);
+    let (_, (_, right), _) = rectangle_with_points(&mut w);
+    run_command(&mut w, "tool.pencil", json!({}));
+    let corner = (right.0 + 1.5, right.1);
+    let mut bent = along(right, corner, 15);
+    bent.extend(along(corner, (corner.0, corner.1 + 1.5), 15).into_iter().skip(1));
+    let id = drawn(&mut w, &bent, Modifiers::NONE);
+    assert_eq!(kinds(&w, id).len(), 3, "a shape with a box: {:?}", kinds(&w, id));
+    assert!(glued(&w, id).is_empty());
+}
+
+#[test]
+fn the_window_says_which_ends_a_release_would_glue_while_the_line_is_drawn() {
+    let mut w = edit_window([1600.0, 900.0]);
+    let (rectangle, (right_index, right), (middle_index, middle)) = rectangle_with_points(&mut w);
+    run_command(&mut w, "tool.line", json!({}));
+    let (from, to, away) = (at(&w, right.0, right.1), at(&w, middle.0, middle.1), at(&w, 2.0, 6.0));
+    for _ in 0..3 {
+        move_to(&mut w, from);
+    }
+    button(&mut w, from, true);
+    move_to(&mut w, to);
+    let begin = json!({"id": rectangle, "point": right_index});
+    assert_eq!(w.state().window_state()["drawing"]["glued"], json!({"begin": begin, "end": {"id": rectangle, "point": middle_index}}));
+    move_to(&mut w, away);
+    assert_eq!(w.state().window_state()["drawing"]["glued"], json!({"begin": begin, "end": null}));
+    button(&mut w, away, false);
+    w.rest();
+    assert_eq!(glued(&w, *shape_ids(&w).last().unwrap()), [begin_of(rectangle)]);
 }
 
 /// The old `percent`, 0 to 100, stays an alias of the smoothing, and a call that gives both is refused.

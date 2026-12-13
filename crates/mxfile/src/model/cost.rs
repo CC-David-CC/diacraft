@@ -37,9 +37,13 @@ const fn slot(n: usize) -> usize {
 /// The counts in front of what an `Arc` holds.
 const ARC: usize = 16;
 
-/// An allocation of `Arc<str>` of `len` bytes: the counts and the text, rounded up to a multiple of 8, as the allocator is asked for it.
+/// An allocation of `Arc<str>` of `len` bytes: the counts and the text, rounded up to a multiple of 8, as the allocator is asked for it. A length so near
+/// `usize::MAX` that the rounding passes it (no text is that long) costs `usize::MAX`, as `held` saturates.
 pub(super) const fn word(len: usize) -> usize {
-    held(ARC.saturating_add(len).next_multiple_of(8))
+    match ARC.saturating_add(len).checked_next_multiple_of(8) {
+        Some(bytes) => held(bytes),
+        None => usize::MAX,
+    }
 }
 
 /// An entry of a map of cells.
@@ -328,6 +332,17 @@ mod tests {
     }
 
     #[test]
+    fn a_word_whose_rounding_passes_the_largest_number_costs_all_there_is() {
+        // Kani's counterexample, usize::MAX: the counts and the text, saturated and rounded up to a multiple of eight, wrapped (a panic where overflow is checked).
+        for len in [usize::MAX - 22, usize::MAX - 8, usize::MAX - 1, usize::MAX] {
+            assert_eq!(word(len), usize::MAX, "{len}");
+        }
+        // The last length whose rounding is a number: priced as before, saturated.
+        assert_eq!(word(usize::MAX - 23), usize::MAX);
+        assert_eq!((word(0), word(1), word(1_000)), (held(16), held(24), held(1_016)));
+    }
+
+    #[test]
     fn a_map_of_cells_is_charged_a_node_for_eleven_and_at_the_most_a_leaf_for_each_six_after() {
         assert_eq!(nodes(0), 0);
         assert_eq!(nodes(1), nodes(11));
@@ -354,3 +369,6 @@ mod tests {
         assert!(tally.charge(usize::MAX).is_err() || tally.bytes() == u64::MAX);
     }
 }
+
+#[cfg(kani)]
+mod kani_k7;

@@ -25,6 +25,7 @@
 //! about 0.3 GiB to spare for the allocator, the stacks and a save's package. A step of the
 //! worst edit the commands allow (4,096 shapes of 4 KB: 16 MB) leaves room for 12 steps in a direction.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use diacraft_doc::Document;
@@ -35,12 +36,39 @@ fn size_words(bytes: u64) -> String {
     if mib > 0 { format!("{mib} MiB") } else { format!("{bytes} bytes") }
 }
 
-/// One step: the document before an edit, what the edit was called, and what the step keeps that the next version does not.
+/// What was selected when a step was made, kept beside the name of the step for the steps whose Undo selects it again (a Delete or a Cut): the page, and the `ID`s the
+/// command was given, each once, in their order. The list is no longer than a command takes (`MAX_IDS`).
+#[derive(Clone, Debug)]
+pub(crate) struct Selected {
+    pub(crate) page: u32,
+    pub(crate) ids: Arc<[u32]>,
+}
+
+impl Selected {
+    /// What a command that was given `ids` on `page` keeps.
+    pub(crate) fn of(page: u32, ids: &[u32]) -> Self {
+        let mut seen = HashSet::with_capacity(ids.len());
+        Selected { page, ids: ids.iter().copied().filter(|id| seen.insert(*id)).collect() }
+    }
+
+    /// The bytes the list holds, charged to the step that keeps it.
+    fn bytes(&self) -> u64 {
+        u64::try_from(std::mem::size_of_val(&*self.ids)).unwrap_or(u64::MAX)
+    }
+}
+
+/// What the list `selected` costs a step: nothing for a step that keeps none.
+fn selected_bytes(selected: Option<&Selected>) -> u64 {
+    selected.map_or(0, Selected::bytes)
+}
+
+/// One step: the document before an edit, what the edit was called, what was selected for it if its Undo selects that again, and what the step keeps that the next version does not.
 #[derive(Clone, Debug)]
 struct Step {
     label: Arc<str>,
     doc: Arc<Document>,
     bytes: u64,
+    selected: Option<Selected>,
 }
 
 /// The undo and redo steps of a document.
@@ -180,6 +208,11 @@ impl History {
         }
     }
 
+    /// What was selected for the step undo would take back, if its Undo selects it again.
+    pub(crate) fn next_undo_selected(&self) -> Option<&Selected> {
+        self.undo.last().and_then(|s| s.selected.as_ref())
+    }
+
     /// The document undo would go back to.
     pub(crate) fn next_undo_document(&self) -> Option<&Arc<Document>> {
         self.undo.last().map(|s| &s.doc)
@@ -192,8 +225,14 @@ impl History {
 
     /// Records an edit named `label` that started from `before`, and left a step that holds `bytes`. A new edit ends the redo steps.
     pub(crate) fn record(&mut self, label: Arc<str>, before: Arc<Document>, bytes: u64) {
+        self.record_selected(label, before, bytes, None);
+    }
+
+    /// [`History::record`] for a step that keeps what was selected for it, which the step is charged for beside `bytes`.
+    pub(crate) fn record_selected(&mut self, label: Arc<str>, before: Arc<Document>, bytes: u64, selected: Option<Selected>) {
+        let bytes = bytes.saturating_add(selected_bytes(selected.as_ref()));
         self.undo_bytes = self.undo_bytes.saturating_add(bytes);
-        self.undo.push(Step { label, doc: before, bytes });
+        self.undo.push(Step { label, doc: before, bytes, selected });
         self.redo.clear();
         self.redo_bytes = 0;
         self.redo_cut = false;
@@ -205,8 +244,10 @@ impl History {
     pub(crate) fn undo(&mut self, current: Arc<Document>, redo_bytes: u64) -> Option<(Arc<str>, Arc<Document>)> {
         let step = self.undo.pop()?;
         self.undo_bytes = self.undo_bytes.saturating_sub(step.bytes);
+        // What was selected goes with the step to the other direction, so that an Undo after the Redo finds it again.
+        let redo_bytes = redo_bytes.saturating_add(selected_bytes(step.selected.as_ref()));
         self.redo_bytes = self.redo_bytes.saturating_add(redo_bytes);
-        self.redo.push(Step { label: Arc::clone(&step.label), doc: current, bytes: redo_bytes });
+        self.redo.push(Step { label: Arc::clone(&step.label), doc: current, bytes: redo_bytes, selected: step.selected });
         self.trim();
         Some((step.label, step.doc))
     }
@@ -215,8 +256,9 @@ impl History {
     pub(crate) fn redo(&mut self, current: Arc<Document>, undo_bytes: u64) -> Option<(Arc<str>, Arc<Document>)> {
         let step = self.redo.pop()?;
         self.redo_bytes = self.redo_bytes.saturating_sub(step.bytes);
+        let undo_bytes = undo_bytes.saturating_add(selected_bytes(step.selected.as_ref()));
         self.undo_bytes = self.undo_bytes.saturating_add(undo_bytes);
-        self.undo.push(Step { label: Arc::clone(&step.label), doc: current, bytes: undo_bytes });
+        self.undo.push(Step { label: Arc::clone(&step.label), doc: current, bytes: undo_bytes, selected: step.selected });
         self.trim();
         Some((step.label, step.doc))
     }
@@ -444,6 +486,21 @@ mod tests {
         h.redo(doc(), 10).unwrap();
         assert!(h.redo(doc(), 10).is_none());
         assert!(h.redo_refusal().contains("farther steps were let go"), "{}", h.redo_refusal());
+    }
+
+    #[test]
+    fn what_was_selected_goes_with_its_step_from_one_direction_to_the_other_and_is_charged() {
+        let selected = |ids: &[u32]| Some(Selected { page: 3, ids: Arc::from(ids) });
+        let kept = |h: &History| h.next_undo_selected().map(|s| (s.page, s.ids.to_vec()));
+        let mut h = History::default();
+        h.record(label(), doc(), 40);
+        h.record_selected(label(), doc(), 10, selected(&[7, 2]));
+        // Two `ID`s are eight bytes beside the ten of the step.
+        assert_eq!((h.undo_bytes(), kept(&h)), (58, Some((3, vec![7, 2]))));
+        h.undo(doc(), 25).unwrap();
+        assert_eq!((h.undo_bytes(), h.redo_bytes(), kept(&h)), (40, 33, None), "the step before it keeps none");
+        h.redo(doc(), 10).unwrap();
+        assert_eq!((h.undo_bytes(), h.redo_bytes(), kept(&h)), (58, 0, Some((3, vec![7, 2]))));
     }
 
     #[test]

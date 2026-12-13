@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use diacraft_doc::data_sets::{LinkReplace, SourceKind};
 use diacraft_doc::standin::Original;
 use diacraft_doc::{Document, Format, MAX_SHAPE_DEPTH, Part, RawElement, RawNode, Shape, ShapeList};
 use diacraft_opc::xml::{El, Node};
@@ -463,6 +464,32 @@ fn shape_items(list: &ShapeList, kind: Kind, of: u32, sheets: &mut Sheets, stamp
     Ok(())
 }
 
+/// What a VSDX file cannot say of where a data set's rows came from: a text file's delimiter, encoding and full path, what an import kept, and the link replace rule.
+/// Refresh Data's "show on file open" is the drawing's, and the file has no place for it either: every item says it when it is on.
+fn data_source_items(doc: &Document, b: &mut Built) -> R<()> {
+    let on_open = doc.data_sets.window().refresh_on_open;
+    for set in doc.data_sets.iter() {
+        let Some(source) = set.source() else { continue };
+        let rule = set.settings().replace_links;
+        let says_more = on_open
+            || source.kind == SourceKind::Csv
+            || source.columns_kept.is_some()
+            || !source.rows_left_out.is_empty()
+            || rule != LinkReplace::Prompt;
+        let Some(texts) = crate::data_parts::connection_texts(set).filter(|_| says_more) else { continue };
+        let fragment = diacraft_sheetxml::model::encode_data_source(source).map_err(refused)?;
+        let mut keys = vec![("id", set.id().to_string())];
+        if rule != LinkReplace::Prompt {
+            keys.push(("replace-links", rule.word().to_owned()));
+        }
+        if on_open {
+            keys.push(("refresh-on-open", "1".to_owned()));
+        }
+        b.add(wrap(Kind::DataSource, &keys, Some(stamp::data_source_stamp(&texts)), fragment, &[]))?;
+    }
+    Ok(())
+}
+
 /// Everything the model carries. `macros` says the type written allows macro projects, and `drop_macros` that the caller chose to leave them out where it does not.
 pub(crate) fn build(doc: &Document, macros: bool, drop_macros: bool, natively: &Natively) -> R<Built> {
     let mut b = Built::default();
@@ -502,6 +529,7 @@ pub(crate) fn build(doc: &Document, macros: bool, drop_macros: bool, natively: &
         let item = wrap(Kind::Comments, &[], Some(stamp::comments_stamp(&doc.comments)), fragment, &[]);
         b.add(item)?;
     }
+    data_source_items(doc, &mut b)?;
     if blobs.len() > super::MAX_CARRIED_PARTS {
         return Err(WriteError::Limit(
             "the drawing carries more byte strings of the other format than one file can name (30,000); save it as a .diacraft file to keep them",

@@ -413,3 +413,32 @@ mod helper {
         assert_eq!(files_under(&home), Vec::<PathBuf>::new());
     }
 }
+
+/// The web page the window wrote is shown through a `file:` address `url` makes from its path, and nothing but a plain `.html` or `.htm` file at a full path is.
+#[test]
+fn a_web_page_the_window_wrote_has_a_file_address_and_nothing_else_does() {
+    use diacraft_desktop::open_link::file_address;
+    let dir = std::env::temp_dir().join(format!("diacraft-file-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("my plan.html");
+    std::fs::write(&page, b"<!DOCTYPE html>").unwrap();
+    let address = file_address(&page).unwrap();
+    assert!(address.starts_with("file:///") && address.ends_with("/my%20plan.html"), "{address}");
+    let htm = dir.join("A.HTM");
+    std::fs::write(&htm, b"x").unwrap();
+    assert!(file_address(&htm).is_ok(), "any case of .htm");
+    // Not a web page, not a full path, not there, not a plain file.
+    let text = dir.join("a.txt");
+    std::fs::write(&text, b"x").unwrap();
+    assert_eq!(file_address(&text), Err("the file is not a web page".to_owned()));
+    assert_eq!(file_address(std::path::Path::new("plan.html")), Err("the file's place is not a full path".to_owned()));
+    assert_eq!(file_address(&dir.join("gone.html")), Err("the file is not there".to_owned()));
+    std::fs::create_dir(dir.join("folder.html")).unwrap();
+    assert_eq!(file_address(&dir.join("folder.html")), Err("the file is not a plain file".to_owned()));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&page, dir.join("link.html")).unwrap();
+        assert_eq!(file_address(&dir.join("link.html")), Err("the file is not a plain file".to_owned()), "a link is not followed");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

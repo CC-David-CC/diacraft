@@ -4,7 +4,6 @@
 //! The key reads the plants of its page through the garden rules (`draw::garden::varieties_of`), and the rules run on the same edits. The plants are synthetic: DiaCraft's own artwork
 //! test files hold one crop each, and what is tested here is what the key does with any plant.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,7 +47,7 @@ fn len(n: f64) -> Cell {
     num(n).with_unit("IN")
 }
 
-fn cells(list: Vec<(&str, Cell)>) -> BTreeMap<CellName, Cell> {
+fn cells(list: Vec<(&str, Cell)>) -> diacraft_doc::Cells {
     list.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect()
 }
 

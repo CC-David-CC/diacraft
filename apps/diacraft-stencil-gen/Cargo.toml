@@ -1,0 +1,24 @@
+[package]
+name = "diacraft-stencil-gen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Writes the pre-built stencil files that DiaCraft loads on demand and the pictures of the templates; run by `cargo xtask stencils` and `cargo xtask previews`, never shipped"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The tables and their builders: the feature gives the module that makes a stencil's file (`stencil::files`).
+diacraft-engine = { workspace = true, features = ["stencil-tables"] }
+# A file is replaced in one step, so that a run stopped half way leaves no half file under a name that says its digest.
+craft-atomic = { workspace = true }
+# The digest a file is named by, and the table gives. In the lock already, for `xtask`.
+sha2 = "0.11.2"
+# The pictures of the templates (`previews/`): drawn by DiaCraft's renderer with no words, placed by a view's transform, and written as palette PNGs.
+diacraft-render = { workspace = true }
+kurbo = { workspace = true }
+png = { workspace = true }
+serde_json = { workspace = true }

@@ -27,10 +27,11 @@ pub(super) const MAX_PARTS: usize = 16;
 pub(super) const MAX_MODULE: u64 = 64 * 1024 * 1024;
 
 /// The most the module may be in all: room over what it is when this was written (docs/website.md, "The web app"), so that growth is seen when it happens. The limit of a file
-/// (25 MiB) is not what it is held to any more, since it is in parts: the cost is the time a visitor waits. **34 MiB** (35,651,584 bytes) is the owner's ruling of 2026-12-03
-/// (Q57 (a)), raised from 32 MiB (Q40 (a), 2026-11-30) after the 0.2.6 module measured 31,295,148 bytes on `901a4a3f8`. The 0.2.7 plan goes back down, with only a few basic stencils
-/// built in; until then the module is held to the ruling's figure. A module above 32 MiB is cut into five parts, since each is at most [`PART_LIMIT`].
-pub(super) const MODULE_BUDGET: u64 = 34 * 1024 * 1024;
+/// (25 MiB) is not what it is held to any more, since it is in parts: the cost is the time a visitor waits. **26 MiB** (27,262,976 bytes) is step 1 of the stencils-on-demand plan
+/// The next whole MiB above the module measured with only the basic stencils built in, 26,227,879 bytes on `fcdcf39d8` (1,035,097 bytes of room). Each
+/// later step of that plan lowers it the same way. It was 34 MiB, the owner's ruling of 2026-12-03 (Q57 (a)), while 0.2.6 built every stencil in. **28 MiB** for 0.2.7, the owner's
+/// ruling (a) (2026-12-12): the next whole MiB above the release candidate's module (29,256,241 bytes, 2026-12-13); trimming it is 0.2.8's.
+pub(super) const MODULE_BUDGET: u64 = 28 * 1024 * 1024;
 
 /// The most bytes of manifest anything reads.
 pub(super) const MAX_MANIFEST: u64 = 64 * 1024;
@@ -43,7 +44,7 @@ pub(super) const LOADER_SOURCE: &str = "apps/diacraft-web/loader.js";
 
 /// The assets, as (key in the manifest, the file in the repository, the stem and the extension of its name in the site, the most bytes the program takes of it). The keys and limits
 /// are `diacraft_ui_egui::Asset`'s (`key` and `limit`); a test of the web crate holds them to this table.
-pub(super) const ASSETS: [(&str, &str, &str, &str, u64); 8] = [
+pub(super) const ASSETS: [(&str, &str, &str, &str, u64); 9] = [
     ("splash", "assets/branding/diacraft-splash.png", "diacraft-splash", "png", 1 << 20),
     ("cover", "assets/branding/diacraft-cover.png", "diacraft-cover", "png", 8 << 20),
     ("licenses", "THIRD-PARTY-LICENSES-WEB.txt", "third-party-licenses-web", "txt", 2 << 20),
@@ -52,7 +53,36 @@ pub(super) const ASSETS: [(&str, &str, &str, &str, u64); 8] = [
     ("empty-quick-shapes", "assets/illustrations/empty-quick-shapes.png", "empty-quick-shapes", "png", 64 << 10),
     ("no-stencils", "assets/illustrations/no-stencils.png", "no-stencils", "png", 64 << 10),
     ("imported-file", "assets/illustrations/imported-file.png", "imported-file", "png", 64 << 10),
+    // The help topics in English, packed into one file from the help tree (`help_pack`): the Help pane fetches it on first use.
+    ("help-en", "help/topics", "help-en", "md", 4 << 20),
 ];
+
+/// The key of the row of [`ASSETS`] that is made from the help tree and not copied.
+const HELP_KEY: &str = "help-en";
+
+/// The topics of the help tree of `root` packed into one file the way the program reads it back (`diacraft_help::catalog::pack`), in the order of their ids.
+/// A topic that cannot be read, and a tree with none, is an error: the Help pane of the web app would have nothing.
+fn help_pack(root: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let tree = xtask::help::check::read_tree(root)?;
+    if let Some(why) = tree.unreadable.first() {
+        return Err(why.clone());
+    }
+    let mut topics = Vec::new();
+    for (path, text) in &tree.topics {
+        let parsed = diacraft_help::parse(text).map_err(|e| format!("{path}: {e}"))?;
+        topics.push((parsed.topic.header.id, text.as_str()));
+    }
+    if topics.is_empty() {
+        return Err("help/topics: no topic".to_owned());
+    }
+    topics.sort();
+    let listed: Vec<(&str, &str)> = topics.iter().map(|(id, text)| (id.as_str(), *text)).collect();
+    let packed = diacraft_help::catalog::pack(&listed).into_bytes();
+    if packed.len() as u64 > limit {
+        return Err(format!("help/topics: {} bytes packed, and the program takes at most {limit}", packed.len()));
+    }
+    Ok(packed)
+}
 
 /// The first sixteen hexadecimal digits of a digest: what a file's name carries.
 pub(super) fn short(digest: &str) -> &str {
@@ -143,7 +173,7 @@ pub(super) fn finish(root: &Path, app: &Path, html: &str) -> Result<String, Stri
     let assets_dir = app.join(ASSETS_DIR);
     fs::create_dir_all(&assets_dir).map_err(|e| format!("{}: {e}", assets_dir.display()))?;
     for (key, source, stem, extension, limit) in ASSETS {
-        let bytes = read_bounded(&root.join(source), limit)?;
+        let bytes = if key == HELP_KEY { help_pack(root, limit)? } else { read_bounded(&root.join(source), limit)? };
         let digest = sha256(&bytes);
         let name = format!("{ASSETS_DIR}/{stem}-{}.{extension}", short(&digest));
         fs::write(app.join(&name), &bytes).map_err(|e| format!("{name}: {e}"))?;

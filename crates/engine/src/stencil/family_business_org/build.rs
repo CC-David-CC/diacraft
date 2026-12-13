@@ -5,10 +5,10 @@
 //!   field of that data (`Prop.Title`; Spacious adds the department), with the text size, alignment, margins and block of M6, the block widened while the picture is hidden
 //!   (`IF` formulas on the flag `User.DiaCraftOrgPictureHidden`, which the master holds at 1, as Delete Picture leaves it); its own cells `DisplayMode` 1, `SelectMode` 1 (the census: a first click
 //!   selects the position, a second the member), `LockGroup` 1, `LockCalcWH` 1 (ours: the card is no box of its members) and `IsTextEditTarget` 1; and its card. **The name** is the `name` member's own text, the field
-//!   `Sheet.5!Prop.Name`, and the `name` member is held by the band, a member that is a group drawing its own figure (revised 2026-11-30;    the nine families other than Outline provisional).
-//!   Each member, at every depth, holds its part (`User.DiaCraftOrgPart`), takes the band's or the frame's
-//!   `Protection` cells and is posed by formulas of the group's size; a shape inside the band that holds the Name, or is drawn there, holds `LockMoveX`, `LockMoveY`,
-//!   `LockRotate` and `LockTextEdit` (the last is the owner's ruling of 2026-11-30, Q39-A (a)). The Staff keeps its one line, the name, on the group. **Compact** holds its words on its
+//!   `Sheet.5!Prop.Name`, and the `name` member is held by the band, a member that is a group drawing its own figure
+//!   (revised 2026-11-30; the nine families other than Outline provisional). Each member, at every depth, holds its part (`User.DiaCraftOrgPart`), takes the band's or the frame's
+//!   `Protection` cells and is posed by formulas of the group's size; the `name` member inside the band holds `LockMoveX`, `LockMoveY` and `LockRotate`
+//!   and no `LockTextEdit` (the owner's ruling on Q48 (a) of 2026-12-07 unlocks it for typing where the reference types it). The Staff keeps its one line, the name, on the group. **Compact** holds its words on its
 //!   `title` and `name` members, the group's own text hidden and `IsTextEditTarget` 0, and no data or menu.
 //! * **The team frame, Multiple shapes and Three positions**: one shape each, drawn by the family; the frame shows its title and holds the hidden Theme row.
 //! * **A title**: a group of two members, the rule and the words (an `.odg` save takes words on a member: the group's `IsTextEditTarget` is 0).
@@ -22,14 +22,13 @@ use super::actions::FLYOUT;
 use super::data::{FIELDS, THEMES};
 use super::look::{self, Design, Drawn, Figure, Fill, Member, Path, Place, Step, X};
 use super::spec::{Block, Kind, Look, Org};
+use crate::draw::relayout::org_group::PART_ROW;
 use crate::draw::relayout::org_picture::HIDDEN_ROW;
 use crate::formatting::Rgb;
 use crate::stencil::dress::TEXT_FORMAT;
+use crate::stencil::hooks::org::{band, name_field, name_on_member, position_text, shown_fields};
 use crate::stencil::orgchart::marker_section;
 use crate::stencil::{MASTER_SHAPE_ID, MasterSpec, Units, flagged_section, length, number_text, plain, put, row};
-
-/// The user row that names a member's part, as `org_group.rs` reads it.
-pub(crate) use crate::draw::relayout::org_group::PART_ROW;
 
 /// The group's own sheet name in its members' formulas: the master's shape is `Sheet.5` (`MASTER_SHAPE_ID`), and a drop writes the instance's `ID` in its place.
 const GROUP: &str = "Sheet.5!";
@@ -181,49 +180,6 @@ fn text_cells(org: &Org, sheet: &mut Sheet) {
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------ a position's words and data
 
-/// Whether the position's name is its `name` member's (the band holds it, [`look::band`]) rather than the group's (the Staff's one line).
-fn name_on_member(org: &Org) -> bool {
-    look::band(org.look, org.kind).is_some()
-}
-
-/// The field of the name, read through `of` (`""` on the group, `Sheet.5!` on the `name` member): the formula, and the text it shows on drop. M18: the Vacancy's name shows "Vacant"
-/// until a name is filled in.
-fn name_field(org: &Org, of: &str) -> (String, String) {
-    if org.kind == Kind::Vacancy {
-        (format!(r#"IF(STRSAME({of}Prop.Name,"Name"),"Vacant",{of}Prop.Name)"#), "Vacant".to_owned())
-    } else {
-        (format!("{of}Prop.Name"), "Name".to_owned())
-    }
-}
-
-/// The fields the group's own words show, in the order of its `Field` rows: the title, and Spacious's department below it; the Staff's name, its one line.
-fn shown_fields(org: &Org) -> Vec<(String, String)> {
-    if !name_on_member(org) {
-        return vec![name_field(org, "")];
-    }
-    let mut out = vec![("Prop.Title".to_owned(), "Title".to_owned())];
-    if org.look == Look::Spacious {
-        out.push(("Prop.Department".to_owned(), "Department".to_owned()));
-    }
-    out
-}
-
-/// The text a position's group shows: its fields, one line each, in its one character format. A Compact card's group holds the hidden word "Name", its lines
-/// being its members'.
-pub(in crate::stencil) fn position_text(org: &Org) -> Text {
-    if org.look == Look::Compact {
-        return Text { parts: vec![TextPart::Chars(Arc::from("Name"))], ..Text::default() };
-    }
-    let mut parts = vec![TextPart::Cp(0)];
-    for (ix, (_, shown)) in shown_fields(org).into_iter().enumerate() {
-        if ix > 0 {
-            parts.push(TextPart::Chars(Arc::from("\n")));
-        }
-        parts.push(TextPart::Fld { ix: u32::try_from(ix).unwrap_or(0), text: Arc::from(shown.as_str()) });
-    }
-    Text { parts, ..Text::default() }
-}
-
 fn named(name: &str, cells: Vec<(&str, Cell)>) -> Arc<Row> {
     let mut made = Row { name: Some(Arc::from(name)), ..Row::default() };
     for (cell, value) in cells {
@@ -257,7 +213,7 @@ fn property_section() -> Section {
 /// The `Field` section: each field the words show, the value of its Shape Data.
 fn field_section(org: &Org) -> Section {
     let mut section = Section::new("Field", None);
-    for (ix, (text, shown)) in shown_fields(org).into_iter().enumerate() {
+    for (ix, (text, shown)) in shown_fields(org.look, org.kind).into_iter().enumerate() {
         let ix = u32::try_from(ix).unwrap_or(0);
         section.append_row(row(
             ix,
@@ -277,7 +233,7 @@ fn field_section(org: &Org) -> Section {
 /// else the name bold in the first ink and a second row for the lines below.
 fn character_section(org: &Org, inks: (Rgb, Rgb)) -> Section {
     let mut section = Section::new("Character", None);
-    if name_on_member(org) {
+    if name_on_member(org.look, org.kind) {
         section.append_row(row(0, None, vec![("Size", length(org.text_pt / 72.0)), ("Style", plain(0.0)), ("Color", colour(inks.1))]));
         return section;
     }
@@ -308,7 +264,7 @@ pub(in crate::stencil) fn position_sheet(spec: &MasterSpec, org: &Org, sheet: &m
         user.append_row(named(HIDDEN_ROW, vec![("Value", plain(1.0))]));
     }
     sheet.insert_section(usize::MAX, Arc::new(user));
-    position_text(org)
+    position_text(org.look, org.kind)
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------ a position's members
@@ -421,7 +377,7 @@ fn position_member(id: u32, member: &Member, org: &Org, first: bool) -> Shape {
 fn position(spec: &MasterSpec, org: &Org, shape: &mut Shape) {
     let design: Design = look::position(org.look, org.kind, (spec.width, spec.height));
     let place = look::place(org.look, org.kind, (spec.width, spec.height));
-    let band = look::band(org.look, org.kind);
+    let band = band(org.look, org.kind);
     // The members' `ID`s in pre-order: the band, then the `name` member it holds, then the next member.
     let mut next = MASTER_SHAPE_ID + 1;
     let mut members: Vec<Arc<Shape>> = Vec::with_capacity(design.members.len());
@@ -469,10 +425,10 @@ fn position(spec: &MasterSpec, org: &Org, shape: &mut Shape) {
     *shape = Shape { kind: ShapeType::Group, children: ShapeList::from_vec(members), ..shape.clone() };
 }
 
-/// `LockMoveX`, `LockMoveY`, `LockRotate` and `LockTextEdit` 1 on a shape inside the band that is drawn or holds the Name (the owner's ruling of 2026-11-30, Q39-A (a):
-/// the name is edited only through Shape Data). The cells only; what a move or a text edit does with them is the engine's.
+/// `LockMoveX`, `LockMoveY` and `LockRotate` 1 on the `name` member inside the band. The name holds no `LockTextEdit`: the owner's ruling on Q48 (a) of 2026-12-07
+/// unlocks it for typing where the reference types it. The cells only; what a move or a text edit does with them is the engine's.
 fn inner_band_locks(sheet: &mut Sheet) {
-    locks(sheet, &["LockMoveX", "LockMoveY", "LockRotate", "LockTextEdit"]);
+    locks(sheet, &["LockMoveX", "LockMoveY", "LockRotate"]);
 }
 
 /// The locks of the band and of every direct member but the picture member (the other nine families provisional). The cells only: what DiaCraft enforces of
@@ -558,7 +514,7 @@ fn position_words(org: &Org, place: &Place, sheet: &mut Sheet, of: &str) {
         }
     }
     let share = |k: f64| format!("Height*{}", number_text(k));
-    if of.is_empty() && name_on_member(org) {
+    if of.is_empty() && name_on_member(org.look, org.kind) {
         let (bottom, top) = place.title;
         put(&mut sheet.cells, "VerticalAlign", plain(2.0));
         put(&mut sheet.cells, "TxtHeight", formula(&share(top - bottom)));
@@ -653,7 +609,7 @@ fn name_member(id: u32, band: &(String, String), org: &Org, place: &Place, ink: 
     sheet.insert_section(usize::MAX, Arc::new(paragraph));
     // The words in the group's width, beside a picture and widened while the card shows none.
     position_words(org, place, &mut sheet, GROUP);
-    let (field, shown) = name_field(org, GROUP);
+    let (field, shown) = name_field(org.kind, GROUP);
     let mut fields = Section::new("Field", None);
     fields.append_row(row(
         0,

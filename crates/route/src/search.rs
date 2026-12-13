@@ -33,7 +33,7 @@ const SAME_POINT: &str = "the two ends are at one point";
 const TOO_MANY_POINTS: &str = "the route has more than 48 points";
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// The two small functions the proofs are about.
+// The small functions the proofs are about.
 
 /// The number of the state at line `line_x` of the x lines and `line_y` of `lines` y lines, arriving by `way`: `None` for a line or a way that is not one and when the number
 /// does not fit. Different states have different numbers.
@@ -43,6 +43,13 @@ pub fn state_index(line_x: u32, line_y: u32, way: u8, lines: u32) -> Option<u32>
     }
     let cell = line_x.checked_mul(lines)?.checked_add(line_y)?;
     cell.checked_mul(4)?.checked_add(u32::from(way))
+}
+
+/// The state numbered `id` when there are `lines` y lines: its x line, its y line and the way it arrived by, the inverse of [`state_index`].
+fn unpack_id(id: u32, lines: usize) -> (usize, usize, Dir) {
+    let ny = lines.max(1);
+    let (cell, way) = ((id / 4) as usize, (id % 4) as usize);
+    (cell / ny, cell % ny, Dir::from_index(way))
 }
 
 /// The most segments the table of forced bends tries.
@@ -440,9 +447,7 @@ impl Search {
     }
 
     fn unpack(&self, id: u32) -> (usize, usize, Dir) {
-        let ny = self.ys.len().max(1);
-        let (cell, way) = ((id / 4) as usize, (id % 4) as usize);
-        (cell / ny, cell % ny, Dir::from_index(way))
+        unpack_id(id, self.ys.len())
     }
 
     fn neighbour(&self, ix: usize, iy: usize, m: Dir) -> Option<(usize, usize)> {
@@ -676,3 +681,6 @@ fn square(points: &mut [Point]) {
         i -= 1;
     }
 }
+
+#[cfg(kani)]
+mod kani_k9;

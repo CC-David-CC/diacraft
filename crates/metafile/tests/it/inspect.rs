@@ -1,6 +1,6 @@
 //! Reading a display list back: what each path item is, where it lies, and what clips it.
 
-use diacraft_metafile::{Drawn, Item, Paint, Path, Picture, Seg};
+use diacraft_metafile::{Drawn, Item, Paint, Path, Picture, RadialPaint, Seg};
 
 /// A path item as the tests ask about it.
 #[derive(Clone, Debug)]
@@ -93,4 +93,34 @@ pub fn clip_bbox(pic: &Picture, clip: u32) -> Option<[f64; 4]> {
         [one] => bbox_of(&one.path),
         _ => None,
     }
+}
+
+/// The radial paints of the filled paths, in order.
+pub fn radials(pic: &Picture) -> Vec<&RadialPaint> {
+    pic.items
+        .iter()
+        .filter_map(|it| match &it.drawn {
+            Drawn::Path(p) => match &p.fill.as_ref()?.paint {
+                Paint::Radial(r) => Some(r.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// The colour a radial paint gives the frame point `at`: the distance from the centre in units of the ellipse of `basis`, along the stops.
+pub fn colour_at(r: &RadialPaint, at: [f64; 2]) -> [u8; 4] {
+    let [a, b, c, d] = r.basis;
+    let det = a * d - c * b;
+    let (x, y) = (at[0] - r.center[0], at[1] - r.center[1]);
+    let (u, v) = ((d * x - c * y) / det, (a * y - b * x) / det);
+    let t = u.hypot(v).clamp(0.0, 1.0);
+    let (first, last) = (r.stops.first().unwrap(), r.stops.last().unwrap());
+    let mut out = [0u8; 4];
+    for (k, channel) in out.iter_mut().enumerate() {
+        let (from, to) = (f64::from(first.1[k]), f64::from(last.1[k]));
+        *channel = (from + (to - from) * t).round() as u8;
+    }
+    out
 }

@@ -527,7 +527,9 @@ fn vsdx_to_odg_to_vsdx_is_the_same_model() {
         // A cell a shape took from its style sheet is its own in the file: one more `Cell` of the shape.
         let taken = d.path.rsplit_once("/Cell#").is_some_and(|(head, _)| head.contains("/Shape[") && !head.contains("/Section["))
             && format!("{:?}", d.found) == "Element";
-        assert!(unit_or_formula || own || links || taken, "a difference of a class not listed: {} {} {:?}", d.part, d.path, d.found);
+        // Every Save As writes its time.
+        let time = d.part == "/docProps/core.xml" && d.path.contains("/modified[");
+        assert!(unit_or_formula || own || links || taken || time, "a difference of a class not listed: {} {} {:?}", d.part, d.path, d.found);
     }
 }
 

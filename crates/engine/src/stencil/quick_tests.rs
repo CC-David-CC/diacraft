@@ -348,3 +348,14 @@ fn data_edited_at_random_is_unreadable_or_within_the_limits_and_reads_back() {
     }
     assert!(readable > 100 && unreadable > 100, "both kinds are met: {readable} readable, {unreadable} not");
 }
+
+/// A group a drawing holds may name a master this build does not have, such as one that went. The group lists the others, with no refusal.
+#[test]
+fn a_saved_group_that_names_a_removed_master_lists_the_others() {
+    let view = View::Builtin(builtin_stencil("computers").unwrap());
+    let held = Held::read(&data(&[("b", "computers", &["computers.server", "computers.laptop", "Desktop"])])).unwrap();
+    let (items, customized) = view.group(&held);
+    let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
+    assert_eq!(keys, ["computers.laptop"]);
+    assert!(customized);
+}

@@ -1,9 +1,10 @@
 //! Hatches and stipples: the fill patterns 2 to 24.
 //!
-//! The artwork is ours, of the table's kind: the specification gives each number's kind and says nothing of size, so the lines are a fixed
-//! size on paper, tiled from the page's origin. The marks are the foreground and what lies between them the ground.
-//! A stipple is drawn as the flat mixture of the two colours at the share of foreground the table's words suggest: a speckle too fine to
-//! see as dots at any zoom the window shows is the same colour from a distance.
+//! The artwork is ours, of the table's kind, in a cell of **6 points square on paper**, so every family of lines
+//! repeats each cell along x and along y: the spaced hatches (2 to 7) with one line a cell, the heavy and the thin close ones (13 to 16, 19 to 23) with
+//! two. The lines are tiled from the page's origin. The marks are the foreground and what lies between them the ground. A stipple is drawn as
+//! the flat mixture of the two colours at the share of foreground the table's words suggest: a speckle too fine to see as dots at any zoom the window
+//! shows is the same colour from a distance.
 
 use diacraft_color::Rgba;
 use kurbo::{BezPath, Point, Rect, Stroke};
@@ -30,34 +31,52 @@ enum Art {
 const ANGLE_RISING: f64 = 45.0;
 const ANGLE_FALLING: f64 = 135.0;
 
-const fn lines(degrees: f64, spacing: f64, width: f64) -> Lines {
-    Lines { degrees, spacing, width }
+/// One cell of a hatch or a stipple, in paper inches: 6 points.
+const CELL: f64 = 1.0 / 12.0;
+/// The width of the lines of the spaced hatches.
+const SPACED_WIDTH: f64 = 0.01;
+/// The width of the lines of the thin close hatches.
+const THIN_WIDTH: f64 = 0.005;
+
+/// `per_cell` horizontal or vertical lines (`degrees` 0 or 90) a cell.
+const fn straight(degrees: f64, per_cell: f64, width: f64) -> Lines {
+    Lines { degrees, spacing: CELL / per_cell, width }
+}
+
+/// `per_cell` diagonals (`degrees` 45 or 135) a cell: across the lines they lie a cell over the root of 2 apart, so they repeat each cell along x and y.
+const fn diagonal(degrees: f64, per_cell: f64, width: f64) -> Lines {
+    Lines { degrees, spacing: CELL * std::f64::consts::FRAC_1_SQRT_2 / per_cell, width }
+}
+
+/// Bars: the lines as wide as the gaps between them.
+const fn heavy(lines: Lines) -> Lines {
+    Lines { width: lines.spacing / 2.0, ..lines }
 }
 
 fn art(number: u8) -> Art {
     match number {
-        2 => Art::Hatch(lines(ANGLE_RISING, 0.1, 0.012), None),
-        3 => Art::Hatch(lines(0.0, 0.1, 0.012), Some(lines(90.0, 0.1, 0.012))),
-        4 => Art::Hatch(lines(ANGLE_RISING, 0.1, 0.012), Some(lines(ANGLE_FALLING, 0.1, 0.012))),
-        5 => Art::Hatch(lines(ANGLE_FALLING, 0.1, 0.012), None),
-        6 => Art::Hatch(lines(0.0, 0.1, 0.012), None),
-        7 => Art::Hatch(lines(90.0, 0.1, 0.012), None),
+        2 => Art::Hatch(diagonal(ANGLE_RISING, 1.0, SPACED_WIDTH), None),
+        3 => Art::Hatch(straight(0.0, 1.0, SPACED_WIDTH), Some(straight(90.0, 1.0, SPACED_WIDTH))),
+        4 => Art::Hatch(diagonal(ANGLE_RISING, 1.0, SPACED_WIDTH), Some(diagonal(ANGLE_FALLING, 1.0, SPACED_WIDTH))),
+        5 => Art::Hatch(diagonal(ANGLE_FALLING, 1.0, SPACED_WIDTH), None),
+        6 => Art::Hatch(straight(0.0, 1.0, SPACED_WIDTH), None),
+        7 => Art::Hatch(straight(90.0, 1.0, SPACED_WIDTH), None),
         8 => Art::Stipple(0.85),
         9 => Art::Stipple(0.5),
         10 => Art::Stipple(0.35),
         11 => Art::Stipple(0.2),
         12 => Art::Stipple(0.1),
-        13 => Art::Hatch(lines(0.0, 0.06, 0.03), None),
-        14 => Art::Hatch(lines(90.0, 0.06, 0.03), None),
-        15 => Art::Hatch(lines(ANGLE_FALLING, 0.06, 0.03), None),
-        16 => Art::Hatch(lines(ANGLE_RISING, 0.06, 0.03), None),
+        13 => Art::Hatch(heavy(straight(0.0, 2.0, 0.0)), None),
+        14 => Art::Hatch(heavy(straight(90.0, 2.0, 0.0)), None),
+        15 => Art::Hatch(heavy(diagonal(ANGLE_FALLING, 2.0, 0.0)), None),
+        16 => Art::Hatch(heavy(diagonal(ANGLE_RISING, 2.0, 0.0)), None),
         17 => Art::Stipple(0.5),
         18 => Art::Stipple(0.6),
-        19 => Art::Hatch(lines(0.0, 0.04, 0.006), None),
-        20 => Art::Hatch(lines(90.0, 0.04, 0.006), None),
-        21 => Art::Hatch(lines(ANGLE_FALLING, 0.04, 0.006), None),
-        22 => Art::Hatch(lines(ANGLE_RISING, 0.04, 0.006), None),
-        23 => Art::Hatch(lines(0.0, 0.04, 0.006), Some(lines(90.0, 0.04, 0.006))),
+        19 => Art::Hatch(straight(0.0, 2.0, THIN_WIDTH), None),
+        20 => Art::Hatch(straight(90.0, 2.0, THIN_WIDTH), None),
+        21 => Art::Hatch(diagonal(ANGLE_FALLING, 2.0, THIN_WIDTH), None),
+        22 => Art::Hatch(diagonal(ANGLE_RISING, 2.0, THIN_WIDTH), None),
+        23 => Art::Hatch(straight(0.0, 2.0, THIN_WIDTH), Some(straight(90.0, 2.0, THIN_WIDTH))),
         _ => Art::Stipple(0.5),
     }
 }

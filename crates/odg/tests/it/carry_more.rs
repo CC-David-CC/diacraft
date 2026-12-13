@@ -119,7 +119,10 @@ fn the_file_draws_the_same_without_the_entries() {
     let (plain, report) = read(&stripped, &Limits::default()).unwrap();
     assert_eq!(report.carry.items, 0);
     let (full, _) = read(&with, &Limits::default()).unwrap();
-    assert_eq!(plain.pages.get(0).unwrap().shapes.len(), full.pages.get(0).unwrap().shapes.len(), "the same shapes are drawn");
+    // (A deleted-member marker is no shape, and the file with no document file holds none.)
+    let drawn = |doc: &Document| doc.pages.get(0).unwrap().shapes.iter().filter(|s| !s.del).count();
+    assert_eq!(drawn(&plain), drawn(&full), "the same shapes are drawn");
+    assert_eq!(full.pages.get(0).unwrap().shapes.iter().filter(|s| s.del).count(), 1, "the marker comes back with the document file");
     assert_eq!(plain.pages.len(), full.pages.len());
     let mut bare = vsdx_model();
     {
@@ -290,11 +293,14 @@ fn a_stale_item_is_dropped_when_its_native_output_changed() {
     assert!(data.iter().any(|d| d.starts_with("page 1 shape 2 raw")), "the shapes that were not changed keep theirs");
     assert!(data.iter().any(|d| d.starts_with("page 1 raw")), "and so does the page");
     assert_eq!(report.warned("diacraft_stale"), 1, "{:?}", report.warnings);
-    // The document's item sits beside its title: another program retitles the drawing.
+    // The document's item sits beside its title: another program retitles the drawing. The document file's data is dropped; the category, the company and the manager are
+    // read from their user-defined copies in `meta.xml`, which another program shows and keeps.
     let retitled = repack(&bytes, "meta.xml", |t| t.replacen("<dc:title>Untitled</dc:title>", "<dc:title>Another</dc:title>", 1));
     let (back, report) = read(&retitled, &Limits::default()).unwrap();
     assert_eq!(report.carry.stale, 1, "{:?}", report.carry);
-    assert!(vsdx_data_of(&back).iter().all(|d| !d.starts_with("props category")), "the document's data is dropped");
+    let data = vsdx_data_of(&back);
+    assert!(data.iter().all(|d| !d.starts_with("props hyperlink base")), "the document's data is dropped: {data:#?}");
+    assert!(data.iter().any(|d| d == "props category: Category"), "the category is read from its copy: {data:#?}");
     assert!(vsdx_data_of(&back).iter().any(|d| d.starts_with("part ")), "the parts, which sit beside nothing, are kept");
     // A group's item sits beside the names of its members.
     let regrouped = repack(&bytes, "content.xml", |t| t.replacen("draw:name=\"MemberA\"", "draw:name=\"MemberZ\"", 1));
@@ -465,17 +471,17 @@ fn a_formatting_edit_of_a_text_put_into_a_file_wins_over_what_was_carried() {
     let (back, report) = read(&edited, &Limits::default()).unwrap();
     assert_eq!(report.warned("diacraft_stale"), 1, "{:?}", report.warnings);
     assert_eq!(style_of_it(&typed(&back)), Some(1.0), "the file's bold wins over the carried italic");
-    // A file an older DiaCraft wrote stamps the characters only (`fp-text`, no `fp-format`): there the carried formatting is kept as it was kept before the ruling, and the characters still judge the item.
-    let legacy = repack(&saved.bytes, "content.xml", |t| {
+    // An item stamped with the characters only (`fp-text`, no `fp-format`, as a save into a file leaves a text it changed): the carried formatting is kept, and the characters still judge the item.
+    let characters_only = repack(&saved.bytes, "content.xml", |t| {
         let at = t.find(" diacraft:fp-format=\"").expect("the stamp");
         let end = at + 1 + t[at + 1..].find('"').unwrap() + 1;
         let end = end + t[end..].find('"').unwrap() + 1;
         format!("{}{}", &t[..at], &t[end..])
     });
-    assert!(!text_of(&legacy, "content.xml").contains("fp-format"));
-    let (back, report) = read(&legacy, &Limits::default()).unwrap();
+    assert!(!text_of(&characters_only, "content.xml").contains("fp-format"));
+    let (back, report) = read(&characters_only, &Limits::default()).unwrap();
     assert_eq!(report.warned("diacraft_stale"), 0, "{:?}", report.warnings);
-    assert_eq!(style_of_it(&typed(&back)), Some(2.0), "a legacy stamp covers the characters, and the item's formatting stands");
+    assert_eq!(style_of_it(&typed(&back)), Some(2.0), "a stamp of the characters covers them alone, and the item's formatting stands");
 }
 
 /// Two pages of carried text, each stamped with the formatting its markup says: a formatting edit on the second page drops that page's text item and no other (the second pass of the model writer

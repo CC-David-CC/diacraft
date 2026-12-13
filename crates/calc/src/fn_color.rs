@@ -3,7 +3,8 @@
 //! **What is here.** The 28 functions of the batch. `THEMEVAL` answers where the sheet selects no theme,
 //! and under an explicit theme from the theme part's lists (`theme_eval.rs`: the variants, the fill, line and effect lists, the font
 //! list), as do `THEMECBV` and `THEMEPROP`. It is [`Value::Unsupported`], and the saved value stands, where the file has no theme part,
-//! where the part's list or entry could not be read, for a custom colour scheme and for the properties not worked out.
+//! where the part's list or entry could not be read and for the properties not worked out. A custom colour scheme (65535) takes its colours
+//! from the master that the `USE` call of its cell names.
 //!
 //! **Arithmetic.** `TINT`, `SHADE`, `TONE`, `HSL` and the parts work in whole numbers on the 0 to 240 scale (
 //! rules found by fitting cached values, which each cite); `MSOTINT` and `MSOSHADE` work in single-precision real numbers and cut the
@@ -417,13 +418,7 @@ impl Evaluator<'_, '_> {
         {
             return held;
         }
-        let page = match sheet {
-            SheetRef::Shape(s) => match s.owner {
-                Owner::Page(p) => SheetRef::Page(p),
-                Owner::Master(m) => SheetRef::Master(m),
-            },
-            other => other.clone(),
-        };
+        let page = page_sheet(sheet);
         if &page == sheet {
             return none;
         }
@@ -432,6 +427,71 @@ impl Evaluator<'_, '_> {
             return none;
         }
         read.view.quantity().map_or(0.0, |q| q.stored)
+    }
+
+    /// For a `ColorSchemeIndex` of 65535 that [`Evaluator::scheme_cell`] gave `sheet`: the master the `USE` call names in the formula of the cell
+    /// the number came from, the sheet's own chain, its group's or its page's. `None` where no call names a master of the drawing.
+    pub(crate) fn custom_scheme_master(&mut self, sheet: &SheetRef) -> Option<u32> {
+        let addr = CellAddr::direct("ColorSchemeIndex");
+        let own = self.read_cell(sheet, &addr).view.quantity().map_or(0.0, |q| q.stored);
+        let from = if own != 65534.0 {
+            sheet.clone()
+        } else if let Some(group) = self.scheme_group(sheet)
+            && self.group_cell(&group, "ColorSchemeIndex").is_some()
+        {
+            group
+        } else {
+            page_sheet(sheet)
+        };
+        let name = self.used_name(&from, &addr)?;
+        self.master_named_or_unique(&name)
+    }
+
+    /// The name in the first `USE` call of the formula the cell has, its own or an inherited one, wherever the call stands in the formula.
+    fn used_name(&mut self, sheet: &SheetRef, addr: &CellAddr) -> Option<Arc<str>> {
+        let formula = self.res.resolve(sheet, addr).and_then(|r| match r.formula.cell.map(|c| &c.formula) {
+            Some(FormulaSlot::Local(f)) => Some(Arc::clone(f)),
+            _ => None,
+        })?;
+        let mut stack: Vec<&Expr> = vec![formula.ast.as_ref().ok()?];
+        while let Some(e) = stack.pop() {
+            if !self.steps(1) {
+                return None;
+            }
+            match e {
+                Expr::Unary(_, x) | Expr::Percent(x) => stack.push(x),
+                Expr::Binary(_, a, b) => {
+                    stack.push(b);
+                    stack.push(a);
+                }
+                Expr::Call(c) if c.is("USE") => match c.args.first() {
+                    Some(Some(Expr::Str(s) | Expr::Guid(s))) => return Some(Arc::clone(s)),
+                    _ => return None,
+                },
+                Expr::Call(c) => stack.extend(c.args.iter().rev().flatten()),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The colour the `User` row `row` of the first shape of master `master` holds: a custom colour set's.
+    pub(crate) fn master_colour(&mut self, master: u32, row: &str) -> Option<Rgb> {
+        let shape = SheetRef::Shape(ShapeRef::top(Owner::Master(master), 0));
+        let read = self.read_cell(&shape, &CellAddr::in_row("User", None, RowKey::name(row), "Value"));
+        if !read.found {
+            return None;
+        }
+        match &read.view {
+            Value::Color(c) => Some(*c),
+            Value::Text(s) => Rgb::from_hex(s),
+            _ => None,
+        }
+    }
+
+    /// Whether a theme answers a call with no `default` on `sheet`: none of `ThemeIndex`, `ColorSchemeIndex` and `FontSchemeIndex` is 0.
+    pub(crate) fn selects_theme(&mut self, sheet: &SheetRef) -> bool {
+        theme_selected(self.scheme_cells(sheet))
     }
 
     /// The five scheme cells: `ThemeIndex`, `ColorSchemeIndex`, `EffectSchemeIndex`, `ConnectorSchemeIndex`, `FontSchemeIndex`.
@@ -491,6 +551,30 @@ impl Evaluator<'_, '_> {
         }
         self.group_number(group, name).filter(|x| *x != 65534.0)
     }
+}
+
+/// The page sheet of a shape, or the master's of a master's shape; any other sheet is its own.
+fn page_sheet(sheet: &SheetRef) -> SheetRef {
+    match sheet {
+        SheetRef::Shape(s) => match s.owner {
+            Owner::Page(p) => SheetRef::Page(p),
+            Owner::Master(m) => SheetRef::Master(m),
+        },
+        other => other.clone(),
+    }
+}
+
+/// What a formula gives where the plain rule would lose a custom colour set: a `ColorSchemeIndex` whose whole formula is a `USE` call holds 65535,
+/// the number that says the call's master gives the colours, and not `USE`'s 254.
+/// `None` for any other cell or formula.
+pub(crate) fn custom_scheme_value(addr: &CellAddr, expr: &Expr) -> Option<Value> {
+    let bare = matches!(expr, Expr::Call(c) if c.is("USE") && c.qualifiers.is_empty());
+    (bare && addr.section.is_none() && addr.cell.as_str() == "ColorSchemeIndex").then(|| Value::num(65535.0))
+}
+
+/// Whether the scheme numbers `cells` (of [`SCHEME_CELLS`]) name a theme for a call with no `default`.
+fn theme_selected(cells: [f64; 5]) -> bool {
+    cells[0] != 0.0 && cells[1] != 0.0 && cells[4] != 0.0
 }
 
 /// The five scheme cells.
@@ -644,7 +728,7 @@ fn themeval(ev: &mut Evaluator<'_, '_>, site: &Site<'_>) -> Value {
     };
     let cells = ev.scheme_cells(&sheet);
     let has_default = site.arg(1).is_some();
-    let no_theme = if has_default { cells.contains(&0.0) } else { cells[0] == 0.0 || cells[1] == 0.0 || cells[4] == 0.0 };
+    let no_theme = if has_default { cells.contains(&0.0) } else { !theme_selected(cells) };
     if no_theme {
         return themeval_without_theme(ev, site, ask);
     }
@@ -725,6 +809,9 @@ fn themeval_without_theme(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, ask: Ask)
                     let root = ev.read_cell(&SheetRef::Style(0), &other_host_cell(&addr));
                     if root.found { root.view.clone() } else { Value::Error(CellError::Na) }
                 }
+                // An effect reads as a cell no table covers does: the root's cell, and 0 where the root holds none, as in DiaCraft's own new drawings,
+                // which hold no effect cell there.
+                Some(P::Effect(_)) => themeval_uncovered_host(ev, &addr),
                 Some(p) => themeval_host_root(ev, site, p),
                 None => themeval_uncovered_host(ev, &addr),
             }
@@ -816,6 +903,10 @@ fn themeval_root_cell(ev: &mut Evaluator<'_, '_>, name: &str) -> Value {
 /// `THEME(property)`: a colour of the table at the row `User.msvThemeColors` holds, or an effect of the at the row
 /// `User.msvThemeEffects` holds; 254 reads a custom scheme from the master `USE` names; a row that is not there is scheme 0.
 fn theme(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, slots: Slots<'_>) -> Value {
+    // A colour as the argument is the reference's own use, in its Color by Value rows, which no page documents: the call is unsupported and the saved value stands.
+    if matches!(slots.first(), Some(Some(Value::Color(_)))) {
+        return Value::unsupported("THEME");
+    }
     let property = match ev.arg_text(slots, 0) {
         Ok(p) => p,
         Err(e) => return e,

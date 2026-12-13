@@ -20,6 +20,9 @@
 //!
 //! **Not in the file:** the grid, rulers, guides and selection, and shapes of a layer that is hidden.
 //!
+//! **A web page** (`html.rs`): [`export_html`] writes pages as inline SVG in one self-contained `.html` file, with the links the caller checked and the rows of the shape
+//! data it read. A page's picture there is this writer's own, with its ids prefixed and its shapes' links around them; an SVG file written without a prefix is what it always was.
+//!
 //! **Hostile input.** A drawing is as hostile as the file it came from. The walk bounds the shapes, rows, glyphs and time (the export's
 //! limits, `diacraft_render::export::export_limits`), every path is checked against the coordinates a file may hold before it is written, a
 //! path that reaches far past the page is cut to it (straight sides) or left out and counted, and the file is held to
@@ -27,6 +30,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod html;
+#[cfg(kani)]
+mod kani_proofs;
 mod num;
 pub mod read;
 mod target;
@@ -40,6 +46,9 @@ use diacraft_render::{Limits, Renderer};
 use crate::target::SvgTarget;
 
 pub use diacraft_render::export::{ExportError, Exported, TextMode};
+pub use html::{
+    CONTENT_POLICY, DataRow, DataValue, HtmlExported, HtmlLinks, HtmlOptions, HtmlPage, MAX_CELL_CHARS, PageLink, allowed_href, export_html,
+};
 
 /// What [`export_page`] is asked.
 #[derive(Clone, Debug, PartialEq)]

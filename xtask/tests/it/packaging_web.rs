@@ -7,10 +7,10 @@ use std::process::{Command, Output};
 
 use crate::TempDir;
 
-use super::packaging::{names, say};
+use super::packaging::{names, say, stencil_files};
 
 /// The files of the app's folder that belong to the app (what a person who hosts it needs), by their paths from the folder.
-const APP_FILES: [&str; 12] = [
+const APP_FILES: [&str; 13] = [
     "index.html",
     "start.js",
     "manifest.json",
@@ -22,6 +22,7 @@ const APP_FILES: [&str; 12] = [
     "icon-512.png",
     "parts/diacraft-web-1-0123456789abcdef.wasm",
     "assets/diacraft-splash-0123456789abcdef.png",
+    "assets/help-en-0123456789abcdef.md",
     "snippets/eframe-0123456789abcdef/inline0.js",
 ];
 
@@ -32,16 +33,37 @@ const HOST_FILES: [&str; 5] = ["_headers", ".well-known/mcp-registry-auth", "rob
 /// What the download adds to the app: the README of a server's owner and the licences (the web version's list of libraries, not the desktop's).
 const ADDED: [&str; 6] = ["README.txt", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md", "THIRD-PARTY-LICENSES-WEB.txt"];
 
+/// The stencil files the page fetches, by their paths from the app's folder: the test's two, which the test's index (`index/` beside `app/`) names.
+fn stencil_paths() -> Vec<String> {
+    stencil_files().into_iter().map(|(name, _)| format!("stencils/{name}")).collect()
+}
+
 fn app_folder(dir: &TempDir) {
     for file in APP_FILES.iter().chain(HOST_FILES.iter()) {
         dir.write(&format!("app/{file}"), &format!("the bytes of {file}\n"));
     }
     dir.write("app/index.html", "<!DOCTYPE html>\n<script type=\"module\" src=\"./start.js\"></script>\n");
+    // The stencil files `cargo xtask site --web` puts in the app's folder, and the index that names them (`DIACRAFT_STENCIL_INDEX`), titled as the repository's are.
+    for (name, bytes) in stencil_files() {
+        dir.write_bytes(&format!("app/stencils/{name}"), &bytes);
+        let id = name.split('.').next().unwrap();
+        dir.write(
+            &format!("index/{id}.tsv"),
+            &format!("# a test index\nstencil\t{id}\ttitle=The {id} stencil\nfile\t{name}\t{}\t{}\n", bytes.len(), xtask::sha256(&bytes)),
+        );
+    }
+    dir.write("index/_catalogue.tsv", "# a test index\narrows\ncrops-flowers\n");
+}
+
+/// The test's stencil index: `index/` beside the app's folder.
+fn index_beside(app: &Path) -> std::path::PathBuf {
+    app.with_file_name("index")
 }
 
 fn package(name: &str, out: &Path, app: &Path) -> Output {
     Command::new("bash")
         .env("PATH", "/usr/bin:/bin")
+        .env("DIACRAFT_STENCIL_INDEX", index_beside(app))
         .args([xtask::root().join("packaging/package.sh").to_str().unwrap(), "web", name])
         .arg(out)
         .arg(app)
@@ -82,8 +104,14 @@ fn the_web_download_is_a_zip_of_the_app_and_its_licences_without_the_files_of_th
     assert!(String::from_utf8_lossy(&out.stdout).trim_end().ends_with(archive), "the last line is the archive: {}", say(&out));
     // A folder, as the other zips hold one, with the app's files in it as they are, and the README and the licences beside them; and nothing of the host's.
     let Some(files) = listing(&dir.path().join("out").join(archive)) else { return };
-    let wanted: BTreeSet<String> = APP_FILES.iter().chain(ADDED.iter()).map(|file| format!("diacraft-dev-test-web/{file}")).collect();
-    assert_eq!(files, wanted, "the files of the web download");
+    let wanted: BTreeSet<String> = APP_FILES
+        .iter()
+        .map(|file| (*file).to_owned())
+        .chain(stencil_paths())
+        .chain(ADDED.iter().map(|file| (*file).to_owned()))
+        .map(|file| format!("diacraft-dev-test-web/{file}"))
+        .collect();
+    assert_eq!(files, wanted, "the files of the web download, the stencil files among them");
     for host in HOST_FILES {
         assert!(!files.iter().any(|f| f.ends_with(host)), "{host} is in the download");
     }
@@ -117,6 +145,9 @@ fn the_readme_of_the_web_download_says_how_to_serve_it_and_what_it_sends() {
         "no cross-origin isolation headers",
         "No drawing and no usage data, to any address",
         "SHA256SUMS.txt",
+        "stencils/",
+        "must be served with the app",
+        "the first time a stencil",
     ] {
         assert!(readme.contains(needed), "the README does not say `{needed}`: {readme}");
     }
@@ -181,6 +212,34 @@ fn a_folder_that_is_not_the_app_as_the_site_command_makes_it_is_refused_in_words
 }
 
 #[test]
+fn a_web_app_folder_whose_stencil_files_are_not_the_indexs_is_refused_naming_them() {
+    let dir = TempDir::new("package-web-stencils");
+    app_folder(&dir);
+    let (first, _) = stencil_files().remove(0);
+    let refused = |dir: &TempDir, wanted: &[&str]| {
+        let out = package("dev-test", &dir.path().join("out"), &dir.path().join("app"));
+        assert!(!out.status.success(), "the script made a download: {}", say(&out));
+        for word in wanted {
+            assert!(say(&out).contains(word), "{word}: {}", say(&out));
+        }
+        assert!(!dir.path().join("out").join("diacraft-dev-test-web.zip").exists(), "an archive was left");
+    };
+    // A file of the index is missing; a file the index does not name is there; a file has other bytes; no folder at all.
+    std::fs::remove_file(dir.path().join("app/stencils").join(&first)).unwrap();
+    refused(
+        &dir,
+        &["the web app's folder holds stencil files that are not the build's", "1 missing", first.as_str(), "cargo xtask site --web puts them"],
+    );
+    dir.write(&format!("app/stencils/{first}"), "other bytes");
+    refused(&dir, &["with another size or SHA-256 than the index says", first.as_str()]);
+    app_folder(&dir);
+    dir.write("app/stencils/other.0123456789abcdef.diacraft-stencil", "x");
+    refused(&dir, &["that the index does not name", "other.0123456789abcdef.diacraft-stencil"]);
+    std::fs::remove_dir_all(dir.path().join("app/stencils")).unwrap();
+    refused(&dir, &["the web app's folder has no stencil files"]);
+}
+
+#[test]
 fn the_web_download_takes_one_folder_and_a_name_that_is_a_file_name() {
     let dir = TempDir::new("package-web-args");
     app_folder(&dir);
@@ -234,7 +293,7 @@ fn served_app(dir: &TempDir) {
     app_folder(dir);
     dir.write(
         "app/manifest.json",
-        r#"{"version":1,"glue":"diacraft-web-0123456789abcdef.js","module":{"bytes":40,"parts":[{"file":"parts/diacraft-web-1-0123456789abcdef.wasm","bytes":40,"sha256":"00"}]},"assets":{"splash":{"file":"assets/diacraft-splash-0123456789abcdef.png","bytes":5,"sha256":"00"}}}"#,
+        r#"{"version":1,"glue":"diacraft-web-0123456789abcdef.js","module":{"bytes":40,"parts":[{"file":"parts/diacraft-web-1-0123456789abcdef.wasm","bytes":40,"sha256":"00"}]},"assets":{"splash":{"file":"assets/diacraft-splash-0123456789abcdef.png","bytes":5,"sha256":"00"},"help-en":{"file":"assets/help-en-0123456789abcdef.md","bytes":5,"sha256":"00"}}}"#,
     );
     dir.write_bytes("app/diacraft.webmanifest", &std::fs::read(xtask::root().join("apps/diacraft-web/diacraft.webmanifest")).unwrap());
 }
@@ -242,6 +301,8 @@ fn served_app(dir: &TempDir) {
 fn smoke(dir: &TempDir, wasm_type: &str) -> Output {
     let archive = dir.path().join("out/diacraft-dev-test-web.zip");
     Command::new("bash")
+        .env("PATH", "/usr/bin:/bin")
+        .env("DIACRAFT_STENCIL_INDEX", dir.path().join("index"))
         .args([xtask::root().join("packaging/web-smoke.sh").to_str().unwrap(), "--no-browser", "--wasm-type", wasm_type])
         .arg(&archive)
         .arg(dir.path().join("work"))
@@ -267,12 +328,34 @@ fn the_smoke_test_serves_the_zip_from_a_folder_and_finds_every_file_the_loader_n
         "/tools/diacraft/start.js answered 200, text/javascript",
         "/tools/diacraft/parts/diacraft-web-1-0123456789abcdef.wasm answered 200, application/wasm",
         "/tools/diacraft/assets/diacraft-splash-0123456789abcdef.png answered 200, image/png",
+        "/tools/diacraft/assets/help-en-0123456789abcdef.md answered 200, text/markdown",
         "the root of the site holds nothing",
         "the web app manifest starts at ./ and has the scope ./ and no id",
         "no _headers in the zip",
+        "stencils/ holds the 2 files the stencil index names, each of its size and SHA-256",
     ] {
         assert!(text.contains(said), "the smoke test did not say `{said}`: {text}");
     }
+    // The smallest stencil file answers 200 with the index's bytes, and the next, taken off the server, 404, which the app tells in words with the stencil's title.
+    let mut by_size = stencil_files();
+    by_size.sort_by(|a, b| (a.1.len(), &a.0).cmp(&(b.1.len(), &b.0)));
+    let (asked, asked_bytes) = &by_size[0];
+    let (gone, _) = &by_size[1];
+    let gone_id = gone.split('.').next().unwrap();
+    assert!(
+        text.contains(&format!(
+            "/tools/diacraft/stencils/{asked} answered 200 with the {} bytes and the SHA-256 the stencil index gives",
+            asked_bytes.len()
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "/tools/diacraft/stencils/{gone}, not on the server, answered 404, which the app tells as \"The {gone_id} stencil could not be loaded: the server answered 404.\""
+        )),
+        "{text}"
+    );
+    assert!(dir.path().join("work/site/tools/diacraft/stencils").join(gone).is_file(), "the file taken off the server is put back");
     // The server is the script's own, on the loopback address, and it is stopped when the script ends: the work folder holds its logs and the unpacked folder.
     assert!(dir.path().join("work/site/tools/diacraft/index.html").is_file());
     assert!(text.contains("serving ") && text.contains("http://127.0.0.1:"), "{text}");
@@ -359,4 +442,71 @@ fn the_smoke_test_refuses_a_zip_that_holds_a_file_of_the_projects_own_host() {
     let out = smoke(&dir, "application/wasm");
     assert!(!out.status.success(), "{}", say(&out));
     assert!(say(&out).contains("_headers is in the zip: it is a file of the project's own site"), "{}", say(&out));
+}
+
+/// Makes the zip of `dir` again with `change` made to its unpacked folder: a zip that `package.sh` would not make, as a broken release step or a hand-made copy would be.
+fn rezip(dir: &TempDir, change: impl Fn(&Path)) {
+    let work = dir.path().join("rebuild");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let archive = dir.path().join("out/diacraft-dev-test-web.zip");
+    assert!(Command::new("unzip").arg("-q").arg(&archive).arg("-d").arg(&work).status().unwrap().success());
+    change(&work.join("diacraft-dev-test-web"));
+    std::fs::remove_file(&archive).unwrap();
+    assert!(Command::new("zip").current_dir(&work).args(["-q", "-r", "-X"]).arg(&archive).arg("diacraft-dev-test-web").status().unwrap().success());
+}
+
+/// One case of the next test: what is wrong, the change to the unpacked zip that makes it so, and the words the smoke test must say.
+type StencilCase<'a> = (&'a str, &'a dyn Fn(&Path), &'a [&'a str]);
+
+#[test]
+fn the_smoke_test_fails_in_words_for_a_zip_whose_stencil_files_are_not_the_indexs() {
+    if !smoke_tools() {
+        return;
+    }
+    let mut by_size = stencil_files();
+    by_size.sort_by(|a, b| (a.1.len(), &a.0).cmp(&(b.1.len(), &b.0)));
+    let smallest = by_size[0].0.clone();
+    let not_served = format!("/tools/diacraft/stencils/{smallest} answered 404 (wanted 200)");
+    let cases: [StencilCase; 3] = [
+        (
+            "a stencil file left out",
+            &|app: &Path| std::fs::remove_file(app.join("stencils").join(&smallest)).unwrap(),
+            &["holds stencil files that are not the build's", "1 missing", not_served.as_str()],
+        ),
+        (
+            "a stencil file of other bytes",
+            &|app: &Path| std::fs::write(app.join("stencils").join(&smallest), "the stencil file of another release").unwrap(),
+            &["with another size or SHA-256 than the index says", "with bytes that are not the ones the stencil index gives"],
+        ),
+        ("no stencils/ at all", &|app: &Path| std::fs::remove_dir_all(app.join("stencils")).unwrap(), &["the zip has no stencil files"]),
+    ];
+    for (what, change, wanted) in cases {
+        let dir = TempDir::new("web-smoke-stencils");
+        served_app(&dir);
+        let made = package("dev-test", &dir.path().join("out"), &dir.path().join("app"));
+        assert!(made.status.success(), "{what}: {}", say(&made));
+        rezip(&dir, change);
+        let out = smoke(&dir, "application/wasm");
+        assert!(!out.status.success(), "{what}: the smoke test passed: {}", say(&out));
+        for word in wanted {
+            assert!(say(&out).contains(word), "{what}: the smoke test did not say `{word}`: {}", say(&out));
+        }
+    }
+}
+
+/// The words the smoke test says the app tells a person for a stencil file answered 404 are the engine's for that answer (`stencil::store`, `Why::Server`), which the window shows.
+#[test]
+fn the_smoke_tests_words_for_a_missing_stencil_file_are_the_engines() {
+    let engine = std::fs::read_to_string(xtask::root().join("crates/engine/src/stencil/store.rs")).unwrap();
+    assert!(
+        engine.contains("Why::Server(status) => return write!(f, \"{} could not be loaded: the server answered {status}.\", self.title)"),
+        "the engine's words changed"
+    );
+    let script = std::fs::read_to_string(xtask::root().join("packaging/web-smoke.sh")).unwrap();
+    assert!(script.contains("$(stencil_title \"$gone_name\") could not be loaded: the server answered 404."), "the script's words");
+    // The page fetches the files from `stencils/` beside it: the folder the zip holds and the script asks.
+    let page = std::fs::read_to_string(xtask::root().join("apps/diacraft-web/src/stencils.rs")).unwrap();
+    assert!(page.contains("pub const STENCIL_DIR: &str = \"stencils/\";"), "the page's folder");
+    assert!(script.contains("/tools/diacraft/stencils/$asked_name"), "the script's folder");
 }

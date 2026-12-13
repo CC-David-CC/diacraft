@@ -6,8 +6,12 @@
 #![forbid(unsafe_code)]
 
 mod alt_text;
+mod arrow_shadows;
 mod custom_patterns;
+mod effects;
+mod gradient_pattern;
 mod hostile;
+mod html;
 mod line_end_fill;
 mod read;
 mod read_cr_clips;

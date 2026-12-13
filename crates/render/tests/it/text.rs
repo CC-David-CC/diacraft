@@ -66,6 +66,48 @@ fn hidden_text_draws_neither_its_letters_nor_its_background() {
     assert_eq!(drawn("1").ink_pixels(), 0, "nothing at all of the text that is hidden");
 }
 
+/// A renderer told to draw no words (`Renderer::set_words`: the pictures of the templates on the New screen) lays out no text and draws
+/// neither the letters nor the background of the block, on every shape; the shapes themselves are drawn as before, and the same renderer draws the words again
+/// when told to.
+#[test]
+fn a_renderer_told_to_draw_no_words_lays_out_no_text_and_draws_none() {
+    // Two boxes with no line, each with words on a red background: the first with no fill, the second blue.
+    let boxed = |id: u32, x: f64, text: &str| {
+        let shape = rect(id, x, 1.0, 1.5, 2.0).cell("LinePattern", "0");
+        // A shape that says nothing has no text at all.
+        let shape = if text.is_empty() { shape } else { shape.text(text) };
+        let shape = shape
+            .row_cell("Character", None, RowKey::Ix(0), "Size", "0.5")
+            .row_cell("Character", None, RowKey::Ix(0), "Color", "#000000")
+            .cell("TextBkgnd", "#FF0000");
+        if id == 1 { shape.cell("FillPattern", "0") } else { shape.cell("FillPattern", "1").cell("FillForegnd", "#0000FF") }
+    };
+    let page = |first: &str, second: &str| one_page(vec![boxed(1, 0.25, first), boxed(2, 2.25, second)]);
+    let any = |pic: &Pic, wanted: &dyn Fn(&Pic, f64, f64) -> bool| {
+        (0..400).any(|i| (0..200).any(|j| wanted(pic, (f64::from(i) + 0.5) / PPI, 1.0 + (f64::from(j) + 0.5) / PPI)))
+    };
+    let mut renderer = diacraft_render::Renderer::new();
+    assert!(renderer.words(), "words are drawn by default");
+    let shown = draw_with(&mut renderer, &page("WWW", "MM"));
+    let laid = renderer.texts_laid_out();
+    assert!(laid >= 2, "the two blocks are laid out: {laid}");
+    assert!(any(&shown, &|p, x, y| p.is_dark(x, y)) && any(&shown, &|p, x, y| p.is_red(x, y)), "the control: letters and their background");
+
+    let mut silent = diacraft_render::Renderer::new();
+    silent.set_words(false);
+    assert!(!silent.words());
+    let bare = draw_with(&mut silent, &page("WWW", "MM"));
+    assert_eq!(silent.texts_laid_out(), 0, "no text is laid out");
+    assert!(!any(&bare, &|p, x, y| p.is_dark(x, y)), "no letter is drawn");
+    assert!(!any(&bare, &|p, x, y| p.is_red(x, y)), "nor the background of a block");
+    assert!(bare.is(3.0, 2.0, (0, 0, 255), 12), "the blue box of the second shape is drawn, where its words were");
+    assert_eq!(bare.r.rgba_premul, draw(&page("", "")).r.rgba_premul, "the page is drawn as if the shapes said nothing");
+
+    silent.set_words(true);
+    let again = draw_with(&mut silent, &page("WWW", "MM"));
+    assert!(silent.texts_laid_out() >= 2 && any(&again, &|p, x, y| p.is_dark(x, y)), "told again, the renderer draws the words");
+}
+
 #[test]
 fn text_is_centred_in_its_shape_by_default() {
     let pic = draw(&one_page(vec![label("W", 1.0)]));

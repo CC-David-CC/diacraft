@@ -13,6 +13,8 @@
 //! shape carries the attribute (and in a group, whose members never do) drawing order is document order, and a reorder moves elements: those
 //! outside a longest run that keeps its order move, each put after the sister that stays before it, or before the first that stays.
 //!
+//! **A shape moved into or out of a group**: a page whose tree the model changed has its elements put into their lists by [`regroup`](super::regroup).
+//!
 //! **The new index.** After a save the file's elements are numbered anew by the reader's rule, and the model's shapes keep their `ID`s:
 //! the index of the save maps each `ID` to the ordinal its element now has, worked out from the page's tree with the deleted shapes taken
 //! out and the moved ones in their new places.
@@ -21,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::attrs::TagEdit;
 use super::compare::{Flip, FrameChange, Level, NamedPoint, PageDiff, ShapeDiff, standard_point_moves};
+use super::extrude::Extruded;
 use super::flip::{self, Form};
 use super::frame::{Editor, TransformFlip};
 use super::geometry::PageWindow;
@@ -53,7 +56,7 @@ pub(crate) struct Applied {
 
 /// `n` copies of `value`, an error and not an abort when the memory for them is not had: the lists of a plan are as long as the
 /// page's elements.
-fn filled<T: Clone>(n: usize, value: T) -> Result<Vec<T>, WriteError> {
+pub(super) fn filled<T: Clone>(n: usize, value: T) -> Result<Vec<T>, WriteError> {
     let mut list = Vec::new();
     list.try_reserve_exact(n).map_err(|_| WriteError::Limit { what: "memory for the plan of a page", max: n as u64 })?;
     list.resize(n, value);
@@ -68,16 +71,22 @@ pub(crate) fn apply_page(ed: &mut Editor<'_, '_>, scan: &ScanPage, diff: &PageDi
     }
     ed.height = diff.height;
     ed.unit = diff.unit;
-    let mut gone = closure(scan, &diff.deleted)?;
     // The figures of groups of the file that a save takes out or puts elsewhere go with the other elements taken out.
     let faces = face_plans(scan, diff)?;
-    for plan in &faces {
-        if let FacePlan::Out(face) = plan
-            && let Some(slot) = gone.get_mut(*face as usize)
-        {
-            *slot = true;
+    let gone = match &diff.regroup {
+        Some(tree) => super::regroup::gone(scan, diff, held, tree, &faces)?,
+        None => {
+            let mut gone = closure(scan, &diff.deleted)?;
+            for plan in &faces {
+                if let FacePlan::Out(face) = plan
+                    && let Some(slot) = gone.get_mut(*face as usize)
+                {
+                    *slot = true;
+                }
+            }
+            gone
         }
-    }
+    };
     // **First**, before any shape is written (a segment whose end was glued anew has a geometry the outline may not be written from, and that is the lesser cause): an end of a segment the file holds as a polyline or a path cannot be glued anew: the element has no glue to write (its glue is DiaCraft's data, which an edit takes the end out of).
     for edit in diff.glue.iter().filter(|e| e.to.is_some()) {
         if matches!(element(scan, edit.ord)?.kind, Kind::Polyline | Kind::Path) {
@@ -109,45 +118,10 @@ pub(crate) fn apply_page(ed: &mut Editor<'_, '_>, scan: &ScanPage, diff: &PageDi
         let (glued, glued_total) = super::groups::glued_to(&diff.glued_to_groups, group);
         ed.notes.push(crate::SaveNote::GroupFrameNotKept { page: diff.page_at, shape: group, glued, glued_total });
     }
-    for ord in 1..=scan.shapes.len() as u32 {
-        let Some(shape) = scan.shape(ord) else { continue };
-        if gone.get(ord as usize).copied().unwrap_or(false) && !gone.get(shape.parent as usize).copied().unwrap_or(false) {
-            ed.splicer.remove(shape.lead, shape.end);
-            // The styles the unit named lose those references, and a style nothing names after the save goes.
-            if let Some(book) = ed.book.as_mut() {
-                book.unit_removed(shape.lead, shape.end, ed.work);
-            }
-        }
-    }
-    let mut children = children_of(scan, &gone)?;
-    let mut orders = apply_orders(ed, scan, diff, held, &gone, &mut children)?;
-    // The page's comments: the annotations the reader took are taken out, and the new ones are put at the end of the page, in the same edit as the new shapes
-    // when the page is written as an empty element.
-    let block = match (&diff.comments, diff.held_at) {
-        (Some(edit), Some(_)) => {
-            let made = super::comments::prepare(ed, scan, scan.scope, diff, edit, false)?;
-            // What the annotations need declared is declared once, on the page's start tag, before its end (`>` or `/>`): **once for each prefix**, since an edit of the
-            // page's own tag (its master page renamed) may have declared one of them.
-            if !made.declare.is_empty() {
-                ed.splicer.declare_text(scan.open.0, scan.open.1.saturating_sub(if scan.empty { 2 } else { 1 }), &made.declare);
-            }
-            made.text
-        }
-        _ => String::new(),
+    let (children, wrote) = match &diff.regroup {
+        Some(tree) => place_regrouped(ed, scan, diff, held, tree, &gone, &faces)?,
+        None => place_in_lists(ed, scan, diff, held, &gone, &faces)?,
     };
-    if scan.empty && !diff.new.is_empty() {
-        orders.tail.clone_from(&block);
-    }
-    let wrote = place_new(ed, scan, diff, held, &gone, &mut children, &orders)?;
-    write_faces(ed, scan, diff, &faces, &mut children)?;
-    if !block.is_empty() && !(scan.empty && !diff.new.is_empty()) {
-        if scan.empty {
-            let end = scan.open.1;
-            ed.splicer.replace(end.saturating_sub(2), end, format!(">{block}</{}>", scan.qname));
-        } else {
-            ed.splicer.insert(scan.close_start, block);
-        }
-    }
     let (shapes, new_ord) = renumber(scan, diff, held, &children, &gone)?;
     let shapes = {
         let routes = kept_routes(ed, diff, held, &shapes)?;
@@ -196,8 +170,106 @@ pub(crate) fn apply_page(ed: &mut Editor<'_, '_>, scan: &ScanPage, diff: &PageDi
     Ok(Applied { gone, shapes, new_ord, first_new: pseudo, new_tags, new_texts, new_kids, new_tier2 })
 }
 
+/// The page's shapes where every element keeps the list the file had it in: the deleted taken out, the levels put in the model's order, the new shapes and the faces put in, and the page's
+/// comments. Gives the elements of each list as they are after the save ([`renumber`]) and what was written of each new shape.
+fn place_in_lists(
+    ed: &mut Editor<'_, '_>,
+    scan: &ScanPage,
+    diff: &PageDiff,
+    held: &PageShapes,
+    gone: &[bool],
+    faces: &[FacePlan<'_>],
+) -> Result<(Vec<Vec<u32>>, Vec<super::shapes::NewWrote>), WriteError> {
+    for ord in 1..=scan.shapes.len() as u32 {
+        let Some(shape) = scan.shape(ord) else { continue };
+        if gone.get(ord as usize).copied().unwrap_or(false) && !gone.get(shape.parent as usize).copied().unwrap_or(false) {
+            ed.splicer.remove(shape.lead, shape.end);
+            // The styles the unit named lose those references, and a style nothing names after the save goes.
+            if let Some(book) = ed.book.as_mut() {
+                book.unit_removed(shape.lead, shape.end, ed.work);
+            }
+        }
+    }
+    let mut children = children_of(scan, gone)?;
+    let mut orders = apply_orders(ed, scan, diff, held, gone, &mut children)?;
+    let block = comment_block(ed, scan, diff)?;
+    if scan.empty && !diff.new.is_empty() {
+        orders.tail.clone_from(&block);
+    }
+    let wrote = place_new(ed, scan, diff, held, gone, &mut children, &orders)?;
+    write_faces(ed, scan, diff, faces, Some(&mut children))?;
+    if !(scan.empty && !diff.new.is_empty()) {
+        put_comments(ed, scan, block);
+    }
+    Ok((children, wrote))
+}
+
+/// The page's shapes where the model changed its tree: [`super::regroup::place`], with the faces written again in their places and the page's comments.
+fn place_regrouped(
+    ed: &mut Editor<'_, '_>,
+    scan: &ScanPage,
+    diff: &PageDiff,
+    held: &PageShapes,
+    tree: &super::regroup::Tree,
+    gone: &[bool],
+    faces: &[FacePlan<'_>],
+) -> Result<(Vec<Vec<u32>>, Vec<super::shapes::NewWrote>), WriteError> {
+    let modelled: HashSet<u32> = held.ordinal_map().values().copied().collect();
+    let top: Vec<u32> =
+        scan.shapes.iter().enumerate().filter(|(_, s)| s.parent == 0).map(|(i, _)| u32::try_from(i + 1).unwrap_or(u32::MAX)).collect();
+    let z = carries_z(ed, scan, &top, &modelled)?;
+    write_faces(ed, scan, diff, faces, None)?;
+    let block = comment_block(ed, scan, diff)?;
+    let placed = super::regroup::place(ed, scan, diff, held, tree, (gone, faces), z)?;
+    put_comments(ed, scan, block);
+    Ok((placed.children, placed.wrote))
+}
+
+/// The page's comments as the text the save puts at the end of the page: the annotations the reader took are taken out, and what the new ones need declared is declared on the
+/// page's start tag. Empty when the page's comments stand.
+fn comment_block(ed: &mut Editor<'_, '_>, scan: &ScanPage, diff: &PageDiff) -> Result<String, WriteError> {
+    Ok(match (&diff.comments, diff.held_at) {
+        (Some(edit), Some(_)) => {
+            let made = super::comments::prepare(ed, scan, scan.scope, diff, edit, false)?;
+            // What the annotations need declared is declared once, on the page's start tag, before its end (`>` or `/>`): **once for each prefix**, since an edit of the
+            // page's own tag (its master page renamed) may have declared one of them.
+            if !made.declare.is_empty() {
+                ed.splicer.declare_text(scan.open.0, scan.open.1.saturating_sub(if scan.empty { 2 } else { 1 }), &made.declare);
+            }
+            made.text
+        }
+        _ => String::new(),
+    })
+}
+
+/// Puts the page's comments at the end of the page, which an empty element is opened for.
+fn put_comments(ed: &mut Editor<'_, '_>, scan: &ScanPage, block: String) {
+    if block.is_empty() {
+        return;
+    }
+    if scan.empty {
+        let end = scan.open.1;
+        ed.splicer.replace(end.saturating_sub(2), end, format!(">{block}</{}>", scan.qname));
+    } else {
+        ed.splicer.insert(scan.close_start, block);
+    }
+}
+
+/// The text of the face a group of the file is given anew, written under the namespace scope `scope`; `None` for a group that has none.
+pub(super) fn write_face(
+    ed: &mut Editor<'_, '_>,
+    scan: &ScanPage,
+    diff: &PageDiff,
+    edit: &super::compare::FaceEdit,
+    scope: u32,
+) -> Result<Option<String>, WriteError> {
+    let Some(now) = &edit.now else { return Ok(None) };
+    let pfx = super::emit::Pfx::of(&mut ed.scopes, scope, ed.work);
+    ed.face_text((&now.group, now.figure.as_deref()), (&now.outer, now.outer_turn), &now.face, (diff, scan), &pfx).map(Some)
+}
+
 /// What a save does to the element of the figure a group of the file draws itself ([`super::compare::FaceEdit`]).
-enum FacePlan<'d> {
+pub(super) enum FacePlan<'d> {
     /// The element (its ordinal) is taken out.
     Out(u32),
     /// The element (its ordinal) is written again in its place, from the model.
@@ -232,13 +304,13 @@ fn face_plans<'d>(scan: &ScanPage, diff: &'d PageDiff) -> Result<Vec<FacePlan<'d
 
 /// Writes the figures of groups of the file that the save writes again or anew ([`face_plans`]): an element written again replaces the file's, whose styles lose what it named
 /// (a style nothing names after the save goes); one written anew goes before the group's first member (behind them) or before the group's end tag (over them), and takes a place number past
-/// every other in the plan of its group, first or last among its children.
+/// every other in the plan of its group, first or last among its children. With no `children`, only those written again are written: the plan of a page whose tree changed adds the others.
 fn write_faces(
     ed: &mut Editor<'_, '_>,
     scan: &ScanPage,
     diff: &PageDiff,
     faces: &[FacePlan<'_>],
-    children: &mut Vec<Vec<u32>>,
+    mut children: Option<&mut Vec<Vec<u32>>>,
 ) -> Result<(), WriteError> {
     for plan in faces {
         let (at, edit) = match plan {
@@ -246,27 +318,23 @@ fn write_faces(
             FacePlan::Again(face, edit) => (Some(*face), *edit),
             FacePlan::New(edit) => (None, *edit),
         };
-        let Some(now) = &edit.now else { continue };
-        let face = &now.face;
+        let Some(face) = edit.now.as_ref().map(|now| now.face.behind) else { continue };
         let group = element(scan, edit.group)?;
-        let scope = match at {
-            Some(o) => element(scan, o)?.scope,
-            None => group.scope,
-        };
-        let pfx = super::emit::Pfx::of(&mut ed.scopes, scope, ed.work);
-        let text = ed.face_text((&now.group, now.figure.as_deref()), (&now.outer, now.outer_turn), face, (diff, scan), &pfx)?;
         match at {
             Some(o) => {
                 let old = element(scan, o)?;
+                let Some(text) = write_face(ed, scan, diff, edit, old.scope)? else { continue };
                 if let Some(book) = ed.book.as_mut() {
                     book.unit_removed(old.open.0, old.end, ed.work);
                 }
                 ed.splicer.replace(old.open.0, old.end, text);
             }
             None => {
+                let Some(children) = children.as_deref_mut() else { continue };
+                let Some(text) = write_face(ed, scan, diff, edit, group.scope)? else { continue };
                 let first_member = scan.shape(edit.group.saturating_add(1)).filter(|s| s.parent == edit.group);
                 let place = match first_member {
-                    Some(member) if face.behind => member.lead,
+                    Some(member) if face => member.lead,
                     _ => group.close_start,
                 };
                 ed.splicer.insert(place, text);
@@ -274,7 +342,7 @@ fn write_faces(
                 children.try_reserve(1).map_err(|_| WriteError::Limit { what: "memory for the plan of a page", max: children.len() as u64 })?;
                 children.push(Vec::new());
                 let list = children.get_mut(edit.group as usize).ok_or(WriteError::Mismatch("a group's own figure is not in a group of the part"))?;
-                if face.behind {
+                if face {
                     list.insert(0, number);
                 } else {
                     list.push(number);
@@ -759,6 +827,28 @@ fn flip_data(change: &ShapeDiff, edit: &Tier2Edit, form: Form, rewritten: Option
     })
 }
 
+/// The extrusion of a custom shape of the file follows its effect cells: writes it on the geometry element and notes what was written for the check of the bytes made. A shape
+/// written again as a custom shape (`anew`) gets its geometry element later, with the extrusion in it; only its style and data are answered here.
+fn extrude_shape(ed: &mut Editor<'_, '_>, shape: &ScanShape, change: &ShapeDiff, anew: bool) -> Result<Option<Extruded>, WriteError> {
+    if anew {
+        return Ok(super::extrude::of_a_new_element(&change.shown, change.inherited));
+    }
+    let Some(edit) = change.extrusion.filter(|_| shape.kind == Kind::Custom) else { return Ok(None) };
+    let extruded = ed.extrude(shape, (&change.shown, &change.shown_before), edit, change.inherited)?;
+    if let Some(done) = extruded.as_ref().filter(|done| !done.wrote.is_empty()) {
+        ed.kid_edits.push((change.ord, done.wrote.clone()));
+    }
+    Ok(extruded)
+}
+
+/// The tier-2 edit with the fingerprints of the extrusion written, which go into what the style carries.
+fn stamped_edit(edit: &Tier2Edit, done: &Extruded) -> Tier2Edit {
+    let mut edit = edit.clone();
+    edit.extruded.clone_from(&done.stamped);
+    edit.record = Some(done.record.clone());
+    edit
+}
+
 fn apply_shape(ed: &mut Editor<'_, '_>, scan: &ScanPage, diff: &PageDiff, change: &ShapeDiff, gone: &[bool]) -> Result<(), WriteError> {
     let shape = element(scan, change.ord)?;
     if gone.get(change.ord as usize).copied().unwrap_or(false) {
@@ -813,6 +903,7 @@ fn apply_shape(ed: &mut Editor<'_, '_>, scan: &ScanPage, diff: &PageDiff, change
         }
         (path_written, path_subpaths) = (outlined.path, outlined.subpaths);
     }
+    let extruded = extrude_shape(ed, shape, change, rewritten.is_some())?;
     // The style, the frame's `draw:auto-grow-height`, and what DiaCraft's extension carries of the shape (a group's own style carries none).
     let tier2 = change.tier2.as_ref().filter(|_| !change.group);
     let segment_edit = tier2.zip(written_outline).map(|(t, fp)| segment_edit(t, fp));
@@ -847,8 +938,13 @@ fn apply_shape(ed: &mut Editor<'_, '_>, scan: &ScanPage, diff: &PageDiff, change
         edit
     });
     let tier2 = outlined.as_ref().or(tier2);
-    if (change.style.is_some() || grow || tier2.is_some() || mirror.is_some())
-        && let Some(carried) = ed.restyle(&made, change.style.as_ref().unwrap_or(&StyleEdit::default()), grow, tier2, diff.page_at, mirror)?
+    let stamped = tier2.zip(extruded.as_ref()).map(|(edit, done)| stamped_edit(edit, done));
+    let tier2 = stamped.as_ref().or(tier2);
+    // What the style says besides what the restyle does: a flipped picture's mirror, and the colour of an extrusion's sides.
+    let mut extra: Vec<Op> = mirror.into_iter().collect();
+    extra.extend(extruded.and_then(|done| done.colour).map(super::stylemap::secondary_colour));
+    if (change.style.is_some() || grow || tier2.is_some() || !extra.is_empty())
+        && let Some(carried) = ed.restyle(&made, change.style.as_ref().unwrap_or(&StyleEdit::default()), grow, tier2, diff.page_at, extra)?
     {
         ed.tier2_edited.push((change.ord, carried));
     }
@@ -1549,6 +1645,10 @@ mod tests {
             outer: crate::read::Affine::IDENTITY,
             glue_rows: None,
             flip: None,
+            extrusion: None,
+            shown: Default::default(),
+            shown_before: Default::default(),
+            inherited: false,
         }
     }
 
@@ -1583,6 +1683,7 @@ mod tests {
             tied: Vec::new(),
             stamped: Default::default(),
             stamped_groups: Vec::new(),
+            regroup: None,
         }
     }
 

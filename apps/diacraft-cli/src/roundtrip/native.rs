@@ -31,7 +31,7 @@ use diacraft_opc::CONTENT_TYPES_ITEM;
 use diacraft_vsdx::{Limits, Variant, part_label};
 use serde_json::{Value, json};
 
-use super::{Written, compare_models, engine_error, first_shape, line, odg};
+use super::{Written, compare_models, engine_error, first_shape, line, odg, save_time};
 use crate::args::{CompareArgs, EditKind, RoundtripArgs};
 use crate::oracle::sha256_hex;
 use crate::{Failure, write_line};
@@ -49,7 +49,7 @@ const MOST_WORDS: usize = 400;
 
 /// The two foreign formats a file can visit from, and the two the content check has lists for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Format {
+pub(super) enum Format {
     /// A VSDX package (any of the six types), and what is not another format: a file that is nothing is refused by the reader, in its own words.
     Vsdx,
     /// An OpenDocument drawing: a package or a flat file.
@@ -107,7 +107,7 @@ fn wrong_type_words(format: Format, template: bool) -> &'static str {
 // ------------------------------------------------------------------------------------------------------------------------ the content line
 
 /// A part's name for a line that a person who must not see the file reads: the format's package structure by its name, and any other part by its role.
-fn part_word(format: Format, name: &str) -> String {
+pub(super) fn part_word(format: Format, name: &str) -> String {
     match format {
         Format::Vsdx if name == CONTENT_TYPES_ITEM => name.to_owned(),
         Format::Vsdx => part_label("a part", name).to_string(),
@@ -136,12 +136,31 @@ fn check(format: Format, a: &[u8], b: &[u8]) -> Result<ContentDiff, &'static str
     }
 }
 
-/// The content line of two files: the check made, or not made and why.
+/// The content line of two files, `a` the source and `b` the file a Save As wrote of it, as `compare --content` tells it: the check made, or not made and why. The time of that save is the one
+/// difference it leaves out, and says so in `expected`, by name, as the line of a trip does ([`save_time`], the owner's ruling Q-SMOKESAVETIME (a)); every other difference counts.
 fn content_of(format: Format, a: &[u8], b: &[u8]) -> Value {
-    match check(format, a, b) {
-        Ok(diff) => content_json(format, &diff),
-        Err(class) => not_compared(Some(class)),
+    content_of_a_trip(format, a, b)
+}
+
+/// The content line of a trip: the check of the file that was read and the one the trip's last Save As wrote, `written`. The time of that save is told as `expected`, by name,
+/// and is not counted ([`save_time`]).
+fn content_of_a_trip(format: Format, read: &[u8], written: &[u8]) -> Value {
+    match check(format, read, written) {
+        Ok(diff) => {
+            let (rest, expected) = save_time::split(format, diff, written);
+            let mut content = content_json(format, &rest);
+            content["expected"] = save_time::told(format, &expected);
+            content
+        }
+        Err(class) => no_trip_content(Some(class)),
     }
+}
+
+/// The content of a trip that was not compared: [`not_compared`], with the key every trip's content has.
+fn no_trip_content(class: Option<&'static str>) -> Value {
+    let mut content = not_compared(class);
+    content["expected"] = json!([]);
+    content
 }
 
 // ------------------------------------------------------------------------------------------------------------------------ compare --content
@@ -271,7 +290,9 @@ fn words(e: &EngineError) -> Option<String> {
         | EngineError::Failed { msg, .. }
         | EngineError::CannotOpen { msg, .. }
         | EngineError::ChangedOnDisk { msg, .. }
-        | EngineError::MacrosNotAllowed { msg, .. } => Some(shown(msg, MOST_WORDS)),
+        | EngineError::MacrosNotAllowed { msg, .. }
+        | EngineError::StencilUnavailable { msg, .. }
+        | EngineError::NotLoaded { msg, .. } => Some(shown(msg, MOST_WORDS)),
         EngineError::Disabled { reason, .. } => Some(shown(reason, MOST_WORDS)),
         EngineError::UnknownCommand(_) | EngineError::Internal { .. } => None,
     }
@@ -359,7 +380,7 @@ pub fn run(args: &RoundtripArgs, bytes: &[u8]) -> Result<(), Failure> {
         "edit": null,
         "diacraft": null,
         "output": null,
-        "content": not_compared(None),
+        "content": no_trip_content(None),
         "model": { "same": null },
         "refusal": null,
     });
@@ -420,7 +441,7 @@ fn visit(args: &RoundtripArgs, bytes: &[u8], format: Format, scratch: &Scratch, 
     let cap = package_file_cap(&Limits::default());
     let after = read_file(Path::new(&args.out), cap).map_err(|e| Failure::Message(format!("cannot read what was saved: {e}")))?;
     report["output"] = json!({ "sha256": sha256_hex(&after), "bytes": after.len() });
-    report["content"] = content_of(format, bytes, &after);
+    report["content"] = content_of_a_trip(format, bytes, &after);
     if let Some(before) = &before {
         let variant = Path::new(&args.out).extension().and_then(|ext| ext.to_str()).and_then(Variant::from_extension);
         let written = if variant.is_some_and(|v| v.kind == diacraft_vsdx::Kind::Stencil) { Written::StencilTrip } else { Written::Trip };

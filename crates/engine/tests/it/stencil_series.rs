@@ -114,7 +114,7 @@ fn a_drawing_with_the_identities_of_before_gets_no_second_master() {
         ("uml-usecase.actor", "{D1AC000A-0000-4000-8000-000000000001}"),
         ("embellishments.tide-spandrel", "{D1AC0028-0000-4000-8000-000000000001}"),
     ];
-    let renewed = [("data", "{D1AC0002-0000-4000-8000-000000000019}"), ("uml-usecase.actor", "{D1AC000A-0000-4000-8000-00000000000B}")];
+    let renewed = [("data", "{D1AC0002-0000-4000-8000-000000000019}"), ("uml-usecase.actor", "{D1AC000A-0000-4000-8000-000000000019}")];
     let dir = Dir::new();
     let mut package = VsdxBuilder::new();
     for (at, (_, guid)) in held.iter().enumerate() {

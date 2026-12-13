@@ -25,7 +25,7 @@ use std::sync::Arc;
 use diacraft_container::xml::{El, Node};
 use diacraft_doc::{
     Cell, CellExtra, CellName, Cells, FormulaSlot, INHERIT_MARKER, Keying, MAX_CELLS_PER_CONTAINER, MAX_NAME_BYTES, MAX_ROWS_PER_SECTION,
-    MAX_SECTIONS_PER_SHEET, NO_FORMULA_MARKER, Passthrough, RawAttrs, RawNode, Row, RowKey, Section, Sheet, Value, keying,
+    MAX_SECTIONS_PER_SHEET, NO_FORMULA_MARKER, Passthrough, RawAttrs, RawNode, Row, RowKey, Section, Sheet, TEXT_VALUE_CELL, Value, keying,
 };
 
 use crate::diag::Diagnostics;
@@ -34,6 +34,7 @@ use crate::model::BUCKET_MAX;
 use crate::model::byvalue;
 use crate::model::cost::push_bytes;
 use crate::ns::{Scope, Vocabulary};
+use crate::orders::Orders;
 use crate::passthrough::{canonical_u32, element_cost, is_blank, keep, raw_element, raw_node, read_flag, read_u32};
 use crate::price::{self, FORMULA_BYTES, FORMULA_NODE_BYTES, POINTER_BYTES, ROW_BYTES, SECTION_BYTES};
 
@@ -56,6 +57,8 @@ pub struct SheetTally {
     last_geometry_ix: Option<u32>,
     /// The names of the sections other than `Geometry` so far.
     names: HashSet<String>,
+    /// The names of the cells directly under the sheet, in the order of the file: the order the sheet is written back in ([`SheetReader::note_sheet`]).
+    order: Vec<CellName>,
 }
 
 impl SheetTally {
@@ -179,6 +182,11 @@ pub struct SheetReader {
     current_section: &'static str,
     /// Small strings that repeat in every file (`U`, `E`), kept once each: at most [`INTERNED_MOST`] of them.
     interned: HashMap<String, Arc<str>>,
+    /// The orders the places read so far held their cells in, each shared by the places that hold it.
+    orders: Orders,
+    /// The names of the cells of the row being read, in the order of the file, and of the section's own cells being read: kept to be made again.
+    row_order: Vec<CellName>,
+    section_order: Vec<CellName>,
     /// The sections and sheets read so far, when the reader shares what is equal ([`SheetReader::with_sharing`]).
     shared: Option<Shared>,
 }
@@ -282,6 +290,9 @@ impl SheetReader {
             max_rows_in_a_section: 0,
             current_section: "",
             interned: HashMap::new(),
+            orders: Orders::default(),
+            row_order: Vec::new(),
+            section_order: Vec::new(),
             shared: None,
         }
     }
@@ -601,7 +612,7 @@ impl SheetReader {
                 other => self.pass_other(&mut sheet.passthrough, typed, other)?,
             }
         }
-        self.note_sheet(&sheet);
+        self.note_sheet(&mut sheet, &tally)?;
         Ok(sheet)
     }
 
@@ -611,7 +622,7 @@ impl SheetReader {
     fn share_section(&mut self, section: Section, spent: u64, before: usize) -> Arc<Section> {
         let Some(shared) = self.shared.as_mut() else { return Arc::new(section) };
         let key = byvalue::section_key(&section) & shared.key_mask;
-        let found = shared.sections.under(key).find(|s| ***s == section).map(Arc::clone);
+        let found = shared.sections.under(key).find(|s| ***s == section && s.same_cell_order(&section)).map(Arc::clone);
         if let Some(found) = found {
             let cost = self.bytes_spent.saturating_sub(spent);
             // Its place in its sheet's list stays charged: that list is the sheet's.
@@ -669,10 +680,32 @@ impl SheetReader {
         arc
     }
 
-    /// Takes the sizes of a finished sheet for the report.
-    pub fn note_sheet(&mut self, sheet: &Sheet) {
+    /// Finishes a sheet whose children were read through [`SheetReader::sheet_child`] with `tally`: gives it the order its cells were in, and takes its sizes for the report. **Every
+    /// sheet read is finished here, before it is shared** ([`SheetReader::share_sheet`]); one that is not is written in the order of a sheet DiaCraft made.
+    pub fn note_sheet(&mut self, sheet: &mut Sheet, tally: &SheetTally) -> Result<(), LimitError> {
+        self.seal_order(&mut sheet.cells, &tally.order)?;
         self.max_cells_in_one_place = self.max_cells_in_one_place.max(sheet.cells.len());
         self.max_sections_in_a_sheet = self.max_sections_in_a_sheet.max(sheet.sections.len());
+        Ok(())
+    }
+
+    /// Gives `cells` the order `order` they were read in: the list of the table that holds it, or a new one, charged to the budget and kept for the places after. A place with no cell
+    /// has no order.
+    fn seal_order(&mut self, cells: &mut Cells, order: &[CellName]) -> Result<(), LimitError> {
+        if order.is_empty() {
+            return Ok(());
+        }
+        if let Some(shared) = self.orders.find(order) {
+            cells.set_read_order(Some(shared));
+            return Ok(());
+        }
+        // The list and, while the table has room, its entry, in one charge: the budget is the same threshold whether or not the table is full.
+        let entry = if self.orders.has_room() { price::ORDER_ENTRY_BYTES } else { 0 };
+        self.take_bytes(price::order_list_bytes(order.len()).saturating_add(entry))?;
+        let list = Arc::new(order.to_vec());
+        self.orders.keep(&list);
+        cells.set_read_order(Some(list));
+        Ok(())
     }
 
     /// Reads a child of a sheet element if it is a `Cell`, a `Section` or a `Trigger`, putting it in `sheet`. `typed` is the number of
@@ -705,7 +738,7 @@ impl SheetReader {
         match el.local() {
             "Cell" => {
                 let (cells, passthrough) = (&mut sheet.cells, &mut sheet.passthrough);
-                Ok(if self.put_cell(cx, cells, passthrough, typed, el)? { Took::Typed } else { Took::Kept })
+                Ok(if self.put_cell(cx, cells, &mut tally.order, passthrough, typed, el)? { Took::Typed } else { Took::Kept })
             }
             "Trigger" => {
                 self.pass_element(&mut sheet.passthrough, typed, el)?;
@@ -760,12 +793,13 @@ impl SheetReader {
         Ok(Some(key))
     }
 
-    /// Puts a `Cell` element in `cells`, or keeps it whole in `passthrough` when it cannot go there: no name, or a name already taken. Whether
+    /// Puts a `Cell` element in `cells` and its name after those in `order`, or keeps it whole in `passthrough` when it cannot go there: no name, or a name already taken. Whether
     /// it went in `cells`.
     fn put_cell<D: Diagnostics>(
         &mut self,
         cx: &mut Cx<'_, D>,
         cells: &mut Cells,
+        order: &mut Vec<CellName>,
         passthrough: &mut Passthrough,
         typed: usize,
         el: &El,
@@ -778,6 +812,7 @@ impl SheetReader {
         self.take_items(1 + el.attrs.len())?;
         self.take_bytes(self.cell_bytes(&key, cells.len(), el.attrs.iter().map(|(k, v)| (k.as_str(), v.as_str()))))?;
         let cell = self.read_cell(cx, el)?;
+        order.push(key.clone());
         cells.insert(key, cell);
         Ok(true)
     }
@@ -806,7 +841,7 @@ impl SheetReader {
         self.take_items(2usize.saturating_add(wanted))?;
         self.take_bytes(self.cell_bytes(&key, cells.len(), attrs.iter().copied()))?;
         let cell = self.cell_from_attrs(cx.notes, attrs.iter().copied())?;
-        cells.insert(key, cell);
+        cells.insert_read(key, cell);
         Ok(true)
     }
 
@@ -814,6 +849,15 @@ impl SheetReader {
     fn read_cell<D: Diagnostics>(&mut self, cx: &mut Cx<'_, D>, el: &El) -> Result<Cell, LimitError> {
         let mut cell = self.cell_from_attrs(cx.notes, el.attrs.iter().map(|(k, v)| (k.as_str(), v.as_str())))?;
         cell.extra = self.cell_extra(el)?;
+        // A `Value` cell with no `V` whose element holds text has the text as its value. The text is the parser's, whose line ends are an XML processor's already (a literal
+        // CR LF and a lone CR are one LF). The value is the very string the extra keeps, so the cell holds it once; the text stays beside the cell, for the writer to give back.
+        if cell.value.is_none()
+            && el.attr("N") == Some(TEXT_VALUE_CELL)
+            && el.attr("V").is_none()
+            && let Some(text) = cell.extra.as_ref().and_then(|extra| extra.text.as_ref()).filter(|text| !text.is_empty())
+        {
+            cell.value = Some(Value::from_shared(Arc::clone(text)));
+        }
         Ok(cell)
     }
 
@@ -1030,6 +1074,8 @@ impl SheetReader {
         }
         let keying = keying(name);
         let mut seen: HashSet<RowKey> = HashSet::new();
+        let mut order = std::mem::take(&mut self.section_order);
+        order.clear();
         let mut typed = 0usize;
         for node in &el.children {
             let Node::El(child) = node else {
@@ -1044,7 +1090,7 @@ impl SheetReader {
             match child.local() {
                 "Cell" => {
                     let (cells, passthrough) = (&mut section.cells, &mut section.passthrough);
-                    if self.put_cell(cx, cells, passthrough, typed, child)? {
+                    if self.put_cell(cx, cells, &mut order, passthrough, typed, child)? {
                         typed += 1;
                     }
                 }
@@ -1068,6 +1114,8 @@ impl SheetReader {
                 _ => self.pass_element(&mut section.passthrough, typed, child)?,
             }
         }
+        self.seal_order(&mut section.cells, &order)?;
+        self.section_order = order;
         self.current_section = "";
         self.max_rows_in_a_section = self.max_rows_in_a_section.max(section.rows.len());
         self.max_cells_in_one_place = self.max_cells_in_one_place.max(section.cells.len());
@@ -1157,6 +1205,8 @@ impl SheetReader {
         if wants_ix && row.ix.is_none() && !el.attrs.iter().any(|(k, _)| k == "IX") {
             row.ix = Some(u32::try_from(before).unwrap_or(u32::MAX));
         }
+        let mut order = std::mem::take(&mut self.row_order);
+        order.clear();
         let mut typed = 0usize;
         for node in &el.children {
             let Node::El(child) = node else {
@@ -1166,13 +1216,15 @@ impl SheetReader {
             let csc = sc.enter(child);
             if csc.is_ours(child) && child.is("Cell") {
                 let (cells, passthrough) = (&mut row.cells, &mut row.passthrough);
-                if self.put_cell(cx, cells, passthrough, typed, child)? {
+                if self.put_cell(cx, cells, &mut order, passthrough, typed, child)? {
                     typed += 1;
                 }
             } else {
                 self.pass_element(&mut row.passthrough, typed, child)?;
             }
         }
+        self.seal_order(&mut row.cells, &order)?;
+        self.row_order = order;
         self.max_cells_in_one_place = self.max_cells_in_one_place.max(row.cells.len());
         Ok(row)
     }

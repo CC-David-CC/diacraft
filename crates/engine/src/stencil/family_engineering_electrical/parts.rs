@@ -2,6 +2,7 @@
 //! few stroke letters, each drawn with the words of `kit.rs` in millimetres of the master's box. They are DiaCraft's own figures.
 
 use super::kit::{Cv, F, P};
+use crate::stencil::maths::SameMaths;
 
 /// A plus mark about `at`, `k` from its middle to each end.
 pub(in crate::stencil) fn plus(c: &mut Cv, at: P, k: f64) {
@@ -39,7 +40,7 @@ pub(in crate::stencil) fn slant_arrow(c: &mut Cv, f: &F, along: f64, rise: f64) 
     let a = f.at(-along / 2.0, -rise * 0.35);
     let b = f.at(along / 2.0, rise * 0.65);
     c.line(&[a, b]);
-    let len = (along.hypot(rise) * 0.18).max(0.4);
+    let len = (along.same_hypot(rise) * 0.18).max(0.4);
     c.chevron(b, a, len, len * 0.45);
 }
 
@@ -126,7 +127,7 @@ pub(in crate::stencil) fn envelope(c: &mut Cv, at: P, r: f64) {
 /// Two short parallel arrows beside a part, from `from` toward `to` (and the second beside it): the light a part gives or takes.
 pub(in crate::stencil) fn light(c: &mut Cv, from: P, to: P, apart: f64) {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    let l = dx.hypot(dy).max(1e-9);
+    let l = dx.same_hypot(dy).max(1e-9);
     let (nx, ny) = (-dy / l * apart, dx / l * apart);
     for k in [-0.5, 0.5] {
         let a = (from.0 + nx * k, from.1 + ny * k);

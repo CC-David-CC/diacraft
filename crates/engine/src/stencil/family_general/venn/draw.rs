@@ -8,6 +8,7 @@ use diacraft_doc::Cell;
 
 use super::super::figure::{E, Member, Path, Pen, Z, f, h, mm_member, w};
 use super::super::graph_math::draw::MARK;
+use crate::stencil::maths::SameMaths;
 
 /// Draws the Venn master `id` (the ids of `facts.rs`).
 pub(in crate::stencil) fn draw(id: &str, p: &mut Pen) {
@@ -64,7 +65,7 @@ struct Disc {
 impl Disc {
     /// The place on the circle at angle `a`.
     fn at(&self, a: f64) -> (f64, f64) {
-        (self.x + self.rx * a.cos(), self.y + self.ry * a.sin())
+        (self.x + self.rx * a.same_cos(), self.y + self.ry * a.same_sin())
     }
 
     /// Whether the place is inside.
@@ -74,14 +75,14 @@ impl Disc {
 
     /// The angle at which the place stands, from 0 to a whole turn.
     fn angle(&self, (x, y): (f64, f64)) -> f64 {
-        ((y - self.y) / self.ry).atan2((x - self.x) / self.rx).rem_euclid(TAU)
+        ((y - self.y) / self.ry).same_atan2((x - self.x) / self.rx).rem_euclid(TAU)
     }
 
     /// The places where two circles of the same shape cross: none when they do not.
     fn crossings(&self, other: &Disc) -> Vec<(f64, f64)> {
         // In the frame where this circle is the unit circle, the other is a circle of the same radius at a distance `d`.
         let (dx, dy) = ((other.x - self.x) / self.rx, (other.y - self.y) / self.ry);
-        let d = dx.hypot(dy);
+        let d = dx.same_hypot(dy);
         if !(d > 0.0 && d < 2.0) {
             return Vec::new();
         }

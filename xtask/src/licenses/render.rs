@@ -10,6 +10,8 @@ use super::classify::standard_text;
 use super::policy::{RUST_HOLDERS, rewrite_addresses};
 
 const RULE: &str = "================================================================================";
+/// The licence of the DejaVu Sans faces every build carries (`crates/fonts/faces/dejavu/`), as the release gives it.
+const DEJAVU_LICENCE: &str = include_str!("../../../docs/licenses/fonts/DejaVu-LICENSE.txt");
 /// The columns prose is broken at, so that the window (which breaks lines at 100) shows the lines as they are.
 const PROSE: usize = 96;
 const THIN: &str = "--------------------------------------------------------------------------------";
@@ -116,8 +118,8 @@ fn write_all(s: &mut String, a: &Assembly, builds: &[Build]) -> std::fmt::Result
             "DiaCraft is free software under the MIT License or the Apache License 2.0, at your option (LICENSE-MIT, LICENSE-APACHE, NOTICE). Its web build, `diacraft-web`, runs in a \
              browser as WebAssembly and is built from the Rust crates listed below, and from the Rust standard library. Each crate has its own licence, and the licence asks that its \
              notice and text go with the program. This file is that notice: it lists every crate the web build is built from, and gives each licence text once, with the crates that \
-             carry it. The two fonts and the pictures DiaCraft carries are in NOTICE and ATTRIBUTION.md. The desktop programs have a list of their own, THIRD-PARTY-LICENSES.txt, which \
-             every download carries.",
+             carry it. The fonts and the pictures DiaCraft carries are in NOTICE and ATTRIBUTION.md, and the licence of DejaVu Sans, which the web build carries too, is at the end of \
+             this file. The desktop programs have a list of their own, THIRD-PARTY-LICENSES.txt, which every download carries.",
         )?;
     } else {
         para(
@@ -125,8 +127,8 @@ fn write_all(s: &mut String, a: &Assembly, builds: &[Build]) -> std::fmt::Result
             "DiaCraft is free software under the MIT License or the Apache License 2.0, at your option (LICENSE-MIT, LICENSE-APACHE, NOTICE). Its programs, `diacraft` and \
              `diacraft-cli`, are built from the Rust crates listed below, and from the Rust standard library. Each crate has its own licence, and the licence asks that its notice \
              and text go with the programs. This file is that notice: it lists every crate the programs are built from, on each platform, and gives each licence text once, with \
-             the crates that carry it. One crate, `libmimalloc-sys`, also compiles a C library into the programs; its entry says so. The two fonts and the pictures DiaCraft \
-             carries are in NOTICE and ATTRIBUTION.md, which come in the download too.",
+             the crates that carry it. One crate, `libmimalloc-sys`, also compiles a C library into the programs; its entry says so. The fonts and the pictures DiaCraft \
+             carries are in NOTICE and ATTRIBUTION.md, which come in the download too, and the licence of DejaVu Sans, which the programs carry, is at the end of this file.",
         )?;
     }
     para(
@@ -184,6 +186,17 @@ fn write_all(s: &mut String, a: &Assembly, builds: &[Build]) -> std::fmt::Result
     for (at, text) in a.texts.iter().enumerate() {
         write_text(s, at + 1, text)?;
     }
+    writeln!(s, "{RULE}\n5. The typeface DejaVu Sans\n{RULE}\n")?;
+    para(
+        s,
+        &format!(
+            "{} carry DejaVu Sans, Regular and Bold, the face DiaCraft's own themes name for a drawing's words: the files DejaVuSans.ttf and DejaVuSans-Bold.ttf of \
+             DejaVu fonts 2.37 (https://github.com/dejavu-fonts/dejavu-fonts), unchanged. Its licence asks that its copyright and trademark notices and its permission notice go \
+             with every copy; they follow, as the release gives them (docs/licenses/fonts/DejaVu-LICENSE.txt).",
+            if web { "The web build and the desktop programs" } else { "The programs" }
+        ),
+    )?;
+    writeln!(s, "{}\n", DEJAVU_LICENCE.trim_end())?;
     writeln!(s, "{RULE}\nEnd of the third-party licences.")
 }
 

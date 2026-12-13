@@ -725,16 +725,20 @@ impl Evaluator<'_, '_> {
     }
 }
 
-/// The characters of a shape's own text (`SHAPETEXT`, `EVALTEXT`), with each part charged a step and the size capped. Two cases are not
-/// worked, and the call is `Unsupported` so that the saved value stands (the round, I5): a text that holds a field, whose
-/// expansion is the field row's own value through its picture (no corner case, and not done here), unless the caller leaves fields
-/// out (`SHAPETEXT` flag 2); and a text the shape inherits from its master, which a page shape shows with its own field values.
+/// The characters of the text a shape shows (`SHAPETEXT`, `EVALTEXT`): its own, or its master's when it has none, with each
+/// part charged a step and the size capped. One case is not worked, and the call is `Unsupported` so that the saved value stands (M2 Ruling
+/// 19's round, I5): a text that holds a field, whose expansion is the field row's own value through its picture (no corner case,
+/// and not done here), unless the caller leaves fields out (`SHAPETEXT` flag 2).
 pub(crate) fn own_text(ev: &mut Evaluator<'_, '_>, at: &ShapeRef, skip_fields: bool, name: &str) -> Result<String, Value> {
     let Some(shape) = ev.res.shape(at) else { return Ok(String::new()) };
-    let Some(text) = shape.text.as_ref() else {
-        let inherited = matches!(ev.res.master_step(at), Ok(Some(step)) if ev.res.shape(&step.shape).is_some_and(|m| m.text.is_some()));
-        return if inherited { Err(Value::unsupported(name)) } else { Ok(String::new()) };
+    let inherited = match shape.text {
+        Some(_) => None,
+        None => match ev.res.master_step(at) {
+            Ok(Some(step)) => ev.res.shape(&step.shape).and_then(|master| master.text.clone()),
+            _ => None,
+        },
     };
+    let Some(text) = shape.text.as_ref().or(inherited.as_ref()) else { return Ok(String::new()) };
     let mut raw = String::new();
     for part in &text.parts {
         if !ev.steps(1) {
@@ -835,6 +839,11 @@ fn apply_flags(raw: &str, flags: u16) -> String {
 /// then measured (`fn_measure.rs`), within `maximumWidth` when one is given.
 fn text_measure(ev: &mut Evaluator<'_, '_>, site: &Site<'_>, which: crate::fn_measure::Measure) -> Value {
     let Some(arg) = site.arg(0) else { return Value::Error(CellError::Value) };
+    // A text literal is accepted for TEXTWIDTH and reads 0, in the drawing default unit (a census reading, 2026-12-10); TEXTHEIGHT refuses it,
+    // and a reference that is not a `TheText` cell is `#VALUE!` for both.
+    if which == crate::fn_measure::Measure::Width && matches!(arg, Expr::Str(_)) {
+        return Value::Number(Quantity::new(0.0, Unit::DrawingDefault));
+    }
     let sheet = match ev.target_of(arg, site.env) {
         Ok(Some((sheet, addr))) if addr.cell.as_str() == "TheText" && addr.section.is_none() => sheet,
         Ok(_) => return Value::Error(CellError::Value),

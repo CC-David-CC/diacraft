@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use diacraft_doc::cells_of;
 use diacraft_doc::{
     Cell, CellAddr, CellName, Links, MAX_SHAPE_DEPTH, Member, Resolved, Row, Section, SectionKey, Shape, ShapeRef, ShapeType, Sheet, SheetRef, Text,
     TextPart, Value,
@@ -367,14 +368,14 @@ fn of(side: &str, share: f64, size: f64) -> Cell {
 }
 
 fn row(ix: u32, row_type: &str, list: Vec<(&str, Cell)>) -> Arc<Row> {
-    let cells = list.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect();
+    let cells = cells_of(list.into_iter().map(|(name, cell)| (CellName::new(name), cell)));
     Arc::new(Row { ix: Some(ix), row_type: Some(Arc::from(row_type)), cells, ..Row::default() })
 }
 
 fn geometry(ix: u32, no_fill: bool, no_line: bool, rows: Vec<Arc<Row>>) -> Arc<Section> {
     let flags = [("NoFill", no_fill), ("NoLine", no_line), ("NoShow", false)];
     let mut made = Section {
-        cells: flags.iter().map(|(name, on)| (CellName::new(name), plain(if *on { 1.0 } else { 0.0 }))).collect(),
+        cells: cells_of(flags.iter().map(|(name, on)| (CellName::new(name), plain(if *on { 1.0 } else { 0.0 })))),
         ..Section::new("Geometry", Some(ix))
     };
     for r in rows {
@@ -400,7 +401,7 @@ pub(crate) fn placed_cells((x, y): (f64, f64), (w, h): (f64, f64)) -> Vec<(&'sta
 pub(crate) fn shape(id: u32, cells: Vec<(&str, Cell)>, sections: Vec<Arc<Section>>, text: Option<Vec<TextPart>>) -> Shape {
     let sheet = Sheet {
         links: Links { line: Some(0), fill: Some(0), text: Some(0) },
-        cells: cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect(),
+        cells: cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(name), cell))),
         sections,
         ..Sheet::default()
     };
@@ -492,7 +493,7 @@ pub(crate) fn points(pt: f64) -> Cell {
 /// A section keyed by index that holds one row, number 0.
 fn ix_section(name: &str, cells: Vec<(&str, Cell)>) -> Arc<Section> {
     let mut made = Section::new(name, None);
-    made.append_row(Arc::new(Row { ix: Some(0), cells: cells.into_iter().map(|(n, c)| (CellName::new(n), c)).collect(), ..Row::default() }));
+    made.append_row(Arc::new(Row { ix: Some(0), cells: cells_of(cells.into_iter().map(|(n, c)| (CellName::new(n), c))), ..Row::default() }));
     Arc::new(made)
 }
 

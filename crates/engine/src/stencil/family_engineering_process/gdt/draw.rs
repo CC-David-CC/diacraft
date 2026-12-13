@@ -7,7 +7,8 @@ pub(in crate::stencil) fn figure(id: &str) -> &'static str {
         "me-gdt.datum-symbol" => "R .2 .4 .8 1; M .5 .4 L .5 .15; S .3 0 .7 0 .5 .15",
         "me-gdt.datum-old" => "R 0 0 1 1; M .1 .5 L .3 .5; M .7 .5 L .9 .5",
         "me-gdt.datum-new" => "R 0 .5 1 1; M .5 .5 L .5 .2; {User.AlternateSymbol=0}S .2 0 .8 0 .5 .2; {User.AlternateSymbol=1}~G .2 0 .8 0 .5 .2",
-        "me-gdt.datum-targets" => "M 0 .5 L .5 .5; ~C .79 .5 .2; M .58 .5 L 1 .5",
+        // In the box of the run of its ends: the split circle (12 mm) at the begin, where the words and the symbol's handle are, a leader from it to the end, and a cross for a point there.
+        "me-gdt.datum-targets" => "~C 0 0 .2308; M -.2308 0 L .2308 0; M .2095 .2095 L 1 1; M .94 .87 L 1.06 1.13; M .94 1.13 L 1.06 .87",
         "me-gdt.simple-frame" => "R 0 0 1 1; M 0.222 0 L 0.222 1",
         "me-gdt.basic-frame" => "R 0 0 1 1; M 0.167 0 L 0.167 1; M 0.667 0 L 0.667 1",
         "me-gdt.1-datum-frame" => "R 0 0 1 1; M 0.143 0 L 0.143 1; M 0.857 0 L 0.857 1",
@@ -39,9 +40,7 @@ pub(in crate::stencil) fn figure(id: &str) -> &'static str {
         "me-gdt.slope" => "G .1 .8 .1 .2 .9 .2",
         "me-gdt.conical-taper" => "G .1 .8 .1 .2 .9 .5",
         "me-gdt.surface-finish" => "M 0 .5 L .3 0 L 1 1; {User.Process<>2}M 0 .5 L .55 .5; {User.Process<>3}~C .3 .3 .12",
-        "me-gdt.callout" => "M 0 0 L .3 .5 L 1 .5; M .03 .12 L 0 0 L .1 .07",
-        "me-gdt.box-callout" => "M 0 0 L .3 .5 L .5 .5; R .5 .35 1 .65; M .03 .12 L 0 0 L .1 .07",
-        "me-gdt.all-around-callout" => "M 0 0 L .3 .5 L 1 .5; M .03 .12 L 0 0 L .1 .07; ~C .3 .5 .03",
+        // The three callouts have a size rule of their own: `own_frames.rs` draws them.
         "me-gdt.text-block" => "^R 0 0 1 1",
         _ => "",
     }

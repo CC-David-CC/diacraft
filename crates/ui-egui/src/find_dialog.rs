@@ -18,6 +18,7 @@
 //! match it is at, then Find Next from after the new text; with no match to be at it finds one first. Replace All is one `edit.replace`, and one undo step. `window.find` does what the
 //! buttons do for a program (`action`).
 
+use diacraft_sort::SharedSort as _;
 use egui::{Context, Id, Key, RichText, Ui, pos2, vec2};
 use serde_json::{Map, Value, json};
 
@@ -443,7 +444,7 @@ impl DiacraftApp {
                     egui::Rect::from_min_max(pos2(area.min.x, d.max.y), area.max),
                 ];
                 free.retain(|r| r.width() >= shape.width() + 16.0 && r.height() >= shape.height() + 16.0);
-                free.sort_by(|x, y| (y.width() * y.height()).total_cmp(&(x.width() * x.height())));
+                free.shared_sort_by(|x, y| (y.width() * y.height()).total_cmp(&(x.width() * x.height())));
             }
             let target = free.first().map_or(area.center(), |r| r.center());
             view.pan_by(target - shape.center());
@@ -705,6 +706,8 @@ impl DiacraftApp {
                 seen.push(("find.found_in".to_owned(), said.rect, true));
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
+                    let window = ui.ctx().memory(|m| m.area_rect(Id::unique("find_dialog_window")));
+                    crate::widgets::dialog_help_in(ui, "find", None, window.or_else(|| Some(ui.clip_rect())));
                     let mut buttons: Vec<(&str, &str, Option<Action>)> = Vec::new();
                     if d.mode == Mode::Replace {
                         buttons.push(("Replace", "find.replace", Some(Action::Replace)));

@@ -7,7 +7,8 @@
 #   NAME     what goes in the file name: the release's version (0.2.0), or a label for a test build. Letters, digits, `.`, `_` and `-` only. A tag (v0.2.0) is named
 #            as its version, with no `v` in the file name.
 #   OUT_DIR  where the file is written; created when it is not there.
-#   BIN_DIR  a folder holding the release programs `diacraft` and `diacraft-cli`.
+#   BIN_DIR  a folder holding the release programs `diacraft` and `diacraft-cli`, and `stencils/` beside them (`cargo xtask stencils` writes it): the script stops when it
+#            is not there or holds files that are not the build's (packaging/stencils.sh).
 #
 # Environment (both required):
 #   APPIMAGETOOL      the path of the `appimagetool` AppImage of the CPU the programs are built for. The release workflow downloads one version of it and checks its SHA-256.
@@ -18,7 +19,8 @@
 # linux-<cpu>), and not the AppImage convention (Name-Version-arch.AppImage): nothing reads the file name.
 #
 # What is in it (the AppDir): both programs under usr/bin, the launcher entry and the icon (at the top, as appimagetool wants them, and under usr/share, where a
-# desktop looks), the licence files under usr/share/doc/diacraft, and AppRun, which starts the window program, or the command line:
+# desktop looks), the licence files under usr/share/doc/diacraft, the stencil files under usr/share/diacraft/stencils (the program of usr/bin reads
+# `../share/diacraft/stencils`), and AppRun, which starts the window program, or the command line:
 #   ./diacraft-X.AppImage ARGS...             runs `diacraft ARGS...`
 #   ./diacraft-X.AppImage --cli ARGS...       runs `diacraft-cli ARGS...`
 #   a link named diacraft-cli to the file     runs `diacraft-cli` with its arguments
@@ -71,6 +73,8 @@ install -m 644 "$root/assets/branding/diacraft-icon-256.png" "$dir/app.diacraft.
 install -m 644 "$root/assets/branding/diacraft-icon-256.png" "$dir/usr/share/icons/hicolor/256x256/apps/app.diacraft.png"
 ln -s app.diacraft.png "$dir/.DirIcon"
 stage_documents "$dir/usr/share"
+install -d -m 755 "$dir/usr/share/diacraft"
+add_stencils "$bin/stencils" "$dir/usr/share/diacraft/stencils"
 add_licences "$docs"
 chmod 644 "$docs"/*
 need_licences "$docs"

@@ -145,7 +145,7 @@ fn a_text_box_is_one_undo_step_and_an_id_is_never_given_twice() {
     let steps = s.history().unwrap().undo_len();
     run(&mut s, "text.box", json!({"page": 1, "x": 3, "y": 4, "text": "one"}));
     assert_eq!(s.history().unwrap().undo_len(), steps + 1);
-    assert_eq!(s.history().unwrap().next_undo_label(), Some("Add text box"));
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Set Text"));
     let after = doc(&s).clone();
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(doc(&s), &before, "undo takes the whole box back");
@@ -175,6 +175,7 @@ fn a_text_box_that_cannot_be_made_is_refused_in_words_and_changes_nothing() {
         (json!({"page": 1, "x": 3, "y": 4, "text": "a\u{1}b"}), "control"),
         (json!({"page": 1, "x": 3, "y": 4, "text": long}), "at most"),
         (json!({"page": 1, "x": 3, "y": 4, "text": 5}), "must be text"),
+        (json!({"page": 1, "x": 3, "y": 4, "vertical": "yes"}), "true or false"),
         (json!({"page": 1, "x": 3, "y": 4, "width": "wide"}), "must be a number"),
         (json!({"page": 99, "x": 3, "y": 4}), "no page 99"),
         (json!({"x": 3, "y": 4}), "missing `page`"),
@@ -408,4 +409,91 @@ fn a_page_with_auto_size_off_does_not_grow_for_a_text_box_and_the_block_commands
     run(&mut s, "text.block_resize", json!({"id": id, "x": 20, "y": 4, "width": 3, "height": 1}));
     assert_eq!((page_cell(&s, "PageWidth").as_deref(), page_cell(&s, "PageHeight").as_deref()), (Some("11"), Some("8.5")));
     assert_eq!(pin_of(&s, id), (10.8, 4.0));
+}
+
+// ---- Insert, Text Box, Vertical Text Box ----------------------------------------
+
+/// The width and the height, in inches, of the dark pixels found inside a rectangle of the page: (left, bottom) to (right, top).
+fn spread(r: &Rendered, left: f64, bottom: f64, right: f64, top: f64) -> (f64, f64) {
+    let step = 1.0 / PX_PER_INCH;
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    let mut y = bottom;
+    while y < top {
+        let mut x = left;
+        while x < right {
+            if dark(px(r, x, y)) {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+            x += step;
+        }
+        y += step;
+    }
+    assert!(x1 >= x0 && y1 >= y0, "nothing is drawn in the rectangle");
+    (x1 - x0, y1 - y0)
+}
+
+/// A vertical box made without a size is 0.3194 inch wide and 2.1111 inches tall, the box one click with the reference's tool made, holding
+/// `TextDirection` 1, and it is one step.
+#[test]
+fn a_vertical_text_box_stands_tall_and_holds_the_direction_of_its_text() {
+    let mut s = blank_session();
+    let before = doc(&s).clone();
+    let steps = s.history().unwrap().undo_len();
+    let r = run(&mut s, "text.box", json!({"page": 1, "x": 3, "y": 4, "text": "Hello", "vertical": true}));
+    assert_eq!(r, json!({"page": 1, "id": 1, "width": 0.3194, "height": 2.1111}));
+    assert_eq!(local(doc(&s), 1, "TextDirection"), Some((None, Some("1".to_owned()))));
+    // `x` and `y` are where the centre goes: half of 0.3194 by 2.1111 on each side of (3, 4). The offset of a click is the window's.
+    let c = shape_corners(doc(&s), 1, 1).unwrap();
+    assert!(near_p(c[0], (2.8403, 2.94445)) && near_p(c[2], (3.1597, 5.05555)), "{c:?}");
+    assert_eq!(run(&mut s, "shape.formatting", json!({"ids": [1]}))["shapes"][0]["vertical"], json!(true));
+    assert_eq!(s.history().unwrap().undo_len(), steps + 1);
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Set Text"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before, "undo takes the whole box back");
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+/// A drag's size is kept as given, and a box not asked to be vertical holds no direction of its own (as before).
+#[test]
+fn a_vertical_box_takes_the_size_given_and_a_box_not_asked_for_it_holds_no_direction() {
+    let mut s = blank_session();
+    let r = run(&mut s, "text.box", json!({"page": 1, "x": 5, "y": 2, "width": 0.5, "height": 3, "vertical": true}));
+    assert_eq!((r["width"].as_f64(), r["height"].as_f64()), (Some(0.5), Some(3.0)));
+    assert!(shape_of(doc(&s), 1).text.is_none(), "no text when none is given");
+    for params in [json!({"page": 1, "x": 3, "y": 4}), json!({"page": 1, "x": 3, "y": 4, "vertical": false})] {
+        let answer = run(&mut s, "text.box", params.clone());
+        assert_eq!((answer["width"].as_f64(), answer["height"].as_f64()), (Some(1.0), Some(0.25)), "{params}");
+        assert_eq!(local(doc(&s), id_of(&answer), "TextDirection"), None, "{params}");
+    }
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+#[test]
+fn the_words_of_a_vertical_text_box_are_drawn_down_it_and_across_a_horizontal_one() {
+    let drawn = |vertical: bool| {
+        let mut s = blank_session();
+        run(&mut s, "text.box", json!({"page": 1, "x": 3, "y": 4, "width": 2, "height": 2, "text": "Hello", "vertical": vertical}));
+        spread(&render(&s), 2.0, 3.0, 4.0, 5.0)
+    };
+    let (w, h) = drawn(true);
+    assert!(h > w * 1.5, "down the box: {w} by {h}");
+    let (w, h) = drawn(false);
+    assert!(w > h * 1.5, "across the box: {w} by {h}");
+}
+
+#[test]
+fn a_vertical_text_box_is_still_vertical_after_a_save_in_each_format() {
+    let dir = Dir::new();
+    for name in ["box.diacraft", "box.vsdx", "box.odg"] {
+        let mut s = blank_session();
+        run(&mut s, "text.box", json!({"page": 1, "x": 3, "y": 4, "text": "Hello", "vertical": true}));
+        let path = dir.path(name);
+        run(&mut s, "file.save_as", json!({"path": path}));
+        let mut again = Session::isolated();
+        run(&mut again, "file.open", json!({"path": path}));
+        let d = again.document().unwrap();
+        let id = d.pages.get(0).unwrap().shapes.iter().next().unwrap().id;
+        let answer = run(&mut again, "shape.formatting", json!({"ids": [id]}));
+        assert_eq!(answer["shapes"][0]["vertical"], json!(true), "{name}");
+    }
 }

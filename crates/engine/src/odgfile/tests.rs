@@ -160,7 +160,12 @@ fn carried_run_colour_survives_save_as_and_another_connectors_label_edit() {
     let colour = |s: &mut Session| s.execute("sheet.cell", &json!({"id": 1, "cell": "Char.Color"})).unwrap()["formula"].clone();
     assert_eq!(colour(&mut session), "RGB(18,52,86)");
     session.execute("file.save_as", &json!({"path": copy})).unwrap();
-    assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+    // A Save As of the unedited drawing writes the time of the save, and the drawing's own parts are the file's.
+    let drawn = |b: &[u8]| {
+        let package = diacraft_odg::package::Package::read(b, &Default::default()).unwrap();
+        ["content.xml", "styles.xml"].map(|name| package.part(name).map(<[u8]>::to_vec))
+    };
+    assert_eq!(drawn(&std::fs::read(&copy).unwrap()), drawn(&bytes));
     for label in ["Revised", "Revised again"] {
         session.execute("shape.set_text", &json!({"id": 2, "text": label})).unwrap();
         session.execute("file.save", &json!({})).unwrap();
@@ -621,9 +626,8 @@ fn a_section_flag_that_is_an_inherited_cell_with_a_value_is_kept() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The walk of a chain of groups is held to the model's own depth: a chain of 250 is walked to 200 and no further, a shape at the bottom is left as it is,
-/// and the work is that many steps, **twice**: the walk that looks for the figures groups draw themselves is held to the same depth. The chain is new under the file's group, so the
-/// walk that asks whether every member of the group was made again goes down it too, to the same depth, a step for each level.
+/// The walk of a chain of groups is held to the model's own depth. The chain of 250 is new under the file's group, so its members are written as new ones, and a chain
+/// past the depth is refused as a new chain on the page is, after no more steps than the walks to that depth take.
 #[test]
 fn a_chain_of_groups_deeper_than_the_model_allows_is_walked_to_its_bound_and_no_further() {
     // A group of the file, whose one member the model then replaces by a chain of 250 groups with a shape whose colour is `RGB(r,g,b)` at the bottom.
@@ -647,12 +651,8 @@ fn a_chain_of_groups_deeper_than_the_model_allows_is_walked_to_its_bound_and_no_
     })
     .unwrap();
     let (flat, steps) = flat_of(&s, &Flattened::default());
-    assert!(flat.unwrap().doc.is_none(), "nothing within the bound changes, and nothing beyond it is looked at");
-    assert_eq!(
-        steps,
-        2 * (1 + diacraft_doc::MAX_SHAPE_DEPTH as u64) + diacraft_doc::MAX_SHAPE_DEPTH as u64,
-        "one visit of the group at the top and one step for each of the levels the model allows, in the flattening, in the walk for the groups' figures and in the walk for a group made again"
-    );
+    assert_eq!(flat.err().as_deref(), Some("shapes are nested deeper than the model allows"));
+    assert!(steps <= 40 * diacraft_doc::MAX_SHAPE_DEPTH as u64, "the work is in proportion to the depth the model allows: {steps} steps");
     let _ = std::fs::remove_dir_all(dir);
 }
 

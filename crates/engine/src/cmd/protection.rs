@@ -2,7 +2,9 @@
 //! `shape.protect` sets and clears them, in one undo step. The rules are in `draw/protection.rs`; the window's dialog only gathers the boxes and sends one
 //! `shape.protect` (`ui-egui/src/protection_dialog.rs`).
 
-use serde_json::{Map, Value, json};
+use crate::json_object;
+use diacraft_sort::SharedSort as _;
+use serde_json::{Value, json};
 
 use super::params::{optional_whole, page_for, required_ids};
 use super::{CommandSpec, has_document};
@@ -71,7 +73,7 @@ fn asked_locks(p: &Value, cmd: &str) -> Result<Vec<(Lock, bool)>> {
         asked.push((lock, on));
     }
     // The order of the enum is the order of `Lock::ALL`.
-    asked.sort_by_key(|(lock, _)| *lock);
+    asked.shared_sort_by_key(|(lock, _)| *lock);
     Ok(asked)
 }
 
@@ -85,7 +87,7 @@ fn protection(s: &mut Session, p: &Value) -> Result<Value> {
     let shapes: Vec<Value> = shapes
         .iter()
         .map(|shape| {
-            let locks: Map<String, Value> = Lock::ALL.iter().map(|lock| (lock.word().to_owned(), json!(shape.is_on(*lock)))).collect();
+            let locks = json_object(Lock::ALL.iter().map(|lock| (lock.word().to_owned(), json!(shape.is_on(*lock)))));
             json!({"id": shape.id, "locks": locks})
         })
         .collect();

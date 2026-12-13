@@ -86,7 +86,7 @@ fn painted(w: &Window, text: &str) -> Vec<Painted> {
 
 /// Where the controls at the right of the status bar begin: the left edge of the leftmost the last frame drew.
 fn right_controls_start(w: &Window) -> f32 {
-    ["status.zoom_percent", "status.zoom_out", "status.zoom_slider", "status.view1", "status.presentation", "status.view2"]
+    ["status.zoom_percent", "status.zoom_out", "status.zoom_slider", "status.presentation", "status.switch_windows", "status.pan_zoom"]
         .iter()
         .filter_map(|name| w.state().element(name).map(|e| e.rect.left()))
         .fold(f32::INFINITY, f32::min)

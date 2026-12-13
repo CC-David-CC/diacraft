@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use diacraft_doc::{
-    Cell, CellAddr, CellName, DocError, Keying, Lookup, MAX_CELLS_PER_CONTAINER, MAX_ROWS_PER_SECTION, MAX_SECTIONS_PER_SHEET, Row, RowKey, Section,
-    SectionKey, SectionName, Sheet, Value, keying,
+    Cell, CellAddr, CellName, Cells, DocError, Keying, Lookup, MAX_CELLS_PER_CONTAINER, MAX_ROWS_PER_SECTION, MAX_SECTIONS_PER_SHEET, Row, RowKey,
+    Section, SectionKey, SectionName, Sheet, Value, cells_of, keying,
 };
 
 fn num(v: &str) -> Cell {
@@ -200,4 +200,19 @@ fn section_keys_and_names_hold_what_they_were_given() {
     assert_eq!((key.name.as_str(), key.ix), ("Geometry", Some(3)));
     assert_eq!(SectionName::new("Geometry"), SectionName::new("Geometry"));
     assert_ne!(SectionName::new("geometry"), SectionName::new("Geometry"));
+}
+
+#[test]
+fn cells_of_makes_the_map_that_collect_makes() {
+    // Names that repeat and that differ only by case, in no order: the last of two equal names wins, and the case variants stay apart.
+    let pairs = || [("B", "1"), ("A", "2"), ("a", "3"), ("A", "4"), ("Width", "7"), ("B", "5")].into_iter().map(|(n, v)| (CellName::new(n), num(v)));
+    let ours = cells_of(pairs());
+    assert_eq!(ours, pairs().collect::<Cells>());
+    assert_eq!(ours.keys().map(CellName::as_str).collect::<Vec<_>>(), ["A", "B", "Width", "a"]);
+    assert_eq!(ours.get("A"), Some(&num("4")), "the last of two equal names");
+    assert_eq!(ours.get("B"), Some(&num("5")));
+    assert!(cells_of(std::iter::empty()).is_empty());
+    // A list longer than one node of the map, with every name twice.
+    let long = || (0..200u32).map(|i| (CellName::new(&format!("N{:03}", (i * 37) % 100)), num(&i.to_string())));
+    assert_eq!(cells_of(long()), long().collect::<Cells>());
 }

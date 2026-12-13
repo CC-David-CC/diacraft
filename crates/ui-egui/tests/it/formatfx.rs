@@ -127,6 +127,24 @@ fn a_typed_transparency_is_one_command_and_a_slider_dragged_is_one_undo_step_tha
     assert_eq!(look(&mut w, id)["fill_transparency"], json!(40.0));
 }
 
+/// A transparency between the slider's whole steps (a half, from a file or a command) is left alone while the pane only shows it.
+#[test]
+fn showing_a_fractional_transparency_does_not_round_it_or_make_an_undo_step() {
+    let mut w = edit_window(WIDE);
+    drag_tile_to(&mut w, "Rectangle", 4.0, 5.0);
+    let id = shape_ids(&w)[0];
+    run_command(&mut w, "shape.format", json!({"ids": [id], "fill_transparency": 33.5}));
+    assert_eq!(look(&mut w, id)["fill_transparency"], json!(33.5));
+    let before = steps(&w);
+    open(&mut w, "format_shape");
+    for _ in 0..4 {
+        w.step();
+    }
+    assert_eq!(look(&mut w, id)["fill_transparency"], json!(33.5), "showing the pane did not round the value");
+    assert_eq!(steps(&w), before, "and sent nothing");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
 #[test]
 fn the_gradient_editor_adds_selects_edits_and_removes_stops_and_changes_the_layout() {
     let (mut w, id) = window_with_a_shape();
@@ -221,7 +239,7 @@ fn the_shadow_group_has_presets_and_fields_that_wake_with_a_shadow() {
     click_on(&mut w, "pane.format.tab.effects");
     assert!(w.state().element("pane.format.effects.0").is_some(), "the Shadow group heads the Effects tab");
     for n in 1..=5 {
-        assert!(!is_enabled(&w, &format!("pane.format.effects.{n}")), "effect {n} has no command yet");
+        assert!(w.state().element(&format!("pane.format.effects.{n}")).is_some(), "effect {n} has a section");
     }
     for name in ["transparency", "size", "blur", "angle", "distance"] {
         assert!(!is_enabled(&w, &format!("pane.format.shadow.{name}")), "{name} is quiet while the shape has no shadow");
@@ -259,6 +277,29 @@ fn the_shadow_group_has_presets_and_fields_that_wake_with_a_shadow() {
     click_on(&mut w, "pane.format.shadow.presets.0");
     assert!(look(&mut w, id)["shadow"].is_null());
     assert!(!is_enabled(&w, "pane.format.shadow.distance"));
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The pane's Size and Blur take the engine's ranges: Size 0 to 200 percent, where 0 is a size and 201 is refused, and Blur 0 to 100 points, where 100 is
+/// taken and 101 is refused.
+#[test]
+fn the_shadow_size_and_blur_take_the_engines_ranges() {
+    let (mut w, id) = window_with_a_shape();
+    click_on(&mut w, "pane.format.tab.effects");
+    click_on(&mut w, "pane.format.shadow.presets");
+    click_on(&mut w, "pane.format.shadow.presets.1");
+    type_in(&mut w, "pane.format.shadow.size", "0");
+    assert_eq!(look(&mut w, id)["shadow"]["size"].as_f64(), Some(0.0), "0 is a size the engine allows");
+    type_in(&mut w, "pane.format.shadow.size", "201");
+    let words = w.state().pane_field_refusal("pane.format.shadow.size").expect("a size past 200 is refused").to_owned();
+    assert_eq!(words, "A size is from 0 to 200 percent.");
+    assert_eq!(look(&mut w, id)["shadow"]["size"].as_f64(), Some(0.0), "nothing was sent");
+    type_in(&mut w, "pane.format.shadow.blur", "100");
+    assert_eq!(look(&mut w, id)["shadow"]["blur"].as_f64(), Some(100.0), "100 points is a blur the engine allows");
+    type_in(&mut w, "pane.format.shadow.blur", "101");
+    let words = w.state().pane_field_refusal("pane.format.shadow.blur").expect("a blur past 100 is refused").to_owned();
+    assert!(words.contains("0 to 100"), "{words}");
+    assert_eq!(look(&mut w, id)["shadow"]["blur"].as_f64(), Some(100.0), "nothing was sent");
     assert_eq!(w.state().ui_panics(), 0);
 }
 
@@ -397,6 +438,246 @@ fn the_format_painter_carries_the_transparency_the_gradient_the_pattern_and_the_
     run_command(&mut w, "format.painter", json!({"on": true}));
     run_command(&mut w, "format.painter", json!({"to": [a]}));
     assert!(look(&mut w, a)["shadow"].is_null(), "the shadow was painted away");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The five effects of are copied with the shadow (owner ruling Q-A1-FP (a), 2026-12-07): a source's glow and bevel are painted onto a plain shape.
+#[test]
+fn the_format_painter_carries_the_glow_and_the_bevel() {
+    let mut w = edit_window(WIDE);
+    drag_tile_to(&mut w, "Rectangle", 3.0, 6.0);
+    drag_tile_to(&mut w, "Ellipse", 7.0, 6.0);
+    let ids = shape_ids(&w);
+    let page = page_id(&w);
+    let (a, b) = (ids[0], ids[1]);
+    w.state_mut().execute("shape.glow", &json!({"ids": [a], "page": page, "colour": "#336699", "size": 8.0, "transparency": 25.0})).unwrap();
+    w.state_mut()
+        .execute(
+            "shape.bevel",
+            &json!({
+                "ids": [a], "page": page, "top": "round", "top_width": 6, "top_height": 6,
+                "bottom": "relaxed_inset", "bottom_width": 4, "bottom_height": 2, "depth_colour": "#808080", "depth_size": 3,
+                "contour_colour": "#ff0000", "contour_size": 1, "material": "warm_matte", "lighting": "three_point", "lighting_angle": 45
+            }),
+        )
+        .unwrap();
+    w.rest();
+    w.state_mut().select(&[a]);
+    w.rest();
+    run_command(&mut w, "format.painter", json!({"on": true}));
+    run_command(&mut w, "format.painter", json!({"to": [b]}));
+    let (source, painted) = (look(&mut w, a), look(&mut w, b));
+    assert!(source["glow"].is_object() && source["bevel"].is_object(), "the source wears both: {source}");
+    assert_eq!(painted["glow"], source["glow"], "glow");
+    assert_eq!(painted["bevel"], source["bevel"], "bevel");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A source with no reflection and no soft edges takes them away from the shape painted, as a source with no shadow takes the shadow away.
+#[test]
+fn a_source_without_a_reflection_or_soft_edges_paints_them_away() {
+    let mut w = edit_window(WIDE);
+    drag_tile_to(&mut w, "Rectangle", 3.0, 6.0);
+    drag_tile_to(&mut w, "Ellipse", 7.0, 6.0);
+    let ids = shape_ids(&w);
+    let page = page_id(&w);
+    let (a, b) = (ids[0], ids[1]);
+    w.state_mut()
+        .execute("shape.reflection", &json!({"ids": [b], "page": page, "size": 40.0, "transparency": 30.0, "blur": 4.0, "distance": 4.0}))
+        .unwrap();
+    w.state_mut().execute("shape.soft_edges", &json!({"ids": [b], "page": page, "size": 5.0})).unwrap();
+    w.rest();
+    let before = look(&mut w, b);
+    assert!(before["reflection"].is_object() && before["soft_edges"].is_object(), "the target wears both: {before}");
+    w.state_mut().select(&[a]);
+    w.rest();
+    run_command(&mut w, "format.painter", json!({"on": true}));
+    run_command(&mut w, "format.painter", json!({"to": [b]}));
+    let painted = look(&mut w, b);
+    assert!(painted["reflection"].is_null(), "the reflection is painted away: {painted}");
+    assert!(painted["soft_edges"].is_null(), "the soft edge is painted away: {painted}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The five effects go in the paint's one `command.batch`: one undo step, and a single undo puts the target back.
+#[test]
+fn one_paint_of_the_effects_is_one_undo_step() {
+    let mut w = edit_window(WIDE);
+    drag_tile_to(&mut w, "Rectangle", 3.0, 6.0);
+    drag_tile_to(&mut w, "Ellipse", 7.0, 6.0);
+    let ids = shape_ids(&w);
+    let page = page_id(&w);
+    let (a, b) = (ids[0], ids[1]);
+    w.state_mut().execute("shape.reflection", &json!({"ids": [a], "page": page, "size": 40.0})).unwrap();
+    w.state_mut().execute("shape.glow", &json!({"ids": [a], "page": page, "colour": "#336699", "size": 8.0})).unwrap();
+    w.state_mut().execute("shape.soft_edges", &json!({"ids": [a], "page": page, "size": 5.0})).unwrap();
+    w.state_mut().execute("shape.bevel", &json!({"ids": [a], "page": page, "top": "round"})).unwrap();
+    w.state_mut().execute("shape.rotation_3d", &json!({"ids": [a], "page": page, "x": 20.0, "perspective": 30.0})).unwrap();
+    w.rest();
+    w.state_mut().select(&[a]);
+    w.rest();
+    let before = look(&mut w, b);
+    let steps_before = steps(&w);
+    run_command(&mut w, "format.painter", json!({"on": true}));
+    run_command(&mut w, "format.painter", json!({"to": [b]}));
+    assert_eq!(steps(&w), steps_before + 1, "a paint is one undo step");
+    let painted = look(&mut w, b);
+    assert!(painted["reflection"].is_object() && painted["glow"].is_object() && painted["bevel"].is_object(), "the paint landed: {painted}");
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(look(&mut w, b), before, "one undo puts the target back");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// The Format Painter copies the sketch cells the source holds, and not its seed: the shape painted keeps the seed it holds, or is given the one made
+/// for it. A source that holds none writes none, so the shape painted keeps its own.
+#[test]
+fn the_format_painter_carries_the_sketch_cells_the_source_holds_and_no_other() {
+    let mut w = edit_window(WIDE);
+    drag_tile_to(&mut w, "Rectangle", 3.0, 6.0);
+    drag_tile_to(&mut w, "Ellipse", 7.0, 6.0);
+    let ids = shape_ids(&w);
+    let page = page_id(&w);
+    let (a, b) = (ids[0], ids[1]);
+    w.state_mut()
+        .execute("shape.sketch", &json!({"ids": [a], "page": page, "amount": 9, "line": 40, "fill": 60, "weight": 2, "seed": 4321}))
+        .unwrap();
+    w.rest();
+    w.state_mut().select(&[a]);
+    w.rest();
+    let before = look(&mut w, b);
+    let steps_before = steps(&w);
+    run_command(&mut w, "format.painter", json!({"on": true}));
+    run_command(&mut w, "format.painter", json!({"to": [b]}));
+    assert_eq!(steps(&w), steps_before + 1, "a paint is one undo step");
+    let (source, painted) = (look(&mut w, a), look(&mut w, b));
+    assert_eq!(source["sketch"], json!({"on": true, "amount": 9.0, "line": 40.0, "fill": 60.0, "weight": 2.0, "seed": 4321.0}), "{source}");
+    // The target held no seed: it is made the one its page and its own ID give, and it is not the source's 4321.
+    let first = 1.0 + (diacraft_doc::splitmix64((u64::from(page) << 32) | u64::from(b)) % 65_535) as f64;
+    assert_eq!(painted["sketch"]["seed"], json!(first), "{painted}");
+    assert_eq!(painted["sketch_held"]["seed"], json!(first), "{painted}");
+    let without_seed = |look: &Value, key: &str| {
+        let mut cells = look[key].clone();
+        cells["seed"] = Value::Null;
+        cells
+    };
+    assert_eq!(without_seed(&painted, "sketch"), without_seed(&source, "sketch"));
+    assert_eq!(without_seed(&painted, "sketch_held"), without_seed(&source, "sketch_held"));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(look(&mut w, b), before, "one undo puts the target back");
+
+    // A source that holds no sketch cell paints none, and the sketch of the shape painted stays.
+    drag_tile_to(&mut w, "Rectangle", 5.0, 3.0);
+    let plain = shape_ids(&w).into_iter().find(|id| *id != a && *id != b).unwrap();
+    w.state_mut().select(&[plain]);
+    w.rest();
+    run_command(&mut w, "format.painter", json!({"on": true}));
+    run_command(&mut w, "format.painter", json!({"to": [a]}));
+    assert_eq!(look(&mut w, a)["sketch"], source["sketch"], "the sketch stays");
+    assert!(look(&mut w, plain).get("sketch_held").is_none());
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A drawing whose page selects a theme numbered 40, with an outer shadow in every entry of its effect list, and holds a second theme numbered 41 with none: the effect list the
+/// page reads is changed by `EffectSchemeIndex` (40 to 41).
+fn themed_window() -> Window {
+    use diacraft_testkit::theme::{ThemeXml, effect, srgb_clr};
+    let mut session = diacraft_testkit::fixtures::landscape_session();
+    session.execute("theme.apply", &json!({"theme": "tidepool", "page": 1})).unwrap();
+    let colour = srgb_clr("203040", &[("alpha", 60_000)]);
+    let part = |scheme: u32, shadow: bool| {
+        let one = effect(shadow.then_some((38_100, 25_400, 2_700_000, colour.as_str())));
+        ThemeXml { scheme, effects: vec![one; 6], ..ThemeXml::default() }.part()
+    };
+    let (with, without) = (part(40, true), part(41, false));
+    session
+        .edit("test: the composed themes", |d| {
+            d.themes.push(with.clone());
+            d.themes.push(without.clone());
+            for name in ["ThemeIndex", "ColorSchemeIndex", "EffectSchemeIndex", "ConnectorSchemeIndex", "FontSchemeIndex"] {
+                let cell = diacraft_doc::Cell::constant(diacraft_doc::Value::from_text("40"));
+                d.write_cell(
+                    &diacraft_doc::SheetRef::Page(1),
+                    &diacraft_doc::CellAddr::direct(name),
+                    diacraft_doc::CellEdit::Cell(cell),
+                    diacraft_doc::WriteOrigin::Drawing,
+                )
+                .map_err(|e| diacraft_engine::EngineError::Internal { cmd: "test".into(), msg: e.to_string() })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut w = crate::support::fast_window(
+        diacraft_ui_egui::DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer()),
+        WIDE,
+    );
+    w.rest();
+    run_command(&mut w, "view.zoom", json!({"percent": 100}));
+    w
+}
+
+/// What the cell `name` of shape `id` holds as a formula.
+fn formula_of(w: &mut Window, id: u32, name: &str) -> Value {
+    let page = page_id(w);
+    w.state_mut().execute("sheet.cell", &json!({"id": id, "page": page, "cell": name})).unwrap()["formula"].clone()
+}
+
+/// A themed shadow is painted as a theme link: the target's `ShdwPattern` is the theme's call, it draws the source's shadow, and both lose it when the theme's entry
+/// holds none. Two undos put the target back.
+#[test]
+fn the_format_painter_passes_a_themed_shadow_on_as_a_theme_link() {
+    let mut w = themed_window();
+    drag_tile_to(&mut w, "Rectangle", 3.0, 6.0);
+    drag_tile_to(&mut w, "Rectangle", 7.0, 6.0);
+    let ids = shape_ids(&w);
+    let page = page_id(&w);
+    let (source, target) = (ids[0], ids[1]);
+    w.state_mut().execute("shape.quick_style", &json!({"ids": [source], "page": page, "row": 1, "column": 1})).unwrap();
+    w.state_mut().execute("shape.shadow", &json!({"ids": [target], "page": page, "on": false})).unwrap();
+    w.rest();
+    assert!(look(&mut w, source)["shadow"].is_object(), "the source draws the theme's shadow: {}", look(&mut w, source));
+    assert!(look(&mut w, target)["shadow"].is_null(), "the target holds ShdwPattern 0 of its own");
+    let (start, start_formula) = (look(&mut w, target), formula_of(&mut w, target, "ShdwPattern"));
+    w.state_mut().select(&[source]);
+    w.rest();
+    let before = steps(&w);
+    run_command(&mut w, "format.painter", json!({"on": true}));
+    run_command(&mut w, "format.painter", json!({"to": [target]}));
+    assert_eq!(steps(&w), before + 1, "a paint is one undo step");
+    assert_eq!(formula_of(&mut w, target, "ShdwPattern"), json!("THEMEVAL()"), "the theme's call, not a constant");
+    assert_eq!(look(&mut w, target)["shadow"], look(&mut w, source)["shadow"], "it draws the source's shadow now");
+
+    // The theme changes to one whose entry holds no shadow: neither shape draws one.
+    w.state_mut().execute("sheet.set_cell", &json!({"page": page, "cell": "EffectSchemeIndex", "formula": "41"})).unwrap();
+    w.rest();
+    assert!(look(&mut w, source)["shadow"].is_null(), "the source follows the theme");
+    assert!(look(&mut w, target)["shadow"].is_null(), "so does the target: {}", look(&mut w, target));
+
+    run_command(&mut w, "edit.undo", json!({}));
+    run_command(&mut w, "edit.undo", json!({}));
+    assert_eq!(look(&mut w, target), start, "two undos put the target back");
+    assert_eq!(formula_of(&mut w, target, "ShdwPattern"), start_formula);
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A source whose shadow was set by hand is painted as constants, as before: neither shape says anything of the theme.
+#[test]
+fn a_shadow_set_by_hand_is_painted_as_constants() {
+    let mut w = edit_window(WIDE);
+    drag_tile_to(&mut w, "Rectangle", 3.0, 6.0);
+    drag_tile_to(&mut w, "Rectangle", 7.0, 6.0);
+    let ids = shape_ids(&w);
+    let page = page_id(&w);
+    let (source, target) = (ids[0], ids[1]);
+    w.state_mut().execute("shape.shadow", &json!({"ids": [source], "page": page, "preset": "bottom", "blur": 9})).unwrap();
+    w.state_mut().select(&[source]);
+    w.rest();
+    run_command(&mut w, "format.painter", json!({"on": true}));
+    run_command(&mut w, "format.painter", json!({"to": [target]}));
+    let (shown, painted) = (look(&mut w, source), look(&mut w, target));
+    assert!(shown["shadow"].is_object() && shown.get("shadow_theme").is_none(), "{shown}");
+    assert_eq!(painted["shadow"], shown["shadow"]);
+    assert!(painted.get("shadow_theme").is_none(), "constants: {painted}");
+    assert_ne!(formula_of(&mut w, target, "ShdwPattern"), json!("THEMEVAL()"));
     assert_eq!(w.state().ui_panics(), 0);
 }
 

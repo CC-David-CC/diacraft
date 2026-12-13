@@ -11,7 +11,8 @@
 //!
 //! **The stamp is over the content and not over how a part says it** (the spec's 3.17 and 5.5). A part that names a sheet or a section once and refers to it after
 //! (`def` and `same`, 3.19) is walked **as the part of version 1.0 would have said it**: each `same` is the element it names, and no `def` is there, so that a drawing has
-//! the stamp it had when each place held its own copy, and a stamp that was stored with a drawing is good for the file that says it once. The walk goes over the element
+//! the stamp it had when each place held its own copy, and a stamp that was stored with a drawing is good for the file that says it once. The cells of each place are walked in the
+//! order of their names, as that writer wrote them, whatever order a part says them in. The walk goes over the element
 //! a `same` names each time it is met, without making a tree of it, so what it costs in time is what the drawing is once nothing is said once, and the items it
 //! charges are those it walks.
 
@@ -138,12 +139,15 @@ fn open(digest: &mut Digest, e: &El, budget: &mut Budget, fed: &mut u64) -> Resu
     Ok(())
 }
 
-/// A value as a stamp or a fingerprint feeds it: **the namespace is fed as the writer of version 1.0 wrote it** (APPID, and 5.5 of the format: a later version keeps every stamp
-/// already stored). A value that is the current namespace of DiaCraft, or begins with it and a colon (the type of a relationship to a carried part), is fed with the earlier
-/// namespace in its place, so that the stamp of a drawing is the one that a build before the namespace moved gave it, whichever of the two its parts say.
+/// The spelling of DiaCraft's namespace that a stamp and a fingerprint are made over. It is part of what a stamp is (5.5 of the format: a later version keeps every stamp
+/// already stored), and nothing reads it or writes it as a namespace.
+const STAMPED_NAMESPACE: &str = "urn:io.github.one_bit.diacraft:extension";
+
+/// A value as a stamp or a fingerprint feeds it: **the namespace is fed as the writer of version 1.0 wrote it** (5.5 of the format). A value that is the namespace of
+/// DiaCraft, or begins with it and a colon (the type of a relationship to a carried part), is fed with [`STAMPED_NAMESPACE`] in its place.
 pub(super) fn as_version_1_0(value: &str) -> std::borrow::Cow<'_, str> {
     match value.strip_prefix(diacraft_doc::DIACRAFT_URN) {
-        Some(rest) if rest.is_empty() || rest.starts_with(':') => std::borrow::Cow::Owned([diacraft_doc::DIACRAFT_URN_LEGACY, rest].concat()),
+        Some(rest) if rest.is_empty() || rest.starts_with(':') => std::borrow::Cow::Owned([STAMPED_NAMESPACE, rest].concat()),
         _ => std::borrow::Cow::Borrowed(value),
     }
 }
@@ -196,7 +200,7 @@ pub fn content_stamp_counted(doc: &Document, budget: &mut Budget) -> Result<(Sta
     let mut cost = StampCost::default();
     let mut digest = Digest::new("content");
     let mut blobs = MemBlobs::new();
-    let mut enc = Encoder::new(&mut blobs).without_sharing();
+    let mut enc = Encoder::new(&mut blobs).without_sharing().with_cells_by_name();
     enc.check_document(doc)?;
     let mut count = |items: u64| {
         cost.parts = cost.parts.saturating_add(1);
@@ -319,3 +323,6 @@ mod tests {
         assert_eq!(digest_of(plain_unit), digest_of(named), "the same stamp with and without a name and a fingerprint");
     }
 }
+
+#[cfg(kani)]
+mod kani_k8;

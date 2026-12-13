@@ -957,7 +957,8 @@ impl Run {
         note(if forward { Event::Redo } else { Event::Undo });
         self.at = if forward { self.at + 1 } else { self.at - 1 };
         let (doc, model) = self.trail[self.at].clone();
-        if self.s.document() != Some(&doc) {
+        // A save is no step of the history: undo and redo keep its time, which is all the drawing of the step may differ in.
+        if !self.s.document().is_some_and(|now| *now == crate::native_common::with_time_of(doc, now)) {
             return Err(format!("{id} did not give the drawing of step {} of the trail", self.at));
         }
         self.model = model;

@@ -51,6 +51,29 @@ fn a_drawio_file_converts_to_diacraft_and_to_the_other_drawing_types() {
     }
 }
 
+/// `convert` reads a draw.io file with a flowchart annotation as the engine's open does, so the `.vsdx` it writes holds the Text Annotation master and the shape
+/// is its instance, with the draw.io name kept.
+#[test]
+fn convert_makes_the_flowchart_annotation_an_instance_of_the_text_annotation() {
+    let dir = TempDir::new("drawio-annotation");
+    let cells = r#"<mxCell id="a" value="Check the totals" style="shape=mxgraph.flowchart.annotation_1;align=left;html=1;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="50" height="100" as="geometry"/></mxCell>"#;
+    let input = dir.write("notes.drawio", mxfile(&[plain_page("Page-1", cells)]).as_bytes());
+    let out = dir.path("notes.vsdx");
+    let (line, run) = convert(&input, &out);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!((line["in"].clone(), line["format"].clone()), (json!("drawio"), json!("vsdx")), "{line}");
+    let mut session = Session::new();
+    session.execute("file.open", &json!({ "path": out })).unwrap();
+    let doc = session.document().unwrap();
+    let shape = doc.pages.get(0).and_then(|p| p.shapes.iter().next().cloned()).expect("the shape");
+    let master = shape.master.and_then(|id| doc.master(id)).expect("an instance of a master");
+    assert_eq!(master.name.as_deref(), Some("Text Annotation"));
+    let user = shape.sheet.sections.iter().find(|s| s.name.as_str() == "User").expect("its User rows");
+    let named =
+        user.rows.iter().find(|r| r.name.as_deref() == Some("drawio_shape")).and_then(|r| r.cells.get("Value")).and_then(|c| c.value.as_ref());
+    assert_eq!(named.map(|v| v.text()), Some("mxgraph.flowchart.annotation_1"));
+}
+
 #[test]
 fn a_drawio_file_is_drawn_by_export_and_by_convert_to_a_picture() {
     let dir = TempDir::new("drawio-export");

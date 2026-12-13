@@ -107,7 +107,7 @@ fn every_vector_is_a_master_and_every_master_has_one() {
     for (ordinal, spec) in callouts::MASTERS.iter().enumerate() {
         assert_eq!(spec.identity, (353, u16::try_from(ordinal + 1).unwrap()), "{}", spec.id);
     }
-    for id in connectors::SHARED_WITH_BLOCKS {
+    for id in crate::stencil::hooks::blocks::SHARED_WITH_BLOCKS {
         assert!(connectors::MASTERS.iter().any(|m| m.id == id), "{id} is shared with Blocks and no connector");
     }
 }
@@ -278,7 +278,7 @@ fn a_link_spans_its_own_vector_and_its_frame_reads_its_ends() {
                 assert!((dx.hypot(dy) * MM - long).abs() < NEAR_MM, "{}", spec.id);
             }
             let pin = doc.master(1).unwrap().shapes.get(0).unwrap().sheet.cell("PinX").unwrap().formula.text().unwrap().to_owned();
-            assert_eq!(pin.contains("BeginX") || pin.contains("EndX"), !routed, "{}: {pin}", spec.id);
+            assert!(pin.contains("BeginX") || pin.contains("EndX"), "{}: {pin}", spec.id);
         }
         let (metric, us) = (drop_vector(spec, Units::Metric).unwrap(), drop_vector(spec, Units::Us).unwrap());
         assert_eq!(us, if routed { (1.0, -1.0) } else { metric }, "{}: one link has a US size of its own", spec.id);

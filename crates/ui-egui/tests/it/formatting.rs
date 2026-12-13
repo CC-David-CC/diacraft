@@ -363,6 +363,21 @@ fn the_font_list_is_found_off_the_windows_thread_and_a_family_chosen_is_the_font
     assert_eq!(look(&w, ids[2]).font.as_deref(), Some("Nowhere Display"));
 }
 
+/// The desktop programs carry the handwriting face (`hand-drawn.md`), so a scan that reads nothing from the machine finds it, the
+/// Font box lists it under its own name, and a shape set in it holds that name.
+#[test]
+fn the_font_box_lists_the_handwriting_face_the_program_carries_and_a_shape_takes_it() {
+    let scan: Scan = Arc::new(|| FontDb::bundled().families());
+    let mut w = edit_window_with(WIDE, |app: DiacraftApp| app.with_font_scan(scan));
+    let ids = three_shapes(&mut w);
+    hit(&mut w, "ribbon.Home.Font");
+    w.rest();
+    let listed: Vec<String> = elements_named(&w, "font.item.").into_iter().map(|(name, ..)| name).collect();
+    assert!(listed.iter().any(|name| name == "font.item.Caveat"), "{listed:?}");
+    hit(&mut w, "font.item.Caveat");
+    assert_eq!(look(&w, ids[2]).font.as_deref(), Some("Caveat"));
+}
+
 /// Faces of known names for a scan to find. The default of the set is `Liberation Sans` (`FontDb::default_family`: it comes before the other face), which is
 /// not the bundled default, so a Font box that has read the set names something else than one that has not.
 fn found_faces() -> FontDb {
@@ -659,7 +674,7 @@ fn the_rotation_handle_turns_the_shape_in_finer_steps_the_further_the_pointer_is
     let angle = angle_of(&w, ids[0]);
     assert!((angle + 90.0).abs() < 1e-6, "a quarter turn clockwise, to a step of 15 degrees: {angle}");
     assert_eq!(w.state().session().revision(), before + 1, "one command");
-    assert_eq!(w.state().selection_summary().unwrap(), "Width: 1.5 in.   Height: 1 in.   Angle: 270\u{b0}");
+    assert_eq!(w.state().selection_summary().unwrap(), "Width: 1.5 in   Height: 1 in   Angle: 270 deg");
     // Turned to -90 degrees the rectangle's top is on the right, so its handle is 36 points beyond the right edge, at (3.875, 6). Far from the pin
     // the steps are fine: 4.5 inches out, 8 degrees above the level, is a turn of -82 degrees to a tenth.
     let (s, c) = 8.0_f64.to_radians().sin_cos();

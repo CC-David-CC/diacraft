@@ -149,3 +149,26 @@ fn a_mcp_session_of_its_own_shares_the_settings() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(folder.join("config.toml").is_file(), "the session opened and saved the settings");
 }
+
+/// Apply Theme to New Shapes is kept between runs in `[themes]`, whether or not a later step of the same run fails, and a headless MCP session reads it.
+#[test]
+fn a_run_keeps_apply_theme_to_new_shapes_for_the_next_one() {
+    let dir = TempDir::new("prefs-themes");
+    let folder = dir.path("settings");
+    let env = [("DIACRAFT_CONFIG_DIR", folder.to_str().unwrap())];
+    let text = || std::fs::read_to_string(folder.join("config.toml")).unwrap();
+    let ask = ["run", "--cmd", "theme.apply_to_new_shapes"];
+    let out = cli_with(&ask, &env);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"on\":true"), "on at first: {:?}", String::from_utf8_lossy(&out.stdout));
+    assert!(text().contains("apply_to_new_shapes = true"), "{}", text());
+    let out = cli_with(&["run", "--cmd", "theme.apply_to_new_shapes", "--params", r#"{"on":false}"#], &env);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(text().contains("apply_to_new_shapes = false"), "{}", text());
+    let out = cli_with(&ask, &env);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"on\":false"), "the next run: {:?}", String::from_utf8_lossy(&out.stdout));
+    // The step after the change fails: what the person set is still saved.
+    let out = cli_with(&["run", "--cmd", "theme.apply_to_new_shapes", "--params", r#"{"on":true}"#, "--cmd", "no.such"], &env);
+    assert!(!out.status.success());
+    assert!(text().contains("apply_to_new_shapes = true"), "{}", text());
+}

@@ -9,7 +9,7 @@
 //!   renderer assumes; the runs of a language sample (a face, a size, a bold run, an italic run, a language) in a file whose root states nothing; the runs and paragraphs of an `.odg` saved as VSDX.
 //! * **The sweeps**: every master of the built-in stencils with text, and text formatted by `text.format` with each property, hold no row past the first that lacks a cell, and no cell out of the
 //!   range its specification gives; every marker names a row a reader finds.
-//! * **The routes**: a new drawing (the model writer), a file a drawing was read from (the splice), a `.diacraft` file of an older build, an `.odg`; and a save of each with no edit is the same bytes.
+//! * **The routes**: a new drawing (the model writer), a file a drawing was read from (the splice), a `.diacraft` file of such a drawing, an `.odg`; and a save of each with no edit is the same bytes.
 
 use std::collections::BTreeMap;
 
@@ -309,7 +309,7 @@ fn saved_as(s: &mut Session, dir: &Dir, name: &str) -> Vec<u8> {
     dir.read(name)
 }
 
-/// A blank VSDX file, as a drawing of another program's might be: **its root style states no text cell at all** (an older build's root held `Size` and `Color` alone).
+/// A blank VSDX file, as a drawing of another program's might be: **its root style states no text cell at all**.
 fn bare_vsdx() -> Vec<u8> {
     VsdxBuilder::new().page(PageSpec::new(1, "Page-1")).build()
 }
@@ -508,8 +508,8 @@ fn an_odg_saved_with_no_edit_after_its_save_as_vsdx_is_the_same_bytes() {
 
 // ------------------------------------------------------------------------------------------------------------------------- an older build's drawing
 
-/// A drawing **as an older build saved it**: with the root that build made (`EARLIER_ROOT`, which no other program's file holds), a master of a position whose title row holds `Size` and `Style` alone,
-/// an instance of it, and a text box whose second run holds its weight alone. (Rows of this shape in a file whose root is another program's are that program's.)
+/// A drawing **as an older build saved it**: with the sparse root that build made (`EARLIER_ROOT`), a master of a position whose title row holds `Size` and `Style` alone, an instance of it,
+/// and a text box whose second run holds its weight alone. Its rows are the file's own, as the rows of a file of another program are.
 fn older_vsdx() -> Vec<u8> {
     let master = concat!(
         r#"<Shape ID="5" Type="Shape"><Cell N="Width" V="2" U="IN"/><Cell N="Height" V="1" U="IN"/>"#,
@@ -556,41 +556,23 @@ fn an_older_file_saved_with_no_edit_keeps_its_page_and_master_parts_byte_for_byt
     assert_eq!(lacking(&Saved::read(&saved)), lacking(&Saved::read(&bytes)), "and keeps them as they were");
 }
 
-/// **A `.diacraft` drawing of an older build, saved as VSDX** (the model writer): the copy it is given has the rows made whole, the master's title row and the text box's second run and paragraph;
-/// the drawing becomes what the file reads as, and a save into it with no edit is the same bytes.
+/// **A `.diacraft` drawing of an older build, saved as VSDX** (the model writer): nothing is owed to what an older DiaCraft wrote before 1.0.0 (owner, 2026-12-05), so the drawing read from its
+/// file is the file's own like any other and its rows are written as read, the master's title row and the text box's second run and paragraph; a save into the copy with no edit is the same bytes.
 #[test]
-fn an_older_drawing_saved_from_diacraft_as_vsdx_has_its_rows_made_whole() {
+fn an_older_drawing_saved_from_diacraft_as_vsdx_keeps_its_rows_as_read() {
     let dir = Dir::new();
     let mut s = opened(&dir.write("old.vsdx", &older_vsdx()));
     saved_as(&mut s, &dir, "old.diacraft");
     let mut read = opened(&dir.path("old.diacraft"));
     let saved = Saved::read(&saved_as(&mut read, &dir, "new.vsdx"));
-    sound(&saved, "an older drawing from .diacraft");
     let title = saved.master_of(saved.page_shape(1)).and_then(|m| m.row("Character", 1)).expect("the title row");
-    assert_eq!(title.cells, title_row());
-    let text = saved.page_shape(2);
-    let num = |section: &str, ix: u32, name: &str| text.row(section, ix).and_then(|r| r.cells.get(name)).and_then(number);
-    assert_eq!(
-        (num("Character", 1, "Style"), num("Character", 1, "FontScale"), num("Character", 1, "Size")),
-        (Some(1.0), Some(1.0), Some(0.1666667))
-    );
-    assert_eq!((num("Paragraph", 1, "HorzAlign"), num("Paragraph", 1, "SpLine")), (Some(2.0), Some(-1.2)));
-    // Row 0 leans on the styles: it is left as it was.
-    assert_eq!(text.row("Character", 0).map(|r| r.cells.len()), Some(1));
+    assert_eq!(title.cells.keys().map(String::as_str).collect::<Vec<_>>(), ["Size", "Style"], "the title row of the master");
+    let cells = |section: &str| saved.page_shape(2).row(section, 1).map(|r| r.cells.keys().cloned().collect::<Vec<_>>());
+    assert_eq!(cells("Character"), Some(vec!["Style".to_owned()]), "the second run");
+    assert_eq!(cells("Paragraph"), Some(vec!["HorzAlign".to_owned()]), "the second paragraph");
     let first = dir.read("new.vsdx");
     names_nothing(&run(&mut read, "file.save", json!({}))).unwrap();
     assert_eq!(dir.read("new.vsdx"), first, "a save with no edit after the save from the model");
-}
-
-/// The drawing the person has is not changed by the save: the rows are given to the copy the writer writes (and the drawing takes them by becoming what the file reads as).
-#[test]
-fn an_older_drawing_saved_as_diacraft_keeps_its_rows_as_they_were() {
-    let dir = Dir::new();
-    let mut s = opened(&dir.write("old.vsdx", &older_vsdx()));
-    saved_as(&mut s, &dir, "old.diacraft");
-    let mut read = opened(&dir.path("old.diacraft"));
-    let before = run(&mut read, "sheet.cell", json!({"id": 2, "page": 1, "cell": "Char.FontScale[2]"}));
-    assert_eq!(before["origin"], json!("default"), "the .diacraft file holds the row as the older build made it: {before}");
 }
 
 // ------------------------------------------------------------------------------------------------------------------------- the sweeps
@@ -1023,7 +1005,7 @@ fn a_file_with_whole_rows_read_and_saved_with_no_edit_is_the_same_bytes() {
 
 // ------------------------------------------------------------------------------------------------------------------------- whose rows they are
 
-/// A root style as DiaCraft made it before it stated the text cells (`diacraft_doc::root_text::is_an_earlier_root`): `No Style`, no `Paragraph` section, and a `Character` row 0 of a size and a colour.
+/// A sparse root style, as an older DiaCraft made it: `No Style`, no `Paragraph` section, and a `Character` row 0 of a size and a colour.
 const EARLIER_ROOT: &str = concat!(
     r#"<StyleSheet ID="0" NameU="No Style" Name="No Style"><Cell N="EnableFillProps" V="1"/><Cell N="EnableLineProps" V="1"/><Cell N="EnableTextProps" V="1"/>"#,
     r#"<Section N="Character"><Row IX="0"><Cell N="Size" V="0.1666666666666667"/><Cell N="Color" V="0"/></Row></Section></StyleSheet>"#
@@ -1106,21 +1088,6 @@ const FOREIGN_ROOT: &str = concat!(
     r#"<Section N="Character"><Row IX="0"><Cell N="Font" V="0"/><Cell N="Color" V="0"/><Cell N="Style" V="0"/><Cell N="Size" V="0.1666666666666667"/></Row></Section>"#,
     r#"<Section N="Paragraph"><Row IX="0"><Cell N="HorzAlign" V="1"/><Cell N="SpLine" V="-1.2"/></Row></Section></StyleSheet>"#
 );
-
-/// A drawing **as an older build saved it** has the root that build made, which no other program's file holds (`is_an_earlier_root`), so its rows are DiaCraft's to state through the model writer.
-#[test]
-fn the_rows_of_a_file_with_the_root_of_an_older_build_are_made_whole_through_diacraft() {
-    let dir = Dir::new();
-    let source = foreign_vsdx(EARLIER_ROOT);
-    let mut s = opened(&dir.write("old.vsdx", &source));
-    saved_as(&mut s, &dir, "old.diacraft");
-    let mut native = opened(&dir.path("old.diacraft"));
-    let saved = Saved::read(&saved_as(&mut native, &dir, "new.vsdx"));
-    sound(&saved, "an older build's file through .diacraft");
-    let row = row_of(&saved, 1, "Character", 1);
-    assert_eq!(row.len(), row_cells("Character").count(), "the row is whole: {row:?}");
-    assert!(row.iter().any(|(n, v)| n == "Size" && v.as_deref() == Some("0.25")), "{row:?}");
-}
 
 // ------------------------------------------------------------------------------------------------------------------------- an `.odg` across a VSDX and back
 

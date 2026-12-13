@@ -3,7 +3,7 @@
 //!
 //! ```text
 //!  0  magic     8 bytes  "DCSHAPES"
-//!  8  version   u16      2 (1 is still read)
+//!  8  version   u16      2
 //! 10  flags     u16      0, or 1 for a marker
 //! 12  meta      u32      length of the meta block, bytes
 //! 16  package   u32      length of the package, bytes
@@ -22,14 +22,14 @@
 //! entries         u32 n, then n times: u8 flags (0, or bit 0: lifted out of groups, then bit 1: the map flips x and bit 2: it flips y); when lifted 3 f64: the
 //!                 map's angle in radians and its move right and up; u16 k, k u32: the IDs of the groups it left
 //! masters         u32 m, then m times: u32 ID, u8 flags (bit 0: its UniqueID is on no other master there; bit 1: so is its BaseID)
-//! source          version 2 only: u32 k, then k bytes: the absolute path of the drawing's file the shapes were copied from, UTF-8 (k = 0: none)
+//! source          u32 k, then k bytes: the absolute path of the drawing's file the shapes were copied from, UTF-8 (k = 0: none)
 //! ```
 //!
 //! **The source** (owner ruling on 2026-11-29, as fragment version 2): a copy from a drawing that has a file names that file, so that Paste as
 //! Hyperlink can link back to it. The path goes only in DiaCraft's own format, never in the copy a web page can read ([`without_source`]); one longer than
 //! [`MAX_SOURCE_CHARS`] characters, or holding a NUL, is not recorded. A reader takes it as hostile: its length is checked against the bytes of the meta block,
-//! it must be text of at most [`MAX_SOURCE_CHARS`] characters with no NUL, and nothing here opens or resolves it. **Version 1** (the 0.2.6 builds before the
-//! bump wrote it) is read as a fragment with no source; a version past 2 is refused, in words.
+//! it must be text of at most [`MAX_SOURCE_CHARS`] characters with no NUL, and nothing here opens or resolves it. **Version 2 alone is read**: a higher one is a
+//! newer DiaCraft's and a lower one is not known, and each is refused, in words.
 //!
 //! **A marker** ([`marker`], flags 1) stands for a copy that stayed with the program that made it (too large, or holding what the format cannot carry): its meta
 //! block is a `u64` that tells copies apart and it has no package. A reader refuses to paste it, and says the copy did not leave.
@@ -46,10 +46,8 @@ use crate::{Kind, Limits, NativeError, State, WriteOptions, read, write};
 
 /// The first bytes of a fragment.
 pub const MAGIC: [u8; 8] = *b"DCSHAPES";
-/// The version this DiaCraft writes: it reads this one and every one from [`FIRST_VERSION`].
+/// The version of the format: the one this DiaCraft writes, and the only one it reads.
 pub const VERSION: u16 = 2;
-/// The oldest version this DiaCraft reads: version 1 has no source.
-pub const FIRST_VERSION: u16 = 1;
 /// The most characters of the source's path: the most `hyperlink.set` takes for one text.
 pub const MAX_SOURCE_CHARS: usize = 4_096;
 /// The most bytes of the source's path: four for each character.
@@ -120,7 +118,7 @@ pub struct Fragment {
     pub entries: Vec<Entry>,
     /// One for each master of the document.
     pub masters: Vec<MasterIdentity>,
-    /// The absolute path of the drawing's file the shapes were copied from: `None` for a drawing never saved, a version-1 fragment, and the
+    /// The absolute path of the drawing's file the shapes were copied from: `None` for a drawing never saved and for the
     /// copy a web page reads. A path [`is_recordable`] refuses is written as none.
     pub source: Option<String>,
 }
@@ -205,7 +203,7 @@ pub fn delimited(bytes: &[u8]) -> Result<&[u8], FragmentError> {
     if version > VERSION {
         return Err(FragmentError::Newer(version));
     }
-    if version < FIRST_VERSION {
+    if version < VERSION {
         return Err(FragmentError::Unknown("its version"));
     }
     if fields.u16().ok_or(FragmentError::Truncated)? > MARKER {
@@ -224,7 +222,7 @@ pub fn delimited(bytes: &[u8]) -> Result<&[u8], FragmentError> {
 /// Reads a fragment from the head of `bytes` within `limits` ([`limits`], with less memory where less is free).
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Fragment, FragmentError> {
     let parts = parts(bytes)?;
-    let meta = read_meta(parts.meta, parts.version)?;
+    let meta = read_meta(parts.meta)?;
     let (document, opened) = read(parts.package, limits).map_err(FragmentError::Package)?;
     if !opened.notes.is_empty() {
         return Err(FragmentError::Damaged("a picture or a part of them is missing"));
@@ -238,25 +236,22 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Fragment, FragmentError> 
 }
 
 /// The source of the fragment at the head of `bytes`: the path of the drawing's file its shapes were copied from, `None` when it names none
-/// (a drawing never saved, a version-1 fragment, the copy a web page reads). The header, the checksum and the meta block are checked as [`decode`] checks
+/// (a drawing never saved, the copy a web page reads). The header, the checksum and the meta block are checked as [`decode`] checks
 /// them; the package is not read, since only the path is wanted. The path is never opened or resolved here.
 pub fn source_of(bytes: &[u8]) -> Result<Option<String>, FragmentError> {
     let parts = parts(bytes)?;
-    Ok(read_meta(parts.meta, parts.version)?.source)
+    Ok(read_meta(parts.meta)?.source)
 }
 
 /// The fragment at the head of `bytes` as the copy a web page reads takes it: **with no source**, the same fragment otherwise. A fragment
-/// that names none (a version-1 one) is given as it is, and a marker too.
+/// that names none is given as it is, and a marker too.
 pub fn without_source(bytes: &[u8]) -> Result<Vec<u8>, FragmentError> {
     let whole = delimited(bytes)?;
     let parts = match parts(whole) {
         Err(FragmentError::NotCarried) => return Ok(whole.to_vec()),
         other => other?,
     };
-    if parts.version < 2 {
-        return Ok(whole.to_vec());
-    }
-    let at = read_meta(parts.meta, parts.version)?.source_at;
+    let at = read_meta(parts.meta)?.source_at;
     let kept = parts.meta.get(..at).ok_or(META)?;
     if parts.meta.len().saturating_sub(at) == 4 {
         // Its length is 0 already: nothing to take out.
@@ -284,7 +279,6 @@ pub fn is_recordable(path: &str) -> bool {
 
 /// The parts of a fragment that is not a marker, its checksum checked.
 struct Parts<'a> {
-    version: u16,
     meta: &'a [u8],
     package: &'a [u8],
 }
@@ -295,7 +289,8 @@ fn parts(bytes: &[u8]) -> Result<Parts<'_>, FragmentError> {
     let header = whole.get(..HEADER_BYTES).ok_or(FragmentError::Truncated)?;
     let body = whole.get(HEADER_BYTES..).ok_or(FragmentError::Truncated)?;
     let mut fields = Take(header.get(MAGIC.len()..).unwrap_or_default());
-    let version = fields.u16().ok_or(FragmentError::Truncated)?;
+    // The version, which `delimited` has checked.
+    fields.u16().ok_or(FragmentError::Truncated)?;
     let flags = fields.u16().ok_or(FragmentError::Truncated)?;
     let meta_length = length(fields.u32().ok_or(FragmentError::Truncated)?);
     let package_length = fields.u32().ok_or(FragmentError::Truncated)?;
@@ -312,7 +307,7 @@ fn parts(bytes: &[u8]) -> Result<Parts<'_>, FragmentError> {
     }
     let meta = body.get(..meta_length).ok_or(FragmentError::Truncated)?;
     let package = body.get(meta_length..).ok_or(FragmentError::Truncated)?;
-    Ok(Parts { version, meta, package })
+    Ok(Parts { meta, package })
 }
 
 /// The bytes of `fragment`: the same fragment gives the same bytes. Refused, in words, for one a reader would refuse and for one past the limits.
@@ -397,11 +392,11 @@ struct Meta {
     entries: Vec<Entry>,
     masters: Vec<MasterIdentity>,
     source: Option<String>,
-    /// Where the source's length is in the block: its end, for version 1.
+    /// Where the source's length is in the block.
     source_at: usize,
 }
 
-fn read_meta(bytes: &[u8], version: u16) -> Result<Meta, FragmentError> {
+fn read_meta(bytes: &[u8]) -> Result<Meta, FragmentError> {
     let mut at = Take(bytes);
     let mut bounds = [0.0; 4];
     for side in &mut bounds {
@@ -451,7 +446,7 @@ fn read_meta(bytes: &[u8], version: u16) -> Result<Meta, FragmentError> {
         masters.push(MasterIdentity { id, unique_is_unique: flags & 1 != 0, base_is_unique: flags & 2 != 0 });
     }
     let source_at = bytes.len().saturating_sub(at.0.len());
-    let source = if version >= 2 { read_source(&mut at)? } else { None };
+    let source = read_source(&mut at)?;
     if !at.0.is_empty() {
         return Err(FragmentError::Unknown("more than the format says of the shapes"));
     }
@@ -525,7 +520,14 @@ fn write_meta(f: &Fragment) -> Result<Vec<u8>, FragmentError> {
 /// What a fragment must be, whoever made it: the document of a selection and nothing else, with one entry for each shape of its page and one identity for each master.
 fn check(f: &Fragment) -> Result<(), FragmentError> {
     let doc = &f.document;
-    if !doc.themes.is_empty() || !doc.parts.is_empty() || !doc.comments.is_empty() || doc.vsdx.is_some() || doc.diacraft.is_some() {
+    if !doc.themes.is_empty()
+        || !doc.parts.is_empty()
+        || !doc.comments.is_empty()
+        || !doc.validation.is_empty()
+        || !doc.shape_data_sets.is_empty()
+        || doc.vsdx.is_some()
+        || doc.diacraft.is_some()
+    {
         return Err(FragmentError::Unknown("content that a selection of shapes does not have"));
     }
     let (Some(page), 1) = (doc.pages.iter().next(), doc.pages.len()) else {

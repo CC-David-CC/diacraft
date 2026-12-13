@@ -203,6 +203,20 @@ fn every_one_dimensional_master_of_the_stencils_drops_with_no_fill() {
                 assert_eq!(pattern(&s, id), Some(1.0), "{}/{} keeps its wedge filled", st.id, master.id);
                 continue;
             }
+            // The routed dynamic connectors of five 0.2.6 stencils keep their master's fill cell (the owner's ruling of 2026-12-07, Q-CONNFILL (a), `master_line_cells::KEEPS_THE_MASTERS_FILL`):
+            // their instance reads the master's solid fill and holds no `FillPattern` of its own.
+            if crate::master_line_cells::KEEPS_THE_MASTERS_FILL.contains(&master.id) {
+                assert_eq!(pattern(&s, id), Some(1.0), "{}/{} reads the master's fill", st.id, master.id);
+                let doc = s.document().unwrap();
+                assert!(
+                    doc.shape(&doc.find_shape(Owner::Page(1), id).unwrap()).unwrap().sheet.cell("FillPattern").is_none(),
+                    "{}/{} holds no `FillPattern` of its own",
+                    st.id,
+                    master.id
+                );
+                checked += 1;
+                continue;
+            }
             assert_eq!(pattern(&s, id), Some(0.0), "{}/{} drops with `FillPattern` 0", st.id, master.id);
             let doc = s.document().unwrap();
             // A one-dimensional group's look is its members', which are two-dimensional faces with fills of their own (GEN-1D-2): No Fill is the line's.
@@ -285,9 +299,20 @@ fn every_connector_master_has_no_fill_and_a_dropped_instances_hollow_end_draws_e
                 continue;
             }
             let in_doc = u32::try_from(made["master"].as_u64().unwrap()).unwrap();
-            assert_eq!(pattern(&s, id), Some(0.0), "{what}: the instance has No Fill");
-            // 0.2.6's drop rule gives the instance No Fill of its own over a master that holds another fill (`master_line_cells::OWN_NO_FILL`); every other reads the master's.
-            if !crate::master_line_cells::OWN_NO_FILL.contains(&master.id) {
+            // The routed dynamic connectors of five 0.2.6 stencils keep their master's fill cell (the owner's ruling of 2026-12-07, Q-CONNFILL (a), `master_line_cells::KEEPS_THE_MASTERS_FILL`).
+            if crate::master_line_cells::KEEPS_THE_MASTERS_FILL.contains(&master.id) {
+                assert_eq!(master_pattern(&s, in_doc), Some(1.0), "{what}: the master holds `FillPattern` 1");
+                assert_eq!(pattern(&s, id), Some(1.0), "{what}: the instance reads the master's fill");
+                let doc = s.document().unwrap();
+                assert!(
+                    doc.shape(&doc.find_shape(Owner::Page(1), id).unwrap()).unwrap().sheet.cell("FillPattern").is_none(),
+                    "{what}: and holds none of its own"
+                );
+            } else if crate::master_line_cells::OWN_NO_FILL.contains(&master.id) {
+                // 0.2.6's drop rule gives the instance No Fill of its own over a master that holds another fill.
+                assert_eq!(pattern(&s, id), Some(0.0), "{what}: the instance has No Fill of its own");
+            } else {
+                assert_eq!(pattern(&s, id), Some(0.0), "{what}: the instance has No Fill");
                 assert_eq!(master_pattern(&s, in_doc), Some(0.0), "{what}: the master's own `FillPattern` is 0");
                 let doc = s.document().unwrap();
                 assert!(
@@ -337,7 +362,7 @@ fn a_connector_made_in_each_template_has_no_fill_and_keeps_it_when_a_theme_is_ap
         run(&mut s, "file.new", json!({"template": template}));
         // A template drawn to scale (the floor plans' 1:25 to 1:100, listed ships their stencils) is given 1:1, so that the boxes and the end are the sizes the look is
         // read at: the fill is the template's styles', whatever its scale.
-        run(&mut s, "page.scale", json!({"page": 1, "paper": 1.0, "drawing": 1.0}));
+        run(&mut s, "page.scale", json!({"page": 1, "paper": 1.0, "paper_unit": "in", "drawing": 1.0, "drawing_unit": "in"}));
         let boxes = two_boxes(&mut s);
         // The Organization Chart template seeds a chart whose positions are groups, whose members take the `ID`s after theirs: the boxes' own are used there.
         let [a, b] = if template.starts_with("organization_chart") { boxes } else { [1, 2] };

@@ -41,6 +41,13 @@ impl IconFormat {
         }
     }
 
+    /// The format [`IconFormat::word`] writes as `word`.
+    pub(super) fn from_word(word: &str) -> Option<IconFormat> {
+        [IconFormat::Ico, IconFormat::Png, IconFormat::Bmp, IconFormat::Gif, IconFormat::Jpeg, IconFormat::Emf, IconFormat::Wmf, IconFormat::Unknown]
+            .into_iter()
+            .find(|format| format.word() == word)
+    }
+
     fn of(head: &[u8]) -> IconFormat {
         if head.starts_with(&[0, 0, 1, 0]) {
             IconFormat::Ico

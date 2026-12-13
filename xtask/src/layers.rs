@@ -46,6 +46,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("metafile", Class::Standalone),
     ("dxf", Class::Standalone),
     ("data", Class::Standalone),
+    // The one sort of the lists that are not hot: any crate may use it, and it uses none, so the web module holds one copy of the standard sort for them.
+    ("sort", Class::Standalone),
     // The person's settings: `config.toml` through craft-settings and the files beside it, bounded and named. Below the engine so that its hostile-input parts have a fuzz
     // target of their own, and the engine, the window and the command line reach it through one crate.
     ("prefs", Class::Standalone),
@@ -80,6 +82,7 @@ pub const TABLE: &[(&str, Class)] = &[
     // (layer 1) through the container (layer 0, standalone: the bounded XML tree and the bounded inflate), and never uses `vsdx`, `odg` or `native`, crates of its own layer: no chain
     // inside the layer. Import only: the engine opens these files, and nothing writes them.
     ("mxfile", Class::Layer(3)),
+    ("scenejson", Class::Layer(3)),
     ("vsd", Class::Layer(3)),
     ("vdx", Class::Layer(3)),
     ("svg", Class::Layer(3)),
@@ -100,6 +103,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("diacraft", Class::Exempt),
     ("cli", Class::Exempt),
     ("web", Class::Exempt),
+    // The generator of the pre-built stencil files: a build tool that `cargo xtask stencils` runs, never shipped.
+    ("stencil-gen", Class::Exempt),
     ("xtask", Class::Exempt),
 ];
 

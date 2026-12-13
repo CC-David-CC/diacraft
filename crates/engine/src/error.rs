@@ -34,6 +34,14 @@ pub enum EngineError {
     /// for a person, and not the path.
     #[error("`{cmd}` failed: {msg}")]
     MacrosNotAllowed { cmd: String, msg: String },
+    /// A built-in stencil's master could not be had: its folder or file is missing, the file is not the one this build was made with, or there is not enough memory.
+    /// Nothing was changed. `stencil` is the stencil's id and `msg` the words a person reads, the stencil's title first.
+    #[error("`{cmd}` failed (stencil_unavailable): {msg}")]
+    StencilUnavailable { cmd: String, stencil: String, msg: String },
+    /// A built-in stencil's master is needed and the stencil's file has not come yet (the browser fetches it). Nothing was changed, and the store noted the request: a
+    /// frontend that fetches the file runs the command again when it has come. `stencil` is the stencil's id and `msg` says in words that it is not loaded yet.
+    #[error("`{cmd}` failed (not_loaded): {msg}")]
+    NotLoaded { cmd: String, stencil: String, msg: String },
     /// A bug: the command panicked or broke an engine rule. The session was put back as it was.
     #[error("internal error in `{cmd}`: {msg} (the document was left as it was before; please report this bug)")]
     Internal { cmd: String, msg: String },
@@ -89,6 +97,14 @@ pub(crate) fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
 
 pub(crate) fn failed(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::Failed { cmd: cmd.to_owned(), msg: msg.into() }
+}
+
+pub(crate) fn stencil_unavailable(cmd: &str, stencil: &str, msg: impl Into<String>) -> EngineError {
+    EngineError::StencilUnavailable { cmd: cmd.to_owned(), stencil: stencil.to_owned(), msg: msg.into() }
+}
+
+pub(crate) fn not_loaded(cmd: &str, stencil: &str, msg: impl Into<String>) -> EngineError {
+    EngineError::NotLoaded { cmd: cmd.to_owned(), stencil: stencil.to_owned(), msg: msg.into() }
 }
 
 pub(crate) fn cannot_open(cmd: &str, problem: OpenProblem, msg: impl Into<String>) -> EngineError {

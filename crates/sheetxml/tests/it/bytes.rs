@@ -12,13 +12,18 @@ fn taken(n: u64) -> u64 {
     n + n.div_ceil(8) * price::MODEL_MARGIN_EIGHTHS
 }
 
+/// What the order of a place of `n` cells costs the first time a reader meets it: its list and its entry in the table of orders.
+fn order(n: usize) -> u64 {
+    taken(price::order_list_bytes(n) + price::ORDER_ENTRY_BYTES)
+}
+
 #[test]
 fn a_reader_without_a_byte_budget_has_none_and_counts_what_it_would_have_charged() {
     let read = read(r#"<PageSheet><Cell N="Qz" V="1"/></PageSheet>"#);
     let stats = read.reader.stats();
     assert_eq!(read.reader.bytes_left(), u64::MAX);
-    // The leaf of the map, the name (`Qz` is no name of the catalogue) and the value.
-    assert_eq!(stats.bytes, taken(cell_node_bytes(0) + arc_str(2) + arc_str(1)));
+    // The leaf of the map, the name (`Qz` is no name of the catalogue) and the value, and the order of the sheet's one cell.
+    assert_eq!(stats.bytes, taken(cell_node_bytes(0) + arc_str(2) + arc_str(1)) + order(1));
     assert_eq!(stats.bytes_peak, stats.bytes);
 }
 
@@ -89,7 +94,8 @@ fn the_charges_of_a_cell_a_row_a_section_and_kept_markup_are_counted() {
     let element = taken(push_bytes(0, PLACED_BYTES) + arc_str(1));
     let comment = taken(push_bytes(1, PLACED_BYTES) + arc_str(1));
     let instruction = taken(push_bytes(2, PLACED_BYTES) + arc_str(1) + arc_str(1));
-    assert_eq!(read.reader.stats().bytes, section + row + cell + element + comment + instruction);
+    // The row's one cell has an order of its own; the sheet and the section hold no cell of their own.
+    assert_eq!(read.reader.stats().bytes, section + row + cell + element + comment + instruction + order(1));
 }
 
 #[test]
@@ -99,9 +105,9 @@ fn a_formula_the_byte_budget_cannot_afford_is_kept_as_text_and_the_sheet_is_read
     let nodes = free.reader.stats().formula_nodes as u64;
     assert!(nodes >= 9, "{nodes}");
     let cell_only = taken(cell_node_bytes(0) + arc_str(2) + arc_str(1) + FORMULA_BYTES + arc_str(17) + price::heap(17));
-    assert_eq!(free.reader.stats().bytes, cell_only + taken(nodes * FORMULA_NODE_BYTES));
+    assert_eq!(free.reader.stats().bytes, cell_only + order(1) + taken(nodes * FORMULA_NODE_BYTES));
     // A budget with room for the cell and four nodes: the parser is given four nodes to make, cannot make nine, and the formula is kept as its text.
-    let budget = cell_only + taken(4 * FORMULA_NODE_BYTES);
+    let budget = cell_only + order(1) + taken(4 * FORMULA_NODE_BYTES);
     let el = parse(xml);
     let sc = diacraft_sheetxml::Scope::<Main>::empty().enter(&el);
     let mut reader = SheetReader::new(BIG).with_bytes(budget);
@@ -113,7 +119,7 @@ fn a_formula_the_byte_budget_cannot_afford_is_kept_as_text_and_the_sheet_is_read
     assert_eq!(sheet.cell("Qz").unwrap().formula.text(), Some("1+2+3+4+5+6+7+8+9"));
     assert_eq!(reader.stats().formula_nodes, 0);
     assert_eq!(warnings.formula_errors.get("too_many_nodes"), Some(&1));
-    assert_eq!(reader.stats().bytes, cell_only);
+    assert_eq!(reader.stats().bytes, cell_only + order(1));
 }
 
 #[test]
@@ -153,15 +159,15 @@ fn the_table_of_repeated_words_holds_four_thousand_and_ninety_six_and_a_word_pas
         reader.stats().bytes - before
     };
     let (cell, word) = (cell_node_bytes(0) + arc_str(2), arc_str(3));
-    // With 4,095 words held the table has room for one more: the word is charged its own bytes and its entry in the table.
+    // With 4,095 words held the table has room for one more: the word is charged its own bytes and its entry in the table, and the sheet's order, which no sheet before had.
     let mut reader = SheetReader::new(BIG);
     read_through(&mut reader, &format!("<PageSheet>{}</PageSheet>", words(4_095)));
-    assert_eq!(next(&mut reader), taken(cell + word + price::INTERN_ENTRY_BYTES));
+    assert_eq!(next(&mut reader), taken(cell + word + price::INTERN_ENTRY_BYTES) + order(1));
     // With 4,096 held (that word was the last the table took) it is full: a word past it is charged its bytes alone, and so is the next.
     assert_eq!(next(&mut reader), taken(cell_node_bytes(0) + price::cell_floor(2)) + taken(0), "the word is held now");
     let mut full = SheetReader::new(BIG);
     read_through(&mut full, &format!("<PageSheet>{}</PageSheet>", words(4_096)));
-    assert_eq!(next(&mut full), taken(cell + word));
+    assert_eq!(next(&mut full), taken(cell + word) + order(1));
 }
 
 #[test]
@@ -182,6 +188,8 @@ fn a_word_of_thirty_two_bytes_is_held_once_and_one_of_thirty_three_is_not_held_a
     let (short, long) = ("s".repeat(32), "l".repeat(33));
     // A cell that says a word already held holds a name and nothing else: the engine's count of its element and its two characters.
     let again = taken(cell_node_bytes(0) + price::cell_floor(2));
-    assert_eq!(cost(&short, 3), [taken(cell + arc_str(32) + price::INTERN_ENTRY_BYTES), again, again], "the 32 bytes are held");
-    assert_eq!(cost(&long, 3), [taken(cell + arc_str(33)); 3], "the 33 bytes are not, and each cell holds its own");
+    assert_eq!(cost(&short, 3), [taken(cell + arc_str(32) + price::INTERN_ENTRY_BYTES) + order(1), again, again], "the 32 bytes are held");
+    // The order of the sheet is made once and shared by the two that follow.
+    let each = taken(cell + arc_str(33));
+    assert_eq!(cost(&long, 3), [each + order(1), each, each], "the 33 bytes are not, and each cell holds its own");
 }

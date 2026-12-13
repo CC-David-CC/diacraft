@@ -1,7 +1,7 @@
 //! Paste as Hyperlink's side of the engine (
 //! vector V11): `edit.paste_hyperlink` makes one text shape with one hyperlink in one undo step, the address Paste as Hyperlink takes from text, and a copy
-//! that names its drawing's file in the shapes format (fragment version 2) while version 1 is still pasted. Numbers are paper inches on the fixtures' US
-//! landscape page (11 by 8.5 in).
+//! that names its drawing's file in the shapes format (fragment version 2); version 1 is refused. Numbers are paper inches on the fixtures' US landscape
+//! page (11 by 8.5 in).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -235,30 +235,28 @@ fn build(version: u16, meta: &[u8], package: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A version-1 fragment of two rectangles, as 0.2.6 builds before the bump wrote it, still pastes both; a version-2 one with a path length of 0
-/// too; a version-3 one is refused in words that a newer DiaCraft copied it, and one whose path length passes its meta block is refused; neither changes
-/// anything.
+/// A version-2 fragment of two rectangles with a path length of 0 pastes both. A version-1 one (which only builds of 0.2.6 before its release wrote),
+/// a version-3 one (refused in words that a newer DiaCraft copied it) and one whose path length passes its meta block are refused, and none changes anything.
 #[test]
-fn version_one_still_pastes_and_a_newer_or_hostile_fragment_changes_nothing() {
+fn an_older_a_newer_or_a_hostile_fragment_changes_nothing() {
     let mut source = blank_session();
     drop_rectangles(&mut source);
     run(&mut source, "edit.copy", json!({"ids": [1, 2]}));
     let two = source.clipboard_fragment().unwrap().unwrap().fragment;
     let (meta, package) = split(&two);
     assert_eq!(&meta[meta.len() - 4..], &[0, 0, 0, 0], "a drawing never saved: a path length of 0");
+    let mut s = blank_session();
+    s.receive_clipboard(ClipboardOffer::Shapes(&two)).unwrap_or_else(|e| panic!("version 2 with no path: {e}"));
+    assert_eq!(s.clipboard().unwrap().source(), None);
+    assert_eq!(ids(&run(&mut s, "edit.paste", json!({}))).len(), 2, "both rectangles");
     let one = build(1, &meta[..meta.len() - 4], &package);
-    for (what, bytes) in [("version 1", &one), ("version 2 with no path", &two)] {
-        let mut s = blank_session();
-        s.receive_clipboard(ClipboardOffer::Shapes(bytes)).unwrap_or_else(|e| panic!("{what}: {e}"));
-        assert_eq!(s.clipboard().unwrap().source(), None, "{what}");
-        assert_eq!(ids(&run(&mut s, "edit.paste", json!({}))).len(), 2, "{what}: both rectangles");
-    }
     let three = build(3, &meta, &package);
     let mut past = meta[..meta.len() - 4].to_vec();
     past.extend_from_slice(&1_000_u32.to_le_bytes());
     past.extend_from_slice(b"/home/a/plan.diacraft");
     let hostile = build(2, &past, &package);
-    for (what, bytes, says) in [("version 3", &three, "newer DiaCraft"), ("a path past its block", &hostile, "path")] {
+    for (what, bytes, says) in [("version 1", &one, "version"), ("version 3", &three, "newer DiaCraft"), ("a path past its block", &hostile, "path")]
+    {
         let mut s = blank_session();
         let before = snapshot(&s);
         let refused = s.receive_clipboard(ClipboardOffer::Shapes(bytes)).expect_err(what).to_string();

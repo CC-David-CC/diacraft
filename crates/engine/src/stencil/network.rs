@@ -4,7 +4,7 @@
 //!
 //! **The spec's masters** are drawn by the Network family (`family_network.rs`): their descriptors are below, with the identities the first batch gave the eight it already had (Router,
 //! Switch, Firewall, Wireless access point, Modem, Ethernet, Ring network, Comm-link), so a drawing that holds one of them keeps it, and new ordinals for the rest. Server, Printer, Telephone,
-//! Mobile Phone (as Smart phone) and User move here from Computers and Devices: their old ids find these masters.
+//! Mobile Phone (as Smart phone) and User came here from Computers and Devices; their old ids and the old name Mobile Phone find nothing.
 //!
 //! **DiaCraft's own four.** Each device is a pictogram of rectangles, circles, arcs and strokes made by the functions of [`glyphs`], with the label under it ([`kit::LABEL_BELOW`]). The
 //! Network Link is an ordinary connector with no ends, in a solid right-angle route.

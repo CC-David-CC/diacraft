@@ -9,13 +9,13 @@ use std::sync::Arc;
 use diacraft_container::XmlLimits;
 use diacraft_container::xml::{El, Node, parse_with};
 use diacraft_doc::{
-    Connects, ForeignData, Kept, Master, Media, Passthrough, RawAttrs, RawElement, RawNode, Shape, ShapeList, ShapeType, SnapWords, Text, TextPart,
+    Connects, ForeignData, Kept, Master, Media, Passthrough, RawAttrs, RawElement, RawNode, Shape, ShapeList, ShapeType, Text, TextPart,
 };
 use diacraft_odg::{Limits, read};
 
 use crate::docfile::{a_master, base, body_shape};
 use crate::docfile_cost::{file_of, package_with};
-use crate::write_core::{open_bytes, part_bytes, real};
+use crate::write_core::{part_bytes, real};
 
 const PATH: &str = "DiaCraft/document.xml";
 const NS: &str = "urn:app.diacraft:extension";
@@ -212,34 +212,17 @@ fn a_document_file_nested_to_the_parsers_ceiling_is_read_and_one_level_more_is_l
     assert_eq!(report.warning_counts.keys().copied().collect::<Vec<_>>(), ["diacraft_file_unreadable"], "one level more is left unread");
 }
 
-/// A file of the old version (`1`, which the build before the codec wrote and no release shipped) is kept as it is and not read: the masters it holds are the old
-/// element's, which this reader would read as other things. A person is told, in words that name both versions.
+/// A file of a lower version (`1`, which only builds before the first release wrote) is no case of its own: it is read as a file of any other version,
+/// for the names this build knows, with one note, and an unedited save gives it back byte for byte.
 #[test]
-fn a_document_file_of_the_old_version_is_kept_and_not_read() {
-    let old = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><diacraft:document xmlns:diacraft="{NS}" version="1"><diacraft:words glue="9"/><diacraft:master id="7" name="Old"><diacraft:sheet/><diacraft:shapes><diacraft:shape id="1"><diacraft:sheet/></diacraft:shape></diacraft:shapes><diacraft:connects/></diacraft:master><diacraft:theme part="t">QUJD</diacraft:theme></diacraft:document>"#
-    );
+fn a_document_file_of_a_lower_version_is_read_for_the_names_it_knows() {
+    let old = format!(r#"<diacraft:document xmlns:diacraft="{NS}" version="1"><diacraft:words glue="9"/></diacraft:document>"#);
     let bytes = package_with(&old);
     let (doc, report) = read(&bytes, &Limits::default()).unwrap();
-    assert!(doc.masters.is_empty() && doc.themes.is_empty(), "nothing of the old file is read");
-    assert_eq!(doc.snap_words(), SnapWords::default());
-    assert_eq!(report.warning_counts.keys().copied().collect::<Vec<_>>(), ["diacraft_file_old"], "{:?}", report.warnings);
-    let words = report.warnings.first().cloned().unwrap_or_default();
-    assert!(words.contains("version 1") && words.contains("version 2") && words.contains("kept"), "{words}");
-    // Kept: a save that changes nothing is the file, byte for byte.
+    assert_eq!(doc.snap_words().glue.as_deref(), Some("9"));
+    assert_eq!(report.warning_counts.keys().copied().collect::<Vec<_>>(), ["diacraft_version"], "{:?}", report.warnings);
     let saved = real(&doc, &bytes, &report.index).unwrap();
     assert!(!saved.edited && saved.bytes == bytes, "an unedited save keeps the file");
-    assert!(part_text(&saved.bytes).contains("Old"), "with the old master in it");
-    // A change the file carries writes it again, as the version this build writes: what the old file held was never read, so none of it is in the new one.
-    let mut o = open_bytes(bytes.clone());
-    o.doc.set_snap_words(&SnapWords { snap: Some(Arc::from("65845")), ..SnapWords::default() });
-    let saved = real(&o.doc, &o.bytes, &o.index).unwrap_or_else(|e| panic!("not saved: {e}"));
-    assert!(saved.edited);
-    let file = part_text(&saved.bytes);
-    assert!(file.contains(r#"version="2""#) && !file.contains("Old") && file.contains(r#"snap="65845""#), "{file}");
-    let (again, report) = read(&saved.bytes, &Limits::default()).unwrap();
-    assert!(report.warning_counts.is_empty(), "{:?}", report.warning_counts);
-    assert_eq!(again.snap_words().snap.as_deref(), Some("65845"));
 }
 
 /// A document file of a newer version is read for the names this build knows, as it was.

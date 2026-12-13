@@ -42,11 +42,11 @@ fn undo_redo_restore_pages() {
 fn undo_and_redo_report_the_step_and_move_the_revision() {
     let mut s = session_with_history();
     let revision = s.revision();
-    assert_eq!(run(&mut s, "edit.undo", json!({})), json!({"label": "Add page"}));
+    assert_eq!(run(&mut s, "edit.undo", json!({})), json!({"label": "New Page"}));
     assert_eq!(s.revision(), revision + 1);
-    assert_eq!(s.history().unwrap().next_redo_label(), Some("Add page"));
+    assert_eq!(s.history().unwrap().next_redo_label(), Some("New Page"));
     assert_eq!(s.history().unwrap().next_undo_label(), Some("Rename page"));
-    assert_eq!(run(&mut s, "edit.redo", json!({})), json!({"label": "Add page"}));
+    assert_eq!(run(&mut s, "edit.redo", json!({})), json!({"label": "New Page"}));
     assert_eq!(s.revision(), revision + 2);
 }
 

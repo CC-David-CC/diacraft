@@ -354,9 +354,10 @@ fn the_mark_of_a_master_row_with_no_page_sheet_is_no_content_once_the_sheet_hold
     assert_eq!(said(&empty, &after).0, vec![(Class::KeptData, 1)]);
 }
 
-/// A drawing whose root style is the one an earlier build made: `No Style` with a `Character` row 0 of a size and a colour, and nothing else.
-fn with_an_earlier_root() -> Document {
+/// A drawing that came from no VSDX package whose root style states few text cells: `No Style` with a `Character` row 0 of a size and a colour, and nothing else.
+fn with_a_sparse_root() -> Document {
     let mut doc = base();
+    doc.parts = Default::default();
     let root = Arc::make_mut(doc.styles.get_mut(0).unwrap());
     root.name_u = Some(Arc::from("No Style"));
     let mut sheet = diacraft_doc::Sheet::default();
@@ -375,15 +376,15 @@ fn root_paragraph(doc: &mut Document, name: &str, value: &str) {
 }
 
 /// **What the root of a drawing of DiaCraft's own states where nothing says is no difference**: a file may hold the cells a writer gave the root while the drawing
-/// that was saved holds the root as it was. Another value than the assumed one is a difference, and so is a cell added to the root of a drawing that came from another program's file.
+/// that was saved holds the root as it was. Another value than the assumed one is a difference, and so is a cell added to the root of a drawing that came from a VSDX package.
 #[test]
 fn what_a_writer_states_for_a_root_of_diacrafts_own_is_no_difference() {
-    let before = with_an_earlier_root();
+    let before = with_a_sparse_root();
     let after = damaged(&before, |doc| root_paragraph(doc, "HorzAlign", "1"));
     assert_eq!(said(&before, &after), (vec![], false));
     let after = damaged(&before, |doc| root_paragraph(doc, "HorzAlign", "2"));
     assert_eq!(said(&before, &after).0, vec![(Class::TextFormatting, 1)]);
-    let mut foreign = base();
+    let mut foreign = with_a_sparse_root();
     foreign.parts.push(part("/themes/theme9.xml", PartRole::Other, b"<x/>"));
     let after = damaged(&foreign, |doc| root_paragraph(doc, "HorzAlign", "1"));
     assert_eq!(said(&foreign, &after).0, vec![(Class::TextFormatting, 1)]);
@@ -969,7 +970,7 @@ fn a_check_that_cannot_finish_says_so_with_the_reason() {
 
 #[test]
 fn a_file_that_does_not_read_back_is_a_check_that_could_not_finish() {
-    let outcome = check_odg(&base(), b"this is no package", false);
+    let outcome = check_odg(&base(), b"this is no package", false, (&Default::default(), &Default::default()));
     match outcome {
         Outcome::Unchecked(why) => assert!(why.starts_with("the file does not read back (") && !why.contains("no package"), "{why}"),
         other => panic!("{other:?}"),

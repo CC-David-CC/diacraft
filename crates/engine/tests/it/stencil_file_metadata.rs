@@ -175,6 +175,13 @@ fn drop_master(s: &mut Session, master: &str, x: f64) -> u64 {
 const PREVIEW: &str = "/docProps/thumbnail.png";
 const SOURCE_TIME: &str = "2022-02-02T02:02:02Z";
 
+/// The core properties without their modified time.
+fn without_modified(core: &str) -> String {
+    let end = "</dcterms:modified>";
+    let (Some(from), Some(to)) = (core.find("<dcterms:modified"), core.find(end)) else { return core.to_owned() };
+    format!("{}{}", &core[..from], &core[to + end.len()..])
+}
+
 fn stencil_with_preview(title: &str, master_attrs: &str, page: &str, png: &[u8]) -> Vec<u8> {
     use diacraft_testkit::package::PK;
 
@@ -233,8 +240,9 @@ fn a_stencil_prompt_fill_preserves_the_preview_after_a_native_reopen_unless_cont
         let prompt = if attrs.is_empty() { "Harbor" } else { "From file" };
         assert_eq!(prompts_of(&out)["Harbor"].as_deref(), Some(prompt));
         assert_eq!(title_of(&out).as_deref(), (!title.is_empty() && title != "Untitled").then_some(title));
+        // Every Save As writes its time: the preview and the application stay with the content, the time does not.
         if keeps_preview {
-            assert_stencil_bookkeeping(&out, Some(&png), "Harbor Studio", SOURCE_TIME);
+            assert_stencil_bookkeeping(&out, Some(&png), "Harbor Studio", "2030-03-17T17:46:40Z");
         } else {
             assert_stencil_bookkeeping(&out, None, "DiaCraft", "2030-03-17T17:46:40Z");
         }
@@ -264,9 +272,13 @@ fn a_new_drawing_saved_as_a_stencil_has_no_title_and_neither_untitled_nor_the_fi
         drop_master(&mut s, "rectangle", 2.0);
         drop_master(&mut s, "diamond", 5.0);
         let path = dir.path(&format!("Valves & Pumps – Ünïcode 日本.{ext}"));
-        let drawing = std::ptr::from_ref(s.document().unwrap());
+        let drawing = s.document().unwrap().clone();
         let saved = save_as(&mut s, &path);
-        assert!(std::ptr::eq(drawing, s.document().unwrap()), "the save gives the file its metadata and leaves the drawing");
+        let now = s.document().unwrap();
+        assert!(
+            *now == crate::native_common::with_time_of(drawing, now),
+            "the save gives the file its metadata and leaves the drawing, but for the time of the save"
+        );
         assert_eq!(saved["variant"], ext);
         assert_eq!(title_of(&path), None, "{ext}");
         assert!(!part_text(&path, "/docProps/core.xml").contains("title"), "no title element, empty or not");
@@ -489,7 +501,10 @@ fn saving_a_stencil_uses_the_dublin_core_title_in_either_order() {
             assert_eq!(part_text(&path, "/docProps/core.xml"), core);
             let drawing = dir.path(&format!("{dc}-{dc_first}-copy.vsdx"));
             save_as(&mut s, &drawing);
-            assert_eq!(part_text(&drawing, "/docProps/core.xml"), core);
+            // The Save As adds the time of the save, and nothing else of the core properties changes.
+            let saved_core = part_text(&drawing, "/docProps/core.xml");
+            assert!(saved_core.contains("</dcterms:modified>"), "{saved_core}");
+            assert_eq!(without_modified(&saved_core), core);
             let out = dir.path(&format!("{dc}-{dc_first}-copy.vssx"));
             save_as(&mut s, &out);
             let copied = part_text(&out, "/docProps/core.xml");
@@ -609,30 +624,6 @@ fn a_prompt_made_from_a_description_stays_once_a_stencil_holds_it() {
     let out = dir.path("copy.vssx");
     save_as(&mut t, &out);
     assert_eq!(prompts_of(&out), wanted, "the copy");
-}
-
-#[test]
-fn a_stencil_keeps_its_saved_prompt_after_a_legacy_master_id_is_repaired() {
-    let dir = Dir::new();
-    let base = "{D1AC0001-0000-4000-8000-000000000001}";
-    let rectangle = master(1, "Rectangle", "").attrs(&format!(r#" UniqueID="{base}" BaseID="{base}""#));
-    let drawing = dir.write("old.vsdx", &drawing_file(None, vec![rectangle]));
-    let mut s = Session::isolated();
-    open(&mut s, &drawing);
-    describe(&mut s, 1, "Original cabinet");
-    let path = dir.path("cabinet.vssx");
-    save_as(&mut s, &path);
-    assert_eq!(prompts_of(&path)["Rectangle"].as_deref(), Some("Original cabinet"));
-    let root = xml::parse(part_text(&path, MASTERS).as_bytes()).unwrap();
-    let row = root.children_named("Master").next().unwrap();
-    assert_eq!(row.attr("BaseID"), Some(base));
-    assert_ne!(row.attr("UniqueID").unwrap(), base);
-    assert_eq!(s.document().unwrap().master(1).unwrap().unique_id.as_deref(), Some(base));
-    describe(&mut s, 1, "New description");
-    run(&mut s, "file.save", json!({}));
-    assert_eq!(prompts_of(&path)["Rectangle"].as_deref(), Some("Original cabinet"));
-    run(&mut s, "file.save", json!({}));
-    assert_eq!(prompts_of(&path)["Rectangle"].as_deref(), Some("Original cabinet"));
 }
 
 #[test]

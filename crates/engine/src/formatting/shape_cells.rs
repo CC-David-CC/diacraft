@@ -161,7 +161,10 @@ pub fn format_shapes(doc: &mut Document, page: u32, ids: &[u32], format: &ShapeF
             if let Some(key) = key {
                 let spec =
                     crate::stencil::find_master(key).ok_or_else(|| Problem::bad(format!("no built-in master `{}`", crate::error::shown(key))))?;
-                let id = crate::stencil::ensure_master(doc, spec).map_err(|e| Problem::failed(format!("the pattern's master: {e}")))?;
+                let id = crate::stencil::ensure_master(doc, spec).map_err(|e| {
+                    let problem = Problem::from(e);
+                    Problem { message: format!("the pattern's master: {}", problem.message), ..problem }
+                })?;
                 *slot = line_styles::build::use_formula(doc, id);
                 if slot.is_none() {
                     return Err(Problem::failed("the pattern's master has no name to use"));

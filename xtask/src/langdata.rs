@@ -6,8 +6,9 @@
 //!   The generator reads the file's own tables (`ILCID_POSIX_ELEMENT_ARRAY` and `ILCID_POSIX_SUBTABLE`, in the order of `gPosixIDmap`) and the way ICU reads them
 //!   (`uprv_convertToPosix` and `uprv_convertToLCID`), and writes `lcid.rs`.
 //! * **Unicode CLDR's JSON** (`cldr-localenames-full`, `cldr-misc-full`, `cldr-core`) gives the English names of languages, scripts and regions (`names.rs`), each
-//!   language's quotation marks (`quotes.rs`) and its likely script (`scripts.rs`). The release is the one craft-i18n's data was generated from
-//!   (`crates/i18n/data/source.txt` of the craft-libs revision DiaCraft pins; `--i18n-source` checks it), so that the two never disagree.
+//!   language's quotation marks (`quotes.rs`) and its likely script (`scripts.rs`), and the day each region's week begins on (`weekdays.rs`, from the supplemental
+//!   week data). The release is the one craft-i18n's data was generated from (`crates/i18n/data/source.txt` of the craft-libs revision DiaCraft pins; `--i18n-source`
+//!   checks it), so that the two never disagree.
 //!
 //! The generator fetches nothing: `--cldr` and `--icu` name folders the person made (docs/development.md), and each is checked before it is read: the CLDR version and
 //! licence from `cldr-core/package.json`, the ICU licence from its `LICENSE`, and `locmap.cpp` by its SHA-256. The output is deterministic (sorted maps, no hash order,
@@ -64,20 +65,32 @@ const MAX_LANGUAGE_ID: u32 = 0xFFFF;
 const LANGUAGE_LCID_MACRO: &str = "#define LANGUAGE_LCID(hostID) (uint16_t)(0x03FF & hostID)";
 /// The ids of ICU's table that name no language: the root and the invariant locale (`en_US_POSIX`, kept for round trips).
 const NO_LANGUAGE_IDS: [&str; 2] = ["root", "en_US_POSIX"];
+/// CLDR's code for the world: the region whose first day stands for every region the week data does not list.
+const WORLD_REGION: &str = "001";
+/// The days as CLDR's week data writes them, and the variants of `lang::Weekday` they are.
+const DAYS: [(&str, &str); 7] =
+    [("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"), ("thu", "Thursday"), ("fri", "Friday"), ("sat", "Saturday"), ("sun", "Sunday")];
 
-/// The four generated files, as text.
+/// The five generated files, as text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Files {
     pub lcid: String,
     pub names: String,
     pub quotes: String,
     pub scripts: String,
+    pub weekdays: String,
 }
 
 impl Files {
     /// The files with their names, in the order they are written and reported.
-    pub fn named(&self) -> [(&'static str, &str); 4] {
-        [("lcid.rs", &self.lcid), ("names.rs", &self.names), ("quotes.rs", &self.quotes), ("scripts.rs", &self.scripts)]
+    pub fn named(&self) -> [(&'static str, &str); 5] {
+        [
+            ("lcid.rs", &self.lcid),
+            ("names.rs", &self.names),
+            ("quotes.rs", &self.quotes),
+            ("scripts.rs", &self.scripts),
+            ("weekdays.rs", &self.weekdays),
+        ]
     }
 }
 
@@ -112,7 +125,7 @@ fn parse_args(args: &[&str]) -> Result<Options, String> {
     Ok(Options { cldr, icu, i18n_source, check })
 }
 
-/// `cargo xtask langdata`: writes the four tables of `diacraft_doc::lang` under `root`, or with `--check` says whether they are what the sources give.
+/// `cargo xtask langdata`: writes the five tables of `diacraft_doc::lang` under `root`, or with `--check` says whether they are what the sources give.
 pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     run_with(root, args, &PINS)
 }
@@ -141,7 +154,7 @@ pub fn run_with(root: &Path, args: &[&str], pins: &Pins) -> Result<(), String> {
                 stale.join(", ")
             ));
         }
-        println!("langdata: the four tables are what the sources give (CLDR {}, ICU {})", pins.cldr_release, pins.icu_release);
+        println!("langdata: the five tables are what the sources give (CLDR {}, ICU {})", pins.cldr_release, pins.icu_release);
         return Ok(());
     }
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -269,6 +282,8 @@ struct Cldr {
     names: Names,
     /// `likelySubtags.json`: a tag to its likely full form.
     likely: BTreeMap<String, String>,
+    /// `weekData.json`: a region to the day its week begins on, as a variant of `lang::Weekday`.
+    first_days: BTreeMap<String, &'static str>,
     /// Each locale of `cldr-misc-full` with its resolved marks, in canonical case. The root (`und`) is apart.
     marks: BTreeMap<String, [String; 4]>,
     root: [String; 4],
@@ -343,6 +358,24 @@ fn read_likely(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     string_map(&path, &read_json(&path)?, &["supplemental", "likelySubtags"])
 }
 
+/// The `firstDay` of `weekData.json`: each region with the day its week begins on. Only regions are here: CLDR's alternates (`GB-alt-variant`) are not.
+fn read_first_days(dir: &Path) -> Result<BTreeMap<String, &'static str>, String> {
+    let path = dir.join("cldr-core/supplemental/weekData.json");
+    let days = string_map(&path, &read_json(&path)?, &["supplemental", "weekData", "firstDay"])?;
+    let mut rows = BTreeMap::new();
+    for (region, day) in days.into_iter().filter(|(region, _)| is_region(region)) {
+        let variant = DAYS
+            .iter()
+            .find_map(|&(name, variant)| (name == day).then_some(variant))
+            .ok_or_else(|| format!("{}: region `{region}`: `{day}` is no day of the week", path.display()))?;
+        rows.insert(region, variant);
+    }
+    if !rows.contains_key(WORLD_REGION) {
+        return Err(format!("{}: no `{WORLD_REGION}`, the world's first day, which a region the data does not list has", path.display()));
+    }
+    Ok(rows)
+}
+
 /// Each locale of `cldr-misc-full` with its marks, and the root's.
 type MarksRead = (BTreeMap<String, [String; 4]>, [String; 4]);
 
@@ -387,7 +420,7 @@ fn marks_of(path: &Path, value: &Value, locale: &str) -> Result<[String; 4], Str
 fn read_cldr(dir: &Path, pins: &Pins) -> Result<Cldr, String> {
     check_cldr_source(dir, pins)?;
     let (marks, root) = read_marks(dir)?;
-    Ok(Cldr { names: read_names(dir)?, likely: read_likely(dir)?, marks, root })
+    Ok(Cldr { names: read_names(dir)?, likely: read_likely(dir)?, first_days: read_first_days(dir)?, marks, root })
 }
 
 // ---- ICU ----------------------------------------------------------------------------------------------------------------------------
@@ -1057,9 +1090,26 @@ fn render_scripts(rows: &BTreeMap<String, String>, pins: &Pins) -> String {
     out
 }
 
+fn render_weekdays(rows: &BTreeMap<String, &'static str>, pins: &Pins) -> String {
+    let mut out = header(
+        "The first day of the week in each region, for `lang::first_weekday`.",
+        &[cldr_source(pins, "cldr-core/supplemental/weekData.json: firstDay")],
+        &[
+            "A row is a region (two letters, or three digits: `001` is the world) and the day its week begins on. CLDR's alternates (`GB-alt-variant`) are left out. A region",
+            "with no row has the world's day. Sorted by the bytes of the region.",
+        ],
+    );
+    out.push_str("use super::Weekday;\n\n/// A region and the day its week begins on.\n#[rustfmt::skip]\npub(super) const FIRST_DAY: &[(&str, Weekday)] = &[\n");
+    for (region, day) in rows {
+        out.push_str(&format!("    ({}, Weekday::{day}),\n", rust_str(region)));
+    }
+    out.push_str("];\n");
+    out
+}
+
 // ---- the whole ----------------------------------------------------------------------------------------------------------------------
 
-/// Reads the two sources (after checking their release, licence and file) and gives the four generated files. Nothing is written and nothing is fetched; the same
+/// Reads the two sources (after checking their release, licence and file) and gives the five generated files. Nothing is written and nothing is fetched; the same
 /// sources give the same bytes.
 pub fn generate(cldr: &Path, icu: &Path, pins: &Pins) -> Result<Files, String> {
     let cldr = read_cldr(cldr, pins)?;
@@ -1073,5 +1123,6 @@ pub fn generate(cldr: &Path, icu: &Path, pins: &Pins) -> Result<Files, String> {
         names: render_names(&cldr.names, pins),
         quotes: render_quotes(&quote_rows(&cldr)?, &cldr.root, pins),
         scripts: render_scripts(&script_rows(&cldr), pins),
+        weekdays: render_weekdays(&cldr.first_days, pins),
     })
 }

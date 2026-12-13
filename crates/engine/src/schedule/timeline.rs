@@ -582,4 +582,4 @@ fn synchronise(doc: &mut Document, page: u32, id: u32) -> Result<(), Problem> {
     follow(doc, page, id, role, followed, at).map(|_| ())
 }
 
-pub(crate) const SYNCHRONISE: Handler = Handler { word: "timeline_synchronise", run: synchronise };
+pub(crate) const SYNCHRONISE: Handler = Handler { key: "timeline_synchronise", word: "timeline_synchronise", run: synchronise };

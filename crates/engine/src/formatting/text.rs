@@ -54,10 +54,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use diacraft_doc::cells_of;
 use diacraft_doc::{
     Cell, CellAddr, CellName, Document, EffectiveRow, FaceName, FormulaSlot, Reading, Resolver, RowKey, SectionKey, ShapeRef, SheetRef, Text,
     TextPart, Value,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::look::{Align, Case, Direction, Indent, Reader, SMALL_CAPS_BIT, VAlign, Val, eval_ctx, row_addr, text_of};
 use super::quick::plan_scheme;
@@ -453,7 +455,7 @@ impl TabPlan {
                 let id = doc.shape(at).map_or(0, |shape| shape.id);
                 return Err(Problem::failed(format!("shape {id} would hold more than {MAX_TAB_STOPS} tab stops, so nothing was changed")));
             }
-            wanted.sort_by(|a, b| a.position.total_cmp(&b.position));
+            wanted.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
             lists.insert(*named, wanted.into());
         }
         for (at, named, _) in &self.nodes {
@@ -1083,7 +1085,7 @@ impl Work<'_, '_, '_> {
                 let id = self.doc.shape(at).map_or(0, |shape| shape.id);
                 return Err(Problem::failed(format!("shape {id} would hold more than {MAX_TAB_STOPS} tab stops, so nothing was changed")));
             }
-            wanted.sort_by(|a, b| a.position.total_cmp(&b.position));
+            wanted.shared_sort_by(|a, b| a.position.total_cmp(&b.position));
             real |= self.plan_tab_row(sheet, ix, &now, &wanted, local);
         }
         Ok(real)
@@ -1113,17 +1115,13 @@ impl Work<'_, '_, '_> {
             return true;
         }
         // A row of a map of its own, which the model's writer puts in (`Edits::apply`): no node moves here.
-        let cells: BTreeMap<CellName, Cell> = wanted
-            .iter()
-            .enumerate()
-            .flat_map(|(j, stop)| {
-                [
-                    (CellName::new(&format!("Position{j}")), New::number(stop.position).written_over(None)),
-                    (CellName::new(&format!("Alignment{j}")), New::whole(stop.align.cell()).written_over(None)),
-                ]
-            })
-            .collect();
-        local.set_revived_row(sheet, "Tabs", ix, cells);
+        let cells = cells_of(wanted.iter().enumerate().flat_map(|(j, stop)| {
+            [
+                (CellName::new(&format!("Position{j}")), New::number(stop.position).written_over(None)),
+                (CellName::new(&format!("Alignment{j}")), New::whole(stop.align.cell()).written_over(None)),
+            ]
+        }));
+        local.set_revived_row(sheet, "Tabs", ix, cells.into());
         true
     }
 }

@@ -11,8 +11,9 @@ use super::keys::Part;
 use super::menus::TitleChoice;
 use super::scrollbar::{self, Shown};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::stencils::metrics::Metrics;
-use crate::stencils::{Kind, StencilInfo, stack};
+use crate::stencils::{StencilInfo, stack};
 use crate::theme::{self, Tokens, size};
 use crate::widgets;
 
@@ -146,7 +147,7 @@ impl DiacraftApp {
             self.do_title_choice(stencil, choice);
         }
         if cut {
-            resp.on_hover_text(&stencil.name);
+            resp.screen_tip(&stencil.name);
         }
         (r, released)
     }
@@ -168,7 +169,6 @@ impl DiacraftApp {
             TitleChoice::Move(by) => self.execute("shapes.moveStencil", &json!({ "id": stencil.id, "by": by })),
             TitleChoice::Reset => self.execute("stencil.reset", &json!({ "stencil": stencil.id })),
             TitleChoice::Float => self.execute("window.shapesFloat", &json!({ "floating": true })),
-            TitleChoice::Close if stencil.kind == Kind::Search => self.execute("shapes.search", &json!({ "text": "" })),
             TitleChoice::Close => self.execute("shapes.closeStencil", &json!({ "id": stencil.id })),
         };
         if let Err(e) = result {

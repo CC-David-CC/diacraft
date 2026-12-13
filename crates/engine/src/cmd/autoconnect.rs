@@ -136,7 +136,7 @@ enum Making {
 }
 
 /// Finds what `master` and `stencil` name, as `shape.drop` does.
-fn making_of(s: &Session, p: &Value) -> Result<Making> {
+fn making_of(s: &mut Session, p: &Value) -> Result<Making> {
     const ID: &str = "connector.autoconnect";
     if p.get("master").is_none_or(Value::is_null) {
         if optional_text(p, "stencil", ID)?.is_some() {
@@ -147,10 +147,7 @@ fn making_of(s: &Session, p: &Value) -> Result<Making> {
     let key = super::stencils::master_key(p, ID)?;
     match optional_text(p, "stencil", ID)? {
         Some(id) if stencil::named_stencil(id).is_none() => {
-            let opened = s
-                .stencils()
-                .get(id)
-                .cloned()
+            let opened = super::stencils::stencil_for_use(s, id, ID)?
                 .ok_or_else(|| bad(ID, format!("no stencil `{}` is open (see stencil.list; stencil.open opens a file)", shown(id))))?;
             let entry = opened
                 .find(&key)
@@ -240,11 +237,12 @@ fn autoconnect(s: &mut Session, p: &Value) -> Result<Value> {
         Making::Builtin(_) | Making::File(..) => undo_label::DROP_ON_PAGE,
     };
     let mut dropped: Option<draw::DropInfo> = None;
+    let follow = s.apply_theme_to_new_shapes();
     let made = s.edit(label, |doc| {
         if let Some(target) = join {
             let made = draw::autoconnect_join(doc, page, from, dir, target, above).map_err(|e| e.into_engine(ID))?;
-            // A page that has a theme gives it to the connector; the shape that was there keeps its own look.
-            crate::theme::follow_page_theme(doc, page, made.connector.id).map_err(|e| e.into_engine(ID))?;
+            // A page that has a theme gives it to the connector (unless Apply Theme to New Shapes is off); the shape that was there keeps its own look.
+            crate::theme::new_shapes(doc, page, &[made.connector.id], follow).map_err(|e| e.into_engine(ID))?;
             crate::draw::layers::join_active(doc, page, made.connector.id).map_err(|e| e.into_engine(ID))?;
             return Ok(made);
         }
@@ -282,13 +280,16 @@ fn autoconnect(s: &mut Session, p: &Value) -> Result<Value> {
         let items = match &making {
             Making::Builtin(spec) => {
                 let top = above.max(made.shape).max(made.connector.id);
-                stencil::uml_class::lists::on_drop(doc, page, made.shape, spec.id, top).map_err(|e| e.into_engine(ID))?
+                stencil::hooks::uml_items(doc, page, made.shape, spec.id, top).map_err(|e| e.into_engine(ID))?
             }
             Making::Copy | Making::File(..) => Vec::new(),
         };
-        // A page that has a theme gives it to the new shape, its items and its connector (`theme/apply.rs`).
+        // A page that has a theme gives it to the new shape, its items and its connector (`theme/apply.rs`). With Apply Theme to New Shapes off they keep their own look, and a
+        // copy keeps the look of the shape it copies.
         for id in [made.shape, made.connector.id].into_iter().chain(items) {
-            crate::theme::follow_page_theme(doc, page, id).map_err(|e| e.into_engine(ID))?;
+            if follow || !(matches!(making, Making::Copy) && id == made.shape) {
+                crate::theme::new_shapes(doc, page, &[id], follow).map_err(|e| e.into_engine(ID))?;
+            }
             crate::draw::layers::join_active(doc, page, id).map_err(|e| e.into_engine(ID))?;
         }
         // A page with Auto Size on grows to take the new shape in, in this same undo step (`draw/page_fit.rs`, as `shape.drop` and `shape.duplicate`

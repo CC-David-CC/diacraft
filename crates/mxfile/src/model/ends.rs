@@ -28,6 +28,7 @@ use super::outlines::Family;
 use super::perimeter::{self, Outline, Xf};
 use super::points::{Grid, outward};
 use super::route::Axis;
+use super::shapes::{Turned, figure_of};
 use super::stencil;
 use super::walk::Walk;
 use crate::cells::{Cell, CellId, Graph, Link, Role};
@@ -107,6 +108,8 @@ struct Tgt<'a> {
     family: Family,
     group: bool,
     xf: Xf,
+    /// The cell's box as the file draws it, for a shape whose frame `direction` turns: `xf` is that frame, and the sides a `portConstraint` names are the box's.
+    cell_xf: Option<Xf>,
 }
 
 /// What a connector's cells say about one end.
@@ -268,8 +271,19 @@ impl Builder {
         let group = page.is_group(reading, cx.graph, cid)?;
         let style: &Style = style;
         let flip = if group { (false, false) } else { (style.flag(Key::FlipH), style.flag(Key::FlipV)) };
-        let xf = Xf { centre: place.rect.centre(), w: place.rect.width, h: place.rect.height, rotation: place.rotation, flip };
-        Ok(Some(Tgt { index: i, id: place.id, cell, style, family: Family::of(style.text(Key::Shape)), group, xf }))
+        let box_xf = Xf { centre: place.rect.centre(), w: place.rect.width, h: place.rect.height, rotation: place.rotation, flip };
+        // An annotation turned by `direction` has its points where draw.io turns them to: in the frame it is drawn in, turned, with the flips changed about.
+        let turned = Turned::of(style, group);
+        let xf = match turned {
+            Some(turned) => {
+                let (w, h) = turned.size((place.rect.width, place.rect.height));
+                Xf { w, h, rotation: place.rotation + turned.degrees(), flip: turned.flips(flip), ..box_xf }
+            }
+            None => box_xf,
+        };
+        // A library shape drawn as a figure has the figure's outline; any other has the one its name says.
+        let family = figure_of(style, group).map_or_else(|| Family::of(style.text(Key::Shape)), |(_, family)| family);
+        Ok(Some(Tgt { index: i, id: place.id, cell, style, family, group, xf, cell_xf: turned.map(|_| box_xf) }))
     }
 
     /// What the connector's cells say about the end `which`.
@@ -364,7 +378,12 @@ impl Builder {
             if sides & bit == 0 {
                 continue;
             }
-            let local = perimeter::crossing(&outline, w, h, side_middle(bit, w, h));
+            // The middle of the side of the cell's box, as a place of the frame.
+            let probe = match tgt.cell_xf {
+                Some(cell) => tgt.xf.to_local(cell.to_page(side_middle(bit, cell.w, cell.h))),
+                None => side_middle(bit, w, h),
+            };
+            let local = perimeter::crossing(&outline, w, h, probe);
             let at = tgt.xf.to_page(local);
             let d = (at.x - toward.x).hypot(at.y - toward.y);
             if best.is_none_or(|(least, _)| d < least) {

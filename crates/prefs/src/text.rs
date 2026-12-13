@@ -46,6 +46,8 @@ pub(super) struct HostStore<T: Prefs> {
     seen: Option<String>,
     read_only: Option<String>,
     dirty: bool,
+    /// The host held text when the store was opened.
+    stored: bool,
     failures: u32,
     retry_at: Option<Instant>,
 }
@@ -97,6 +99,7 @@ impl<T: Prefs> HostStore<T> {
             seen: None,
             read_only: None,
             dirty: false,
+            stored: false,
             failures: 0,
             retry_at: None,
         };
@@ -107,16 +110,19 @@ impl<T: Prefs> HostStore<T> {
                 store.read_only = Some(e.to_string());
             }
             Ok(None) => {}
-            Ok(Some(text)) if text.len() > MAX_CONFIG_BYTES => {
-                notes.push(format!(
-                    "the settings are {} bytes, more than the {MAX_CONFIG_BYTES} bytes settings may take; they were not read and the defaults are in use",
-                    text.len()
-                ));
+            Ok(Some(text)) => {
+                store.stored = true;
+                if text.len() > MAX_CONFIG_BYTES {
+                    notes.push(format!(
+                        "the settings are {} bytes, more than the {MAX_CONFIG_BYTES} bytes settings may take; they were not read and the defaults are in use",
+                        text.len()
+                    ));
+                } else if let Some(keys) = too_many_keys(&text) {
+                    notes.push(format!("{}; they were not read and the defaults are in use", many_keys_note("the settings have", keys)));
+                } else {
+                    store.load(text, &mut notes);
+                }
             }
-            Ok(Some(text)) => match too_many_keys(&text) {
-                Some(keys) => notes.push(format!("{}; they were not read and the defaults are in use", many_keys_note("the settings have", keys))),
-                None => store.load(text, &mut notes),
-            },
         }
         (store, notes)
     }
@@ -161,6 +167,19 @@ impl<T: Prefs> HostStore<T> {
 
     pub(super) fn get(&self) -> &T {
         &self.value
+    }
+
+    /// Whether the host held text when the store was opened (a text that could not be read too).
+    pub(super) fn stored(&self) -> bool {
+        self.stored
+    }
+
+    /// Replaces the value as [`HostStore::set`] does, but leaves it to be written with the next change that is somebody's: a change a tick would not write.
+    pub(super) fn set_unsaved(&mut self, value: T) -> bool {
+        let waiting = self.dirty;
+        let changed = self.set(value);
+        self.dirty = waiting;
+        changed
     }
 
     /// What opening changed (the editing language a profile took from the system, values brought into range) waits to be saved with the first change that is somebody's: a

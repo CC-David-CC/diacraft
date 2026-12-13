@@ -16,7 +16,9 @@
 //! minus the box's lower-left corner in the group's frame (as `shape.group` does), a member's tie to the group's size
 //! is written again for the group's new size, so that the member keeps its own, and **the group's own constant content** (the constant
 //! points of its `Geometry` rows, its `TxtPinX` and `TxtPinY`, the `X` and `Y` of its `Connection` and `Control` rows) is moved by the same amount, so that it
-//! stays where it was on the page (a formula cell, which follows `Width` and `Height`, is left as it is: **an assumption to check**). A turned or flipped group
+//! stays where it was on the page (a formula cell, which follows `Width` and `Height`, is left as it is: **an assumption to check**; one constant is not moved,
+//! the 0 across a side of a `Connection` point whose other coordinate holds a formula, so that the point stays on that side of the new frame).
+//! A turned or flipped group
 //! is refitted the same way: the box is in the group's own frame, and the new pin is where the group's pose carries the middle of the new box. Groups are taken
 //! innermost first, so that a group holding a group sees its member's new frame. **The box is one rule: a one-dimensional member counts by its two ends and
 //! nothing else** (`group::parent_points`), here, in the gate that tells whether a group was the box, in `shape.group` and in the `.odg` writer, so that the session's
@@ -277,14 +279,15 @@ fn compare(old: &ShapeList, new: &ShapeList) -> Option<Difference> {
             return Some(Difference { changed, added_or_taken: false });
         }
     }
+    // Deleted-member markers are no members: all of them hold one `ID`, and none is paired.
     let mut places: HashMap<u32, usize> = HashMap::with_capacity(old.len());
-    for (i, shape) in old.iter().enumerate() {
+    for (i, shape) in old.iter().enumerate().filter(|(_, shape)| !shape.del) {
         if places.insert(shape.id, i).is_some() {
             return None;
         }
     }
     let (mut changed, mut seen, mut matched) = (Vec::new(), HashSet::with_capacity(new.len()), 0_usize);
-    for (n, shape) in new.iter().enumerate() {
+    for (n, shape) in new.iter().enumerate().filter(|(_, shape)| !shape.del) {
         if !seen.insert(shape.id) {
             return None;
         }
@@ -295,7 +298,8 @@ fn compare(old: &ShapeList, new: &ShapeList) -> Option<Difference> {
             }
         }
     }
-    Some(Difference { changed, added_or_taken: matched != new.len() || matched != old.len() })
+    let members = |list: &ShapeList| list.iter().filter(|shape| !shape.del).count();
+    Some(Difference { changed, added_or_taken: matched != members(new) || matched != members(old) })
 }
 
 /// The groups among the shapes of `new` whose members differ from those of the shape in `old`, each handed to `visit` as the walk finds it (the groups inside
@@ -349,26 +353,31 @@ fn has_frame_formula(sheet: &Sheet) -> bool {
 /// end) and the cells of the member that carry a point between frames, which are in a frame that moved. **Not the other pose cells**: a translation leaves a
 /// local pin, an angle and a flip as they were, and listing them put 5 cells in 7 of the commit for nothing (measured: the commit was 60% of a refit).
 fn member_changes(doc: &Document, members: &[(u32, ShapeRef)], written: &[Vec<&'static str>]) -> Vec<(SheetRef, CellAddr)> {
-    let mut cells: Vec<(SheetRef, CellAddr)> = Vec::new();
+    let mut changed: Vec<(SheetRef, CellAddr)> = Vec::new();
     for ((_, at), names) in members.iter().zip(written) {
         let sheet = SheetRef::Shape(at.clone());
-        cells.extend(names.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
+        changed.extend(names.iter().map(|name| (sheet.clone(), CellAddr::direct(name))));
         if let Some(shape) = doc.shape(at)
             && has_frame_formula(&shape.sheet)
         {
-            cells.extend(frame_cells(&shape.sheet).into_iter().map(|addr| (sheet.clone(), addr)));
+            changed.extend(frame_cells(&shape.sheet).into_iter().map(|addr| (sheet.clone(), addr)));
         }
     }
-    cells
+    changed
 }
 
-/// The text of the formula a cell of the sheet has, its own or the one it inherits: `None` when it has none.
-fn formula_of(reader: &Reader<'_>, sheet: &SheetRef, name: &str) -> Option<String> {
-    let found = reader.resolver().resolve(sheet, &CellAddr::direct(name))?;
+/// The text of the formula the cell at `addr` of the sheet has, its own or the one it inherits: `None` when it has none.
+fn formula_at(reader: &Reader<'_>, sheet: &SheetRef, addr: &CellAddr) -> Option<String> {
+    let found = reader.resolver().resolve(sheet, addr)?;
     match &found.formula.cell?.formula {
         FormulaSlot::Local(f) => Some(f.source.to_string()),
         _ => None,
     }
+}
+
+/// [`formula_at`] for a cell directly under the sheet.
+fn formula_of(reader: &Reader<'_>, sheet: &SheetRef, name: &str) -> Option<String> {
+    formula_at(reader, sheet, &CellAddr::direct(name))
 }
 
 /// Whether `formula` is `<of>*0.5`, the half the reader and `shape.group` give a local pin.
@@ -456,22 +465,22 @@ enum Outcome {
     /// Not a group the rule applies to (it was not the box, it is locked, a formula is data in it): nothing to say.
     Skipped,
     /// Written, with the cells to work out.
-    Written { group: u32, cells: Vec<(SheetRef, CellAddr)> },
+    Written { group: u32, changed: Vec<(SheetRef, CellAddr)> },
     /// The rule applies and the group cannot be refitted: it is left as it was, for this reason.
     Left { group: u32, why: String },
 }
 
 /// Whether a section of a group's own sheet holds points in its frame: `Geometry`, `Connection`, and the handles' `Control` section (the model's name; a
-/// drawing saved before it spells the section `Controls`, and both are recognized).
+/// formula spells it `Controls`).
 fn own_point_section(section: &str) -> bool {
-    matches!(section, "Geometry" | "Connection" | "Control" | "Controls")
+    matches!(section, "Geometry" | "Connection" | "Control")
 }
 
 /// The pairs of cells of a row that are points in the frame of the group that holds the section: by the section, and for a `Geometry` row by its type. A
 /// relative row (`RelMoveTo`, ...) has no point of its own and moves with what it is relative to.
 fn point_cells(section: &str, row_type: &str) -> &'static [(&'static str, &'static str)] {
     match section {
-        "Connection" | "Control" | "Controls" => &[("X", "Y")],
+        "Connection" | "Control" => &[("X", "Y")],
         "Geometry" => match row_type {
             "MoveTo" | "LineTo" | "ArcTo" | "PolylineTo" | "SplineStart" | "SplineKnot" | "NURBSTo" => &[("X", "Y")],
             "EllipticalArcTo" | "InfiniteLine" => &[("X", "Y"), ("A", "B")],
@@ -500,9 +509,10 @@ fn own_point_weight(group: &Shape) -> usize {
 }
 
 /// The group's own constant points, carried by `by`: the cells of its own sheet that say where something is in its frame (the constant
-/// `X`, `Y` and the other points of `Geometry` rows, `TxtPinX`, `TxtPinY`, the `X` and `Y` of `Connection` and `Controls` rows) are moved by the amount the
+/// `X`, `Y` and the other points of `Geometry` rows, `TxtPinX`, `TxtPinY`, the `X` and `Y` of `Connection` and `Control` rows) are moved by the amount the
 /// members were, so that they stay where they were on the page. A cell with a formula (it follows `Width` and `Height`) is left, and a cell the group inherits is
-/// left. → the cells written.
+/// left. **One constant is not carried**: the 0 across a side of a `Connection` point whose other coordinate holds a formula, its own or an
+/// inherited one. Such a point is on a side of the frame and stays on it, as the `.odg` reader gives it again. → the cells written.
 fn carry_own_points(doc: &mut Document, group: &SheetRef, by: P) -> Result<Vec<(SheetRef, CellAddr)>, Problem> {
     let SheetRef::Shape(at) = group else { return Ok(Vec::new()) };
     let mut wanted: Vec<(CellAddr, f64)> = Vec::new();
@@ -520,11 +530,17 @@ fn carry_own_points(doc: &mut Document, group: &SheetRef, by: P) -> Result<Vec<(
         for section in shape.sheet.sections.iter().filter(|s| !s.del) {
             for row in section.rows.iter().filter(|r| !r.del) {
                 let Some(key) = row.key(section.name.as_str()) else { continue };
+                let addr_of = |name: &str| CellAddr::in_row(section.name.as_str(), section.ix, key.clone(), name);
                 for (x, y) in point_cells(section.name.as_str(), row.row_type.as_deref().unwrap_or("")) {
-                    for name in [*x, *y] {
+                    for (name, across) in [(*x, *y), (*y, *x)] {
                         if row.cells.get(name).is_some_and(constant) {
-                            let addr = CellAddr::in_row(section.name.as_str(), section.ix, key.clone(), name);
-                            wanted.push((addr.clone(), reader.addr_number(group, &addr) + along(name)));
+                            let addr = addr_of(name);
+                            let value = reader.addr_number(group, &addr);
+                            let on_a_side =
+                                section.name.as_str() == "Connection" && value == 0.0 && formula_at(&reader, group, &addr_of(across)).is_some();
+                            if !on_a_side {
+                                wanted.push((addr, value + along(name)));
+                            }
                         }
                     }
                 }
@@ -687,11 +703,11 @@ fn refit_one(
     let own = if moved { carry_own_points(&mut trial, &group, (-rect.x0, -rect.y0))? } else { Vec::new() };
     // The members' cells are worked out only when they were carried; a tie is written with the number it holds, and a group's size is a cell of the group.
     let carried: Vec<(u32, ShapeRef)> = if moved { now.children.iter().map(|m| m.id).zip(member_refs.iter().cloned()).collect() } else { Vec::new() };
-    let mut cells = member_changes(&trial, &carried, &written);
-    cells.extend(["PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY"].map(|name| (group.clone(), CellAddr::direct(name))));
-    cells.extend(own);
+    let mut changed = member_changes(&trial, &carried, &written);
+    changed.extend(["PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY"].map(|name| (group.clone(), CellAddr::direct(name))));
+    changed.extend(own);
     *doc = trial;
-    Ok(Outcome::Written { group: group_id, cells })
+    Ok(Outcome::Written { group: group_id, changed })
 }
 
 /// The `ID` of the group a candidate names in `doc`.
@@ -728,7 +744,7 @@ fn refit_within(before: &Document, doc: &mut Document, mut steps: u64) -> Result
         }
         let (glued, connects) = glued_on(doc, new.id);
         let post_edit = Document::clone(doc);
-        let mut cells: Vec<(SheetRef, CellAddr)> = Vec::new();
+        let mut changed: Vec<(SheetRef, CellAddr)> = Vec::new();
         let mut done: Vec<u32> = Vec::new();
         let page = new.id;
         {
@@ -736,9 +752,9 @@ fn refit_within(before: &Document, doc: &mut Document, mut steps: u64) -> Result
                 let id = group_at(doc, page, candidate).unwrap_or_default();
                 let said = match refit_one(before, doc, page, candidate, &glued, &mut allowance) {
                     Ok(Outcome::Skipped) => None,
-                    Ok(Outcome::Written { group, cells: more }) => {
+                    Ok(Outcome::Written { group, changed: more }) => {
                         done.push(group);
-                        cells.extend(more);
+                        changed.extend(more);
                         None
                     }
                     Ok(Outcome::Left { group, why }) => Some(Left::group(page, group, why)),
@@ -751,11 +767,11 @@ fn refit_within(before: &Document, doc: &mut Document, mut steps: u64) -> Result
             };
             walk(&old.shapes, &new.shapes, &mut Vec::new(), &mut Vec::new(), 0, &mut visit);
         }
-        if !cells.is_empty() {
+        if !changed.is_empty() {
             // What reads the cells the refits wrote is worked out in the budget the edit has left; a commit it does not cover leaves the page's groups as they
             // were, whole.
             let mut remaining = steps;
-            match settle_kept_within(doc, new.id, &Changes { cells, ..Changes::default() }, &mut remaining) {
+            match settle_kept_within(doc, new.id, &Changes { cells: changed, ..Changes::default() }, &mut remaining) {
                 Err(problem) => {
                     *doc = post_edit;
                     steps = 0;
@@ -1712,7 +1728,7 @@ mod findings {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use diacraft_doc::{Connect, Connects, Row, RowKey, Section, Value};
-    use diacraft_testkit::build::{DocBuilder, PageBuilder};
+    use diacraft_testkit::build::{DocBuilder, MasterBuilder, PageBuilder};
 
     use super::cost::{crowded, leaves_moved_out, sibling_leaf};
     use super::tests::{group, leaf, refit_n};
@@ -1733,8 +1749,16 @@ mod findings {
         RowKey::Ix(k)
     }
 
-    /// A group with a shape of its own: constant points in `Geometry`, `Connection` and `Control` sections (the model's name; a formula and a drawing saved
-    /// before it spell the handles `Controls`) and in `TxtPinX` and `TxtPinY`, and a point that follows the group's width by a formula.
+    /// The handles' section is `Control` in the model. A section of the name `Controls` is not one the model has, and its cells are left as they are.
+    #[test]
+    fn a_section_of_the_name_controls_holds_no_points_of_the_group() {
+        assert!(own_point_section("Control") && !point_cells("Control", "").is_empty());
+        assert!(!own_point_section("Controls"), "`Controls` is how a formula spells the section, not a section");
+        assert!(point_cells("Controls", "").is_empty());
+    }
+
+    /// A group with a shape of its own: constant points in `Geometry`, `Connection` and `Control` sections (the model's name; a formula spells the handles
+    /// `Controls`) and in `TxtPinX` and `TxtPinY`, and a point that follows the group's width by a formula.
     fn group_with_its_own_content() -> Document {
         let g = group(20, "5", "5")
             .child(leaf(21, "1"))
@@ -1761,8 +1785,6 @@ mod findings {
             .row_cell("Connection", None, row("Connection", 0), "Y", "1")
             .row_formula("Connection", None, row("Connection", 1), "X", "Width*0.5", "2")
             .row_cell("Connection", None, row("Connection", 1), "Y", "0")
-            .row_cell("Controls", None, row("Controls", 0), "X", "2")
-            .row_cell("Controls", None, row("Controls", 0), "Y", "1")
             .row_cell("Control", None, RowKey::name("Row_1"), "X", "2")
             .row_cell("Control", None, RowKey::name("Row_1"), "Y", "1")
             .row_formula("Control", None, RowKey::name("Row_2"), "X", "Width*0.5", "2")
@@ -1789,7 +1811,6 @@ mod findings {
             CellAddr::in_row("Geometry", Some(0), RowKey::Ix(4), "X"),
             CellAddr::in_row("Geometry", Some(0), RowKey::Ix(4), "A"),
             CellAddr::in_row("Connection", None, RowKey::Ix(0), "X"),
-            CellAddr::in_row("Controls", None, RowKey::Ix(0), "X"),
             CellAddr::in_row("Control", None, RowKey::name("Row_1"), "X"),
         ];
         for addr in &constants {
@@ -1808,9 +1829,7 @@ mod findings {
             let (x, y) = (CellAddr::in_row(section, ix, RowKey::Ix(k), "X"), CellAddr::in_row(section, ix, RowKey::Ix(k), "Y"));
             on_page(doc, &at, (number(doc, &at, &x), number(doc, &at, &y)))
         };
-        for (k, section, ix) in
-            [(1, "Geometry", Some(0)), (2, "Geometry", Some(0)), (4, "Geometry", Some(0)), (0, "Connection", None), (0, "Controls", None)]
-        {
+        for (k, section, ix) in [(1, "Geometry", Some(0)), (2, "Geometry", Some(0)), (4, "Geometry", Some(0)), (0, "Connection", None)] {
             let (was, now) = (at_row(&before, k, section, ix), at_row(&after, k, section, ix));
             assert!((was.0 - now.0).abs() < 1e-9 && (was.1 - now.1).abs() < 1e-9, "row {k} of {section} was at {was:?} and is at {now:?}");
         }
@@ -1838,6 +1857,115 @@ mod findings {
         let was = on_page(&before, &at, (number(&before, &at, &CellAddr::direct("TxtPinX")), 1.0));
         let stale = on_page(&moved, &at, (number(&moved, &at, &CellAddr::direct("TxtPinX")), 1.0));
         assert!((was.0 - stale.0).abs() < 1e-9, "the members' edit alone does not touch the group's own cells");
+    }
+
+    /// The group 20 of two leaves with the points tells apart, in its `Connection` section: a side point (a formula along the side, the constant 0 across
+    /// it) on the bottom (row 0) and on the left (row 1), a point with a formula on both axes (row 2), the corner, both constants (row 3), and two points whose constant is no 0
+    /// (rows 4 and 5). And a handle with the same shape as a side point, which is no connection point.
+    fn group_with_side_points() -> Document {
+        let g = group(20, "5", "5")
+            .child(leaf(21, "1"))
+            .child(leaf(22, "3"))
+            .row_formula("Connection", None, RowKey::Ix(0), "X", "Width*0.5", "2")
+            .row_cell("Connection", None, RowKey::Ix(0), "Y", "0")
+            .row_cell("Connection", None, RowKey::Ix(1), "X", "0")
+            .row_formula("Connection", None, RowKey::Ix(1), "Y", "Height*0.5", "1")
+            .row_formula("Connection", None, RowKey::Ix(2), "X", "Width*0.5", "2")
+            .row_formula("Connection", None, RowKey::Ix(2), "Y", "Height", "2")
+            .row_cell("Connection", None, RowKey::Ix(3), "X", "0")
+            .row_cell("Connection", None, RowKey::Ix(3), "Y", "0")
+            .row_formula("Connection", None, RowKey::Ix(4), "X", "Width*0.5", "2")
+            .row_cell("Connection", None, RowKey::Ix(4), "Y", "0.5")
+            .row_cell("Connection", None, RowKey::Ix(5), "X", "0")
+            .row_cell("Connection", None, RowKey::Ix(5), "Y", "1")
+            .row_formula("Control", None, RowKey::name("Row_1"), "X", "Width*0.25", "1")
+            .row_cell("Control", None, RowKey::name("Row_1"), "Y", "0");
+        DocBuilder::new().page(1, PageBuilder::new().shape(g)).build()
+    }
+
+    /// `before` with the left leaf of the group 20 moved 1 in right and 1 in down, so that the group's lower left corner moves 1 in right and 1 in down.
+    fn left_leaf_moved_right_and_down(before: &Document) -> Document {
+        let mut after = before.clone();
+        let leaf_at = SheetRef::Shape(before.find_shape(Owner::Page(1), 20).unwrap().child(0));
+        write_length(&mut after, &leaf_at, "PinX", 2.0).unwrap();
+        write_length(&mut after, &leaf_at, "PinY", 0.0).unwrap();
+        after
+    }
+
+    /// The formula of the cell `name` of row `k` of the group's own `Connection` section: `None` when it is a constant.
+    fn point_formula(doc: &Document, at: &ShapeRef, k: u32, name: &str) -> Option<String> {
+        let section = doc.shape(at).unwrap().sheet.sections.iter().find(|s| s.name.as_str() == "Connection").unwrap().clone();
+        let row = section.rows.iter().find(|r| r.ix == Some(k)).unwrap();
+        row.cells.get(name).and_then(|c| c.formula.text()).map(str::to_owned)
+    }
+
+    fn point(doc: &Document, at: &ShapeRef, section: &str, row: RowKey) -> P {
+        (number(doc, at, &CellAddr::in_row(section, None, row.clone(), "X")), number(doc, at, &CellAddr::in_row(section, None, row, "Y")))
+    }
+
+    #[test]
+    fn a_connection_point_with_a_formula_along_a_side_and_a_zero_across_it_stays_on_that_side() {
+        let before = group_with_side_points();
+        let at = before.find_shape(Owner::Page(1), 20).unwrap();
+        let mut after = left_leaf_moved_right_and_down(&before);
+        assert_eq!(refit_n(&before, &mut after), 1);
+        assert!((number(&after, &at, &CellAddr::direct("Width")) - 3.0).abs() < 1e-9);
+        assert!((number(&after, &at, &CellAddr::direct("Height")) - 3.0).abs() < 1e-9);
+        let near = |got: P, want: P| (got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9;
+        let points = [
+            (0, (1.5, 0.0), "the bottom point"),
+            (1, (0.0, 1.5), "the left point"),
+            (2, (1.5, 3.0), "the point with two formulas follows the size, as it did"),
+            (3, (-1.0, 1.0), "the corner, both constants, stays where it was on the page, as it did"),
+            (4, (1.5, 1.5), "a constant that is no 0 is carried, as it was"),
+            (5, (-1.0, 2.0), "and so is a pair of constants of which one is a 0"),
+        ];
+        for (k, want, what) in points {
+            let got = point(&after, &at, "Connection", RowKey::Ix(k));
+            assert!(near(got, want), "{what}: row {k} is at {got:?} and not {want:?}");
+        }
+        for (k, name, formula) in [(0, "X", "Width*0.5"), (1, "Y", "Height*0.5"), (2, "X", "Width*0.5"), (2, "Y", "Height")] {
+            assert_eq!(point_formula(&after, &at, k, name).as_deref(), Some(formula), "row {k} keeps the formula of {name}");
+        }
+        assert_eq!(point_formula(&after, &at, 0, "Y"), None, "the 0 is still a constant");
+        assert_eq!(point_formula(&after, &at, 1, "X"), None, "the 0 is still a constant");
+        // A handle is no connection point (the rule is the connection points'): its 0 is carried, as it was.
+        let handle = point(&after, &at, "Control", RowKey::name("Row_1"));
+        assert!(near(handle, (0.75, 1.0)), "{handle:?}");
+    }
+
+    /// The same for a formula the group inherits: the row holds its own constant 0 across the side and the master gives the formula along it.
+    #[test]
+    fn a_zero_across_a_side_whose_formula_the_group_inherits_stays_on_the_side_too() {
+        let master = MasterBuilder::new().shape(group(5, "0", "0").row_formula("Connection", None, RowKey::Ix(0), "X", "Width*0.5", "2").row_cell(
+            "Connection",
+            None,
+            RowKey::Ix(0),
+            "Y",
+            "1",
+        ));
+        let g = group(20, "5", "5").master(3).child(leaf(21, "1")).child(leaf(22, "3")).row_cell("Connection", None, RowKey::Ix(0), "Y", "0");
+        let before = DocBuilder::new().master(3, master).page(1, PageBuilder::new().shape(g)).build();
+        let at = before.find_shape(Owner::Page(1), 20).unwrap();
+        let mut after = left_leaf_moved_right_and_down(&before);
+        assert_eq!(refit_n(&before, &mut after), 1);
+        let got = point(&after, &at, "Connection", RowKey::Ix(0));
+        assert!((got.0 - 1.5).abs() < 1e-9 && got.1.abs() < 1e-9, "{got:?}");
+    }
+
+    /// A connector glued to a side point follows it to where it is now: the point stays on the side, so the end is on the new side.
+    #[test]
+    fn a_connector_glued_to_a_side_point_ends_on_the_new_side() {
+        let mut before = group_with_side_points();
+        let wire = add_connector(&mut before, 1, &End::Point { x: 1.0, y: 9.0 }, &End::Shape { id: 20, point: Some(1) }).unwrap();
+        let at = before.find_shape(Owner::Page(1), 20).unwrap();
+        let mut after = left_leaf_moved_right_and_down(&before);
+        assert_eq!(refit_n(&before, &mut after), 1);
+        let side = on_page(&after, &at, (0.0, 1.5));
+        assert!((side.0 - 4.0).abs() < 1e-9 && (side.1 - 4.5).abs() < 1e-9, "the middle of the new left side: {side:?}");
+        let wire_at = after.find_shape(Owner::Page(1), wire.id).unwrap();
+        let end = (number(&after, &wire_at, &CellAddr::direct("EndX")), number(&after, &wire_at, &CellAddr::direct("EndY")));
+        assert!((end.0 - side.0).abs() < 1e-9 && (end.1 - side.1).abs() < 1e-9, "the end is at {end:?}, the point at {side:?}");
     }
 
     /// A `Geometry` section of `rows` rows of type `row_type` with constant `X` and `Y`, built directly (a row through the builder is a search of the section).
@@ -1884,7 +2012,6 @@ mod findings {
             (geometry(4, "X"), geometry(4, "Y")),
             (geometry(4, "A"), geometry(4, "B")),
             (CellAddr::in_row("Connection", None, RowKey::Ix(0), "X"), CellAddr::in_row("Connection", None, RowKey::Ix(0), "Y")),
-            (CellAddr::in_row("Controls", None, RowKey::Ix(0), "X"), CellAddr::in_row("Controls", None, RowKey::Ix(0), "Y")),
             (CellAddr::in_row("Control", None, RowKey::name("Row_1"), "X"), CellAddr::in_row("Control", None, RowKey::name("Row_1"), "Y")),
         ];
         for (x, y) in &pairs {

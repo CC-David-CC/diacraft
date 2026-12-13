@@ -10,11 +10,16 @@ publish = false
 [lints]
 workspace = true
 
+# The harnesses of a value's reading take any answer in place of the standard library's reading of a number (`kani_proofs.rs`).
+[package.metadata.kani.flags]
+unstable = ["stubbing"]
+
 [features]
 # Counts of the work the model does (`work`), for the tests that hold a cost to a count and not to a time. Never part of the app.
 test-support = []
 
 [dependencies]
+diacraft-sort = { workspace = true }
 diacraft-color = { workspace = true }
 diacraft-formula = { workspace = true }
 diacraft-units = { workspace = true }
@@ -25,4 +30,6 @@ thiserror = { workspace = true }
 diacraft-doc = { workspace = true, features = ["test-support"] }
 # The testkit depends on this crate; Cargo allows that cycle for a dev-dependency (the engine does the same).
 diacraft-testkit = { workspace = true }
+# The test of the first day of the week reads the system's locale of dates as the window does: the settings' crate gives the tag, this one the day.
+diacraft-prefs = { workspace = true }
 proptest = { workspace = true }

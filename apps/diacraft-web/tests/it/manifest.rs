@@ -124,6 +124,17 @@ fn the_page_takes_keys_before_the_web_runner_and_stops_nothing() {
     }
 }
 
+/// A browser opens its menu on the release of Alt as well as on the press: the page takes both, and only where the window's list says the browser and window kind are measured safe.
+#[test]
+fn the_page_takes_alt_and_f10_on_press_and_release_only_where_measured_safe() {
+    let page = read("src/web_page.rs");
+    for event in ["keydown", "keyup"] {
+        assert!(page.contains(&format!("listen(&window, \"{event}\", true,")), "a capture handler for {event}");
+    }
+    assert_eq!(page.matches("is_alt_or_f10_alone(").count(), 2, "both ask which key it is");
+    assert_eq!(page.matches("alt_keys_safe_in(ALT_KEYS_SAFE").count(), 1, "and both ask the list, from one place");
+}
+
 /// The app works from any folder of a server: the page, the loader and the program name each file they fetch by a path from the page's own address (`./name`, or the bare name),
 /// and none by a path from the root of the site (`/name`), which would be another site's file, or none, in a folder that is not the root.
 #[test]

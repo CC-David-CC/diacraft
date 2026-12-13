@@ -1,4 +1,4 @@
-use diacraft_data::{Cell, Error, Format, MAX_CELL_BYTES, MAX_CELLS, MAX_COLUMNS, MAX_INPUT_BYTES, MAX_ROWS, Source};
+use diacraft_data::{Cell, Error, Format, MAX_CELLS, MAX_COLUMNS, MAX_FIELD_CHARS, MAX_INPUT_BYTES, MAX_ROWS, Source};
 
 #[test]
 fn delimited_bounds_include_headers_and_blank_cells() {
@@ -11,7 +11,7 @@ fn delimited_bounds_include_headers_and_blank_cells() {
     assert!(matches!(Source::open(Format::Tsv, (wide.clone() + "\t").as_bytes()), Err(Error::Limit("columns"))));
     let grid = (wide + "\n").repeat(MAX_CELLS / MAX_COLUMNS + 1);
     assert!(matches!(Source::open(Format::Tsv, grid.as_bytes()), Err(Error::Limit("cells"))));
-    let long = "x".repeat(MAX_CELL_BYTES);
+    let long = "x".repeat(4 * MAX_FIELD_CHARS + 64);
     assert!(Source::open(Format::Csv, long.as_bytes()).is_ok());
     assert!(matches!(Source::open(Format::Csv, (long + "x").as_bytes()), Err(Error::Limit("cell text bytes"))));
     let too_many = vec![0; MAX_INPUT_BYTES + 1];
@@ -22,7 +22,7 @@ fn delimited_bounds_include_headers_and_blank_cells() {
 
 #[test]
 fn malformed_and_empty_tables_are_errors() {
-    for data in [b"".as_slice(), b"a,b\n1", b"a,\0", b"\xff", b"\"a", b"\"a\"b", b"a\"b"] {
+    for data in [b"".as_slice(), b"\n\r\n", b"a,b\n1,2,3", b"a,\0", b"\"a", b"\"a\"b", b"a\"b"] {
         assert!(Source::open(Format::Csv, data).is_err(), "{data:?}");
     }
     assert!(Source::open(Format::Xlsx, b"arbitrary").is_err());
@@ -35,7 +35,7 @@ fn malformed_and_empty_tables_are_errors() {
 fn exact_field_text_and_row_endings() {
     let source = Source::open(Format::Tsv, b" H \tB\tC\ra\t\"\"\t\r\"one\t\"\"two\"\"\"\tb\tc").unwrap();
     let table = source.table(0, true).unwrap();
-    assert_eq!(table.field(" H ").unwrap(), 0);
+    assert_eq!(table.field("H").unwrap(), 0, "spaces at a heading's ends are dropped");
     assert_eq!(table.rows[0], [Cell::Text("a".into()), Cell::Text("".into()), Cell::Blank]);
     assert_eq!(table.rows[1][0].display(), "one\t\"two\"");
 }

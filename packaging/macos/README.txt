@@ -7,6 +7,7 @@ Project page, documentation and bug reports: @REPO_URL@
 What is in this folder
   DiaCraft.app                  the drawing application (built for @CPU@ Macs)
   diacraft-cli                  the command line: convert and export drawings, run commands, serve MCP
+                                (it finds the stencils inside DiaCraft.app, so keep it beside the app)
   LICENSE-MIT, LICENSE-APACHE   the two licences DiaCraft is offered under; you may choose either
   NOTICE, ATTRIBUTION.md        credits, and where the pictures and fonts come from
   THIRD-PARTY-LICENSES.txt      the licence and notice texts of the libraries DiaCraft is built from (File, About,
@@ -40,6 +41,10 @@ Opening an app that is not signed
 
   To check the file you downloaded is the one that was released, compare it with SHA256SUMS.txt on the release page:
        shasum -a 256 diacraft-@NAME@-macos-@ARCH@.dmg     (or the .zip)
+
+The stencils
+  The stencils (sets of shapes) that are not built into the program are files in DiaCraft.app, in Contents/Resources/stencils.
+  The app and diacraft-cli read a file the first time you use a shape of it.
 
 What it needs
   macOS 11 or newer, on @CHIP@.

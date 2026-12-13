@@ -20,7 +20,6 @@ use look::Eng;
 pub(super) mod behave;
 pub(super) mod kit;
 pub(super) mod look;
-pub(crate) mod split;
 pub(super) mod tables;
 pub(super) mod valve_assembly {
     pub(in crate::stencil) mod draw;

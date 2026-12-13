@@ -132,23 +132,21 @@ fn text_stays_text_in_the_printed_file() {
 
 #[test]
 fn what_was_left_out_is_summed_over_the_sheets() {
-    // A blurred shadow is drawn hard-edged in a PDF; a page of three sheets with one says so once, with the count of the sheets that drew it.
+    // A bevel's light of a number there is none of is said; a page of three sheets with one says so once, with the count of the sheets that drew its shape.
     let shape = red(2, 7.0, 1.0, 2.0, 2.0)
-        .cell("ShdwPattern", "1")
-        .cell("ShapeShdwType", "1")
-        .cell("ShapeShdwOffsetX", "0.1")
-        .cell("ShapeShdwOffsetY", "-0.1")
-        .cell("ShdwForegnd", "#808080")
-        .cell("ShapeShdwBlur", "0.15");
+        .cell("BevelTopType", "3")
+        .cell("BevelTopWidth", "0.05")
+        .cell("BevelTopHeight", "0.05")
+        .cell("BevelLightingType", "99");
     let doc = base().page(1, with(page(17.0, 4.0), &[("PrintPageOrientation", "1")]).shape(shape)).build();
     let plan = plan_job(&doc, &[1]).unwrap();
     assert_eq!(plan.sheet_count(), 3);
     let printed = export_sheets(&mut Renderer::new(), &doc, &all_sheets(&plan), &plain_print()).unwrap();
     // The shape lies across the first two sheets (x 7 to 9 against a tile edge at 8), and the walk places a shape within a margin of the sheet
     // before it knows nothing of it shows, so a third sheet may have counted it too: one entry, summed.
-    let blurs: Vec<_> = printed.skipped.iter().filter(|s| s.kind == SkipKind::ShadowApproximate).collect();
-    assert_eq!(blurs.len(), 1, "one entry for the kind: {:?}", printed.skipped);
-    assert!((2..=3).contains(&blurs[0].count), "{:?}", blurs[0]);
+    let bevels: Vec<_> = printed.skipped.iter().filter(|s| s.kind == SkipKind::Bevel).collect();
+    assert_eq!(bevels.len(), 1, "one entry for the kind: {:?}", printed.skipped);
+    assert!((2..=3).contains(&bevels[0].count), "{:?}", bevels[0]);
 }
 
 #[test]
@@ -333,4 +331,33 @@ fn a_print_in_black_and_white_writes_every_colour_as_its_grey_and_leaves_nothing
         assert!(close(g.bbox.x0, c.bbox.x0) && close(g.bbox.y1, c.bbox.y1) && g.stroked == c.stroked, "{g:?} against {c:?}");
     }
     assert!(grey.text().contains("Yellow"), "the words are still text: {}", grey.text());
+}
+
+#[test]
+fn print_header_and_footer_live_outside_the_pdf_drawing_clip() {
+    use diacraft_color::Rgba;
+    use diacraft_doc::print_header_footer::HeaderFooterEdit;
+    use diacraft_pdf::TextMode;
+    use diacraft_render::print::PrintFields;
+    let mut doc =
+        base().page(1, with(page(14.0, 7.0), &[("PrintPageOrientation", "1"), ("PageTopMargin", "0.6"), ("PageBottomMargin", "0.6")])).build();
+    let edit = HeaderFooterEdit {
+        text: [[None, Some("Sheet &p of &P".to_owned()), None], [Some("Inspection".to_owned()), None, None]],
+        margins: [Some(0.1), Some(0.1)],
+        color: Some(Rgba::rgb(38, 67, 102)),
+        ..HeaderFooterEdit::default()
+    };
+    assert!(doc.edit_print_header_footer(&edit));
+    let mut plan = plan_job(&doc, &[1]).unwrap();
+    plan.prepare_header_footer(&doc, PrintFields::default());
+    let options = PrintOptions { text: TextMode::AsOutlines, ..plain_print() };
+    let printed = export_sheets(&mut Renderer::new(), &doc, &all_sheets(&plan), &options).unwrap();
+    assert_eq!(printed.sheets, 2);
+    for index in 0..printed.sheets {
+        let sheet = read_page(&printed.bytes, index);
+        let ink = sheet.with_colour([38, 67, 102]);
+        assert!(ink.iter().any(|path| path.bbox.y0 >= 7.0 && path.bbox.y1 < 43.2 && path.bbox.x0 > 200.0), "{ink:?}");
+        assert!(ink.iter().any(|path| path.bbox.y0 > 792.0 - 43.2 && path.bbox.y1 < 785.0 && path.bbox.x0 < 200.0), "{ink:?}");
+        assert_eq!(sheet.open_clips, 0);
+    }
 }

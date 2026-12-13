@@ -718,18 +718,22 @@ fn the_control_channel_s_copy_puts_no_emf_v12() {
     assert!(held.items.iter().all(|item| !item.formats().contains(&Format::Emf)), "no EMF in a program's copy");
 }
 
-/// Ctrl+C in a field of the window copies the field's text: it never copies the page.
+/// Ctrl+C in a shape's text box copies the box's characters, as rich and plain text: never the page or the shape, whose copy holds shapes and
+/// pictures.
 #[test]
-fn a_text_field_keeps_its_own_copy_when_nothing_is_selected() {
+fn a_text_box_keeps_the_copy_for_its_own_characters() {
     bundled();
     let held = Shared::default();
     let mut w = window(drawing(), &held);
     key(&mut w, Key::F2, egui::Modifiers::NONE);
     run_command(&mut w, "edit.select", json!({"ids": [1]}));
     key(&mut w, Key::F2, egui::Modifiers::NONE);
-    assert!(w.state().command_enabled("clipboard.copy").is_err(), "a text box is open");
+    assert!(w.state().command_enabled("clipboard.copy").is_ok(), "the box's characters are all selected");
     send(&mut w, Event::Copy);
-    assert_eq!(count(&held), 0, "the box's own copy");
+    assert_eq!(count(&held), 1, "the box's own copy");
+    assert_eq!(latest(&held, &Format::Text), b"Alpha");
+    let formats = held.lock().unwrap().items[0].formats();
+    assert!(formats.len() == 2 && formats[1] == Format::Text, "rich and plain text alone, no shapes and no picture: {formats:?}");
 }
 
 /// With nothing selected, text of a label selected in a pane is copied as that text: no page is copied over it.

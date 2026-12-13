@@ -5,7 +5,7 @@
 //! drawing is DiaCraft's own, written from each master's look words (M18): a family's look and its design name are the reference's, so
 //! each family has a name and a look of its own, and the reference's titles and master names stay import keys and search words.
 //!
-//! * [`spec`]: a family ([`Look`]), a kind of master ([`Kind`]) and the facts the finisher reads ([`spec::Org`]);
+//! * [`spec`]: the facts the finisher reads ([`spec::Org`]); a family and a kind of master are `hooks::org`'s, which a drop and the menu read without these tables;
 //! * [`tables`]: the masters, their catalogue rows, names, aliases, search words and facts; [`data`] and [`actions`]: the Shape Data and the menus every family shares;
 //! * [`look`]: each family's drawing; [`build`]: the one builder of all eleven.
 //!
@@ -19,11 +19,9 @@ mod look;
 mod spec;
 mod tables;
 
-pub(crate) use build::PART_ROW;
-pub(crate) use spec::{Kind, Look};
 pub(in crate::stencil) use tables::OUTLINE;
 
-use diacraft_doc::{Section, Text};
+use diacraft_doc::Text;
 
 use super::family::Family;
 use super::{MasterSpec, StencilSpec, Units, names, tree};
@@ -84,27 +82,16 @@ fn org_of(spec: &MasterSpec) -> Option<&'static spec::Org> {
     table.binary_search_by_key(&spec.identity, |o| o.identity).ok().and_then(|at| table.get(at))
 }
 
-/// The family and the kind of a master of the eleven stencils; `None` for any other master.
-pub(crate) fn family_of(spec: &MasterSpec) -> Option<(Look, Kind)> {
-    org_of(spec).map(|o| (o.look, o.kind))
-}
-
-/// The master of `kind` in `look`'s stencil; `None` where the family has none (Compact has no Position, no groups, titles or lines).
-pub(crate) fn master_of(look: Look, kind: Kind) -> Option<&'static MasterSpec> {
-    let id = format!("{}.{}", look.stencil(), kind.key());
-    super::find_master(&id).filter(|spec| spec.id == id)
+/// The family and the kind the tables give `spec`: for the test that holds `hooks::org`'s answer from the identity to them.
+#[cfg(test)]
+pub(in crate::stencil) fn tables_of(spec: &MasterSpec) -> Option<(spec::Look, spec::Kind)> {
+    org_of(spec).map(|org| (org.look, org.kind))
 }
 
 /// What a position's master holds on its group besides its figure (`orgchart::decorate`): `None` for a master that is no position.
 pub(in crate::stencil) fn position_sheet(spec: &MasterSpec, sheet: &mut diacraft_doc::Sheet) -> Option<Text> {
     let org = org_of(spec).filter(|o| o.kind.is_position())?;
     Some(build::position_sheet(spec, org, sheet))
-}
-
-/// The text and the marker a group dropped from a position's master keeps of its own (`orgchart::dressing`).
-pub(in crate::stencil) fn position_dressing(spec: &MasterSpec) -> Option<(Text, Section)> {
-    let org = org_of(spec).filter(|o| o.kind.is_position())?;
-    Some((build::position_text(org), super::orgchart::marker_section(org.kind.word().unwrap_or("Position"))))
 }
 
 /// The finisher of the family: what a master's shape holds besides the generic build. Any other family's master is left as it is.

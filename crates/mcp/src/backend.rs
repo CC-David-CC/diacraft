@@ -11,12 +11,14 @@
 //! before it sends anything else, on every connection it opens, and speaks only to a program that answers
 //! `{"app": "diacraft"}`.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use diacraft_engine::{Session, shown};
 use serde_json::{Map, Value, json};
+
+use crate::protocol::{Next, read_line};
 
 /// Where the app's control channel is, by the documentation: the loopback, port 7997.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:7997";
@@ -152,7 +154,7 @@ pub struct ClientConfig {
     /// How long a request may take in all: sending it (a peer that takes its bytes slowly is waited for only this long, not
     /// for each write) and then waiting for the reply's newline. The app gives up on a request after 60 seconds of its own.
     pub reply: Duration,
-    /// The longest reply line read, in bytes. Longer, and the connection is dropped.
+    /// The longest reply line read, in bytes without its line ending. Longer, and the connection is dropped.
     pub max_reply: usize,
 }
 
@@ -228,28 +230,19 @@ struct Conn {
 
 impl Conn {
     /// Sends `request`, a whole line with its newline, and reads the reply line, all within `within`: one budget for sending
-    /// and waiting together. The reply is at most `max` bytes.
+    /// and waiting together. The reply is at most `max` bytes, its line ending not counted.
     fn roundtrip(&mut self, request: &[u8], within: Duration, max: usize) -> io::Result<Value> {
         let until = after(within);
         write_by(&mut self.writer, request, until)?;
         self.reader.get_mut().until = until;
         let mut line = Vec::new();
-        // One byte more than the limit is read, to tell a line at the limit from a longer one.
-        let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-        let n = (&mut self.reader).take(limit).read_until(b'\n', &mut line)?;
-        if n == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the connection was closed"));
-        }
-        if line.last() != Some(&b'\n') {
-            return Err(if line.len() > max {
-                io::Error::new(io::ErrorKind::InvalidData, format!("a reply line longer than {max} bytes"))
-            } else {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "the connection was closed in the middle of a reply")
-            });
-        }
-        line.pop();
-        if line.last() == Some(&b'\r') {
-            line.pop();
+        match read_line(&mut self.reader, &mut line, max)? {
+            Next::End => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the connection was closed")),
+            Next::TooLong { .. } => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a reply line longer than {max} bytes"))),
+            Next::Line { ended: false } => {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the connection was closed in the middle of a reply"));
+            }
+            Next::Line { ended: true } => {}
         }
         // The app answers each request with one line. More is not the answer to anything asked.
         if !self.reader.buffer().is_empty() {

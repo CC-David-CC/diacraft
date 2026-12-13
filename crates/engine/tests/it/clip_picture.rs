@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use diacraft_doc::{Master, Owner, Shape, ShapeList, ShapeType};
 use diacraft_engine::draw::{ClipboardPicture, MAX_PICTURE_PIXELS, PICTURE_PPI, PictureBudget, PictureError};
+use diacraft_engine::external::{self, Kind, Read};
 use diacraft_engine::{ClipboardOffer, EngineError, Session};
 use diacraft_opc::xml::{El, parse};
 use serde_json::{Value as Json, json};
@@ -19,7 +20,7 @@ use crate::{blank_session, run, snapshot};
 
 #[path = "../../../pdf/tests/it/readback.rs"]
 #[allow(dead_code)]
-mod readback;
+pub(crate) mod readback;
 
 fn bundled() {
     diacraft_engine::measure::use_bundled_fonts();
@@ -659,10 +660,11 @@ fn v11_the_emf_of_a_copy_is_its_true_size_and_reads_back() {
     assert!(pic.items.iter().any(|i| matches!(&i.drawn, diacraft_metafile::Drawn::Text(t) if t.text == "Alpha")));
 }
 
-/// A run of text above 12 pt is in twips, one twip to a unit, as a run of 12 pt or less is. The change that wrote it in units
-/// of two twips between two maps failed its Windows retest and is not in the build.
+/// The EMF of a copy of a shape with an 18 pt label holds it in units of two twips between two maps, so that a diagramming
+/// program's Ungroup reads its size, and its text record's `Bounds` is the label's own cell in device pixels, not the whole picture in twips,
+/// so that the Ungroup keeps it in place. Read back: one text item whose em is 24 pixels, its first letter within two twips of the SVG's.
 #[test]
-fn the_emf_of_an_18_pt_label_is_in_twips_with_no_map_of_its_own() {
+fn the_emf_of_an_18_pt_label_is_in_units_of_two_twips_and_bounds_its_cell() {
     bundled();
     let mut s = blank_session();
     let a = rectangle(&mut s, 1.0, 5.0, 2.0, 1.0, "Alpha");
@@ -671,34 +673,125 @@ fn the_emf_of_an_18_pt_label_is_in_twips_with_no_map_of_its_own() {
     let picture = picture(&s);
     let emf = picture.emf(&budget()).unwrap();
     let records = emf_records(&emf);
-    // Every `EMR_SETVIEWPORTEXTEX` (11), the prologue's and the one the text's own section sets again, holds the same extent: no map of its own is
-    // put round the text.
-    let extents: Vec<&[u8]> = records.iter().filter(|r| r.0 == 11).map(|r| r.1).collect();
-    assert!(extents.windows(2).all(|pair| pair[0] == pair[1]) && !extents.is_empty(), "{extents:?}");
-    // `EMR_EXTCREATEFONTINDIRECTW` (82): the font is 360 twips high, 18 pt.
-    let heights: Vec<i32> = records.iter().filter(|r| r.0 == 82).map(|r| i32::from_le_bytes(r.1[4..8].try_into().unwrap())).collect();
-    assert_eq!(heights, [-360]);
-    // `EMR_EXTTEXTOUTW` (84): `exScale` and `eyScale` are the hundredths of a millimetre in one twip.
+    // The font is 180 units high, with a viewport extent of two twips to a unit round it and the picture's own after it.
+    let fonts: Vec<i32> = records.iter().filter(|r| r.0 == 82).map(|r| i32::from_le_bytes(r.1[4..8].try_into().unwrap())).collect();
+    assert_eq!(fonts, [-180]);
+    let pixels = |at: usize| u32::from_le_bytes(records[0].1[at..at + 4].try_into().unwrap()) + 1;
+    let (w, h) = (pixels(8), pixels(12));
+    let extents: Vec<[u32; 2]> =
+        records.iter().filter(|r| r.0 == 11).map(|r| [0, 4].map(|at| u32::from_le_bytes(r.1[at..at + 4].try_into().unwrap()))).collect();
+    assert!(extents.contains(&[2 * w, 2 * h]) && extents.last() == Some(&[w, h]), "{extents:?} on {w} by {h}");
+    // `exScale` and `eyScale` are the hundredths of a millimetre in a unit of two twips.
     let scales: Vec<[f32; 2]> =
         records.iter().filter(|r| r.0 == 84).map(|r| [20, 24].map(|at| f32::from_le_bytes(r.1[at..at + 4].try_into().unwrap()))).collect();
-    assert_eq!(scales, [[2540.0 / 1440.0; 2]]);
+    assert_eq!(scales, [[2.0 * 2540.0 / 1440.0; 2]]);
+    // The cell, computed again from the record, the map and the face, and not the whole picture.
+    let bounds = text_bounds_again(&emf);
+    assert_eq!(bounds.len(), 1);
+    assert_eq!(bounds[0].0, bounds[0].1, "Bounds against the cell");
+    assert_ne!(bounds[0].0, [0, 0, 15 * w as i32 - 1, 15 * h as i32 - 1], "the whole picture in twips");
 
-    // Read back: one run of 360 units of a fifteenth of a pixel, an em of 24 pixels, its first letter within half a twip of the SVG's.
     let pic = diacraft_metafile::parse(&emf).unwrap();
     assert!(pic.report.is_empty(), "{:?}", pic.report.entries());
     let texts: Vec<&diacraft_metafile::TextItem> =
         pic.items.iter().filter_map(|i| if let diacraft_metafile::Drawn::Text(t) = &i.drawn { Some(&**t) } else { None }).collect();
     assert_eq!(texts.len(), 1, "{texts:?}");
-    assert_eq!((texts[0].text.as_str(), texts[0].size), ("Alpha", 360.0));
+    assert_eq!((texts[0].text.as_str(), texts[0].size), ("Alpha", 180.0));
     let unit = texts[0].basis[0].hypot(texts[0].basis[1]);
-    assert!((unit - 1.0 / 15.0).abs() < 1.0e-9, "a twip to a unit: {unit}");
+    assert!((unit - 2.0 / 15.0).abs() < 1.0e-9 && (texts[0].size * unit - 24.0).abs() < 1.0e-9, "an em of 24 pixels: {unit}");
     let diacraft_metafile::Placement::Origins(origins) = &texts[0].placement else { panic!("origins") };
     let (sx, sy) = svg_text_origin(&svg_root(&picture.svg(&budget()).unwrap()), "Alpha").expect("the SVG's text");
     assert!(
-        (origins[0][0] - sx).abs() <= 1.0 / 30.0 + 1.0e-9 && (origins[0][1] - sy).abs() <= 1.0 / 30.0 + 1.0e-9,
+        (origins[0][0] - sx).abs() <= 2.0 / 15.0 + 1.0e-9 && (origins[0][1] - sy).abs() <= 2.0 / 15.0 + 1.0e-9,
         "{:?} against {sx} {sy}",
         origins[0]
     );
+    // The cell holds the first letter's origin: the baseline lies between its top and its bottom.
+    let [x0, y0, x1, y1] = bounds[0].0.map(f64::from);
+    assert!(x0 <= origins[0][0] && origins[0][0] <= x1 && y0 < origins[0][1] && origins[0][1] < y1, "{:?} in {:?}", origins[0], bounds[0].0);
+}
+
+/// For every text record of a copy's EMF: the label of the rectangle, the same label on a shape turned 30 degrees, and labels
+/// of 18 pt and 36 pt (two and three twips to a unit). Each record's `Bounds` is computed again from the record, the map it is drawn under,
+/// the font selected for it and that font's face, as a check on a box written from stale data.
+#[test]
+fn every_text_record_of_a_copy_s_emf_bounds_its_own_cell() {
+    bundled();
+    let copies: [(f64, Option<f64>); 4] = [(0.0, None), (0.0, Some(30.0)), (18.0, None), (36.0, Some(30.0))];
+    for (size, turn) in copies {
+        let mut s = blank_session();
+        let a = rectangle(&mut s, 1.0, 5.0, 2.0, 1.0, "Alpha");
+        if size > 0.0 {
+            run(&mut s, "text.format", json!({"ids": [a], "size": size}));
+        }
+        if let Some(angle) = turn {
+            run(&mut s, "shape.rotate", json!({"ids": [a], "angle": angle}));
+        }
+        run(&mut s, "edit.copy", json!({"ids": [a]}));
+        let emf = picture(&s).emf(&budget()).unwrap();
+        let bounds = text_bounds_again(&emf);
+        assert!(!bounds.is_empty(), "{size} pt, turned {turn:?}: a text record");
+        for (written, cell) in bounds {
+            assert_eq!(written, cell, "{size} pt, turned {turn:?}");
+        }
+    }
+}
+
+/// Each `EMR_EXTTEXTOUTW` of an EMF: its `Bounds`, and the box computed again from what the file holds. P is the reference point
+/// times d, the twips to a unit (the last viewport extent over the picture's pixels, in step with the saves); the cell runs along the baseline
+/// over d times the sum of the advances, and across it from the face's ascent above to its descent below, h × d twips being the em, h the
+/// selected font's height; the baseline turns by the font's angle. The box's edges are the floor and the ceiling of the corners in pixels.
+fn text_bounds_again(emf: &[u8]) -> Vec<([i32; 4], [i32; 4])> {
+    let db = diacraft_engine::measure::use_bundled_fonts();
+    let records = emf_records(emf);
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let int = |b: &[u8], at: usize| i32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let pixels = word(records[0].1, 8) + 1;
+    let (mut viewport, mut saved) = (pixels, Vec::new());
+    // Each live font's slot: its height, its angle in tenths of a degree, and its face's ascent and descent as shares of the em.
+    let mut fonts: std::collections::HashMap<u32, (i32, i32, f64, f64)> = std::collections::HashMap::new();
+    let mut selected = None;
+    let mut out = Vec::new();
+    for (ty, b) in &records {
+        match ty {
+            11 => viewport = word(b, 0),
+            33 => saved.push(viewport),
+            34 => viewport = saved.pop().expect("a save to restore"),
+            82 => {
+                let name: Vec<u16> = b[32..96].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
+                let face = db.resolve(&String::from_utf16(&name).unwrap(), diacraft_fonts::FontStyle::default()).face;
+                fonts.insert(word(b, 0), (int(b, 4), int(b, 12), face.ascent_share(), face.descent_share()));
+            }
+            37 if fonts.contains_key(&word(b, 0)) => selected = Some(word(b, 0)),
+            37 if word(b, 0) == 0x8000_000E => selected = None,
+            40 => {
+                fonts.remove(&word(b, 0));
+            }
+            84 => {
+                let (height, escapement, ascent, descent) = fonts[&selected.expect("a font selected")];
+                assert_eq!(viewport % pixels, 0, "a viewport extent of {viewport} on {pixels} pixels");
+                let d = f64::from(viewport / pixels);
+                let em = f64::from(height.unsigned_abs()) * d;
+                let at = [f64::from(int(b, 28)) * d, f64::from(int(b, 32)) * d];
+                let (n, dx) = (word(b, 36) as usize, word(b, 64) as usize - 8);
+                let along = d * (0..n).map(|k| f64::from(int(b, dx + 4 * k))).sum::<f64>();
+                let turn = f64::from(escapement).to_radians() / 10.0;
+                let (along_x, along_y, up_x, up_y) = (turn.cos(), -turn.sin(), -turn.sin(), -turn.cos());
+                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                for s in [0.0, along] {
+                    for t in [ascent * em, -descent * em] {
+                        let (x, y) = ((at[0] + s * along_x + t * up_x) / 15.0, (at[1] + s * along_y + t * up_y) / 15.0);
+                        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                    }
+                }
+                let on = |v: f64| if (v - v.round()).abs() <= 1.0e-9 { v.round() } else { v };
+                let cell = [on(x0).floor() as i32, on(y0).floor() as i32, on(x1).ceil() as i32, on(y1).ceil() as i32];
+                out.push(([int(b, 0), int(b, 4), int(b, 8), int(b, 12)], cell));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The numbers of the first `stroke-dasharray` of the SVG: DiaCraft's own dash pattern of a line, in CSS pixels.
@@ -875,4 +968,183 @@ fn the_emf_of_a_see_through_shape_over_another_is_pieces_mixed_over_each() {
         [over(a, 0, 255), over(a, 192, 255), over(a, 0, 255), 255] == fills[1] && [over(a, 0, 255), over(a, 192, 145), over(a, 0, 0), 255] == fills[2]
     });
     assert!(alpha.is_some_and(|a| (127..=128).contains(&a)), "over white, then over orange: {fills:?}");
+}
+
+// ---- Copy Page as Picture: the pictures of a page, made with no copy -------------------------------------------------
+
+/// The fixture: a Letter landscape page (11 by 8.5 in) holding a red rectangle (2,2)-(4,3) in, shown over a background page that holds a blue
+/// 1 in square at its lower left. Gives the session, the rectangle and the background page.
+fn page_fixture() -> (Session, u32, u32) {
+    let mut s = blank_session();
+    let rect = rectangle(&mut s, 2.0, 2.0, 2.0, 1.0, "");
+    run(&mut s, "shape.format", json!({"ids": [rect], "fill": "#FF0000"}));
+    let background = id_of(&run(&mut s, "page.add", json!({"background": true})));
+    let square = id_of(&run(&mut s, "shape.drop", json!({"master": "rectangle", "page": background, "x": 0.5, "y": 0.5})));
+    run(&mut s, "shape.resize", json!({"id": square, "page": background, "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}));
+    run(&mut s, "shape.format", json!({"ids": [square], "page": background, "fill": "#0000FF"}));
+    run(&mut s, "page.background", json!({"page": 1, "background": background}));
+    (s, rect, background)
+}
+
+fn is_white(pixel: [u8; 4]) -> bool {
+    pixel == [255, 255, 255, 255]
+}
+
+/// The vectors for the picture itself: the whole page on white paper at 96 to the inch, the rectangle and the background's square drawn, the EMF's frame 11 by
+/// 8.5 in. The session's copy, its copy count, the drawing and the undo steps are as they were: the picture is made with no copy.
+#[test]
+fn a_page_picture_is_the_whole_page_on_white_paper_with_its_background_and_makes_no_copy() {
+    bundled();
+    let (mut s, rect, _) = page_fixture();
+    run(&mut s, "edit.copy", json!({"ids": [rect]}));
+    let before = snapshot(&s);
+    let serial = s.copy_serial();
+    let picture = s.page_picture(1).expect("page 1 has a picture");
+    assert!(picture.is_whole_page());
+    assert_eq!(picture.area(&budget()).unwrap(), (0.0, 0.0, 11.0, 8.5));
+    let image = Image::of(&picture.png(&budget()).unwrap());
+    assert_eq!((image.width, image.height), (1056, 816));
+    assert!(is_white(image.pixel(0, 0)), "the corner is opaque white paper: {:?}", image.pixel(0, 0));
+    let area = picture.area(&budget()).unwrap();
+    let (rx, ry) = at(area, 3.0, 2.5);
+    assert_eq!(image.pixel(rx, ry), [255, 0, 0, 255], "the rectangle is drawn");
+    let (sx, sy) = at(area, 0.5, 0.5);
+    assert_eq!(image.pixel(sx, sy), [0, 0, 255, 255], "the background's square is drawn");
+    let (ex, ey) = at(area, 8.0, 6.0);
+    assert!(is_white(image.pixel(ex, ey)), "paper elsewhere");
+    // The EMF's frame is the page's 11 by 8.5 in, in hundredths of a millimetre.
+    let emf = picture.emf(&budget()).unwrap();
+    let word = |at: usize| i32::from_le_bytes(emf[at..at + 4].try_into().unwrap());
+    assert_eq!([word(32), word(36)], [27940, 21590], "the EMF's frame");
+    let svg = svg_root(&picture.svg(&budget()).unwrap());
+    assert_eq!(svg_size(&svg), (1056.0, 816.0));
+    // Nothing changed: the clipboard still holds the rectangle, no copy was counted, the drawing and its undo steps are as they were.
+    assert_eq!(s.copy_serial(), serial);
+    assert!(s.clipboard().is_some_and(|c| c.len() == 1));
+    assert_eq!(snapshot(&s), before);
+}
+
+/// An empty page gives a white page, a background page its own square, a page with no shape of its own the background it shows, and a page that is not the first: any
+/// page can be copied ((3) and (4)).
+#[test]
+fn a_page_picture_is_made_of_an_empty_page_a_background_page_and_a_page_that_shows_only_a_background() {
+    bundled();
+    let (mut s, rect, background) = page_fixture();
+    // An empty page: a 1056 by 816 white PNG. It is added with no page to copy, so it has no background page of its own.
+    let empty = id_of(&run(&mut s, "page.add", json!({})));
+    let picture = s.page_picture(empty).unwrap();
+    let image = Image::of(&picture.png(&budget()).unwrap());
+    assert_eq!((image.width, image.height), (1056, 816));
+    assert!(image.rgba.as_chunks::<4>().0.iter().all(|p| is_white(*p)), "all paper");
+    assert!(picture.emf(&budget()).is_ok(), "an empty page still has an EMF");
+    assert!(picture.svg(&budget()).is_ok());
+    // The same page, showing the background: no shape of its own, the background's square drawn.
+    run(&mut s, "page.background", json!({"page": empty, "background": background}));
+    let picture = s.page_picture(empty).unwrap();
+    let area = picture.area(&budget()).unwrap();
+    let image = Image::of(&picture.png(&budget()).unwrap());
+    let (x, y) = at(area, 0.5, 0.5);
+    assert_eq!(image.pixel(x, y), [0, 0, 255, 255]);
+    assert!(!image.has([255, 0, 0]), "none of page 1's shapes");
+    // The background page itself.
+    let picture = s.page_picture(background).unwrap();
+    let area = picture.area(&budget()).unwrap();
+    let image = Image::of(&picture.png(&budget()).unwrap());
+    let (x, y) = at(area, 0.5, 0.5);
+    assert_eq!(image.pixel(x, y), [0, 0, 255, 255]);
+    assert!(is_white(image.pixel(0, 0)), "on white paper");
+    // The pictures are of the page as it was taken: a change after is not in them.
+    let first = s.page_picture(1).unwrap();
+    let before = first.png(&budget()).unwrap();
+    run(&mut s, "shape.delete", json!({"ids": [rect]}));
+    assert_eq!(first.png(&budget()).unwrap().as_ref(), before.as_ref());
+    assert!(!Image::of(&s.page_picture(1).unwrap().png(&budget()).unwrap()).has([255, 0, 0]), "a picture made now has no rectangle");
+}
+
+/// No page with the id, and no drawing, are refused in words; nothing is made.
+#[test]
+fn a_page_picture_of_no_page_or_no_drawing_is_refused() {
+    let (s, _, _) = page_fixture();
+    let refused = s.page_picture(999).unwrap_err().to_string();
+    assert!(refused.contains("999"), "{refused}");
+    let none = Session::new().page_picture(1).unwrap_err().to_string();
+    assert!(none.contains("no document"), "{none}");
+}
+
+/// The vector for a page of 200 by 100 in: no bitmap (19,200 by 9,600 pixels is past 16,384 a side), and the SVG and the EMF are still made.
+#[test]
+fn a_page_picture_of_a_page_of_200_by_100_inches_has_no_bitmap_but_the_svg_and_the_emf() {
+    bundled();
+    let (mut s, _, _) = page_fixture();
+    let big = id_of(&run(&mut s, "page.add", json!({"like": 1})));
+    run(&mut s, "page.size", json!({"page": big, "width": 200.0, "height": 100.0}));
+    let picture = s.page_picture(big).unwrap();
+    let refused = picture.check_raster();
+    assert!(matches!(&refused, Err(PictureError::TooLarge(why)) if why.contains("pixels")), "{refused:?}");
+    assert!(matches!(picture.png(&budget()), Err(PictureError::TooLarge(_))));
+    assert!(matches!(picture.raster(&budget()), Err(PictureError::TooLarge(_))));
+    let svg = svg_root(&picture.svg(&budget()).unwrap());
+    assert_eq!(svg_size(&svg), (19200.0, 9600.0));
+    let emf = picture.emf(&budget()).unwrap();
+    let word = |at: usize| i32::from_le_bytes(emf[at..at + 4].try_into().unwrap());
+    assert_eq!([word(32), word(36)], [508_000, 254_000], "the EMF's frame is 200 by 100 in");
+}
+
+/// The picture is what `file.export` draws of the page: the same pixels, with a guide on the page, a layer that does not print holding a shape, and the
+/// page's grid, none of which the picture adds.
+#[test]
+fn a_page_picture_is_what_file_export_draws_of_the_page() {
+    bundled();
+    let (mut s, rect, _) = page_fixture();
+    run(&mut s, "guide.add", json!({"page": 1, "orientation": "vertical", "at": 6.0}));
+    run(&mut s, "layer.add", json!({"name": "Notes"}));
+    let notes = rectangle(&mut s, 6.0, 4.0, 1.0, 1.0, "");
+    run(&mut s, "shape.format", json!({"ids": [notes], "fill": "#00FF00"}));
+    run(&mut s, "layer.assign", json!({"ids": [notes], "layers": ["Notes"]}));
+    run(&mut s, "layer.set", json!({"layer": "Notes", "visible": false, "print": false}));
+    let dir = Dir::new();
+    let file = dir.path("page.png");
+    run(&mut s, "file.export", json!({"path": file, "page": 1}));
+    let exported = Image::of(&std::fs::read(&file).unwrap());
+    let picture = s.page_picture(1).unwrap();
+    let made = Image::of(&picture.png(&budget()).unwrap());
+    assert_eq!((made.width, made.height), (exported.width, exported.height));
+    assert_eq!(made.has([0, 255, 0]), exported.has([0, 255, 0]), "a shape on a layer that does not print is left out as the export leaves it out");
+    assert!(made.has([255, 0, 0]) && made.has([0, 0, 255]), "the shapes are drawn");
+    // The same renderer and the same map from the page to the pixels: no more than a stray edge pixel may differ.
+    let differing = made.rgba.as_chunks::<4>().0.iter().zip(exported.rgba.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
+    assert!(differing * 1000 <= made.rgba.len() / 4, "{differing} pixels differ from the export's");
+    let _ = rect;
+}
+
+/// The SVG of Copy Page as Picture carries a mark on its root element, and DiaCraft's own paste passes an SVG with the mark over (the next format, the
+/// metafile or the bitmap, is pasted: one picture shape), where an SVG without it is read as shapes as before. The mark is looked for in the
+/// root's start tag alone, within the first 4 KiB, so that no input makes the scan long.
+#[test]
+fn an_svg_marked_as_a_picture_of_a_page_is_passed_over_by_a_paste() {
+    bundled();
+    let (s, _, _) = page_fixture();
+    let svg = s.page_picture(1).unwrap().svg(&budget()).unwrap();
+    assert!(!external::is_page_picture(&svg));
+    let marked = external::mark_page_picture(&svg).expect("the root element is found");
+    assert!(external::is_page_picture(&marked));
+    assert_eq!(marked.len(), svg.len() + external::PAGE_PICTURE_ATTRIBUTE.len() + 1);
+    assert_eq!(svg_root(&marked).attr("data-diacraft-picture"), Some("page"), "still a well-formed SVG");
+    assert!(external::mark_page_picture(&marked).is_none(), "marked once");
+    assert!(matches!(external::read(Kind::Svg, &marked), Ok(Read::Skipped(words)) if words.contains("picture of a page")));
+    assert!(
+        !matches!(external::read(Kind::Svg, &svg), Ok(Read::Skipped(words)) if words.contains("picture of a page")),
+        "an SVG with no mark is read as before"
+    );
+    // Nothing that is not a root element's own attribute counts, and nothing is long to look through.
+    let elsewhere = br#"<svg xmlns="http://www.w3.org/2000/svg"><g data-diacraft-picture="page"/></svg>"#;
+    let long = [vec![b' '; 5000], b"<svg data-diacraft-picture=\"page\">".to_vec()].concat();
+    let none: [&[u8]; 6] = [b"", b"<svg", b"<svgx data-diacraft-picture=\"page\">", b"<?xml version=\"1.0\"?><!-- no root -->", elsewhere, &long];
+    for junk in none {
+        assert!(!external::is_page_picture(junk), "{:?}", String::from_utf8_lossy(&junk[..junk.len().min(60)]));
+    }
+    assert!(
+        external::mark_page_picture(b"<svg").is_none() && external::mark_page_picture(&long).is_none() && external::mark_page_picture(b"").is_none()
+    );
+    assert!(external::mark_page_picture(elsewhere).is_some_and(|out| out.starts_with(b"<svg data-diacraft-picture")));
 }

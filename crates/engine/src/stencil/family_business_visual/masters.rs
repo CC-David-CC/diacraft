@@ -17,9 +17,9 @@ static CAT_BRAINSTORMING_01: Catalog = Catalog {
     sizes: Sizes::Variants { us: Size { width: 2.0, height: 1.0 }, metric: mm(50.8, 25.4) },
     data: &DATA_BRAINSTORMING_01,
     actions: &[
-        ActionRow::new("Row_1", "Add Subtopic").does(Behaviour::Run(super::topics::ADD_SUBTOPIC)),
+        ActionRow::new("Row_1", "Add Subtopic").does(Behaviour::Run(crate::stencil::hooks::topics::ADD_SUBTOPIC)),
         ActionRow::new("Row_2", "Add Multiple Subtopics..."),
-        ActionRow::new("Row_3", "Change Topic Shape...").does(Behaviour::Run(super::topics::NEXT_OUTLINE)),
+        ActionRow::new("Row_3", "Change Topic Shape...").does(Behaviour::Run(crate::stencil::hooks::topics::NEXT_OUTLINE)),
         ActionRow::new("Row_4", "Move Topic to New Page..."),
     ],
     user: &[],
@@ -42,10 +42,10 @@ static CAT_BRAINSTORMING_02: Catalog = Catalog {
     sizes: Sizes::Variants { us: Size { width: 1.25, height: 0.5 }, metric: mm(31.75, 12.7) },
     data: &DATA_BRAINSTORMING_02,
     actions: &[
-        ActionRow::new("Row_1", "Add Subtopic").does(Behaviour::Run(super::topics::ADD_SUBTOPIC)),
-        ActionRow::new("Row_2", "Add Peer Topic").does(Behaviour::Run(super::topics::ADD_PEER)),
+        ActionRow::new("Row_1", "Add Subtopic").does(Behaviour::Run(crate::stencil::hooks::topics::ADD_SUBTOPIC)),
+        ActionRow::new("Row_2", "Add Peer Topic").does(Behaviour::Run(crate::stencil::hooks::topics::ADD_PEER)),
         ActionRow::new("Row_3", "Add Multiple Subtopics..."),
-        ActionRow::new("Row_4", "Change Topic Shape...").does(Behaviour::Run(super::topics::NEXT_OUTLINE)),
+        ActionRow::new("Row_4", "Change Topic Shape...").does(Behaviour::Run(crate::stencil::hooks::topics::NEXT_OUTLINE)),
         ActionRow::new("Row_5", "Move Topic to New Page..."),
     ],
     user: &[],
@@ -685,7 +685,7 @@ pub(super) static FRAMEWORKS: [MasterSpec; 10] = [
 static CAT_STICKY_NOTES_01: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -697,7 +697,7 @@ static CAT_STICKY_NOTES_01: Catalog = Catalog {
 static CAT_STICKY_NOTES_02: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -709,7 +709,7 @@ static CAT_STICKY_NOTES_02: Catalog = Catalog {
 static CAT_STICKY_NOTES_03: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -721,7 +721,7 @@ static CAT_STICKY_NOTES_03: Catalog = Catalog {
 static CAT_STICKY_NOTES_04: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -733,7 +733,7 @@ static CAT_STICKY_NOTES_04: Catalog = Catalog {
 static CAT_STICKY_NOTES_05: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -745,7 +745,7 @@ static CAT_STICKY_NOTES_05: Catalog = Catalog {
 static CAT_STICKY_NOTES_06: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -757,7 +757,7 @@ static CAT_STICKY_NOTES_06: Catalog = Catalog {
 static CAT_STICKY_NOTES_07: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -769,7 +769,7 @@ static CAT_STICKY_NOTES_07: Catalog = Catalog {
 static CAT_STICKY_NOTES_08: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -781,7 +781,7 @@ static CAT_STICKY_NOTES_08: Catalog = Catalog {
 static CAT_STICKY_NOTES_09: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -793,7 +793,7 @@ static CAT_STICKY_NOTES_09: Catalog = Catalog {
 static CAT_STICKY_NOTES_10: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -805,7 +805,7 @@ static CAT_STICKY_NOTES_10: Catalog = Catalog {
 static CAT_STICKY_NOTES_11: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),
@@ -817,7 +817,7 @@ static CAT_STICKY_NOTES_11: Catalog = Catalog {
 static CAT_STICKY_NOTES_12: Catalog = Catalog {
     sizes: Sizes::Observed { us: None, metric: Some(mm(38.1, 38.1)) },
     data: &[],
-    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(super::sticky::RESTORE_COLOUR))],
+    actions: &[ActionRow::new("Row_1", "Restore Default Color").does(Behaviour::Run(crate::stencil::hooks::sticky::RESTORE_COLOUR))],
     user: &[],
     layers: &[],
     points: Points::Observed(4),

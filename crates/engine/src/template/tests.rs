@@ -28,6 +28,22 @@ fn registered_template(id: &str) -> &'static TemplateSpec {
     registered().iter().find(|t| t.id == id).unwrap()
 }
 
+/// The search keywords of File > New are a fact of the catalogue: each entry names a template once, and the three templates people look for by another name carry
+/// theirs.
+#[test]
+fn the_search_keywords_name_templates_of_the_catalogue() {
+    use super::catalogue::KEYWORDS;
+    use std::collections::HashSet;
+    assert_eq!(KEYWORDS.iter().map(|(id, _)| *id).collect::<HashSet<_>>().len(), KEYWORDS.len(), "an ID once");
+    for (id, words) in KEYWORDS {
+        assert!(registered().iter().any(|t| t.id == *id), "{id} is no template of the catalogue");
+        assert!(!words.is_empty() && *words == words.to_lowercase(), "{id}: keywords in lower case");
+    }
+    let mut held: Vec<_> = registered().iter().filter(|t| !t.keywords().is_empty()).map(|t| (t.id, t.keywords())).collect();
+    held.sort_unstable();
+    assert_eq!(held, [("basic_network", "lan topology"), ("gantt_chart", "project schedule"), ("organization_chart", "hierarchy reporting")]);
+}
+
 #[test]
 fn every_registered_variant_has_an_ordered_unique_stencil_list_and_valid_paper_and_theme() {
     use std::collections::HashSet;

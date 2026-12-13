@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs DiaCraft for the current user from the folder this script is in: the two programs in ~/.local/bin, the launcher entry and the icon
-# under ~/.local/share, so that DiaCraft shows in the application menu, and the licences under ~/.local/share/doc/diacraft. Needs no administrator rights.
+# under ~/.local/share, so that DiaCraft shows in the application menu, the stencil files under ~/.local/share/diacraft/stencils (where a program of ~/.local/bin looks for
+# them: the folder `../share/diacraft/stencils` beside its own), and the licences under ~/.local/share/doc/diacraft. Needs no administrator rights.
 #
 #   ./install.sh              install
 #   ./install.sh --uninstall  remove what an install put there
@@ -15,6 +16,10 @@ bin=$prefix/bin
 entry=$prefix/share/applications/$id.desktop
 icon=$prefix/share/icons/hicolor/256x256/apps/$id.png
 docs=$prefix/share/doc/diacraft
+# The stencil files of the download (`stencils/` in the folder this script is in), each named with the digest of its bytes: a newer download's files have other names, so an install
+# takes away the stencil files that are there already before it puts its own in, and the files this folder holds are no other than DiaCraft's.
+stencil_suffix=.diacraft-stencil
+stencils=$prefix/share/diacraft/stencils
 # The licence files of the download: the two licences DiaCraft is offered under, the credits and attributions, and the licences of the crates it is built from.
 licences="LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md THIRD-PARTY-LICENSES.txt"
 
@@ -25,6 +30,15 @@ document_paths() {
         for type in diacraft vsdx vssx vstx odg; do
             echo "icons/hicolor/${size}x${size}/mimetypes/app.diacraft-$type.png"
         done
+    done
+}
+# Takes away the stencil files of the stencils folder, and nothing else in it.
+remove_stencils() {
+    for f in "$stencils"/*"$stencil_suffix"; do
+        # A pattern that matches nothing stays as it is.
+        if [ -e "$f" ]; then
+            rm -f "$f"
+        fi
     done
 }
 refresh_caches() {
@@ -49,8 +63,10 @@ if [ "${1:-}" = "--uninstall" ]; then
     for f in $licences; do
         rm -f "$docs/$f"
     done
+    remove_stencils
     # Only if it is empty: a folder that holds something else stays.
     rmdir "$docs" 2>/dev/null || true
+    rmdir "$stencils" "$prefix/share/diacraft" 2>/dev/null || true
     echo "DiaCraft removed from $prefix"
     exit 0
 fi
@@ -69,13 +85,25 @@ done
 for f in $(document_paths); do
     [ -f "$here/documents/$f" ] || { echo "install.sh: missing documents/$f" >&2; exit 1; }
 done
+# The stencil files: the folder and at least one file in it, looked at before anything is put in place.
+[ -d "$here/stencils" ] || { echo "install.sh: $here/stencils is missing: run this script from the unpacked folder" >&2; exit 1; }
+found=
+for f in "$here/stencils"/*"$stencil_suffix"; do
+    if [ -e "$f" ]; then
+        found=yes
+    fi
+done
+[ -n "$found" ] || { echo "install.sh: $here/stencils holds no stencil file: run this script from the unpacked folder" >&2; exit 1; }
 for f in $(document_paths); do
     install -Dm644 "$here/documents/$f" "$prefix/share/$f"
 done
 
-mkdir -p "$bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/256x256/apps" "$docs"
+mkdir -p "$bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/256x256/apps" "$docs" "$stencils"
 cp "$here/diacraft" "$here/diacraft-cli" "$bin/"
 chmod 755 "$bin/diacraft" "$bin/diacraft-cli"
+remove_stencils
+cp "$here/stencils"/*"$stencil_suffix" "$stencils/"
+chmod 644 "$stencils"/*"$stencil_suffix"
 cp "$here/$id.png" "$icon"
 for f in $licences; do
     cp "$here/$f" "$docs/$f"

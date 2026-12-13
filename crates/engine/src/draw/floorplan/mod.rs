@@ -48,17 +48,17 @@ use super::Problem;
 use crate::draw::actions::Handler;
 
 /// Flip Wall on Reference Line.
-pub(crate) const FLIP_WALL: Handler = Handler { word: "flip_wall", run: walls::flip_on_reference_line };
+pub(crate) const FLIP_WALL: Handler = Handler { key: "flip_wall", word: "flip_wall", run: walls::flip_on_reference_line };
 /// Add a Dimension.
-pub(crate) const ADD_DIMENSION: Handler = Handler { word: "add_dimension", run: dims::add_dimension };
+pub(crate) const ADD_DIMENSION: Handler = Handler { key: "add_dimension", word: "add_dimension", run: dims::add_dimension };
 /// Auto Size.
-pub(crate) const AUTO_SIZE: Handler = Handler { word: "auto_size", run: spaces::auto_size };
+pub(crate) const AUTO_SIZE: Handler = Handler { key: "auto_size", word: "auto_size", run: spaces::auto_size };
 /// Union.
-pub(crate) const UNION: Handler = Handler { word: "union", run: spaces::union };
+pub(crate) const UNION: Handler = Handler { key: "union", word: "union", run: spaces::union };
 /// Subtract.
-pub(crate) const SUBTRACT: Handler = Handler { word: "subtract", run: spaces::subtract };
+pub(crate) const SUBTRACT: Handler = Handler { key: "subtract", word: "subtract", run: spaces::subtract };
 /// Intersect.
-pub(crate) const INTERSECT: Handler = Handler { word: "intersect", run: spaces::intersect };
+pub(crate) const INTERSECT: Handler = Handler { key: "intersect", word: "intersect", run: spaces::intersect };
 
 /// After an edit (`Session::edit_if`, beside the design pages' [`super::decor::follow_pages`]): the walls of each page where the edit changed a wall or a shape a wall holds are
 /// drawn again, and a shape held by a wall that went lets go. `before` is the drawing as the edit found it. A drawing with no floor-plan master costs

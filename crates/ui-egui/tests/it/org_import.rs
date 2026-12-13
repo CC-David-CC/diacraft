@@ -202,8 +202,9 @@ fn org_import_pointer_remaps_nonstandard_and_repeated_headings() {
     let dir = TempDir::new("org-map-by-column");
     let (mut w, _) = choose_table(&dir, "remapped.csv", "Boss,Field,Key,Field\n,Ali,A,Chief\nA,Bo,B,Deputy", true);
     next(&mut w);
+    // The second column of the same heading is numbered, so that each column has its own.
     for (control, option) in
-        [("Employee identifier", "3 · Key"), ("Reports to", "1 · Boss"), ("Display name", "2 · Field"), ("Display title", "4 · Field")]
+        [("Employee identifier", "3 · Key"), ("Reports to", "1 · Boss"), ("Display name", "2 · Field"), ("Display title", "4 · Field1")]
     {
         w.get_by_role_and_label(Role::ComboBox, control).click();
         w.rest();

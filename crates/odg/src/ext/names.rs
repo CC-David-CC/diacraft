@@ -16,7 +16,8 @@
 //! | `vsdx` | the shape's VSDX data that no ODF attribute says (its attributes and elements, `Data1` to `Data3`, its deleted flag, its kind, its slots): one `shape` fragment of the whole-model codec, with no cell in it (`shell.rs`) |
 //! | `foreign` | the shape's foreign data beyond its picture: one `shape` fragment that holds only it |
 //! | `markup` | what the element a stand-in custom shape was written for held and a custom shape takes nowhere: one `shape` fragment that holds only the attributes and children, in the `.odg` side of its slot |
-//! | `connects` | the glue of the ends of a segment the file holds as a polyline or a path, which that element cannot say: up to two space-separated tokens, `b` or `e` for the end, the glued shape's `ID`, the part of that shape and of the end's cell, and the target's cell name escaped, each as `<end><shape>:<part>:<part>:<cell>` (`_` for no part) |
+//! | `connects` | the glue of an end glued to a connector or a line, which is written free: up to two space-separated tokens, `b` or `e` for the end, the glued shape's `ID`, the part of that shape and of the end's cell, the target's cell name escaped, and the place the end was written at in millionths of an inch (y up), each as `<end><shape>:<part>:<part>:<cell>:<x>:<y>` (`_` for no part) |
+//! | `inherited-extrusion` | the record of an extrusion made from values the shape takes from its theme, master or style sheet (`shape-effects.md`): `1`, six fingerprints (on, depth, turn, colour, light, material) and the bevel heights in the depth, in points |
 //! | `gone` | what the reader would rebuild and the model lacks: space-separated `c.<name>` (a cell), `s.<name>.<ix>` (a section; `_` for no `IX`), `name`, `name-u`, `text` |
 //! | `fp-text`, `fp-format`, `fp-vsdx`, `fp-foreign`, `fp-name`, `fp-master`, `fp-s-<name>[-<ix>]`, `fp-c-<name>` | the fingerprint of the native outputs the item of that key determined (`fingerprint.rs`, tier 3): 16 lowercase hexadecimal digits. Any other `fp-` name is a newer build's: read as nothing, kept as it is |
 //!
@@ -57,6 +58,8 @@ pub(crate) const FOREIGN: &str = "foreign";
 /// The markup of the element a stand-in custom shape was written for that the custom shape takes nowhere: one fragment of the codec, in the shell of a shape that holds nothing
 /// else.
 pub(crate) const MARKUP: &str = "markup";
+/// The record of an extrusion made from inherited values (`shape-effects.md`).
+pub(crate) const INHERITED_EXTRUSION: &str = "inherited-extrusion";
 const SECTION: &str = "s-";
 
 /// Whether the attribute `local` of the extension is one the writer owns: it writes it, replaces it and takes it out as the cells it stands for
@@ -64,8 +67,24 @@ const SECTION: &str = "s-";
 /// again or takes it out, since one left as the file had it would call the item stale on the next read. `links`, `filled`, `glue`, `face` and `text-end`, the
 /// foreign names, an `fp-` name this build does not know and `version` are kept as the file has them.
 pub(crate) fn owned(local: &str) -> bool {
-    matches!(local, VERSION_ATTR | ID | NAME | NAME_U | MASTER | MASTER_SHAPE | TYPE | CELLS | CONNECTS | TEXT | GONE | VSDX | FOREIGN | MARKUP)
-        || local == super::member_positions::ATTR
+    matches!(
+        local,
+        VERSION_ATTR
+            | ID
+            | NAME
+            | NAME_U
+            | MASTER
+            | MASTER_SHAPE
+            | TYPE
+            | CELLS
+            | CONNECTS
+            | TEXT
+            | GONE
+            | VSDX
+            | FOREIGN
+            | MARKUP
+            | INHERITED_EXTRUSION
+    ) || local == super::member_positions::ATTR
         || section_of_attr(local).is_some()
         || super::fingerprint::Key::parse(local).is_some()
 }

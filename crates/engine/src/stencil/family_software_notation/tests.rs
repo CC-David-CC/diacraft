@@ -13,8 +13,8 @@ use crate::stencil::meta::Sizes;
 
 /// The identities of the masters of the first batches on the base of the task (`d1369ceb9`): `(id, series, ordinal)`. A drawing names a master by the GUID they make.
 const KEPT: [(&str, u16, u16); 60] = [
-    // Class, Interface and Enumeration left ordinals 1 to 3 when they became lists (owner ruling 2026-12-03): the old identities are kept beside these
-    // (`uml_class::tests::cls_v20_*`).
+    // Class, Interface and Enumeration left ordinals 1 to 3 when they became lists (owner ruling 2026-12-03): the old identities name no master
+    // (`uml_class::tests::each_classifier_has_one_identity_and_the_one_of_before_the_lists_names_nothing`).
     ("uml-class.class", 9, 20),
     ("uml-class.interface", 9, 21),
     ("uml-class.enumeration", 9, 22),
@@ -101,7 +101,12 @@ fn the_catalogue_holds_each_masters_metric_size_and_point_count_as_its_facts_say
             .find(|(identity, _)| *identity == master.identity)
             .map(|(_, c)| *c)
             .unwrap_or_else(|| panic!("{} is catalogued", facts.id));
-        let Sizes::Observed { us: None, metric: Some(size) } = catalog.sizes else { panic!("{}: one observed metric size", facts.id) };
+        let size = match catalog.sizes {
+            Sizes::Observed { us: None, metric: Some(size) } => size,
+            // UML Class's Class was read in US units too, so it is a master for each unit system.
+            Sizes::Variants { metric, .. } if facts.id == "uml-class.class" => metric,
+            _ => panic!("{}: one observed metric size", facts.id),
+        };
         assert!((size.width * 25.4 - facts.metric_mm.0).abs() < 0.01, "{}: width", facts.id);
         assert_eq!(catalog.points, crate::stencil::meta::Points::Observed(u16::try_from(facts.points.len()).unwrap()), "{}: points", facts.id);
         assert_eq!(master.points.len(), facts.points.len(), "{}: the descriptor holds the points the window previews", facts.id);

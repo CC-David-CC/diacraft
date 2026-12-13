@@ -14,6 +14,7 @@ use serde_json::json;
 
 use super::controls::{Cx, chosen};
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets;
 
@@ -90,7 +91,7 @@ fn draw_tile(app: &mut DiacraftApp, ui: &mut Ui, t: &Tokens, tile: &QuickTile, e
         painter.rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, t.input_border), StrokeKind::Inside);
     }
     app.note(element.to_owned(), rect, enabled);
-    resp.clone().on_hover_text(label.to_owned());
+    resp.clone().menu_tip(label.to_owned());
     resp.clicked() && enabled
 }
 

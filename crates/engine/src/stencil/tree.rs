@@ -146,6 +146,11 @@ pub fn all() -> impl Iterator<Item = &'static Folder> {
     FOLDERS.iter().copied().chain(FAMILIES.iter().flat_map(|family| family.folders.iter().copied()))
 }
 
+/// The folder with the id `id`, as the stencil index names it.
+pub(super) fn by_id(id: &str) -> Option<&'static Folder> {
+    all().find(|folder| folder.id == id)
+}
+
 /// The path of `folder` as a listing says it: `[{id, name}]` from the category down, with `last: true` on a folder that stands after its neighbours.
 pub(super) fn path_json(folder: &'static Folder) -> Value {
     Value::Array(

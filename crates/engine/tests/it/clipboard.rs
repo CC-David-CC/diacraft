@@ -4,7 +4,7 @@
 //! A paste makes shapes with new `ID`s that are the shapes copied moved together: the corners of each are the original's plus the offset, a
 //! connector copied with the shapes it joins is glued to the copies, and the originals are not touched.
 
-use diacraft_doc::{CellAddr, Document, Lookup, Owner, Shape, ShapeRef};
+use diacraft_doc::{CellAddr, Document, Lookup, Owner, Resolver, Shape, ShapeRef, SheetRef};
 use diacraft_engine::draw::shape_corners;
 use diacraft_engine::{EngineError, Session};
 use diacraft_render::{Rendered, Renderer, View};
@@ -98,6 +98,344 @@ fn joined() -> Session {
     assert_eq!(drop_shape(&mut s, "rectangle", 9.0, 6.0), 3);
     assert_eq!(id_of(&run(&mut s, "connector.add", json!({"from": {"id": 1}, "to": {"id": 2}}))), 4);
     s
+}
+
+#[test]
+fn page_transfer_keeps_the_position_and_internal_glue_without_using_the_clipboard() {
+    let mut s = joined();
+    let page = run(&mut s, "page.add", json!({"name":"Destination"}))["id"].as_u64().unwrap() as u32;
+    let second = run(&mut s, "connector.add", json!({"from": {"id": 2}, "to": {"id": 3}}));
+    let leaving = id_of(&second);
+    run(&mut s, "edit.copy", json!({"ids":[3]}));
+    let before = snapshot(&s);
+    let original = corners(doc(&s), 1);
+    let transfer = run(&mut s, "shape.transfer_page", json!({"page":1,"to":page,"ids":[1,2,4,leaving]}));
+    let ids = ids_of(&transfer);
+    let d = doc(&s);
+    assert_eq!(top(d), [3]);
+    let moved = shape_corners(d, page, ids[0]).unwrap();
+    assert!(moved.iter().zip(original).all(|(a, b)| near_p(*a, b)));
+    let rows = &d.page(page).unwrap().connects;
+    assert_eq!(rows.iter().filter(|row| row.from_sheet == ids[2]).count(), 2);
+    assert_eq!(rows.iter().filter(|row| row.from_sheet == ids[3]).count(), 1);
+    assert_eq!(snapshot(&s).undo_steps, before.undo_steps + 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(snapshot(&s).document, before.document);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(top(doc(&s)), [3]);
+    let pasted = run(&mut s, "edit.paste", json!({ "page": 1 }));
+    assert_eq!(pasted["created"], 1);
+}
+
+#[test]
+fn copying_to_a_page_with_a_different_scale_keeps_the_selection_s_middle_on_paper_and_its_distances_in_drawing_units() {
+    let mut s = joined();
+    let target = run(&mut s, "page.add", json!({"name":"Scaled"}))["id"].as_u64().unwrap() as u32;
+    run(&mut s, "page.scale", json!({"page":target,"preset":"metric_1_10"}));
+    let transfer = run(&mut s, "shape.transfer_page", json!({"page":1,"to":target,"ids":[1,2],"copy":true}));
+    let d = doc(&s);
+    let scale = diacraft_engine::draw::units_per_inch(d, target);
+    assert_eq!(top(d), [1, 2, 3, 4]);
+    // The owner's ruling of 2026-12-13: a selection goes to a page of another drawing scale as one. Its middle keeps its place on paper, and the sizes and the distances stay in drawing
+    // units, where each shape was put at its own place on paper before. The shapes were at (2, 2) and (6, 4), so their middle was at (4, 3) on paper.
+    let middles: Vec<P> = ids_of(&transfer)
+        .into_iter()
+        .map(|id| {
+            let corners = shape_corners(d, target, id).unwrap();
+            ((corners[0].0 + corners[2].0) / 2.0, (corners[0].1 + corners[2].1) / 2.0)
+        })
+        .collect();
+    let middle = ((middles[0].0 + middles[1].0) / (2.0 * scale), (middles[0].1 + middles[1].1) / (2.0 * scale));
+    assert!(near_p(middle, (4.0, 3.0)), "{middle:?}");
+    assert!(near_p((middles[1].0 - middles[0].0, middles[1].1 - middles[0].1), (4.0, 2.0)), "{middles:?}");
+}
+
+#[test]
+fn transferring_to_a_missing_or_same_page_refuses_without_mutating_the_drawing() {
+    let mut s = joined();
+    let before = snapshot(&s);
+    for (to, reason) in [(1, "the destination must be a different page"), (99, "there is no page")] {
+        let error = error_of(&mut s, "shape.transfer_page", &json!({"page":1,"to":to,"ids":[1]}));
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_unchanged(&s, &before, "failed transfer");
+    }
+}
+
+/// The id of the page `page.add` made.
+fn added_page(s: &mut Session, name: &str) -> u32 {
+    u32::try_from(run(s, "page.add", json!({ "name": name }))["id"].as_u64().unwrap()).unwrap()
+}
+
+#[test]
+fn a_move_that_a_lock_keeps_is_refused_in_words_with_nothing_changed_and_a_copy_of_it_is_made() {
+    let mut s = joined();
+    let page = added_page(&mut s, "Destination");
+    run(&mut s, "shape.protect", json!({"ids": [3], "locks": {"delete": true}}));
+    let before = snapshot(&s);
+    let error = error_of(&mut s, "shape.transfer_page", &json!({"page": 1, "to": page, "ids": [3]}));
+    assert!(error.to_string().contains("locked against removal"), "{error}");
+    assert_unchanged(&s, &before, "a move of a shape that is locked against deletion");
+    let copied = run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [3], "copy": true}));
+    assert_eq!(ids_of(&copied).len(), 1);
+    assert_eq!(snapshot(&s).undo_steps, before.undo_steps + 1);
+    assert_eq!(top(doc(&s)), [1, 2, 3, 4], "the original stays where it was");
+}
+
+#[test]
+fn a_transfer_of_a_shape_that_is_not_there_is_refused_with_nothing_changed() {
+    let mut s = joined();
+    let page = added_page(&mut s, "Destination");
+    let before = snapshot(&s);
+    for copy in [false, true] {
+        let error = error_of(&mut s, "shape.transfer_page", &json!({"page": 1, "to": page, "ids": [99], "copy": copy}));
+        assert!(!error.to_string().is_empty());
+        assert_unchanged(&s, &before, "a transfer of a shape that is not there");
+    }
+}
+
+#[test]
+fn a_transfer_to_a_page_of_another_scale_keeps_each_shapes_size_in_drawing_units() {
+    // Only the pins follow the ratio of the drawing scales; a shape is as big in drawing units on the new page as on the old.
+    let mut s = joined();
+    let target = added_page(&mut s, "Scaled");
+    run(&mut s, "page.scale", json!({"page": target, "preset": "metric_1_10"}));
+    let before = shape_corners(doc(&s), 1, 1).unwrap();
+    let transfer = run(&mut s, "shape.transfer_page", json!({"page": 1, "to": target, "ids": [1], "copy": true}));
+    let after = shape_corners(doc(&s), target, ids_of(&transfer)[0]).unwrap();
+    let size = |c: [P; 4]| ((c[2].0 - c[0].0).abs(), (c[2].1 - c[0].1).abs());
+    assert!(near_p(size(after), size(before)), "{:?} instead of {:?}", size(after), size(before));
+}
+
+#[test]
+fn a_connector_left_behind_stays_on_its_page_and_its_end_at_a_shape_that_went_is_free_where_it_was() {
+    let mut s = joined();
+    let page = added_page(&mut s, "Destination");
+    let begin = end(doc(&s), 4, "Begin");
+    run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [1]}));
+    let d = doc(&s);
+    assert_eq!(top(d), [2, 3, 4]);
+    assert!(connects(d).iter().all(|(from, _, to, _)| !(*from == 4 && *to == 1)), "no glue to the shape that went: {:?}", connects(d));
+    assert!(near_p(end(d, 4, "Begin"), begin), "the end is where it was");
+    assert!(d.page(page).unwrap().connects.is_empty(), "the glue stayed on the page it was on");
+}
+
+#[test]
+fn a_move_takes_the_comments_of_the_shapes_to_the_copies_and_a_copy_takes_none() {
+    let mut s = joined();
+    let page = added_page(&mut s, "Destination");
+    run(&mut s, "comment.add", json!({"text": "Check this", "id": 1, "page": 1}));
+    let on = |s: &mut Session, page: u32| run(s, "comment.list", json!({ "page": page }));
+    run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [1], "copy": true}));
+    assert_eq!(on(&mut s, 1)["total"], 1);
+    assert_eq!(on(&mut s, page)["total"], 0, "a copy takes no comment");
+    run(&mut s, "edit.undo", json!({}));
+    let moved = run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [1]}));
+    assert_eq!(on(&mut s, 1)["total"], 0);
+    let there = on(&mut s, page);
+    assert_eq!(there["total"], 1);
+    assert_eq!(there["comments"][0]["shape"], ids_of(&moved)[0]);
+    assert_eq!(there["comments"][0]["page"], page);
+    check_session(&s).unwrap();
+}
+
+#[test]
+fn a_transfer_puts_a_shape_on_the_layers_of_the_page_that_have_the_names_of_its_own_and_makes_the_ones_it_lacks() {
+    let mut s = joined();
+    let page = added_page(&mut s, "Destination");
+    run(&mut s, "layer.add", json!({"name": "Notes", "page": 1}));
+    run(&mut s, "layer.assign", json!({"ids": [1], "layers": ["Notes"], "page": 1}));
+    run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [1], "copy": true}));
+    let layers = run(&mut s, "layer.list", json!({ "page": page }));
+    let notes: Vec<&Json> = layers["layers"].as_array().unwrap().iter().filter(|l| l["name"] == "Notes").collect();
+    assert_eq!(notes.len(), 1, "{layers}");
+    assert_eq!(notes[0]["shapes"], 1);
+    // A layer of the page with that name that is locked takes no new member: the transfer is refused in words.
+    let locked = added_page(&mut s, "Locked");
+    run(&mut s, "layer.add", json!({"name": "Notes", "page": locked, "lock": true}));
+    let before = snapshot(&s);
+    let error = error_of(&mut s, "shape.transfer_page", &json!({"page": 1, "to": locked, "ids": [1], "copy": true}));
+    assert!(error.to_string().contains("locked"), "{error}");
+    assert_unchanged(&s, &before, "a transfer onto a locked layer");
+}
+
+/// What cell `cell` of shape `id` of page `page` holds now, as a number.
+fn number_on(d: &Document, page: u32, id: u32, cell: &str) -> f64 {
+    let at = d.find_shape(Owner::Page(page), id).unwrap_or_else(|| panic!("no shape {id} on page {page}"));
+    let res = Resolver::new(d);
+    let found = res.resolve(&SheetRef::Shape(at), &CellAddr::direct(cell)).unwrap_or_else(|| panic!("shape {id} has no {cell}"));
+    found.value.cell.and_then(|c| c.value.as_ref()).and_then(|v| v.number()).unwrap_or_else(|| panic!("shape {id}: {cell} holds no number"))
+}
+
+fn near_k(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1.0e-6 * (1.0 + a.abs().max(b.abs()))
+}
+
+/// A page added and given the scale `preset`, and how many times as many drawing units to the paper inch it has as page 1.
+fn scaled_page(s: &mut Session, preset: &str) -> (u32, f64) {
+    let page = added_page(s, "Scaled");
+    run(s, "page.scale", json!({"page": page, "preset": preset}));
+    let d = doc(s);
+    (page, diacraft_engine::draw::units_per_inch(d, page) / diacraft_engine::draw::units_per_inch(d, 1))
+}
+
+#[test]
+fn a_line_transferred_to_a_page_of_another_scale_keeps_its_length_and_its_middle_keeps_its_place_on_paper() {
+    // A line is a shape like any other: only its pin follows the ratio of the drawing scales, and both its ends go with it.
+    let mut s = blank_session();
+    let line = id_of(&run(&mut s, "connector.add", json!({"from": {"x": 1.0, "y": 6.0}, "to": {"x": 5.0, "y": 6.0}})));
+    let (target, k) = scaled_page(&mut s, "metric_1_10");
+    assert!(k > 2.0, "the scale differs: {k}");
+    let was: Vec<f64> = ["BeginX", "BeginY", "EndX", "EndY", "PinX", "PinY"].iter().map(|cell| number_on(doc(&s), 1, line, cell)).collect();
+    let copy = ids_of(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": target, "ids": [line], "copy": true})))[0];
+    let now: Vec<f64> = ["BeginX", "BeginY", "EndX", "EndY", "PinX", "PinY"].iter().map(|cell| number_on(doc(&s), target, copy, cell)).collect();
+    let (dx, dy) = (was[4] * k - was[4], was[5] * k - was[5]);
+    assert!(near_k(now[4], was[4] * k) && near_k(now[5], was[5] * k), "the middle is where it was on paper: {now:?} from {was:?}");
+    for (end, (x, y)) in [("begin", (0, 1)), ("end", (2, 3))] {
+        assert!(near_k(now[x], was[x] + dx) && near_k(now[y], was[y] + dy), "the {end} goes with the middle, unscaled: {now:?} from {was:?}");
+    }
+    check_session(&s).unwrap();
+}
+
+#[test]
+fn a_member_copied_alone_to_a_page_of_another_scale_keeps_its_size_turn_and_place_on_paper() {
+    for turn in [None, Some((35.0, None)), Some((90.0, Some("horizontal")))] {
+        let mut s = joined();
+        let g = id_of(&run(&mut s, "shape.group", json!({"ids": [1, 2, 3]})));
+        if let Some((by, flip)) = turn {
+            run(&mut s, "shape.rotate", json!({"ids": [g], "by": by}));
+            if let Some(axis) = flip {
+                run(&mut s, "shape.flip", json!({"ids": [g], "axis": axis}));
+            }
+        }
+        let (target, k) = scaled_page(&mut s, "metric_1_10");
+        let c2 = corners(doc(&s), 2);
+        let middle = ((c2[0].0 + c2[2].0) / 2.0, (c2[0].1 + c2[2].1) / 2.0);
+        let copy = ids_of(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": target, "ids": [2], "copy": true})))[0];
+        let got = shape_corners(doc(&s), target, copy).unwrap();
+        let want = shifted(c2, (middle.0 * (k - 1.0), middle.1 * (k - 1.0)));
+        assert!(got.iter().zip(&want).all(|(g, w)| near_k(g.0, w.0) && near_k(g.1, w.1)), "{turn:?}: {got:?}, want {want:?}");
+        check_session(&s).unwrap();
+    }
+}
+
+#[test]
+fn shapes_moved_to_a_page_of_another_scale_and_back_are_where_they_were() {
+    let mut s = joined();
+    let (target, _) = scaled_page(&mut s, "arch_1_4");
+    let free = id_of(&run(&mut s, "connector.add", json!({"from": {"x": 1.0, "y": 7.0}, "to": {"x": 4.0, "y": 8.0}})));
+    let before: Vec<[P; 4]> = [1, 3, free].iter().map(|id| corners(doc(&s), *id)).collect();
+    let there = ids_of(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": target, "ids": [1, 3, free]})));
+    let back = ids_of(&run(&mut s, "shape.transfer_page", json!({"page": target, "to": 1, "ids": there})));
+    for (id, want) in back.iter().zip(&before) {
+        let got = corners(doc(&s), *id);
+        assert!(got.iter().zip(want).all(|(g, w)| near_k(g.0, w.0) && near_k(g.1, w.1)), "shape {id}: {got:?}, want {want:?}");
+    }
+    check_session(&s).unwrap();
+}
+
+#[test]
+fn a_transfer_that_would_put_a_shape_past_the_coordinate_limit_is_refused_in_words_with_nothing_changed() {
+    let mut s = joined();
+    let far = drop_shape(&mut s, "rectangle", 80.0, 2.0);
+    let page = added_page(&mut s, "Wide");
+    // One inch of paper stands for half a mile (31,680 drawing inches): the page fits, shapes whose middle is 41 inches of paper from its corner would be 1.3 million drawing inches from it.
+    run(&mut s, "page.scale", json!({"page": page, "paper": 1, "paper_unit": "in", "drawing": 0.5, "drawing_unit": "mi"}));
+    let before = snapshot(&s);
+    for copy in [false, true] {
+        let error = error_of(&mut s, "shape.transfer_page", &json!({"page": 1, "to": page, "ids": [1, far], "copy": copy}));
+        assert!(error.to_string().contains("drawing units from the corner of the other page"), "{error}");
+        assert_unchanged(&s, &before, "a transfer past the limit");
+    }
+}
+
+/// A shape moved or copied to a page with Auto Size on, past its edge, grows that page as a paste there does, in the one undo step;
+/// a page with Auto Size off stays as it is.
+#[test]
+fn a_transfer_past_the_edge_of_a_page_with_auto_size_grows_it_as_a_paste_does_in_the_one_undo_step() {
+    let size = |s: &mut Session, page: u32| {
+        let setup = run(s, "page.setup", json!({ "page": page }));
+        (setup["width"].as_f64().unwrap(), setup["height"].as_f64().unwrap())
+    };
+    let start = |auto_size: bool| {
+        let mut s = blank_session();
+        let id = drop_shape(&mut s, "rectangle", 9.0, 2.0);
+        let page = added_page(&mut s, "Small");
+        run(&mut s, "page.size", json!({"page": page, "width": 4, "height": 4}));
+        run(&mut s, "page.auto_size", json!({"page": page, "on": auto_size}));
+        (s, id, page)
+    };
+    let (mut s, id, page) = start(true);
+    run(&mut s, "edit.copy", json!({"page": 1, "ids": [id]}));
+    run(&mut s, "edit.paste", json!({ "page": page }));
+    let pasted = size(&mut s, page);
+    assert!(pasted.0 > 9.0, "a paste grows the page: {pasted:?}");
+    for copy in [false, true] {
+        let (mut s, id, page) = start(true);
+        let before = snapshot(&s);
+        run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [id], "copy": copy}));
+        assert_eq!(size(&mut s, page), pasted, "copy {copy}: the page takes the shape in");
+        assert_eq!(snapshot(&s).undo_steps, before.undo_steps + 1, "copy {copy}: one undo step");
+        check_session(&s).unwrap();
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(snapshot(&s).document, before.document, "copy {copy}: one Undo takes the shape and the growth back");
+        let (mut s, id, page) = start(false);
+        run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [id], "copy": copy}));
+        assert_eq!(size(&mut s, page), (4.0, 4.0), "copy {copy}: Auto Size is off");
+    }
+}
+
+#[test]
+fn a_transfer_names_its_destination_page_as_a_whole_number() {
+    let mut s = joined();
+    let before = snapshot(&s);
+    for (params, words) in [
+        (json!({"page": 1, "ids": [1]}), "`to`"),
+        (json!({"page": 1, "ids": [1], "to": -2}), "`to` must be a whole number"),
+        (json!({"page": 1, "ids": [1], "to": "Page-2"}), "`to` must be a whole number"),
+        (json!({"page": 1, "ids": [1], "to": 2, "copy": "yes"}), "`copy` must be true or false"),
+        (json!({"page": 1, "ids": [], "to": 2}), "ids"),
+    ] {
+        let error = error_of(&mut s, "shape.transfer_page", &params);
+        assert!(matches!(error, EngineError::BadParams { .. }), "{params}: {error}");
+        assert!(error.to_string().contains(words), "{params}: {error}");
+        assert_unchanged(&s, &before, "a refused transfer");
+    }
+}
+
+#[test]
+fn a_moved_shapes_comment_and_layer_come_back_with_one_undo_and_are_on_the_new_page_after_a_save_and_reopen() {
+    let dir = Dir::new();
+    let path = dir.path("moved.vsdx");
+    let mut s = joined();
+    let page = added_page(&mut s, "Destination");
+    run(&mut s, "comment.add", json!({"text": "Check this", "id": 1, "page": 1}));
+    run(&mut s, "layer.add", json!({"name": "Notes", "page": 1}));
+    run(&mut s, "layer.assign", json!({"ids": [1], "layers": ["Notes"], "page": 1}));
+    let before = snapshot(&s);
+    let moved = ids_of(&run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [1]})))[0];
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Move Shapes to Page"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(snapshot(&s).document, before.document, "the shape, its comment and the page's layers are back");
+    run(&mut s, "edit.redo", json!({}));
+    run(&mut s, "file.save_as", json!({"path": path}));
+    run(&mut s, "file.open", json!({"path": path}));
+    assert_eq!(run(&mut s, "comment.list", json!({"page": 1}))["total"], 0);
+    let there = run(&mut s, "comment.list", json!({"page": page}));
+    assert_eq!(there["total"], 1, "{there}");
+    assert_eq!(there["comments"][0]["shape"], moved);
+    let layers = run(&mut s, "layer.list", json!({"page": page}));
+    let notes: Vec<&Json> = layers["layers"].as_array().unwrap().iter().filter(|l| l["name"] == "Notes").collect();
+    assert_eq!(notes.len(), 1, "{layers}");
+    assert_eq!(notes[0]["shapes"], 1, "{layers}");
+    check_session(&s).unwrap();
+}
+
+#[test]
+fn a_copy_to_another_page_is_called_copy_shapes_to_page_in_the_undo_list() {
+    let mut s = joined();
+    let page = added_page(&mut s, "Destination");
+    run(&mut s, "shape.transfer_page", json!({"page": 1, "to": page, "ids": [1], "copy": true}));
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Copy Shapes to Page"));
 }
 
 // ---- copy ------------------------------------------------------------------------------------------------------------------------
@@ -922,6 +1260,26 @@ fn a_picture_is_copied_on_its_page_and_saves_and_is_not_pasted_on_another_page()
     let again = dir.path("again.vsdx");
     run(&mut t, "file.save_as", json!({"path": again}));
     assert!(std::fs::metadata(&again).unwrap().len() > 0);
+}
+
+#[test]
+fn a_page_transfer_rebinds_the_picture_relationship_before_saving() {
+    let dir = Dir::new();
+    let path = dir.path("pic.vsdx");
+    std::fs::write(&path, drawing_with_a_picture()).unwrap();
+    let mut s = Session::isolated();
+    run(&mut s, "file.open", json!({"path": path}));
+    let second = run(&mut s, "page.add", json!({"name":"Second"}))["id"].as_u64().unwrap() as u32;
+    let bytes = shape_of(doc(&s), 7).foreign.as_ref().unwrap().picture.as_ref().unwrap().bytes.clone();
+    let id = ids_of(&run(&mut s, "shape.transfer_page", json!({"page":1,"to":second,"ids":[7]})))[0];
+    run(&mut s, "file.save", json!({}));
+    run(&mut s, "file.open", json!({"path": path}));
+    let d = doc(&s);
+    assert!(d.find_shape(Owner::Page(1), 7).is_none());
+    let shape = d.shape(&d.find_shape(Owner::Page(second), id).unwrap()).unwrap();
+    let foreign = shape.foreign.as_ref().unwrap();
+    assert!(foreign.rel_id.is_some(), "the destination owns a relationship");
+    assert_eq!(foreign.picture.as_ref().unwrap().bytes, bytes);
 }
 
 /// A group master (4, holding the box 5) and an instance of it (10, holding 11, which stands for 5), as a file holds them.

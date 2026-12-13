@@ -86,6 +86,9 @@ pub struct EvalOptions {
     /// What a `SETF` does: [`SetfMode::Perform`] by default. The comparison with a file's saved values ([`recalc_all`](crate::recalc_all) and its kin) and
     /// the work of the document before an edit take [`SetfMode::Inert`] whatever this says: they write nothing.
     pub setf: SetfMode,
+    /// A validation evaluation: the filter or the test of a rule is worked out, and the validation functions (`fn_validation.rs`) work. Off by default, and in every other
+    /// evaluation those functions are unknown ones.
+    pub validation: bool,
 }
 
 impl Default for EvalOptions {
@@ -97,6 +100,7 @@ impl Default for EvalOptions {
             rand_seed: 0x9E37_79B9_7F4A_7C15,
             fonts: None,
             setf: SetfMode::Perform,
+            validation: false,
         }
     }
 }
@@ -242,6 +246,15 @@ pub struct EvalCtx {
     /// a memo of their own for the whole walk, swapped in for [`EvalCtx::memo`] while that reading runs, so that a chain of cells is worked out once under
     /// each reading and not once for each cell that reads it. It is held memory, accounted as the first memo is.
     pub(crate) theme_memo: HashMap<CellKey, Arc<CellEval>>,
+    /// The cells worked out for a reader of cells (`Evaluator::evaluate_worked_out`), in the memo's place while it works: a reader reads an operand as it would read
+    /// the cell, as saved unless the cell is worked out on its shape ([`EvalCtx::held_reads`]), so what it works out is not what a commit works out, and they do not share a memo.
+    pub(crate) held_memo: HashMap<CellKey, Arc<CellEval>>,
+    /// Set while a reader's working out runs (`Evaluator::evaluate_worked_out`): the cells it reads are read as the reader would read them (`Evaluator::read_as_worked`), and
+    /// not all worked out.
+    pub(crate) held_reads: bool,
+    /// For a cell that holds another sheet's cache of a formula, whether the formula reads through other such cells a cell that calls a function that answers for the shape
+    /// (`chain.rs`), found once for a cell. Held memory, accounted.
+    pub(crate) answered: HashMap<CellKey, bool>,
     pub(crate) in_progress: HashSet<CellKey>,
     pub(crate) rand_state: u64,
     /// Set when a clock-reading function ran since it was last cleared: the oracle clears it before a cell and reads it after.
@@ -304,6 +317,9 @@ impl EvalCtx {
             stats: EvalStats::default(),
             memo: HashMap::new(),
             theme_memo: HashMap::new(),
+            held_memo: HashMap::new(),
+            held_reads: false,
+            answered: HashMap::new(),
             in_progress: HashSet::new(),
             rand_state,
             clock_touched: false,
@@ -358,6 +374,8 @@ impl EvalCtx {
     pub fn invalidate(&mut self) {
         self.memo.clear();
         self.theme_memo.clear();
+        self.held_memo.clear();
+        self.answered.clear();
         self.in_progress.clear();
         self.facts.clear();
         self.release_bytes(self.bytes_held);
@@ -546,6 +564,8 @@ pub struct Evaluator<'d, 'c> {
     pub(crate) names: crate::names::DocNames,
     /// The ties of each shape's `Relationships` cell, read once: `None` for a shape with no such cell.
     pub(crate) ties: HashMap<SheetRef, Option<Arc<crate::fn_cells::Ties>>>,
+    /// What each page's `Connect` records say, by shape, found when a validation function first asks (`fn_validation.rs`).
+    pub(crate) glue: HashMap<u32, Arc<crate::fn_validation::GlueIndex>>,
     /// The names of the rows of a section as a sheet sees them, listed when a reference to a row finds nothing under its exact spelling
     /// (`row_names.rs`).
     pub(crate) row_names: HashMap<(SheetRef, SectionKey), Rc<RowNames>>,
@@ -584,6 +604,7 @@ impl<'d, 'c> Evaluator<'d, 'c> {
             peers: HashMap::new(),
             names: Default::default(),
             ties: HashMap::new(),
+            glue: HashMap::new(),
             row_names: HashMap::new(),
             scheme_groups: HashMap::new(),
             document_language: std::cell::OnceCell::new(),
@@ -612,6 +633,7 @@ impl<'d, 'c> Evaluator<'d, 'c> {
     pub fn invalidate_memo(&mut self) {
         self.ctx.invalidate();
         self.ties.clear();
+        self.glue.clear();
         self.row_names.clear();
         self.scheme_groups.clear();
         self.document_language = std::cell::OnceCell::new();
@@ -886,6 +908,11 @@ impl<'d, 'c> Evaluator<'d, 'c> {
     /// A call read on `target` (the context its qualifiers made) with its arguments read in `env`, the formula's own.
     pub(crate) fn eval_call_in(&mut self, c: &Call, env: &Env, target: &Env) -> Value {
         let Some(def) = registry::lookup(&c.name) else {
+            // A function that does something (opens a file, runs a macro) is no-one's to run in a check of a diagram: its call does nothing, its arguments are not worked out, and it is TRUE
+            // Anywhere else it is an unknown function.
+            if self.ctx.opts.validation && crate::expressions::is_action_function(&c.name) {
+                return Value::Bool(true);
+            }
             return Value::unsupported(&c.name.to_ascii_uppercase());
         };
         if c.args.len() < usize::from(def.min) || (def.max != crate::registry::MANY && c.args.len() > usize::from(def.max)) {

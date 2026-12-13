@@ -1,28 +1,33 @@
-//! The Layer Properties and Assign to Layer dialogs: Home > Editing > Layers (ribbon map `LayersMenu`,
-//! `LayerPropertiesDialog` and `LayerDialog`).
+//! The Layer Properties, Assign to Layer and New Layer dialogs: Home > Editing > Layers (ribbon map
+//! `LayersMenu`, `LayerPropertiesDialog` and `LayerDialog`).
 //!
 //! **Layer Properties**: a list of the page's layers with the columns **Name**, **#** (the shapes on the layer), **Visible**, **Print**, **Active**, **Lock**, **Snap**,
 //! **Glue** and **Color** (the last seven check boxes), the buttons **New...**, **Remove** and **Rename...**, a **Layer color** row of swatches (the first sixteen colours of
 //! the document's table, and None) with a **Transparency** slider and percent box, a box **Remove unreferenced layers**, and **Apply**, **OK** and **Cancel**.
 //!
 //! * **The dialog works on a draft**, as the Page Setup and Snap & Glue dialogs do: nothing is sent until Apply or OK, and then **one `command.batch`** (one undo step, "Layer
-//!   properties") runs, in this order, `layer.delete` for each layer removed, `layer.set` for each layer changed, `layer.add` for each layer made, and `layer.delete
+//!   Properties") runs, in this order, `layer.delete` for each layer removed, `layer.set` for each layer changed, `layer.add` for each layer made, and `layer.delete
 //!   {unreferenced}` when the box is ticked. Layers are named by their names, which are unique on a page, so the removals do not move the numbers the rest are found by.
-//!   Cancel and Escape send nothing.
+//!   Cancel and Escape send nothing. **Apply is greyed while the draft would send nothing**, and greyed again once it has applied (R34 (c)).
 //! * **Remove** on a layer that has shapes asks first (R22 says the desktop deletes them; the project asks, the project rule): *Delete the layer and its shapes*
-//!   or *Delete the layer, keep the shapes*. A layer with no shape goes at once. **New...** opens a name box under the list; **Rename...** opens the selected row's name for
-//!   typing. A name the engine refuses (empty, repeated, too long, one of the five names the OpenDocument format reserves) is said in the dialog, which stays open.
+//!   or *Delete the layer, keep the shapes*. A layer with no shape goes at once. **Rename...** opens the selected row's name for typing. A name the engine refuses (empty,
+//!   repeated, too long, one of the five names the OpenDocument format reserves) is said in the dialog, which stays open.
 //! * **A locked layer cannot be active**: ticking Lock clears Active in the draft, and the Active box of a locked row is greyed out.
 //! * **The Color box** is on when the layer has a colour: ticking it gives the layer the colour of the swatch last chosen (the table's second colour, by default), clearing
 //!   it is None (255). **Transparency** is 0 to 100 percent and is kept as the cell's share (`ColorTrans`).
 //!
 //! **Assign to Layer**: a list **On layer(s):** of the page's layers, a box for each, ticked for a layer every shape selected is on, clear for one none is on, and
-//! **mixed** (a dash) for a layer only some are on; a press on a box turns it on, or off when it was on. Buttons **All**, **None** and **New...**, a box **Preserve group
-//! member layers** (ticked: a group's own layers change and its members keep theirs), **OK** and **Cancel**. OK sends one `command.batch` (one undo step, "Assign to layer"):
-//! `layer.add` for each layer made, then `layer.assign` (`mode: add`) for the boxes turned on and (`mode: remove`) for those turned off, so a mixed box left alone changes
-//! nothing. A locked layer's box is greyed out: a locked layer takes no new shapes.
+//! **mixed** (a dash) for a layer only some are on; a press on a box turns it on, or off when it was on. Buttons **All**, **None** (both greyed while the list is empty) and
+//! **New...**, a box **Preserve group member layers** (ticked: a group's own layers change and its members keep theirs), **OK** and **Cancel**. OK sends one `command.batch`
+//! (one undo step, "Assign to layer"): `layer.add` for each layer made, then `layer.assign` (`mode: add`) for the boxes turned on and (`mode: remove`) for those turned off,
+//! so a mixed box left alone changes nothing. A locked layer's box is greyed out: a locked layer takes no new shapes. **On a page with no layer it opens with New
+//! Layer over it** (R34 (a)).
+//!
+//! **New Layer** (R34 (b)): **New...** of either dialog opens a dialog of its own over it, with a **Layer name** box, **OK**, **Cancel** and Help. OK gives the name to the
+//! dialog under it, which makes the layer with its own OK (or Apply); a name the engine refuses is said in New Layer, which stays open. Enter is its OK and Escape its
+//! Cancel, and the dialog under it takes neither.
 
-use diacraft_engine::draw::layers::{Layer, MAX_NAME_CHARS, lists_of, page_layers};
+use diacraft_engine::draw::layers::{Layer, MAX_NAME_CHARS, check_new_name, lists_of, page_layers};
 use egui::{Context, CornerRadius, Id, Key, Modifiers, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::{Map, Value, json};
 
@@ -35,7 +40,11 @@ const SWATCHES: i64 = 16;
 /// The colour a layer is given when its Color box is ticked and no swatch was chosen: the table's second colour is white, the third red.
 const DEFAULT_SWATCH: i64 = 2;
 
-/// The state of both dialogs.
+/// Whether the layer named in the New Layer dialog that Assign to Layer opens by itself starts ticked in the Layer dialog. Provisional until the reference's own answer is
+/// read (R34 (a)). A layer made with New... starts ticked either way.
+const PROMPT_LAYER_STARTS_TICKED: bool = true;
+
+/// The state of the dialogs.
 #[derive(Default)]
 pub struct LayersState {
     pub properties: Option<PropertiesDialog>,
@@ -165,8 +174,8 @@ pub struct PropertiesDialog {
     removed: Vec<(String, bool)>,
     selected: Option<usize>,
     renaming: Option<usize>,
-    /// The name box of New..., when it is open.
-    adding: Option<String>,
+    /// The New Layer dialog over this one, while it is open.
+    new_layer: Option<NewLayer>,
     /// The row Remove asked about, while its question is on.
     confirm: Option<usize>,
     unreferenced: bool,
@@ -183,7 +192,7 @@ impl PropertiesDialog {
             removed: Vec::new(),
             selected: None,
             renaming: None,
-            adding: None,
+            new_layer: None,
             confirm: None,
             unreferenced: false,
             swatch: None,
@@ -225,10 +234,10 @@ impl PropertiesDialog {
         self.confirm = None;
     }
 
+    /// OK of the New Layer dialog: the layer joins the list, selected, and is made by this dialog's OK or Apply.
     fn add(&mut self, name: &str) {
-        self.rows.push(Row::made(name.trim()));
+        self.rows.push(Row::made(name));
         self.selected = Some(self.rows.len().saturating_sub(1));
-        self.adding = None;
     }
 
     /// The first colour of the table that the swatch row would choose, for a Color box that is ticked with none chosen.
@@ -260,9 +269,30 @@ pub struct AssignDialog {
     page: u32,
     ids: Vec<u32>,
     rows: Vec<AssignRow>,
-    adding: Option<String>,
+    /// The New Layer dialog over this one, while it is open.
+    new_layer: Option<NewLayer>,
     preserve: bool,
     error: Option<String>,
+}
+
+/// The New Layer dialog while it is open, over Layer Properties or the Layer dialog, which holds it and takes the name it gives.
+#[derive(Default)]
+struct NewLayer {
+    name: String,
+    /// The words the last name given was refused with.
+    error: Option<String>,
+    /// Assign to Layer opened it by itself, on a page with no layer.
+    prompt: bool,
+    /// It has waited a frame: it is drawn from the frame after the one that asked for it, so that the dialog under it is drawn first and the key that asked for it is not its own.
+    waited: bool,
+    /// Its name box has had the keyboard since it was last given it.
+    focused: bool,
+}
+
+/// What a frame of the New Layer dialog ended it with.
+enum NewLayerAnswer {
+    Add(String),
+    Cancel,
 }
 
 impl AssignDialog {
@@ -289,6 +319,13 @@ impl AssignDialog {
             row.now = if row.now == Tri::On { Tri::Off } else { Tri::On };
         }
     }
+
+    /// OK of the New Layer dialog: the layer joins the list, and is made with the assignment by this dialog's own OK, in one step (provisional until the reference's own
+    /// answer is read, R34 (a)). `prompt` says that the dialog opened by itself, on a page with no layer.
+    fn add(&mut self, name: String, prompt: bool) {
+        let now = if prompt && !PROMPT_LAYER_STARTS_TICKED { Tri::Off } else { Tri::On };
+        self.rows.push(AssignRow { ix: None, name, locked: false, start: Tri::Off, now });
+    }
 }
 
 impl DiacraftApp {
@@ -312,8 +349,22 @@ impl DiacraftApp {
         self.ui.layers.assign.as_ref().map(|d| d.rows.iter().map(|r| (r.name.clone(), r.now)).collect()).unwrap_or_default()
     }
 
-    /// The text OK was refused with, while a layers dialog is open.
+    /// Whether the New Layer dialog is open.
+    pub fn new_layer_open(&self) -> bool {
+        self.new_layer().is_some()
+    }
+
+    /// The New Layer dialog on view: the Layer dialog is drawn over Layer Properties, so its own comes first.
+    fn new_layer(&self) -> Option<&NewLayer> {
+        let layers = &self.ui.layers;
+        layers.assign.as_ref().and_then(|d| d.new_layer.as_ref()).or_else(|| layers.properties.as_ref().and_then(|d| d.new_layer.as_ref()))
+    }
+
+    /// The text OK was refused with, while a layers dialog is open: the New Layer dialog's when it is on view.
     pub fn layers_dialog_error(&self) -> Option<&str> {
+        if let Some(new) = self.new_layer() {
+            return new.error.as_deref();
+        }
         self.ui
             .layers
             .properties
@@ -358,6 +409,8 @@ impl DiacraftApp {
             .document()
             .ok_or_else(|| diacraft_engine::EngineError::Failed { cmd: "window.assignLayer".to_owned(), msg: "no document open".to_owned() })?;
         let lists = lists_of(doc, page, &ids).map_err(|p| p.into_engine("window.assignLayer"))?;
+        // A page with no layer asks for the first one's name at once.
+        let new_layer = layers.is_empty().then(|| NewLayer { prompt: true, ..NewLayer::default() });
         let rows = layers
             .iter()
             .map(|l| {
@@ -372,7 +425,7 @@ impl DiacraftApp {
                 AssignRow { ix: Some(l.ix), name: l.name.clone(), locked: l.lock, start, now: start }
             })
             .collect();
-        self.ui.layers.assign = Some(AssignDialog { page, ids, rows, adding: None, preserve: false, error: None });
+        self.ui.layers.assign = Some(AssignDialog { page, ids, rows, new_layer, preserve: false, error: None });
         Ok(())
     }
 
@@ -388,13 +441,12 @@ impl DiacraftApp {
     fn apply_layer_properties(&mut self, close: bool) {
         let Some(dialog) = self.ui.layers.properties.as_ref() else { return };
         let (page, commands) = (dialog.page, dialog.commands());
-        let result = match commands.as_slice() {
-            [] => Ok(()),
-            [(id, params)] => self.execute(id, params).map(|_| ()),
-            many => {
-                let steps: Vec<Value> = many.iter().map(|(id, params)| json!({"command": id, "params": params})).collect();
-                self.execute("command.batch", &json!({"commands": steps, "label": "Layer properties"})).map(|_| ())
-            }
+        // A batch even for one command, so that the step of Undo is named as the dialog is.
+        let result = if commands.is_empty() {
+            Ok(())
+        } else {
+            let steps: Vec<Value> = commands.iter().map(|(id, params)| json!({"command": id, "params": params})).collect();
+            self.execute("command.batch", &json!({"commands": steps, "label": "Layer Properties"})).map(|_| ())
         };
         match result {
             Ok(()) if close => self.close_layer_properties(),
@@ -446,6 +498,126 @@ impl DiacraftApp {
         if self.ui.layers.assign.is_some() {
             self.assign_dialog(ctx, t);
         }
+        // New Layer is drawn last, over the dialog that holds it.
+        self.new_layer_dialog(ctx, t);
+    }
+
+    /// The New Layer dialog, if one of the two dialogs holds one, and what the person does with it.
+    fn new_layer_dialog(&mut self, ctx: &Context, t: Tokens) {
+        let over_assign = self.ui.layers.assign.as_ref().is_some_and(|d| d.new_layer.is_some());
+        let taken: Vec<String> =
+            if over_assign { self.assign_layer_boxes().into_iter().map(|(name, _)| name).collect() } else { self.layer_properties_names() };
+        let held = if over_assign {
+            self.ui.layers.assign.as_mut().and_then(|d| d.new_layer.take())
+        } else {
+            self.ui.layers.properties.as_mut().and_then(|d| d.new_layer.take())
+        };
+        let Some(mut new) = held else { return };
+        match self.show_new_layer(ctx, t, &mut new, &taken) {
+            Some(NewLayerAnswer::Add(name)) => {
+                if over_assign {
+                    if let Some(d) = self.ui.layers.assign.as_mut() {
+                        d.add(name, new.prompt);
+                    }
+                } else if let Some(d) = self.ui.layers.properties.as_mut() {
+                    d.add(&name);
+                }
+                ctx.request_repaint();
+            }
+            // The dialog under it stays as it was: the prompt of a page with no layer leaves the Layer dialog open with its empty list (provisional, R34 (a)).
+            Some(NewLayerAnswer::Cancel) => ctx.request_repaint(),
+            None => {
+                let slot = if over_assign {
+                    self.ui.layers.assign.as_mut().map(|d| &mut d.new_layer)
+                } else {
+                    self.ui.layers.properties.as_mut().map(|d| &mut d.new_layer)
+                };
+                if let Some(slot) = slot {
+                    *slot = Some(new);
+                }
+            }
+        }
+    }
+
+    /// A frame of the New Layer dialog. `taken` is the names the new layer must not repeat. → how the person ended it, if they did.
+    fn show_new_layer(&mut self, ctx: &Context, t: Tokens, new: &mut NewLayer, taken: &[String]) -> Option<NewLayerAnswer> {
+        if !new.waited {
+            new.waited = true;
+            ctx.request_repaint();
+            return None;
+        }
+        let width = (ctx.content_rect().width() - 80.0).clamp(240.0, 320.0);
+        let (mut ok, mut cancel) = (false, false);
+        let typing = ctx.text_edit_focused();
+        let mut seen: Vec<(String, egui::Rect, bool)> = Vec::new();
+        let modal = egui::Modal::new(Id::unique("new_layer_dialog")).backdrop_color(t.scrim).frame(Self::card_frame(&t)).show(ctx, |ui| {
+            ui.set_width(width);
+            ui.label(RichText::new("New Layer").font(theme::font(size::TAB + 1.0)).color(t.text));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Layer name").font(theme::font(size::LABEL)).color(t.text_dim));
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut new.name)
+                        .desired_width(ui.available_width())
+                        .char_limit(MAX_NAME_CHARS)
+                        .font(theme::font(size::LABEL)),
+                );
+                let edit = edit.accessible_name("Layer name");
+                seen.push(("new_layer.name".to_owned(), edit.rect, true));
+                if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    ok = true;
+                } else if !new.focused {
+                    if edit.has_focus() {
+                        new.focused = true;
+                    } else {
+                        edit.request_focus();
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+            if let Some(error) = &new.error {
+                ui.add_space(4.0);
+                let said = ui.add(egui::Label::new(RichText::new(error).font(theme::font(size::LABEL)).color(t.notice_text)).wrap());
+                seen.push(("new_layer.error".to_owned(), said.rect, true));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "new_layer", None);
+                for (label, key) in [("OK", "new_layer.ok"), ("Cancel", "new_layer.cancel")] {
+                    let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
+                    seen.push((key.to_owned(), b.rect, true));
+                    if b.clicked() {
+                        if key == "new_layer.ok" { ok = true } else { cancel = true }
+                    }
+                }
+            });
+        });
+        crate::ask::keep_centred(ctx, modal.response.rect);
+        for (name, rect, enabled) in seen {
+            self.note(name, rect, enabled);
+        }
+        if !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            cancel = true;
+        }
+        if !typing && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            ok = true;
+        }
+        if cancel {
+            return Some(NewLayerAnswer::Cancel);
+        }
+        if !ok {
+            return None;
+        }
+        match check_new_name(&new.name, taken.iter().map(String::as_str)) {
+            Ok(name) => Some(NewLayerAnswer::Add(name)),
+            Err(refused) => {
+                new.error = Some(refused.message);
+                // The name box takes the keyboard again, for the name to be changed.
+                new.focused = false;
+                ctx.request_repaint();
+                None
+            }
+        }
     }
 
     fn properties_dialog(&mut self, ctx: &Context, t: Tokens) {
@@ -479,10 +651,15 @@ impl DiacraftApp {
                 seen.push(("layers.error".to_owned(), said.rect, true));
             }
             ui.add_space(6.0);
+            // Apply waits for the draft to have something to send.
+            let changed = !d.commands().is_empty();
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "layer_properties", None);
                 for (label, key) in [("OK", "layers.ok"), ("Apply", "layers.apply"), ("Cancel", "layers.cancel")] {
-                    let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
-                    seen.push((key.to_owned(), b.rect, true));
+                    let enabled = key != "layers.apply" || changed;
+                    let b =
+                        ui.add_enabled(enabled, egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
+                    seen.push((key.to_owned(), b.rect, enabled));
                     if b.clicked() {
                         match key {
                             "layers.ok" => ok = true,
@@ -497,19 +674,19 @@ impl DiacraftApp {
         for (name, rect, enabled) in seen {
             self.note(name, rect, enabled);
         }
-        if !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        // With New Layer over it the keys are New Layer's.
+        let own_keys = d.new_layer.is_none() && !egui::Popup::is_any_open(ctx);
+        if own_keys && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             // Escape ends the question or the typing before it ends the dialog.
             if d.confirm.is_some() {
                 d.confirm = None;
-            } else if d.adding.is_some() {
-                d.adding = None;
             } else if d.renaming.is_some() {
                 d.renaming = None;
             } else {
                 cancel = true;
             }
         }
-        if !typing && !egui::Popup::is_any_open(ctx) && d.confirm.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+        if own_keys && !typing && d.confirm.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
             ok = true;
         }
         self.ui.layers.properties = Some(d);
@@ -576,42 +753,23 @@ impl DiacraftApp {
                 });
             seen.push(("assign.list".to_owned(), scroll.inner_rect, true));
             ui.add_space(6.0);
+            let listed = !d.rows.is_empty();
             ui.horizontal(|ui| {
                 for (label, key) in [("All", "assign.all"), ("None", "assign.none"), ("New...", "assign.new")] {
-                    let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(64.0, 24.0)));
-                    seen.push((key.to_owned(), b.rect, true));
+                    // All and None have nothing to tick while the list is empty.
+                    let enabled = listed || key == "assign.new";
+                    let b =
+                        ui.add_enabled(enabled, egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(64.0, 24.0)));
+                    seen.push((key.to_owned(), b.rect, enabled));
                     if b.clicked() {
                         match key {
                             "assign.all" => d.rows.iter_mut().filter(|r| !r.locked).for_each(|r| r.now = Tri::On),
                             "assign.none" => d.rows.iter_mut().filter(|r| !r.locked || r.start != Tri::Off).for_each(|r| r.now = Tri::Off),
-                            _ => d.adding = Some(String::new()),
+                            _ => d.new_layer = Some(NewLayer::default()),
                         }
                     }
                 }
             });
-            let mut made: Option<String> = None;
-            if let Some(name) = d.adding.as_mut() {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Layer name").font(theme::font(size::LABEL)).color(t.text_dim));
-                    let edit =
-                        ui.add(egui::TextEdit::singleline(name).desired_width(150.0).char_limit(MAX_NAME_CHARS).font(theme::font(size::LABEL)));
-                    let edit = edit.accessible_name("New layer name");
-                    seen.push(("assign.new_name".to_owned(), edit.rect, true));
-                    edit.request_focus();
-                    let add = ui.add(egui::Button::new(RichText::new("Add").font(theme::font(size::LABEL))));
-                    seen.push(("assign.add".to_owned(), add.rect, true));
-                    if add.clicked() || (edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                        made = Some(name.clone());
-                    }
-                });
-            }
-            if let Some(name) = made {
-                d.adding = None;
-                if !name.trim().is_empty() {
-                    d.rows.push(AssignRow { ix: None, name: name.trim().to_owned(), locked: false, start: Tri::Off, now: Tri::On });
-                }
-            }
             ui.add_space(4.0);
             let r = ui.checkbox(&mut d.preserve, RichText::new("Preserve group member layers").font(theme::font(size::LABEL)).color(t.text));
             seen.push(("assign.preserve".to_owned(), r.rect, true));
@@ -622,6 +780,7 @@ impl DiacraftApp {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "assign_layer", None);
                 for (label, key) in [("OK", "assign.ok"), ("Cancel", "assign.cancel")] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));
@@ -635,14 +794,12 @@ impl DiacraftApp {
         for (name, rect, enabled) in seen {
             self.note(name, rect, enabled);
         }
-        if !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            if d.adding.is_some() {
-                d.adding = None;
-            } else {
-                cancel = true;
-            }
+        // With New Layer over it the keys are New Layer's.
+        let own_keys = d.new_layer.is_none() && !egui::Popup::is_any_open(ctx);
+        if own_keys && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            cancel = true;
         }
-        if !typing && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+        if own_keys && !typing && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
             ok = true;
         }
         self.ui.layers.assign = Some(d);
@@ -770,7 +927,7 @@ fn properties_list(ui: &mut Ui, t: &Tokens, d: &mut PropertiesDialog, table: &[(
     });
 }
 
-/// New..., Remove, Rename..., the Layer color row, Transparency, the unreferenced box, and the question Remove asks.
+/// New..., Remove, Rename..., the question Remove asks, the Layer color row, Transparency and the unreferenced box.
 fn properties_controls(ui: &mut Ui, t: &Tokens, d: &mut PropertiesDialog, table: &[(u8, u8, u8)], seen: &mut Vec<(String, egui::Rect, bool)>) {
     ui.horizontal(|ui| {
         let has_selection = d.selected.is_some_and(|i| i < d.rows.len());
@@ -783,7 +940,7 @@ fn properties_controls(ui: &mut Ui, t: &Tokens, d: &mut PropertiesDialog, table:
                 continue;
             }
             match key {
-                "layers.new" => d.adding = Some(String::new()),
+                "layers.new" => d.new_layer = Some(NewLayer::default()),
                 "layers.rename" => d.renaming = d.selected,
                 _ => {
                     if let Some(at) = d.selected {
@@ -822,29 +979,6 @@ fn properties_controls(ui: &mut Ui, t: &Tokens, d: &mut PropertiesDialog, table:
                 }
             }
         });
-    }
-    let mut made: Option<String> = None;
-    if let Some(name) = d.adding.as_mut() {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Layer name").font(theme::font(size::LABEL)).color(t.text_dim));
-            let edit = ui.add(egui::TextEdit::singleline(name).desired_width(170.0).char_limit(MAX_NAME_CHARS).font(theme::font(size::LABEL)));
-            let edit = edit.accessible_name("New layer name");
-            seen.push(("layers.new_name".to_owned(), edit.rect, true));
-            edit.request_focus();
-            let add = ui.add(egui::Button::new(RichText::new("Add").font(theme::font(size::LABEL))));
-            seen.push(("layers.add".to_owned(), add.rect, true));
-            if add.clicked() || (edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                made = Some(name.clone());
-            }
-        });
-    }
-    if let Some(name) = made {
-        if name.trim().is_empty() {
-            d.adding = None;
-        } else {
-            d.add(&name);
-        }
     }
     ui.add_space(6.0);
     let selected = d.selected.filter(|i| *i < d.rows.len());

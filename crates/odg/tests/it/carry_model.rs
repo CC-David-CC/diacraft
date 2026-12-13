@@ -117,14 +117,19 @@ pub(crate) fn vsdx_model() -> Document {
         texty.text = Some(Arc::new(text));
     }
     push_shape(&mut doc, texty);
-    // Shapes of every kind, and a deleted one.
+    // Shapes of every kind, and a deleted-member marker with the ID a file gives one, which has no element and rides whole in the page's entry. Its place among the shapes is no ID of theirs:
+    // the reader numbers by place the shapes that carry none.
     for (id, kind) in [(4, ShapeType::Unspecified), (5, ShapeType::Other(Arc::from("Custom"))), (6, ShapeType::Foreign)] {
         let mut s = rectangle(id, &format!("Kind{id}"), (2.0 + f64::from(id), 10.0, 1.0, 1.0));
         s.kind = kind;
-        if id == 4 {
-            s.del = true;
-        }
         push_shape(&mut doc, s);
+    }
+    {
+        let mut marker = rectangle(u32::MAX, "Marker", (2.0, 10.0, 1.0, 1.0));
+        marker.kind = ShapeType::Unspecified;
+        marker.del = true;
+        marker.master_shape = Some(3);
+        push_shape(&mut doc, marker);
     }
     // A group of two members, with data on the group and on a member.
     let mut group = rectangle(7, "Group", (2.0, 12.0, 4.0, 2.0));

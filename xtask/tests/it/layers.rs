@@ -359,7 +359,7 @@ fn the_table_registers_every_crate_of_design_section_6() {
         (2, &["calc", "text", "pathops", "layout", "route", "plugins", "sheetxml"]),
         // `odg` is a file format like the rest of this layer, though design section 6 predates it; so is `native`, DiaCraft's own, and so is `mxfile`, the
         // reader of draw.io files.
-        (3, &["render", "vsdx", "odg", "native", "mxfile", "vsd", "vdx", "svg", "pdf", "pptx", "emf", "cadimport", "interchange"]),
+        (3, &["render", "vsdx", "odg", "native", "mxfile", "scenejson", "vsd", "vdx", "svg", "pdf", "pptx", "emf", "cadimport", "interchange"]),
         (4, &["tools"]),
         (5, &["engine"]),
     ];
@@ -373,16 +373,19 @@ fn the_table_registers_every_crate_of_design_section_6() {
     }
     // `container` is not in design section 6: the ZIP and XML layer carved out of `opc`. Nor is `prefs`, the person's settings, a standalone crate so
     // that its hostile-input parts have a fuzz target below the engine, nor `help`, the help layer: no app type, so that it can move to craft-libs. Nor is
-    // `clipboard`, the desktop's system clipboard (CLIP.LIB): no app type either.
-    for name in ["container", "opc", "metafile", "dxf", "data", "prefs", "help", "clipboard"] {
+    // `clipboard`, the desktop's system clipboard (CLIP.LIB): no app type either. Nor is `sort`, the one copy of the standard sort that the other crates share to keep the web module small
+    // It has no dependency at all.
+    for name in ["container", "opc", "metafile", "dxf", "data", "sort", "prefs", "help", "clipboard"] {
         assert_eq!(classify(&format!("diacraft-{name}")), Some(Class::Standalone), "{name}");
     }
     assert_eq!(classify("diacraft-testkit"), Some(Class::Testkit));
     for name in ["diacraft", "diacraft-cli", "diacraft-web", "xtask"] {
         assert_eq!(classify(name), Some(Class::Exempt), "{name}");
     }
+    // The generator of the pre-built stencil files is a build tool, never shipped.
+    assert_eq!(classify("diacraft-stencil-gen"), Some(Class::Exempt));
     // Nothing else is registered, and nothing twice.
-    let registered = layers.iter().map(|(_, n)| n.len()).sum::<usize>() + 2 + 8 + 1 + 4;
+    let registered = layers.iter().map(|(_, n)| n.len()).sum::<usize>() + 2 + 9 + 1 + 5;
     assert_eq!(TABLE.len(), registered, "{TABLE:?}");
     let mut names: Vec<&str> = TABLE.iter().map(|(n, _)| *n).collect();
     names.sort_unstable();

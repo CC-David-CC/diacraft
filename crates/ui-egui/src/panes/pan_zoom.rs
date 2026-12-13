@@ -24,6 +24,7 @@ use crate::app::DiacraftApp;
 use crate::canvas::view::{self, MAX_TOP, MIN_ZOOM, POINTS_PER_INCH, View};
 use crate::edit::geom::P;
 use crate::edit::scene::Scene;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::tip;
 use crate::work;
@@ -430,7 +431,7 @@ impl DiacraftApp {
             Stroke::new(1.5, if enabled { t.accent } else { t.text_disabled }),
         );
         self.note("pane.pan_zoom.slider", r, enabled);
-        resp.on_hover_text(tip("Zoom", enabled));
+        resp.screen_tip(tip("Zoom", enabled));
     }
 }
 

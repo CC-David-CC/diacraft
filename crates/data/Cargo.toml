@@ -12,4 +12,6 @@ workspace = true
 
 [dependencies]
 diacraft-opc.workspace = true
+# The date a workbook's serial number stands for and the ISO dates of a text file (`dates.rs`): all date conversion goes through jiff (AGENTS.md).
+jiff.workspace = true
 thiserror.workspace = true

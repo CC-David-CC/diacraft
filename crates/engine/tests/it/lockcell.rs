@@ -1,7 +1,7 @@
 //! **LOCKCELL** (owner ruling, 2026-12-06 00:54 UTC, Q-LOCKCELL (b): the reference's cell is read, and both are written): Lock Container is the reference's `User.msvSDContainerLocked`,
 //! else DiaCraft's `User.DiaCraftContainerLock`, and Lock Container writes both. A cross-functional flowchart's frame holds TRUE in both, as the reference's master does (census
-//! F1242), and its lock holds none of the flowchart's own shapes: the lists, the lanes, the phases and what the lanes hold (observed, census
-//!Owner ruling, 2026-12-06, Q-LOCKFRAME (a)).
+//! F1242), and its lock holds none of the flowchart's own shapes: the lists, the lanes, the phases and what the lanes hold
+//! (observed, census; owner ruling, 2026-12-06, Q-LOCKFRAME (a)).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

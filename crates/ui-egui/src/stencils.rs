@@ -13,6 +13,9 @@
 //! stencil file the scratch drawing is a session of its own that has the file open (`Scratch`), so the person's drawing is not touched. A
 //! master the engine cannot drop (a stencil this window was told of and the engine was not) is drawn as a plain box of its default size.
 //!
+//! **Lines, and no fills.** A tile draws the outline of what the page paints. A path that the page gives no line and fills with the paper's own white is left out unless a colour lies
+//! under it (`seen_on_paper`): on the page it shows nothing, and its outline would be a box the shape does not have.
+//!
 //! **One-dimensional and group masters**. A master of the engine's own that is one-dimensional (a connector, or a figure drawn along a line) is drawn as its line
 //! with the marks and the pattern the list gives it (`ends: {begin, end, pattern}`: `tile_ends.rs`), in a box that holds the line and its geometry together. A group master is drawn
 //! as the outlines of its members at every depth, and not as the group's own box, which holds nothing.
@@ -26,7 +29,7 @@ use diacraft_engine::stencil::quick::MAX_KEY_BYTES;
 use serde_json::{Value, json};
 
 use crate::edit::geom::{self, P};
-use crate::edit::scene::{Item, Kind as ItemKind, Scene};
+use crate::edit::scene::{Ink, Item, Kind as ItemKind, Scene};
 use crate::icons::Base;
 use crate::tile_ends::{self, Ends};
 
@@ -356,7 +359,7 @@ fn put_first<'a>(masters: &mut Vec<MasterInfo>, ids: impl Iterator<Item = &'a st
 pub struct Found {
     /// The text that was searched for.
     pub text: String,
-    /// The results, each stencil's matches together under its name.
+    /// The results, each stencil's matches together under its name, in the engine's order.
     pub stencil: StencilInfo,
     /// How many masters matched, listed or not.
     pub matches: u64,
@@ -364,7 +367,12 @@ pub struct Found {
     pub complete: bool,
     /// What the engine says of the search in words (a stop, more matches than were listed).
     pub notes: Vec<String>,
+    /// How many times More results was pressed under each heading of the results, by the stencil's id. A new search starts with none.
+    pub more: Presses,
 }
+
+/// How many times More results was pressed under each heading of the search results, by the stencil's id.
+pub type Presses = HashMap<String, u8>;
 
 /// The results in an answer of `stencil.search`. The masters are capped as a listing's are.
 pub fn parse_search(answer: &Value) -> Option<Found> {
@@ -405,6 +413,7 @@ pub fn parse_search(answer: &Value) -> Option<Found> {
         matches: answer.get("matches").and_then(Value::as_u64).unwrap_or(0),
         complete: answer.get("complete").and_then(Value::as_bool).unwrap_or(true),
         notes,
+        more: Presses::new(),
     })
 }
 
@@ -454,7 +463,7 @@ impl Scratch {
     /// window's session, has it open, its model is taken and nothing is read again** (a second read of the crop stencil, then one file of 253 masters, took some 52 MiB); else the bytes the program holds are read,
     /// as `stencil.open` reads them.
     pub fn open_bundled(id: &str, from: &Session) -> Option<Scratch> {
-        let row = diacraft_engine::stencil::bundled::find(id)?;
+        let row = diacraft_engine::stencil::bundled_rows::find(id)?;
         let mut session = Session::new();
         // The drawing comes first: a new one closes a bundled stencil, as it closes a built-in one.
         session.execute("file.new", &json!({})).ok()?;
@@ -603,8 +612,9 @@ fn union(a: (P, P), b: (P, P)) -> (P, P) {
 /// is hidden, a shape with no line and no fill and a path with no stroke and no fill are left out, as the renderer leaves them), so the tile is the figure the shape draws and not the geometry it holds.
 /// **A shape** is its own outline in its own frame. **A one-dimensional shape** is its outline in the box of its frame and its geometry together (a loop may go out farther than the line is long).
 /// **A group** is the outlines of its members at every depth ([`members_of`]) with its own, in the box of them all: its frame is no outline, and a group master has nothing to draw there.
+/// Of the paths painted, **those that can be seen on white paper** are drawn ([`seen_on_paper`]).
 fn drawn(scene: &Scene, item: &Item) -> ((P, P), Vec<Vec<P>>) {
-    let mut paths: Vec<Vec<P>> = item.painted_paths().cloned().collect();
+    let mut paths: Vec<(&Vec<P>, Ink)> = item.inked_paths().collect();
     let mut frame = item.frame;
     match item.kind {
         // A shape whose own box has no size, a figure that reaches out of an empty frame, is drawn in the box of what it paints.
@@ -616,12 +626,39 @@ fn drawn(scene: &Scene, item: &Item) -> ((P, P), Vec<Vec<P>>) {
         ItemKind::Group => {
             frame = item.painted_bounds().map_or(frame, |painted| union(frame, painted));
             for member in members_of(scene, item.id) {
-                paths.extend(member.painted_paths().cloned());
+                paths.extend(member.inked_paths());
                 frame = member.painted_bounds().map_or(frame, |painted| union(frame, painted));
             }
         }
     }
-    (frame, cut_to(paths, MAX_TILE_POINTS))
+    (frame, cut_to(seen_on_paper(paths), MAX_TILE_POINTS))
+}
+
+/// Of `paths`, in the order the page draws them, those a tile draws. **A tile draws lines and no fills**, so a path that the page gives no line and fills with the paper's own white is no part
+/// of the figure: each valve of Pipes and Valves stands on such a box, which lets it cover the pipe under it, and the outline of that box is a closed box where the page shows an open bow tie.
+/// **Over a colour** such a fill shows (a white detail of an icon) and stays, and a fill of a colour is seen by its edge. Where nothing at all would be left (the white box of a label), every
+/// path stays, so that the tile still says where the shape is.
+fn seen_on_paper(paths: Vec<(&Vec<P>, Ink)>) -> Vec<Vec<P>> {
+    // The box round the colours painted so far.
+    let mut colours: Option<(P, P)> = None;
+    let seen: Vec<bool> = paths
+        .iter()
+        .map(|(path, ink)| {
+            let here = geom::bounds_of(path.iter());
+            let over_a_colour = here.zip(colours).is_some_and(|(a, b)| overlap(a, b));
+            if ink.colour {
+                colours = here.map(|here| colours.map_or(here, |before| union(before, here))).or(colours);
+            }
+            ink.line || ink.colour || over_a_colour
+        })
+        .collect();
+    let none = !seen.contains(&true);
+    paths.into_iter().zip(seen).filter(|(_, seen)| none || *seen).map(|((path, _), _)| path.clone()).collect()
+}
+
+/// Whether two boxes, each as its lower left and upper right corners, share some area.
+fn overlap(a: (P, P), b: (P, P)) -> bool {
+    a.0.0 < b.1.0 && b.0.0 < a.1.0 && a.0.1 < b.1.1 && b.0.1 < a.1.1
 }
 
 /// `paths` cut to `most` points in all: the paths in order, the one that crosses the limit shortened, and the rest left out.
@@ -723,7 +760,7 @@ mod tests {
 
     /// The master `name` of the bundled stencil that holds it, which is looked up in the table, and its figure.
     fn bundled_figure(name: &str) -> Figure {
-        let (stencil, master) = diacraft_engine::stencil::bundled::BUNDLED
+        let (stencil, master) = diacraft_engine::stencil::bundled_rows::rows()
             .iter()
             .find_map(|row| {
                 let mut session = Session::new();
@@ -1107,6 +1144,27 @@ mod tests {
         assert!(cut_to(vec![vec![], vec![(0.0, 0.0)]], 5).len() == 1, "an empty path is left out");
     }
 
+    /// A white fill with no line is no part of a tile, unless a colour lies under it or it is all there is.
+    #[test]
+    fn a_white_fill_with_no_line_is_drawn_only_over_a_colour_or_alone() {
+        let square = |at: f64, side: f64| vec![(at, at), (at + side, at), (at + side, at + side), (at, at + side), (at, at)];
+        let (big, small, apart) = (square(0.0, 4.0), square(1.0, 1.0), square(9.0, 1.0));
+        let white = Ink { line: false, colour: false };
+        let colour = Ink { line: false, colour: true };
+        let cases = [
+            ("a box behind a line figure goes", vec![(&big, white), (&small, Ink::LINE)], vec![&small]),
+            ("a white fill over a line goes", vec![(&big, Ink::LINE), (&small, white)], vec![&big]),
+            ("a white detail over a colour stays", vec![(&big, colour), (&small, white)], vec![&big, &small]),
+            ("a colour painted over the white afterwards does not show it", vec![(&big, white), (&small, colour)], vec![&small]),
+            ("nor does a colour beside it", vec![(&big, colour), (&apart, white)], vec![&big]),
+            ("alone, it is all the tile has to show", vec![(&big, white), (&small, white)], vec![&big, &small]),
+            ("nothing is nothing", Vec::new(), Vec::new()),
+        ];
+        for (what, given, kept) in cases {
+            assert_eq!(seen_on_paper(given), kept.into_iter().cloned().collect::<Vec<_>>(), "{what}");
+        }
+    }
+
     fn stencils_master(name: &str) -> MasterInfo {
         builtin().into_iter().flat_map(|s| s.masters).find(|m| m.name == name).unwrap()
     }
@@ -1215,6 +1273,7 @@ mod tests {
         let found = parse_search(&answer).unwrap();
         assert_eq!((found.text.as_str(), found.matches, found.complete), ("arrow", 3, false));
         assert_eq!(found.notes, ["one", "two"]);
+        assert!(found.more.is_empty(), "a new search has had no press of More results");
         assert_eq!((found.stencil.kind, found.stencil.id.as_str(), found.stencil.name.as_str()), (Kind::Search, SEARCH_ID, "Search Results"));
         let ids: Vec<&str> = found.stencil.masters.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["arrows.right", "10"], "a hidden master is left out");
@@ -1224,5 +1283,54 @@ mod tests {
         // Past the cap: a list of masters is cut as a stencil's is.
         let many = json!({"results": [{"id": "f", "name": "F", "builtin": false, "masters": (0..3_000).map(|i| json!({"id": i.to_string(), "name": "m"})).collect::<Vec<_>>()}]});
         assert_eq!(parse_search(&many).unwrap().stencil.masters.len(), MAX_MASTERS);
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! Whether two boxes of a tile's paths share area (`overlap`), for every `f64` corner: the same either way round, true exactly when the insides of two
+    //! boxes with area meet, and false for boxes apart or touching at an edge.
+    //!
+    //! **Not a law:** that a box of no area (no width or no height) overlaps no box. A line's box lying across a colour's box overlaps it, as the tile wants (a line path over a
+    //! colour is over it): a box of no width, (1, 0) to (1, 2), against (0, 0) to (2, 2) gives true.
+    use super::*;
+
+    /// A box of any four `f64` corners, NaN and the infinities included.
+    fn any_box() -> (P, P) {
+        ((kani::any(), kani::any()), (kani::any(), kani::any()))
+    }
+
+    /// `overlap` for **every** two boxes: the same either way round.
+    #[kani::proof]
+    fn two_boxes_overlap_alike_either_way_round() {
+        let (a, b) = (any_box(), any_box());
+        let over = overlap(a, b);
+        assert!(over == overlap(b, a));
+        kani::cover!(over, "boxes that overlap");
+        kani::cover!(!over, "boxes that do not");
+    }
+
+    /// `overlap` for every two boxes with area (each corner below and left of the other, so no NaN): true exactly when their insides meet, that is when on each axis the higher of
+    /// the two lower edges is below the lower of the two upper edges.
+    #[kani::proof]
+    fn boxes_with_area_overlap_exactly_when_their_insides_meet() {
+        let (a, b) = (any_box(), any_box());
+        kani::assume((a.0.0 < a.1.0) & (a.0.1 < a.1.1) & (b.0.0 < b.1.0) & (b.0.1 < b.1.1));
+        let meet = |low: (f64, f64), high: (f64, f64)| low.0.max(low.1) < high.0.min(high.1);
+        let inside = meet((a.0.0, b.0.0), (a.1.0, b.1.0)) && meet((a.0.1, b.0.1), (a.1.1, b.1.1));
+        let over = overlap(a, b);
+        assert!(over == inside);
+        kani::cover!(over & (a.0.0 < b.0.0) & (b.1.0 < a.1.0), "one box across the middle of the other");
+        kani::cover!(!over & (a.1.0 == b.0.0), "boxes side by side");
+    }
+
+    /// `overlap` for **every** two boxes apart on an axis or touching at an edge (one's upper edge at or below the other's lower edge): false.
+    #[kani::proof]
+    fn boxes_apart_or_touching_at_an_edge_do_not_overlap() {
+        let (a, b) = (any_box(), any_box());
+        let apart = (a.1.0 <= b.0.0) | (b.1.0 <= a.0.0) | (a.1.1 <= b.0.1) | (b.1.1 <= a.0.1);
+        kani::assume(apart);
+        assert!(!overlap(a, b));
+        kani::cover!((a.1.0 == b.0.0) & (a.0.1 < b.1.1) & (b.0.1 < a.1.1), "boxes touching at an edge");
     }
 }

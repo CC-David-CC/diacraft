@@ -1,6 +1,11 @@
-//! The nine report definitions DiaCraft ships, as data: a name, the class of shapes a report reads and its columns.
+//! The ten report definitions DiaCraft ships, as data: a name, the shapes a report reads, how it makes its rows and its columns.
 //!
-//! **Every definition is DiaCraft's own and provisional.** No source gives the columns of the reference's report definitions or their order
+//! * **Inventory** comes first. It has no class test: it counts the shapes of
+//!   the page by the name of their master, one row for each name ([`Rows::ByMaster`]), and its rules are in `inventory.rs`. Its two columns, Master Name and
+//!   Quantity, are the reference's; it is provisional until the reference's own report is observed (what it counts, where a shape with no master goes, how
+//!   names that hold numbers sort).
+//!
+//! **Every one of the nine others is DiaCraft's own and provisional.** No source gives the columns of the reference's report definitions or their order
 //! What its Move report reports, or the format its definitions are held in. The
 //! columns are the shape's text and the shown Shape Data rows of the class the report reads, in the order the stencil specifications give them
 //! (the D rows and each master's M10), and a hidden row is left out unless a column says otherwise ([`Column::even_hidden`]).
@@ -13,18 +18,44 @@
 //! * **The Move report** lists the assets with the space each belongs to (`Prop.BelongsTo`), which the masters hold hidden: its column reads
 //!   the row even so. What the reference's Move report shows is not known.
 //! * **The process lists** read `User.ShapeClass`: `Equipment` (the equipment specifications), `Pipelines`
-//!   `Valve` and `Instrument`. Their columns are the text, the
-//!   component tag (`User.PEComponentTag`, a column of ours: an instrument has no Shape Data) and the class's data set.
+//!   `Valve` and `Instrument`. Their columns are the ones the reference's lists
+//!   have, in its order and with its labels (and the reading of the other three), and each list starts with **Displayed
+//!   Text**, which is always there. No process list has a Tag column. An empty field stays empty.
+//! * **The Valve list**: Displayed Text, Description, Line Size, Valve Class, Manufacturer and Model; its Displayed Text is the
+//!   valve's text only ([`displayed_text`]).
+//! * Provisional: the Equipment, Pipeline and Instrument lists show as Displayed Text the shape's text or, where it has none, its
+//!   component tag (`User.PEComponentTag`, [`Source::TextOrTag`]): the reading has no Tag column and begins a pump's row with its tag. Equipment: Displayed
+//!   Text, Description, Manufacturer, Material, Model. Pipeline: Displayed Text, Description, Line Size, Schedule, Design Pressure, Design Temperature and
+//!   Quantity, which is 1 for each row ([`Source::One`]: a row for each pipeline shape, and what the reference counts is not read). Instrument: Displayed
+//!   Text, Description, Connection Size, Service, Manufacturer, Model; an instrument has no Shape Data, so its cells after the first hold
+//!   nothing until a person adds rows of those names.
 
 /// Where a column reads its value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     /// The text the shape shows: its own, or its master's while it holds none, its fields' results in place.
     Text,
+    /// [`Source::Text`], or where the shape shows none the shape's component tag (`User.PEComponentTag`): the Displayed Text of the Equipment, Pipeline
+    /// and Instrument lists.
+    TextOrTag,
     /// The shown value of the Shape Data row of this name (`Prop.<row>`), matched in any letter case.
     Prop(&'static str),
-    /// The value of the `User` row of this name.
-    User(&'static str),
+    /// 1: what a row of one shape counts (the Pipeline list's Quantity).
+    One,
+    /// The name of the master a row counts (a report of [`Rows::ByMaster`]); empty for the shapes with no master's name.
+    MasterName,
+    /// How many shapes a row counts (a report of [`Rows::ByMaster`]), in decimal digits.
+    Quantity,
+}
+
+/// How a report makes its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rows {
+    /// One row for each shape that passes the report's tests, in the order the scan meets them: the nine.
+    EachShape,
+    /// One row for each kind of shape the page holds, the kind being the name of the shape's master, with how many shapes are of it: Inventory
+    /// The report's tests are not read.
+    ByMaster,
 }
 
 /// One column of a report.
@@ -65,10 +96,13 @@ pub struct Report {
     pub name: &'static str,
     /// What it lists, in words.
     pub description: &'static str,
-    /// The shapes it reads: a shape that passes any one test.
+    /// The shapes it reads: a shape that passes any one test (a report of [`Rows::EachShape`]).
     pub filter: &'static [Match],
     pub columns: &'static [Column],
-    /// Whether the definition is DiaCraft's provisional target, which no source confirms: every one of the nine is.
+    /// How it makes its rows.
+    pub rows: Rows,
+    /// Whether the definition is DiaCraft's provisional target, which no source confirms: every one of the ten is (Inventory's columns are the
+    /// reference's, its counting rules DiaCraft's own until the reference's report is observed).
     pub provisional: bool,
 }
 
@@ -76,12 +110,18 @@ const fn text() -> Column {
     Column { key: "text", label: "Text", source: Source::Text, even_hidden: false }
 }
 
-const fn prop(key: &'static str, row: &'static str, label: &'static str) -> Column {
-    Column { key, label, source: Source::Prop(row), even_hidden: false }
+/// The Displayed Text of the Equipment, Pipeline and Instrument lists: the shape's text, else its tag.
+const fn displayed_text_or_tag() -> Column {
+    Column { key: "text", label: "Displayed Text", source: Source::TextOrTag, even_hidden: false }
 }
 
-const fn tag() -> Column {
-    Column { key: "tag", label: "Tag", source: Source::User("PEComponentTag"), even_hidden: false }
+/// The Valve list's text column: the valve's text under the heading Displayed Text, always there.
+const fn displayed_text() -> Column {
+    Column { key: "text", label: "Displayed Text", source: Source::Text, even_hidden: false }
+}
+
+const fn prop(key: &'static str, row: &'static str, label: &'static str) -> Column {
+    Column { key, label, source: Source::Prop(row), even_hidden: false }
 }
 
 const fn class_is(row: &'static str, values: &'static [&'static str]) -> Match {
@@ -110,6 +150,7 @@ pub static DOOR_SCHEDULE: Report = Report {
     description: "The doors of the page, one row each: height, width, how far open, fire rating, number and base elevation.",
     filter: &DOOR_FILTER,
     columns: &DOOR_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
@@ -131,6 +172,7 @@ pub static WINDOW_SCHEDULE: Report = Report {
     description: "The windows of the page, one row each: height, width, header height, place in the wall, fire rating and number.",
     filter: &WINDOW_FILTER,
     columns: &WINDOW_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
@@ -157,6 +199,7 @@ pub static SPACE_REPORT: Report = Report {
     description: "The spaces of the page, one row each: name, space ID, department, use, phone, occupancy, capacity, height, zones, area and base elevation.",
     filter: &SPACE_FILTER,
     columns: &SPACE_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
@@ -181,6 +224,7 @@ pub static ASSET_REPORT: Report = Report {
     description: "The assets of the page (furniture, equipment, computers and printers), one row each: name, department, asset and serial numbers, maker, product and purchase date.",
     filter: &ASSET_FILTER,
     columns: &ASSET_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
@@ -199,16 +243,16 @@ pub static MOVE_REPORT: Report = Report {
     description: "The assets of the page with the space each belongs to, for planning a move.",
     filter: &ASSET_FILTER,
     columns: &MOVE_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
 static EQUIPMENT_FILTER: [Match; 1] = [user_class(&["Equipment"])];
-static EQUIPMENT_COLUMNS: [Column; 6] = [
-    text(),
-    tag(),
+static EQUIPMENT_COLUMNS: [Column; 5] = [
+    displayed_text_or_tag(),
     prop("description", "Description", "Description"),
-    prop("material", "Material", "Material"),
     prop("manufacturer", "Manufacturer", "Manufacturer"),
+    prop("material", "Material", "Material"),
     prop("model", "Model", "Model"),
 ];
 
@@ -216,42 +260,41 @@ static EQUIPMENT_COLUMNS: [Column; 6] = [
 pub static EQUIPMENT_LIST: Report = Report {
     id: "equipment-list",
     name: "Equipment list",
-    description: "The process equipment of the page (vessels, pumps, heat exchangers and the like), one row each: tag, description, material, maker and model.",
+    description: "The process equipment of the page (vessels, pumps, heat exchangers and the like), one row each: displayed text, description, maker, material and model.",
     filter: &EQUIPMENT_FILTER,
     columns: &EQUIPMENT_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
 static PIPELINE_FILTER: [Match; 1] = [user_class(&["Pipelines"])];
-static PIPELINE_COLUMNS: [Column; 8] = [
-    text(),
-    tag(),
+static PIPELINE_COLUMNS: [Column; 7] = [
+    displayed_text_or_tag(),
     prop("description", "Description", "Description"),
-    prop("line_size", "LineSize", "Line size"),
+    prop("line_size", "LineSize", "Line Size"),
     prop("schedule", "Schedule", "Schedule"),
-    prop("material", "Material", "Material"),
-    prop("design_pressure", "DesignPressure", "Design pressure"),
-    prop("design_temperature", "DesignTemperature", "Design temperature"),
+    prop("design_pressure", "DesignPressure", "Design Pressure"),
+    prop("design_temperature", "DesignTemperature", "Design Temperature"),
+    Column { key: "quantity", label: "Quantity", source: Source::One, even_hidden: false },
 ];
 
 /// The pipelines of the page.
 pub static PIPELINE_LIST: Report = Report {
     id: "pipeline-list",
     name: "Pipeline list",
-    description: "The pipelines of the page, one row each: tag, description, line size, schedule, material, design pressure and temperature.",
+    description: "The pipelines of the page, one row each: displayed text, description, line size, schedule, design pressure and temperature, and quantity.",
     filter: &PIPELINE_FILTER,
     columns: &PIPELINE_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
 static VALVE_FILTER: [Match; 1] = [user_class(&["Valve"])];
-static VALVE_COLUMNS: [Column; 8] = [
-    text(),
-    tag(),
-    prop("valve_type", "SubType", "Valve type"),
+static VALVE_COLUMNS: [Column; 6] = [
+    displayed_text(),
     prop("description", "Description", "Description"),
-    prop("line_size", "LineSize", "Line size"),
-    prop("valve_class", "ValveClass", "Valve class"),
+    prop("line_size", "LineSize", "Line Size"),
+    prop("valve_class", "ValveClass", "Valve Class"),
     prop("manufacturer", "Manufacturer", "Manufacturer"),
     prop("model", "Model", "Model"),
 ];
@@ -260,28 +303,64 @@ static VALVE_COLUMNS: [Column; 8] = [
 pub static VALVE_LIST: Report = Report {
     id: "valve-list",
     name: "Valve list",
-    description: "The valves of the page, one row each: tag, valve type, description, line size, valve class, maker and model.",
+    description: "The valves of the page, one row each: displayed text, description, line size, valve class, maker and model.",
     filter: &VALVE_FILTER,
     columns: &VALVE_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
 static INSTRUMENT_FILTER: [Match; 1] = [user_class(&["Instrument"])];
-static INSTRUMENT_COLUMNS: [Column; 2] = [text(), tag()];
+static INSTRUMENT_COLUMNS: [Column; 6] = [
+    displayed_text_or_tag(),
+    prop("description", "Description", "Description"),
+    prop("connection_size", "ConnectionSize", "Connection Size"),
+    prop("service", "Service", "Service"),
+    prop("manufacturer", "Manufacturer", "Manufacturer"),
+    prop("model", "Model", "Model"),
+];
 
 /// The instruments of the page.
 pub static INSTRUMENT_LIST: Report = Report {
     id: "instrument-list",
     name: "Instrument list",
-    description: "The instruments of the page, one row each: the text and the tag.",
+    description: "The instruments of the page, one row each: displayed text, description, connection size, service, maker and model.",
     filter: &INSTRUMENT_FILTER,
     columns: &INSTRUMENT_COLUMNS,
+    rows: Rows::EachShape,
     provisional: true,
 };
 
-/// The nine definitions, in the order the Reports dialog lists them: the floor plan's five, then the process lists.
-pub static REPORTS: [&Report; 9] =
-    [&DOOR_SCHEDULE, &WINDOW_SCHEDULE, &SPACE_REPORT, &ASSET_REPORT, &MOVE_REPORT, &EQUIPMENT_LIST, &PIPELINE_LIST, &VALVE_LIST, &INSTRUMENT_LIST];
+static INVENTORY_COLUMNS: [Column; 2] = [
+    Column { key: "master_name", label: "Master Name", source: Source::MasterName, even_hidden: false },
+    Column { key: "quantity", label: "Quantity", source: Source::Quantity, even_hidden: false },
+];
+
+/// The shapes of the page counted by the name of their master.
+pub static INVENTORY: Report = Report {
+    id: "inventory",
+    name: "Inventory",
+    description: "Counts the shapes of the page by the master each one comes from: one row for each master's name, with how many there are.",
+    filter: &[],
+    columns: &INVENTORY_COLUMNS,
+    rows: Rows::ByMaster,
+    provisional: true,
+};
+
+/// The ten definitions, in the order the Reports dialog lists them: Inventory, the one that fits every drawing, then the floor plan's five,
+/// then the process lists.
+pub static REPORTS: [&Report; 10] = [
+    &INVENTORY,
+    &DOOR_SCHEDULE,
+    &WINDOW_SCHEDULE,
+    &SPACE_REPORT,
+    &ASSET_REPORT,
+    &MOVE_REPORT,
+    &EQUIPMENT_LIST,
+    &PIPELINE_LIST,
+    &VALVE_LIST,
+    &INSTRUMENT_LIST,
+];
 
 /// The definition a program or a person names: by its id, or by its name in any letter case.
 pub fn find(key: &str) -> Option<&'static Report> {

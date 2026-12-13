@@ -6,9 +6,10 @@
 //! takes one change back. Fill is none or solid with a colour; Line is none or solid with a colour, a weight in points (steps of a quarter point, the
 //! inventory's "exact width in Format Shape in steps of 0.25 pt"), a dash type, a begin and an end arrow, and the rounding of the corners. The colours,
 //! dashes and arrows are the Home tab's own controls drawn again (`ribbon/controls.rs`'s `menu_row`, `pickers::colour_menu`), so a press here and a press there send
-//! the same command. **The fill and the line have their transparency, a gradient and (a fill) a pattern**, and **the Effects tab has the Shadow group**
-//! (`format_fx.rs`). **What no command sets is drawn quiet**: reflection, glow, soft edges, bevel and 3-D. The two tabs are **view state** of the pane,
-//! like the tabs of a space in the dock: they do not change the drawing and send no command.
+//! the same command. **The fill and the line have their transparency, a gradient and (a fill) a pattern** (`format_fx.rs`), and **the Effects tab has the
+//! Shadow, Reflection, Glow and Soft Edges sections** (`effect_sections.rs`), each under a heading that opens and closes it; 3-D Format and 3-D Rotation are left out until their
+//! controls are built. The tabs
+//! are **view state** of the pane, like the tabs of a space in the dock: they do not change the drawing and send no command.
 //!
 //! **A weight or a rounding typed in a box goes to the shapes the box showed when it took the focus**, in one `shape.format` with their ids, whatever is
 //! selected when it lets go of the focus (`fields.rs`); with more shapes than one command takes (4,096) it is refused in words.
@@ -20,7 +21,11 @@ use serde_json::json;
 use crate::app::DiacraftApp;
 use crate::format::Mix;
 use crate::format_fx::PaintKind;
+use crate::help::ScreenTips as _;
 use crate::measure::{length_text, number_text, parse_length};
+use crate::panes::effect_3d::typed_3d;
+use crate::panes::effect_fields::typed_effect;
+use crate::panes::effect_sections::{EffectSection, Sections};
 use crate::panes::fields::{Field, LABEL_W, Target, Typed, label_column};
 use crate::panes::size_position::MAX_SHAPES;
 use crate::ribbon::controls::{Cx, menu_row, menu_width};
@@ -65,10 +70,13 @@ impl FormatTab {
     }
 }
 
-/// What the pane remembers: the tab, and the colours the Solid fill and Solid line choices start from when the shape has none (the last colour any shape had).
+/// What the pane remembers: the tab, the sections of the Effects tab that are open, and the colours the Solid fill and Solid line choices start from when the shape has none
+/// (the last colour any shape had).
 #[derive(Debug)]
 pub struct FormatState {
     pub tab: FormatTab,
+    /// Which sections of the Effects tab are open (`effect_sections.rs`).
+    pub(crate) effects: Sections,
     solid_fill: String,
     solid_line: String,
     /// What the pane remembers for its gradient, pattern and transparency controls (`format_fx.rs`).
@@ -80,6 +88,7 @@ impl Default for FormatState {
         // **Ours** (no specification says what Solid fill starts as): a light blue for a fill and the dark grey a line usually is.
         FormatState {
             tab: FormatTab::FillLine,
+            effects: Sections::default(),
             solid_fill: "#cfe2f3".to_owned(),
             solid_line: "#404040".to_owned(),
             fx: crate::format_fx::FxState::default(),
@@ -94,19 +103,30 @@ const MAX_ROUNDING_PAPER_INCHES: f64 = 100.0;
 /// The weight step of the weight's buttons, in points.
 const WEIGHT_STEP: f64 = 0.25;
 
-/// The effects the Effects tab lists after the Shadow group: none has a command yet (their rows keep the place they had in the list of six).
-const EFFECTS: [&str; 5] = ["Reflection", "Glow", "Soft Edges", "Bevel", "3-D Rotation"];
-
 impl DiacraftApp {
-    /// `format.options`: opens the Format Shape pane on a tab (Fill & Line when none is named): what Fill Options, Line Options and More Arrows do.
-    pub(crate) fn format_options_command(&mut self, tab: Option<&str>) -> diacraft_engine::Result<()> {
+    /// `format.options`: opens the Format Shape pane on a tab (Fill & Line when none is named), which is what Fill Options, Line Options and More Arrows do. With a section of
+    /// the Effects tab it opens that tab with the section expanded and the other sections as they were: what the options items of the Effects menu do.
+    pub(crate) fn format_options_command(&mut self, tab: Option<&str>, section: Option<&str>) -> diacraft_engine::Result<()> {
+        let refuse = |msg: String| diacraft_engine::EngineError::BadParams { cmd: "format.options".to_owned(), msg };
+        let section = section
+            .map(|name| {
+                EffectSection::from_name(name).ok_or_else(|| {
+                    refuse(format!("no section `{}`; the Effects tab has: {}", diacraft_engine::shown(name, 32), EffectSection::names()))
+                })
+            })
+            .transpose()?;
         let chosen = match tab {
+            None if section.is_some() => FormatTab::Effects,
             None => FormatTab::FillLine,
-            Some(name) => FormatTab::from_name(name).ok_or_else(|| diacraft_engine::EngineError::BadParams {
-                cmd: "format.options".to_owned(),
-                msg: format!("no tab `{}`; the tabs are: Fill & Line, Effects, Alt Text", diacraft_engine::shown(name, 32)),
-            })?,
+            Some(name) => FormatTab::from_name(name)
+                .ok_or_else(|| refuse(format!("no tab `{}`; the tabs are: Fill & Line, Effects, Alt Text", diacraft_engine::shown(name, 32))))?,
         };
+        if let Some(section) = section {
+            if chosen != FormatTab::Effects {
+                return Err(refuse(format!("`section` is of the Effects tab only, not of {}", chosen.name())));
+            }
+            self.ui.panes.format.effects.expand(section);
+        }
         self.ui.panes.format.tab = chosen;
         self.pane_command("format_shape", Some(true))
     }
@@ -149,7 +169,7 @@ impl DiacraftApp {
                 ui.add_space(10.0);
                 self.line_section(ui, t, enabled);
             }
-            FormatTab::Effects => self.effects_section(ui, t, enabled),
+            FormatTab::Effects => self.effects_tab(ui, t, enabled),
             FormatTab::AltText => self.alt_text_section(ui, t),
         }
     }
@@ -157,14 +177,6 @@ impl DiacraftApp {
     fn section_heading(ui: &mut Ui, t: &Tokens, words: &str) {
         ui.label(egui::RichText::new(words).font(theme::font(size::TAB)).color(t.text));
         ui.add_space(2.0);
-    }
-
-    /// A row of a pane that has no command behind it: drawn quiet, with the words.
-    fn quiet_pane_row(&mut self, ui: &mut Ui, t: &Tokens, label: &str, name: &str) {
-        let r = ui.add(egui::Label::new(egui::RichText::new(label).font(theme::font(size::LABEL)).color(t.text_disabled)).sense(Sense::hover()));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, label));
-        self.note(name.to_owned(), r.rect, false);
-        r.on_hover_text("No command sets this yet");
     }
 
     fn fill_section(&mut self, ui: &mut Ui, t: &Tokens, enabled: bool) {
@@ -232,27 +244,6 @@ impl DiacraftApp {
         self.list_button(ui, t, "End arrow", "pane.format.line.end_arrow", (END_ARROW_ITEMS, &[]), drawn, end);
         self.arrow_sizes(ui, t, drawn);
         self.rounding_row(ui, t, enabled);
-    }
-
-    fn effects_section(&mut self, ui: &mut Ui, t: &Tokens, selected: bool) {
-        let heading = ui.label(egui::RichText::new("Shadow").font(theme::font(size::TAB)).color(t.text));
-        self.note("pane.format.effects.0", heading.rect, true);
-        ui.add_space(2.0);
-        self.shadow_section(ui, t, selected);
-        ui.add_space(8.0);
-        for (n, effect) in EFFECTS.iter().enumerate() {
-            self.quiet_pane_row(ui, t, effect, &format!("pane.format.effects.{}", n + 1));
-            ui.add_space(2.0);
-        }
-        ui.add_space(4.0);
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new("Reflection, glow, soft edges, bevel and 3-D are not set by any command yet.")
-                    .font(theme::font(size::LABEL))
-                    .color(t.text_dim),
-            )
-            .wrap(),
-        );
     }
 
     /// Sends `format.shape` with `params` for the selection: one change, one undo step, and the picture follows.
@@ -333,7 +324,8 @@ impl DiacraftApp {
     }
 
     /// Sends a value typed in a box of the pane to the shapes it showed: one command with their ids. The weight and the rounding are `shape.format`'s, the stops of a
-    /// gradient `shape.gradient`'s (through the stops the shape has), the shadow's `shape.shadow`'s.
+    /// gradient `shape.gradient`'s (through the stops the shape has), the shadow's `shape.shadow`'s, a reflection's, glow's or soft edge's their own (`effect_fields.rs`), and
+    /// a bevel's or a 3-D rotation's theirs (`effect_3d.rs`).
     pub(super) fn send_format_typed(&mut self, typed: Typed) {
         let Typed { name, text, page, ids } = typed;
         let Some(settings) = self.page_settings_now(page) else { return };
@@ -398,15 +390,18 @@ impl DiacraftApp {
                 "pane.format.shadow.transparency" => Ok(("shape.shadow", at(json!({"transparency": percent("Transparency")?})))),
                 "pane.format.shadow.size" => {
                     let n: f64 = text.trim().trim_end_matches('%').trim().parse().map_err(|_| "A size is a number of percent.".to_owned())?;
-                    if !(1.0..=1000.0).contains(&n) {
-                        return Err("A size is from 1 to 1000 percent.".to_owned());
+                    if !(0.0..=200.0).contains(&n) {
+                        return Err("A size is from 0 to 200 percent.".to_owned());
                     }
                     Ok(("shape.shadow", at(json!({"size": n}))))
                 }
-                "pane.format.shadow.blur" => Ok(("shape.shadow", at(json!({"blur": points("A blur", 1000.0)?})))),
+                "pane.format.shadow.blur" => Ok(("shape.shadow", at(json!({"blur": points("A blur", 100.0)?})))),
                 "pane.format.shadow.distance" => Ok(("shape.shadow", at(json!({"distance": points("A distance", 1000.0)?})))),
                 "pane.format.shadow.angle" => Ok(("shape.shadow", at(json!({"angle": crate::measure::parse_angle(&text)?})))),
-                _ => Err("That field takes no value.".to_owned()),
+                n => match typed_effect(n, &text).or_else(|| typed_3d(n, &text)) {
+                    Some(done) => done.map(|(command, params)| (command, at(params))),
+                    None => Err("That field takes no value.".to_owned()),
+                },
             }
         })();
         let sent = match params {
@@ -520,7 +515,7 @@ impl DiacraftApp {
         }
         painter.text(pos2(sample.right() + 10.0, rect.center().y), Align2::LEFT_CENTER, &master.name, theme::font(size::LABEL), t.text);
         self.note(format!("{list}.master.{}", master.id), rect, true);
-        if resp.on_hover_text(&master.name).clicked() {
+        if resp.screen_tip(&master.name).clicked() {
             self.pane_send("format.shape", json!({"line_pattern_master": master.id}));
         }
     }

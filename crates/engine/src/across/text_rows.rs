@@ -6,12 +6,11 @@
 //! built-in masters); the rows a drawing may hold that are not:
 //!
 //! * **The rows an `.odg` gives** (`diacraft_odg`'s reader): a run's row holds the cells its style says (the face, the size, the weight), and a paragraph's its alignment.
-//! * **The rows of an older build**: a master of the Organization Chart Shapes, of C4, of the network labels, and a run that build's `text.format` made in a drawing whose root stated few cells.
 //!
-//! **Whose rows they are**: only a drawing whose rows are DiaCraft's to state is given any (`diacraft_doc::root_text::rows_are_ours_to_state`): one that came from no VSDX package, or
-//! whose root is the one an earlier build made, as the model writer says of the root. **A drawing that came from a VSDX package with any other root holds the file's own rows**, which every route
-//! writes as they were read, as a save into the file does: a program that wrote a row with a size and a style alone left the rest to the master's row of its `IX`, and the rest is no cell to make up
-//! for it (an unedited visit through `.diacraft` gave 12 files of the corpus 1,268 cells).
+//! **Whose rows they are**: only a drawing whose rows are DiaCraft's to state is given any (`diacraft_doc::root_text::rows_are_ours_to_state`): one that came from no VSDX package,
+//! as the model writer says of the root. **A drawing that came from a VSDX package holds the file's own rows**, which every route writes as they were read, as a save into the file does: a
+//! program that wrote a row with a size and a style alone left the rest to the master's row of its `IX`, and the rest is no cell to make up for it (an unedited visit through `.diacraft` gave
+//! 12 files of the corpus 1,268 cells).
 //!
 //! **What a row is given** is each cell of `diacraft_doc::root_text::row_cells` that it lacks and that it would not take from elsewhere (a master's row of its `IX`, the row of a style), with the
 //! value the drawing itself reads for it: the renderer's (the table's), and for the text of an `.odg` the format's, **a paragraph that states no alignment is left-aligned**
@@ -244,8 +243,8 @@ fn fitted_list(
 /// The drawing with every text row past the first of a page's or a master's shapes given the cells it lacks (see the module documentation), and how many shapes were; `None` when none is (and
 /// then the count is 0). The copy shares everything it does not change.
 pub(crate) fn fit(doc: &Document, steps: &mut u64) -> Result<(u64, Option<Document>), &'static str> {
-    // **A drawing that came from a VSDX package with the root of another program holds that program's rows, which are written as they were read**: the rows an `.odg` gave and
-    // the rows an earlier build made are the ones that lack cells for a reason this program can state.
+    // **A drawing that came from a VSDX package holds that file's rows, which are written as they were read**: the rows of a new drawing and those an `.odg` gave are the ones
+    // that lack cells for a reason this program can state.
     if !rows_are_ours_to_state(doc) {
         return Ok((0, None));
     }

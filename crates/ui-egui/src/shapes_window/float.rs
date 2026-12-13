@@ -9,6 +9,7 @@
 use egui::{Frame, Id, Order, Rect, Sense, Shadow, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::stencils::metrics::{self, MIN_WIDTH, Metrics};
 use crate::theme::Tokens;
 use crate::widgets::{self, paint_button_bg};
@@ -176,7 +177,7 @@ impl DiacraftApp {
         self.note("shapes.expand", r, true);
         self.pane_focusable(ui, &resp, super::keys::Part::Expand);
         self.shapes_pane_menu(&resp, t);
-        if resp.on_hover_text("Expand the Shapes window").clicked() {
+        if resp.screen_tip("Expand the Shapes window").clicked() {
             self.ui.shapes_collapsed = false;
         }
     }
@@ -193,13 +194,10 @@ impl DiacraftApp {
         let stencils = self.stencil_list();
         let available = std::sync::Arc::clone(&self.ui.stencils.available);
         let mut chosen = None;
-        egui::Popup::menu(&resp.on_hover_text("More Shapes"))
+        let shown = egui::Popup::menu(&resp.screen_tip("More Shapes"))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| chosen = self.strip_menu(ui, t, &stencils, &available));
-        if let Some(choice) = chosen {
-            egui::Popup::close_all(ui.ctx());
-            self.do_more_choice(choice);
-        }
+        self.after_more_menu(ui.ctx(), shown.is_some(), chosen);
         let bottom = r.bottom() + 6.0;
         ui.painter().hline(area.left() + 6.0..=area.right() - 6.0, bottom, Stroke::new(1.0, t.separator));
         bottom + 4.0

@@ -332,16 +332,274 @@ fn a_group_is_given_a_new_id_each_time_and_never_one_that_was_a_shapes() {
     assert_eq!(group(&mut s, &[1, 2]), 9);
 }
 
+// ---- a group of one ------------------------------------------------------------------------------------------------
+
 #[test]
-fn a_group_is_refused_for_fewer_than_two_shapes_for_shapes_in_different_lists_and_for_a_shape_that_is_not_there() {
+fn one_shape_makes_a_group_of_one_that_draws_it_where_it_was() {
+    let mut s = three();
+    let before = render(&s);
+    let corners_before = corners(doc(&s), 2);
+    let start = doc(&s).clone();
+    let steps = s.history().unwrap().undo_len();
+    let r = run(&mut s, "shape.group", json!({"ids": [2]}));
+    assert_eq!(r, json!({"page": 1, "id": 4, "members": 1}));
+    let d = doc(&s);
+    assert_eq!(shape_of(d, 4).kind, diacraft_doc::ShapeType::Group);
+    assert_eq!(top(d), [1, 4, 3], "the group stands where the shape stood");
+    assert_eq!(members(d, 4), [2]);
+    // The frame is the box of the one shape, the pin in the middle of it.
+    let (x0, y0, x1, y1) = bounds(&[corners_before]);
+    let g = at(d, 4);
+    assert!(near(cell(d, &g, "Width"), x1 - x0) && near(cell(d, &g, "Height"), y1 - y0));
+    assert!(near(cell(d, &g, "PinX"), (x0 + x1) / 2.0) && near(cell(d, &g, "PinY"), (y0 + y1) / 2.0));
+    assert_corners("grouped", d, 2, corners_before);
+    assert_same_picture(&s, &before, "a group of one draws what its shape drew");
+    assert_eq!(s.history().unwrap().undo_len(), steps + 1, "one step");
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Group shapes"));
+    assert_eq!(check_session(&s), Ok(()));
+    // Ungroup gives the shape back where it was, and two undos give the very document.
+    run(&mut s, "shape.ungroup", json!({"ids": [4]}));
+    assert_eq!(top(doc(&s)), [1, 2, 3]);
+    assert_same_picture(&s, &before, "ungrouped");
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &start);
+}
+
+#[test]
+fn a_shape_named_twice_is_one_shape_and_makes_a_group_of_one() {
+    let mut s = three();
+    let r = run(&mut s, "shape.group", json!({"ids": [3, 3]}));
+    assert_eq!(r["members"], 1);
+    assert_eq!(members(doc(&s), id_of(&r)), [3]);
+}
+
+/// A level connector alone: the box of its two ends has no height, and the group of it still holds it where it was.
+#[test]
+fn a_connector_alone_makes_a_group_of_one_and_keeps_its_ends() {
+    let mut s = three();
+    let c = id_of(&run(&mut s, "connector.add", json!({"from": {"x": 1.0, "y": 7.0}, "to": {"x": 5.0, "y": 7.0}})));
+    let before = render(&s);
+    let (begin, end) = (end_on_page(doc(&s), c, "Begin"), end_on_page(doc(&s), c, "End"));
+    let g = group(&mut s, &[c]);
+    assert_eq!(members(doc(&s), g), [c]);
+    assert!(near_p(end_on_page(doc(&s), c, "Begin"), begin) && near_p(end_on_page(doc(&s), c, "End"), end));
+    assert_same_picture(&s, &before, "a group of one connector");
+    assert_eq!(check_session(&s), Ok(()));
+    run(&mut s, "shape.ungroup", json!({"ids": [g]}));
+    assert!(near_p(end_on_page(doc(&s), c, "Begin"), begin) && near_p(end_on_page(doc(&s), c, "End"), end));
+    assert_same_picture(&s, &before, "ungrouped");
+}
+
+#[test]
+fn one_group_and_one_guide_are_not_grouped_by_themselves() {
+    let mut s = three();
+    let g = group(&mut s, &[1, 2]);
+    let guide = id_of(&run(&mut s, "guide.add", json!({"page": 1, "orientation": "vertical", "at": 3.0})));
+    let outer = group(&mut s, &[g, 3]);
+    let before = snapshot(&s);
+    for (ids, says) in [
+        (json!([outer]), "a group is not grouped by itself"),
+        // A group named with its own member is that group alone.
+        (json!([outer, 3]), "a group is not grouped by itself"),
+        (json!([outer, outer]), "a group is not grouped by itself"),
+        // A group that is a member of a group is a group: it is not taken out to be grouped.
+        (json!([g]), "a group is not grouped by itself"),
+        (json!([guide]), "a guide is not grouped by itself"),
+    ] {
+        let e = error_of(&mut s, "shape.group", &json!({"ids": ids}));
+        assert!(bad_params_msg(&e).contains(says), "{ids}: {e}");
+    }
+    assert_unchanged(&s, &before, "a refused group of one");
+}
+
+// ---- Group on one member of a group -------------------------------------------------------------------------------
+
+/// Three rectangles, `1` at the back, grouped.
+fn three_in_a_group() -> (Session, u32) {
+    let mut s = blank_session();
+    for (i, x) in [(1, 2.0), (2, 5.0), (3, 8.0)] {
+        assert_eq!(drop_shape(&mut s, "rectangle", x, 2.0), i);
+    }
+    let g = group(&mut s, &[1, 2, 3]);
+    (s, g)
+}
+
+/// The color of the page's pixel at `(x, y)` inches from its lower left corner.
+fn pixel(s: &Session, (x, y): P) -> [u8; 4] {
+    let picture = render(s);
+    let (column, row) = ((x * PX_PER_INCH) as usize, picture.height as usize - (y * PX_PER_INCH) as usize);
+    let start = (row * picture.width as usize + column) * 4;
+    picture.rgba_premul[start..start + 4].try_into().unwrap()
+}
+
+/// The new group goes to the front of the page: a shape that covered the member is covered by it afterwards.
+#[test]
+fn group_on_one_member_brings_the_new_group_in_front_of_a_shape_that_covered_the_member() {
+    let mut s = blank_session();
+    let draw = |s: &mut Session, from: [f64; 2], to: [f64; 2], fill: &str| {
+        let id = id_of(&run(s, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [from, to]})));
+        run(s, "shape.format", json!({"ids": [id], "fill": fill}));
+        id
+    };
+    let r1 = draw(&mut s, [1.0, 1.0], [2.0, 2.0], "#00ff00");
+    let r2 = draw(&mut s, [3.0, 1.0], [5.0, 3.0], "#ff0000");
+    let r3 = draw(&mut s, [7.0, 1.0], [8.0, 2.0], "#00ff00");
+    let g = group(&mut s, &[r1, r2, r3]);
+    let r4 = draw(&mut s, [4.0, 2.0], [6.0, 4.0], "#0000ff");
+    let overlap = (4.5, 2.5);
+    assert_eq!(pixel(&s, overlap), [0, 0, 255, 255], "the fourth rectangle covers the second");
+    let before = doc(&s).clone();
+    let h = group(&mut s, &[r2]);
+    let d = doc(&s);
+    assert_eq!(top(d), [g, r4, h], "the new group is in front of everything on the page, not in the place of the group it left");
+    assert_eq!((members(d, g), members(d, h)), (vec![r1, r3], vec![r2]));
+    assert_eq!(pixel(&s, overlap), [255, 0, 0, 255], "the second rectangle covers the fourth");
+    assert_eq!(check_session(&s), Ok(()));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before, "one Undo gives back the group of three and the old order");
+    assert_eq!(pixel(&s, overlap), [0, 0, 255, 255]);
+}
+
+/// Group on one member makes a new group that holds it, in front on the page, and the group it left keeps the others; one step named Group.
+#[test]
+fn v43_group_on_one_member_takes_it_out_into_a_new_group_in_front() {
+    let (mut s, g) = three_in_a_group();
+    let free = drop_shape(&mut s, "rectangle", 3.0, 7.0);
+    let (c1, c2, c3) = (corners(doc(&s), 1), corners(doc(&s), 2), corners(doc(&s), 3));
+    let picture = render(&s);
+    let before = doc(&s).clone();
+    let steps = s.history().unwrap().undo_len();
+    let r = run(&mut s, "shape.group", json!({"ids": [2]}));
+    let h = id_of(&r);
+    assert_eq!(r, json!({"page": 1, "id": h, "members": 1}));
+    assert!(h > free, "a new shape");
+    let d = doc(&s);
+    assert_eq!(top(d), [g, free, h], "at the level of the group it left, in front of everything there");
+    assert_eq!(members(d, g), [1, 3], "the group keeps its other members");
+    assert_eq!(members(d, h), [2], "the new group holds the one shape");
+    assert_eq!(shape_of(d, h).kind, diacraft_doc::ShapeType::Group);
+    for (id, c) in [(1, c1), (2, c2), (3, c3)] {
+        assert_corners("one member taken out and grouped", d, id, c);
+    }
+    assert_same_picture(&s, &picture, "grouping one member draws what was drawn");
+    assert_eq!(check_session(&s), Ok(()));
+    assert_eq!(s.history().unwrap().undo_len(), steps + 1, "one step");
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Group"));
+    let after = doc(&s).clone();
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before, "Undo gives the group back whole and no new group");
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(doc(&s), &after);
+    // The new group moves its shape and leaves the group it came from.
+    run(&mut s, "shape.move", json!({"ids": [h], "dx": 1.0, "dy": 1.0}));
+    assert_corners("moved with its new group", doc(&s), 2, c2.map(|(x, y)| (x + 1.0, y + 1.0)));
+    assert_corners("left where it was", doc(&s), 1, c1);
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+#[test]
+fn group_on_one_of_two_members_leaves_the_other_in_the_group_which_stays() {
+    let mut s = three();
+    let g = group(&mut s, &[1, 2]);
+    let picture = render(&s);
+    let h = group(&mut s, &[2]);
+    let d = doc(&s);
+    assert_eq!(top(d), [g, 3, h]);
+    assert_eq!((members(d, g), members(d, h)), (vec![1], vec![2]));
+    assert_same_picture(&s, &picture, "a group of two with one member taken out");
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+/// The only member of a group: the group is left with nothing and goes, and the new group is in front.
+#[test]
+fn group_on_the_only_member_of_a_group_deletes_it_and_puts_the_new_group_in_front() {
+    let mut s = three();
+    let g = group(&mut s, &[2]);
+    assert_eq!(top(doc(&s)), [1, g, 3]);
+    let before = doc(&s).clone();
+    let h = group(&mut s, &[2]);
+    let d = doc(&s);
+    assert!(h > g, "the ID of the group that went is given to nobody");
+    assert_eq!(top(d), [1, 3, h]);
+    assert_eq!(members(d, h), [2]);
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Group"));
+    assert_eq!(check_session(&s), Ok(()));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before);
+}
+
+#[test]
+fn group_on_a_member_of_a_group_inside_a_group_makes_the_new_group_one_level_up() {
+    let mut s = three();
+    let inner = group(&mut s, &[1, 2]);
+    let outer = group(&mut s, &[inner, 3]);
+    let c = corners(doc(&s), 1);
+    let picture = render(&s);
+    let h = group(&mut s, &[1]);
+    let d = doc(&s);
+    assert_eq!(top(d), [outer]);
+    assert_eq!(members(d, outer), [inner, 3, h], "in the outer group, in front of its members");
+    assert_eq!((members(d, inner), members(d, h)), (vec![2], vec![1]));
+    assert_corners("up one level", d, 1, c);
+    assert_same_picture(&s, &picture, "from a group inside a group");
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+#[test]
+fn group_on_a_member_of_a_turned_and_flipped_group_draws_it_where_it_was() {
+    let mut s = three();
+    let g = group(&mut s, &[1, 2]);
+    run(&mut s, "shape.rotate", json!({"ids": [g], "by": 40}));
+    run(&mut s, "shape.flip", json!({"ids": [g], "axis": "vertical"}));
+    let (c1, c2) = (corners(doc(&s), 1), corners(doc(&s), 2));
+    let picture = render(&s);
+    let h = group(&mut s, &[2]);
+    let d = doc(&s);
+    assert_eq!(members(d, h), [2]);
+    assert_corners("out of a turned group", d, 1, c1);
+    assert_corners("out of a turned group", d, 2, c2);
+    assert_same_picture(&s, &picture, "out of a turned and flipped group");
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+/// Group on one member takes it out of its group, so a group that gives up no member is as refused as for Remove from Group.
+#[test]
+fn group_on_a_member_is_refused_in_words_where_its_group_gives_up_no_member() {
+    let mut s = three();
+    let g = group(&mut s, &[1, 2]);
+    run(&mut s, "sheet.set_cell", json!({"page": 1, "id": g, "cell": "LockGroup", "formula": "1"}));
+    let before = snapshot(&s);
+    let e = error_of(&mut s, "shape.group", &json!({"ids": [1]}));
+    assert!(e.to_string().contains("locked against changes to its members"), "{e}");
+    assert_unchanged(&s, &before, "a locked group");
+    run(&mut s, "sheet.set_cell", json!({"page": 1, "id": g, "cell": "LockGroup", "formula": "0"}));
+    run(&mut s, "layer.add", json!({"name": "Frozen"}));
+    run(&mut s, "layer.assign", json!({"ids": [2], "layers": ["Frozen"]}));
+    run(&mut s, "layer.set", json!({"layer": "Frozen", "lock": true}));
+    let before = snapshot(&s);
+    let e = error_of(&mut s, "shape.group", &json!({"ids": [1]}));
+    assert!(e.to_string().contains("Frozen"), "{e}");
+    assert_unchanged(&s, &before, "a group that holds a shape on a locked layer");
+}
+
+#[test]
+fn one_shape_on_a_locked_layer_is_not_grouped() {
+    let mut s = three();
+    run(&mut s, "layer.add", json!({"name": "Frozen"}));
+    run(&mut s, "layer.assign", json!({"ids": [3], "layers": ["Frozen"]}));
+    run(&mut s, "layer.set", json!({"layer": "Frozen", "lock": true}));
+    let before = snapshot(&s);
+    let e = error_of(&mut s, "shape.group", &json!({"ids": [3]}));
+    assert!(e.to_string().contains("locked"), "{e}");
+    assert_unchanged(&s, &before, "a refused group of a locked shape");
+}
+
+#[test]
+fn a_group_is_refused_for_shapes_in_different_lists_and_for_a_shape_that_is_not_there() {
     let mut s = three();
     let g = group(&mut s, &[1, 2]);
     let before = snapshot(&s);
-    // One shape; the same shape twice; a group and its own member.
-    for ids in [json!([3]), json!([3, 3]), json!([g, 1])] {
-        let e = error_of(&mut s, "shape.group", &json!({"ids": ids}));
-        assert!(bad_params_msg(&e).contains("two shapes"), "{e}");
-    }
     // A member of the group and a shape of the page are in different lists.
     let e = error_of(&mut s, "shape.group", &json!({"ids": [1, 3]}));
     assert!(matches!(e, EngineError::Failed { .. }) && e.to_string().contains("different groups"), "{e}");
@@ -959,4 +1217,277 @@ fn a_member_cell_made_its_value_by_an_ungroup_has_no_error_keeps_its_formula_wit
         num(d, 12, "BeginY")
     );
     assert_eq!(check_session(&s), Ok(()));
+}
+
+// ---- Convert to Group of a plain shape -----------------------------------------------------------------------------
+
+/// A rectangle drawn with the Rectangle tool, with text and a fill of its own, and an ellipse above it.
+fn drawn() -> (Session, u32, u32) {
+    let mut s = blank_session();
+    let r = id_of(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [[1.0, 1.0], [3.0, 2.0]]})));
+    run(&mut s, "shape.set_text", json!({"id": r, "text": "plain"}));
+    run(&mut s, "shape.format", json!({"ids": [r], "fill": "#3366cc"}));
+    let above = id_of(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "ellipse", "points": [[4.0, 4.0], [5.0, 5.0]]})));
+    (s, r, above)
+}
+
+fn convert(s: &mut Session, id: u32) -> Json {
+    run(s, "shape.convert_to_group", json!({"ids": [id]}))
+}
+
+/// The very shape, now a group with no members, drawn as before, in one step named Convert to Group that Undo takes back.
+#[test]
+fn v44_convert_to_group_of_a_plain_rectangle_makes_it_a_group_of_no_members_in_place() {
+    let (mut s, r, above) = drawn();
+    let picture = render(&s);
+    let before = doc(&s).clone();
+    let was = shape_of(&before, r).clone();
+    let steps = s.history().unwrap().undo_len();
+    let answer = convert(&mut s, r);
+    assert_eq!(answer, json!({"page": 1, "converted": [{"picture": r, "group": r, "shapes": 0}], "skipped": [], "notes": []}));
+    let d = doc(&s);
+    let now = shape_of(d, r);
+    assert_eq!(now.kind, diacraft_doc::ShapeType::Group);
+    assert!(now.children.is_empty(), "a group with no members");
+    assert_eq!((&now.name, &now.name_u, &now.sheet, &now.text), (&was.name, &was.name_u, &was.sheet, &was.text), "nothing else of it changed");
+    assert_eq!(top(d), [r, above], "its place in the stacking order is kept");
+    assert_same_picture(&s, &picture, "the group draws its own geometry, text and fill");
+    assert_eq!(check_session(&s), Ok(()));
+    assert_eq!(s.history().unwrap().undo_len(), steps + 1, "one step");
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Convert to Group"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before, "Undo gives back the plain shape with every cell as before");
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(shape_of(doc(&s), r).kind, diacraft_doc::ShapeType::Group);
+}
+
+/// Two plain shapes selected become two groups, each of its own, side by side as they were; one step, and one Undo gives both back.
+#[test]
+fn v44_convert_to_group_of_two_plain_rectangles_makes_each_a_group_of_its_own() {
+    let (mut s, r, above) = drawn();
+    let picture = render(&s);
+    let before = doc(&s).clone();
+    let steps = s.history().unwrap().undo_len();
+    let answer = run(&mut s, "shape.convert_to_group", json!({"ids": [r, above]}));
+    let converted = json!([{"picture": r, "group": r, "shapes": 0}, {"picture": above, "group": above, "shapes": 0}]);
+    assert_eq!(answer, json!({"page": 1, "converted": converted, "skipped": [], "notes": []}));
+    let d = doc(&s);
+    assert_eq!(top(d), [r, above], "two shapes on the page still, nothing nested");
+    for id in [r, above] {
+        assert_eq!(shape_of(d, id).kind, diacraft_doc::ShapeType::Group, "{id}");
+        assert!(shape_of(d, id).children.is_empty(), "{id}");
+        assert_eq!(shape_of(d, id).name, shape_of(&before, id).name, "{id}");
+    }
+    assert_same_picture(&s, &picture, "both draw as they did");
+    assert_eq!(check_session(&s), Ok(()));
+    assert_eq!(s.history().unwrap().undo_len(), steps + 1, "one step");
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Convert to Group"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before, "one Undo turns both back into plain shapes");
+}
+
+/// A line drawn with the Line tool becomes a group with no members and stays one-dimensional: the very shape, its two ends where they were.
+#[test]
+fn convert_to_group_of_a_drawn_line_makes_it_a_group_that_keeps_its_two_ends() {
+    let mut s = blank_session();
+    let line = id_of(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "line", "points": [[1.0, 1.0], [4.0, 3.0]]})));
+    let picture = render(&s);
+    let before = doc(&s).clone();
+    let (begin, end) = (end_on_page(&before, line, "Begin"), end_on_page(&before, line, "End"));
+    let answer = convert(&mut s, line);
+    assert_eq!(answer["converted"], json!([{"picture": line, "group": line, "shapes": 0}]), "{answer}");
+    let d = doc(&s);
+    assert_eq!(top(d), [line], "the only shape on the page still");
+    assert_eq!(shape_of(d, line).kind, diacraft_doc::ShapeType::Group);
+    assert!(shape_of(d, line).children.is_empty());
+    assert_eq!(shape_of(d, line).sheet, shape_of(&before, line).sheet, "every cell is as it was");
+    for name in ["BeginX", "BeginY", "EndX", "EndY"] {
+        assert!(shape_of(d, line).sheet.cell(name).is_some(), "{name}: it is one-dimensional still");
+    }
+    assert!(near_p(end_on_page(d, line, "Begin"), begin) && near_p(end_on_page(d, line, "End"), end));
+    assert_same_picture(&s, &picture, "the line draws as it did");
+    assert_eq!(check_session(&s), Ok(()));
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Convert to Group"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before, "Undo gives back the plain line");
+}
+
+/// A rectangle dropped from a stencil: converting it breaks its link to the master, so a call is refused until it says `break_master`. Then it is a group with no members and no master that looks and
+/// sizes as the instance did, in one step that Undo takes back.
+#[test]
+fn convert_to_group_of_a_stencil_shape_breaks_its_link_to_the_master_when_the_call_says_so() {
+    let mut s = blank_session();
+    let id = drop_shape(&mut s, "rectangle", 3.0, 3.0);
+    run(&mut s, "shape.set_text", json!({"id": id, "text": "dropped"}));
+    run(&mut s, "shape.resize", json!({"id": id, "x": 3.0, "y": 3.0, "width": 3.0, "height": 1.0}));
+    assert!(shape_of(doc(&s), id).master.is_some(), "it is an instance of a master");
+    let before_refusal = snapshot(&s);
+    let e = error_of(&mut s, "shape.convert_to_group", &json!({"ids": [id]}));
+    assert!(bad_params_msg(&e).contains("was made from a master") && bad_params_msg(&e).contains("break_master"), "{e}");
+    assert_unchanged(&s, &before_refusal, "not converted without break_master");
+    let picture = render(&s);
+    let where_it_is = corners(doc(&s), id);
+    let before = doc(&s).clone();
+    let steps = s.history().unwrap().undo_len();
+    let answer = run(&mut s, "shape.convert_to_group", json!({"ids": [id], "break_master": true}));
+    assert_eq!(answer, json!({"page": 1, "converted": [{"picture": id, "group": id, "shapes": 0}], "skipped": [], "notes": []}));
+    let shape = shape_of(doc(&s), id);
+    assert_eq!(shape.kind, diacraft_doc::ShapeType::Group);
+    assert!(shape.children.is_empty());
+    assert_eq!((shape.master, shape.master_shape), (None, None), "its link to the master is gone");
+    assert_eq!(top(doc(&s)), [id], "still one shape on the page");
+    assert_corners("converted", doc(&s), id, where_it_is);
+    assert_same_picture(&s, &picture, "it keeps what the master gave it");
+    assert_eq!(check_session(&s), Ok(()));
+    assert_eq!(s.history().unwrap().undo_len(), steps + 1, "one step");
+    assert_eq!(s.history().unwrap().next_undo_label(), Some("Convert to Group"));
+    // Its geometry is its own and still follows its size, as the instance's did.
+    let resize = json!({"id": id, "x": 4.0, "y": 4.0, "width": 5.0, "height": 2.0});
+    run(&mut s, "shape.resize", resize.clone());
+    let converted_then_resized = render(&s);
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(doc(&s), &before, "one Undo brings back the instance of the master");
+    run(&mut s, "shape.resize", resize);
+    assert_same_picture(&s, &converted_then_resized, "sized, it draws as the instance does");
+}
+
+/// The reference application was read for plain shapes and lines: every other shape that is no picture stays refused, in words that name the case. Beside a plain shape it is left as it is and listed.
+#[test]
+fn convert_to_group_refuses_in_words_the_cases_that_are_not_read() {
+    let (mut s, r, above) = drawn();
+    let master = drop_shape(&mut s, "rectangle", 6.0, 6.0);
+    let connector = id_of(&run(&mut s, "connector.add", json!({"from": {"x": 1.0, "y": 7.0}, "to": {"x": 3.0, "y": 7.0}})));
+    let a = id_of(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [[6.0, 1.0], [7.0, 2.0]]})));
+    let b = id_of(&run(&mut s, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [[8.0, 1.0], [9.0, 2.0]]})));
+    let g = group(&mut s, &[a, b]);
+    for (ids, case) in [
+        (json!([connector]), "is a connector"),
+        (json!([connector, master]), "is a connector"),
+        (json!([a]), "is in a group"),
+        (json!([g]), "is a group already"),
+    ] {
+        let before = snapshot(&s);
+        let e = error_of(&mut s, "shape.convert_to_group", &json!({"ids": ids}));
+        let says = bad_params_msg(&e);
+        assert!(says.contains("Convert to Group takes plain shapes drawn on the page; ") && says.contains(case), "{ids}: {e}");
+        assert_unchanged(&s, &before, "a refused conversion");
+    }
+    // Beside a plain shape, one that is not converted is listed with why; a shape named twice is one shape.
+    let answer = run(&mut s, "shape.convert_to_group", json!({"ids": [r, r, master]}));
+    assert_eq!(answer["converted"], json!([{"picture": r, "group": r, "shapes": 0}]), "{answer}");
+    assert_eq!(answer["skipped"][0]["id"], master, "{answer}");
+    assert!(answer["skipped"][0]["says"].as_str().unwrap().contains("was made from a master"), "{answer}");
+    assert_eq!(shape_of(doc(&s), master).kind, diacraft_doc::ShapeType::Shape);
+    assert!(shape_of(doc(&s), master).master.is_some(), "left linked to its master");
+    assert_eq!(shape_of(doc(&s), above).kind, diacraft_doc::ShapeType::Shape, "a shape not named is left");
+}
+
+/// A group with no members has nothing to ungroup, which is said; beside a group with members that one is taken apart. It is grouped with other shapes as any shape is.
+#[test]
+fn a_group_with_no_members_is_not_ungrouped_but_is_grouped_with_others() {
+    let (mut s, r, above) = drawn();
+    convert(&mut s, r);
+    let before = snapshot(&s);
+    for ids in [json!([r]), json!([r, above])] {
+        let e = error_of(&mut s, "shape.ungroup", &json!({"ids": ids}));
+        assert!(bad_params_msg(&e).contains("a group with no members: there is nothing to ungroup"), "{ids}: {e}");
+    }
+    assert_unchanged(&s, &before, "nothing to ungroup");
+    let a = drop_shape(&mut s, "rectangle", 8.0, 2.0);
+    let b = drop_shape(&mut s, "rectangle", 8.0, 5.0);
+    let g = group(&mut s, &[a, b]);
+    let taken = run(&mut s, "shape.ungroup", json!({"ids": [r, g]}));
+    assert_eq!(taken["ungrouped"], 1);
+    assert_eq!(shape_of(doc(&s), r).kind, diacraft_doc::ShapeType::Group, "the group with no members is left");
+    let picture = render(&s);
+    let outer = group(&mut s, &[r, above]);
+    assert_eq!(members(doc(&s), outer), [r, above]);
+    assert_same_picture(&s, &picture, "a group with no members as a member");
+    assert_eq!(check_session(&s), Ok(()));
+}
+
+fn open(path: &str) -> Session {
+    let mut s = Session::isolated();
+    run(&mut s, "file.open", json!({ "path": path }));
+    s
+}
+
+/// The shape of the first page that holds the text "plain".
+fn plain_of(s: &Session) -> &diacraft_doc::Shape {
+    let holds = |shape: &diacraft_doc::Shape| {
+        shape.text.as_ref().is_some_and(|t| t.parts.iter().any(|p| matches!(p, diacraft_doc::TextPart::Chars(c) if c.contains("plain"))))
+    };
+    doc(s).pages.get(0).unwrap().shapes.iter().find(|shape| holds(shape)).unwrap_or_else(|| panic!("no shape holds the text"))
+}
+
+fn draws_geometry(shape: &diacraft_doc::Shape) -> bool {
+    shape.sheet.sections.iter().any(|section| section.name.as_str() == "Geometry")
+}
+
+#[test]
+fn a_group_with_no_members_comes_back_from_a_diacraft_file_and_a_vsdx_file_with_its_geometry() {
+    for name in ["new.diacraft", "new.vsdx"] {
+        let dir = Dir::new();
+        let (mut s, r, _) = drawn();
+        convert(&mut s, r);
+        run(&mut s, "file.save_as", json!({ "path": dir.path(name) }));
+        let again = open(&dir.path(name));
+        let shape = plain_of(&again);
+        assert_eq!(shape.kind, diacraft_doc::ShapeType::Group, "{name}");
+        assert!(shape.children.is_empty() && draws_geometry(shape), "{name}");
+    }
+}
+
+/// A shape of a file that is open, converted and saved into it: the file is the drawing's again.
+#[test]
+fn a_shape_of_a_vsdx_file_converted_and_saved_into_it_is_a_group_when_it_is_opened_again() {
+    let dir = Dir::new();
+    let (mut s, _, _) = drawn();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("held.vsdx") }));
+    let mut held = open(&dir.path("held.vsdx"));
+    let id = plain_of(&held).id;
+    run(&mut held, "shape.convert_to_group", json!({"ids": [id]}));
+    run(&mut held, "file.save", json!({}));
+    let again = open(&dir.path("held.vsdx"));
+    let shape = plain_of(&again);
+    assert_eq!(shape.kind, diacraft_doc::ShapeType::Group);
+    assert!(shape.children.is_empty() && draws_geometry(shape));
+}
+
+/// An `.odg` file holds no group without members: the shape is written as the plain shape it draws, and the save says so.
+#[test]
+fn a_group_with_no_members_is_written_to_an_odg_file_as_the_plain_shape_and_the_save_says_so() {
+    fn says_so(saved: &Json) -> bool {
+        saved["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+            .any(|w| w.contains("1 group with no members was written as a plain shape"))
+    }
+    fn assert_plain(path: &str) {
+        let again = open(path);
+        let shape = plain_of(&again);
+        assert_eq!(shape.kind, diacraft_doc::ShapeType::Shape, "{path}");
+        assert!(draws_geometry(shape), "{path}");
+        assert_eq!(doc(&again).pages.get(0).unwrap().shapes.len(), 2, "{path}: both shapes are in the file");
+    }
+    let dir = Dir::new();
+    // A new drawing saved as an .odg.
+    let (mut s, r, _) = drawn();
+    convert(&mut s, r);
+    let saved = run(&mut s, "file.save_as", json!({ "path": dir.path("new.odg") }));
+    assert!(says_so(&saved), "{saved}");
+    assert_plain(&dir.path("new.odg"));
+    // A shape of an .odg that is open, converted and saved into it.
+    let (mut s, _, _) = drawn();
+    run(&mut s, "file.save_as", json!({ "path": dir.path("held.odg") }));
+    let mut held = open(&dir.path("held.odg"));
+    let id = plain_of(&held).id;
+    let page = doc(&held).pages.get(0).unwrap().id;
+    run(&mut held, "shape.convert_to_group", json!({"ids": [id], "page": page}));
+    let saved = run(&mut held, "file.save", json!({}));
+    assert!(says_so(&saved), "{saved}");
+    assert_plain(&dir.path("held.odg"));
 }

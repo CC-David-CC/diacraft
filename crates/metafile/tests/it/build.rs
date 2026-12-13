@@ -133,6 +133,61 @@ pub fn plus_fill_rect(color: u32, rect: [f32; 4]) -> Vec<u8> {
     c(&[p(0x400A, 0x8000, &d)])
 }
 
+/// The data of an EMF+ path (MS-EMFPLUS §2.2.1.6) through `points`: a move, lines, and a close on the last.
+pub fn path_data(points: &[[f32; 2]]) -> Vec<u8> {
+    let mut d = u32s(&[0xDBC0_1002, points.len() as u32, 0]);
+    d.extend(points.iter().flat_map(|q| f32s(q)));
+    d.extend((0..points.len()).map(|i| match i {
+        0 => 0u8,
+        _ if i + 1 == points.len() => 0x81,
+        _ => 1,
+    }));
+    while !d.len().is_multiple_of(4) {
+        d.push(0);
+    }
+    d
+}
+
+/// `P(0x4008, 0x0100 | id; ...)`: a path-gradient brush object (MS-EMFPLUS §2.2.2.29) with one surrounding colour. The boundary is a path
+/// (flag 0x1) when `as_path`, else a list of points. `transform` is the optional brush transform (flag 0x2).
+pub struct PathGradient<'a> {
+    pub id: u16,
+    pub center_color: u32,
+    pub center: [f32; 2],
+    pub surround: u32,
+    pub boundary: &'a [[f32; 2]],
+    pub as_path: bool,
+    pub transform: Option<[f32; 6]>,
+}
+
+impl PathGradient<'_> {
+    pub fn record(&self) -> Vec<u8> {
+        let flags = u32::from(self.as_path) | if self.transform.is_some() { 2 } else { 0 };
+        let mut d = u32s(&[0xDBC0_1002, 3, flags, 0, self.center_color]);
+        d.extend(f32s(&self.center));
+        d.extend(u32s(&[1, self.surround]));
+        if self.as_path {
+            let path = path_data(self.boundary);
+            d.extend(u32s(&[path.len() as u32]));
+            d.extend(path);
+        } else {
+            d.extend(u32s(&[self.boundary.len() as u32]));
+            d.extend(self.boundary.iter().flat_map(|q| f32s(q)));
+        }
+        if let Some(t) = self.transform {
+            d.extend(f32s(&t));
+        }
+        p(0x4008, 0x0100 | self.id, &d)
+    }
+}
+
+/// `P(0x400A, 0; u32 brush, 1; f32 x, y, w, h)`: one rectangle filled with a brush object.
+pub fn plus_fill_with(brush: u32, rect: [f32; 4]) -> Vec<u8> {
+    let mut d = u32s(&[brush, 1]);
+    d.extend(f32s(&rect));
+    p(0x400A, 0, &d)
+}
+
 /// The GDI half of V3: a red brush selected, the null pen, and a rectangle over the right half.
 pub fn gdi_red_right_half() -> Vec<Vec<u8>> {
     vec![r(39, &u32s(&[1, 0, 0x0000_00FF, 0])), r(37, &u32s(&[1])), r(37, &u32s(&[0x8000_0008])), r(43, &i32s(&[40, 0, 80, 40]))]

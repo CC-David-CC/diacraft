@@ -269,7 +269,11 @@ fn an_org_chart_position_saved_again_after_its_height_changed_loses_no_formula()
 #[test]
 fn the_member_groups_entry_holds_its_formulas_and_a_save_with_no_edit_writes_the_same_bytes() {
     let dir = Dir::new();
-    let (_, mut t) = reopened(&mut position().0, &dir, "position.odg");
+    // Every Save As writes its time, so the two saves compared below read one pinned clock.
+    let mut made = position().0;
+    made.pin_clock(Some(crate::native_common::PINNED));
+    let (_, mut t) = reopened(&mut made, &dir, "position.odg");
+    t.pin_clock(Some(crate::native_common::PINNED));
     let docfile = part_of(&dir.read("position.odg"), "DiaCraft/document.xml");
     let entry =
         docfile.split("<diacraft:group").find(|e| e.contains("name=\"Group_2\"")).unwrap_or_else(|| panic!("no entry for Group_2: {docfile}"));

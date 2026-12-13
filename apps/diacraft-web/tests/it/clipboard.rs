@@ -12,7 +12,10 @@ use diacraft_browser::clipboard::{
 };
 use diacraft_clipboard::{ClipboardError, CustomFormat, Format};
 use diacraft_engine::external::Content;
-use diacraft_ui_egui::system_clipboard::{Platform, ShapesOffer, copy_item, html_document, shapes_format, web_data_format, web_map_format};
+use diacraft_engine::formatting::TextOffers;
+use diacraft_ui_egui::system_clipboard::{
+    Platform, ShapesOffer, copy_item, html_document, page_picture_item, shapes_format, text_item, web_data_format, web_map_format,
+};
 use web_time::{Duration, Instant};
 
 /// A 2 by 2 PNG, one colour.
@@ -186,6 +189,32 @@ fn a_shapes_copy_writes_the_shapes_and_the_marked_html_and_no_plain_text() {
     assert!(!offered.contains(&Format::Text), "{offered:?}");
 }
 
+/// Copy Page as Picture writes the pictures alone in the browser's types: `image/svg+xml` where the browser takes it, `image/png` and the
+/// marked HTML. No shapes, no plain text, and the SVG keeps the mark of a picture of a page, so that a paste in DiaCraft takes the PNG.
+#[test]
+fn copy_page_as_picture_writes_the_pictures_alone_in_the_browsers_types() {
+    diacraft_engine::measure::use_bundled_fonts();
+    let session = diacraft_testkit::fixtures::landscape_session();
+    let picture = session.page_picture(1).unwrap();
+    let (mut item, notes) = page_picture_item(&picture, Platform::Unix);
+    assert!(notes.is_empty(), "{notes:?}");
+    let written = plan(&mut item, OWN, &|_| true, deadline());
+    let keys: Vec<&str> = written.parts.iter().map(|part| part.key.as_str()).collect();
+    assert_eq!(keys, ["image/svg+xml", "image/png", "text/html"], "the pictures alone");
+    assert_eq!(written.text, None, "no plain text");
+    assert!(diacraft_engine::external::is_page_picture(&written.parts[0].bytes), "the SVG is marked as a picture of a page");
+    let html = String::from_utf8(written.parts[2].bytes.to_vec()).unwrap();
+    assert!(html.contains("<img src=\"data:image/png;base64,") && !html.contains("<p>"), "the HTML holds the PNG alone: {html}");
+    // A browser that takes only the types every browser takes leaves the SVG out and writes the PNG and the HTML.
+    let sure = |kind: &str| ["text/plain", "text/html", "image/png"].contains(&kind);
+    let (mut item, _) = page_picture_item(&picture, Platform::Unix);
+    let written = plan(&mut item, OWN, &sure, deadline());
+    let keys: Vec<&str> = written.parts.iter().map(|part| part.key.as_str()).collect();
+    assert_eq!(keys, ["image/png", "text/html"]);
+    let offered = written.outcome(false, Some(&Ok(()))).unwrap().offered;
+    assert!(!offered.contains(&shapes_format().unwrap()) && !offered.contains(&Format::Text), "{offered:?}");
+}
+
 /// A copy that is text, as one from a text box being edited, still offers plain text (item 6).
 #[test]
 fn a_text_boxs_copy_still_offers_plain_text() {
@@ -198,6 +227,24 @@ fn a_text_boxs_copy_still_offers_plain_text() {
     assert_eq!(written.html, None);
     let offered = written.outcome(true, Some(&Ok(()))).unwrap().offered;
     assert_eq!(offered, [Format::Text]);
+}
+
+/// A copy of selected words of a label in the page: HTML and plain text, the two a browser carries, and no Rich Text Format.
+#[test]
+fn a_label_copy_in_the_page_offers_html_and_plain_text_and_no_rich_text_format() {
+    let offers = TextOffers {
+        text: "Beta".to_owned(),
+        rtf: Some(r"{\rtf1 Beta}".to_owned()),
+        html: Some(r#"<p><span style="font-weight:bold">Beta</span></p>"#.to_owned()),
+        notes: Vec::new(),
+    };
+    let (mut item, notes) = text_item(&offers, Platform::Windows, true);
+    assert!(notes.is_empty(), "{notes:?}");
+    let written = plan(&mut item, OWN, &|_| true, deadline());
+    let keys: Vec<&str> = written.parts.iter().map(|part| part.key.as_str()).collect();
+    assert_eq!(keys, ["text/html", "text/plain"], "the rich form first, in a type the browser has");
+    assert_eq!(written.text.as_deref(), Some("Beta"), "the event's plain text");
+    assert_eq!(written.html.as_deref(), offers.html.as_deref(), "the fragment as the engine wrote it, with no Windows header and no NUL");
 }
 
 /// The other formats of a shapes copy are as they were: the HTML still holds the labels, and the pictures' bytes are untouched.

@@ -21,6 +21,7 @@
 use std::collections::HashMap;
 
 use diacraft_doc::{Document, ShapeRef, SheetRef};
+use diacraft_sort::SharedSort as _;
 
 use super::Problem;
 use super::read::Reader;
@@ -160,7 +161,7 @@ impl DragHolds {
     /// ghost is not where the pointer is. A shape with a lock on an axis the drag does not go along is not held by it, and is not listed.
     pub fn locked(&self, delta: P) -> Vec<(u32, P)> {
         let mut out: Vec<(u32, P)> = self.held.keys().map(|id| (*id, self.gone(*id, delta))).filter(|(_, went)| *went != delta).collect();
-        out.sort_by_key(|(id, _)| *id);
+        out.shared_sort_by_key(|(id, _)| *id);
         out.truncate(MAX_LISTED);
         out
     }

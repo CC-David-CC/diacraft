@@ -2,6 +2,7 @@
 
 use super::Ink::{Black, Paper, Rust, Teal};
 use super::{Flag, Frame, OwnedPath, Recipe, WHOLE, filled, four, member, painted, path, recipe, stroked};
+use crate::stencil::maths::SameMaths;
 
 pub(super) const RILL_MEANDER: Recipe = {
     const F: Frame = Frame::new(78.0, 11.0);
@@ -28,7 +29,7 @@ pub(super) const RILL_MEANDER: Recipe = {
 
 // The recipe measures its lens along the stalk. In the upward-y drawing frame the board's slope is positive.
 fn along_pod(along: f64, across: f64) -> (f64, f64) {
-    let (sin, cos) = 42_f64.to_radians().sin_cos();
+    let (sin, cos) = 42_f64.to_radians().same_sin_cos();
     (along * cos - across * sin, along * sin + across * cos)
 }
 
@@ -218,7 +219,7 @@ pub(super) const CAIRN_APERTURE: Recipe = {
 
 // The rays share the heel at their base and narrow to a point at a distance of nine units.
 fn track(f: Frame, x: f64, y: f64) -> OwnedPath {
-    let height = 9.0 * 30_f64.to_radians().cos();
+    let height = 9.0 * 30_f64.to_radians().same_cos();
     // One contour joins all three toes at the heel. Overlapping triangles cut holes under an even-odd fill.
     f.solid(&[(x - 1.0, y), (x - 4.5, y + height), (x - 0.65, y + 2.0), (x, y + 9.0), (x + 0.65, y + 2.0), (x + 4.5, y + height), (x + 1.0, y)])
 }

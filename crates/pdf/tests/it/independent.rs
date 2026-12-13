@@ -10,6 +10,7 @@ use diacraft_pdf::{PdfOptions, export_page};
 use diacraft_render::Renderer;
 use diacraft_testkit::build::ShapeBuilder;
 
+use crate::pdf::{foreign, picture};
 use crate::support::*;
 
 fn have(tool: &str) -> bool {
@@ -184,4 +185,85 @@ fn another_reader_draws_a_print_in_black_and_white_with_no_colour_in_it() {
     assert!(worst <= 2, "the print in black and white has no colour: a pixel's channels are {worst} apart");
     let ink = grey.iter().filter(|p| **p != [255, 255, 255]).count();
     assert!(ink > 200, "and the shapes are on it, in greys: {ink} pixels");
+}
+
+/// V29 of the metafile spec: an EMF+ picture of 80 by 40 device pixels whose rectangle (20, 10) to (60, 30) is filled by a
+/// path-gradient brush of that boundary, light in the centre and dark around, with the centre field on the rectangle's corner.
+fn path_gradient_emf() -> Vec<u8> {
+    let u32s = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let f32s = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let ints = |v: &[i32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let record = |t: u32, fields: Vec<u8>| -> Vec<u8> {
+        let mut out = u32s(&[t, 8 + fields.len() as u32]);
+        out.extend(fields);
+        out
+    };
+    // An EMF+ record, and the comment record that holds it.
+    let plus = |t: u16, flags: u16, data: Vec<u8>| -> Vec<u8> {
+        let mut r = [t.to_le_bytes(), flags.to_le_bytes()].concat();
+        r.extend(u32s(&[12 + data.len() as u32, data.len() as u32]));
+        r.extend(data);
+        record(70, [u32s(&[4 + r.len() as u32, 0x2B46_4D45]), r].concat())
+    };
+    let mut path = u32s(&[0xDBC0_1002, 4, 0]);
+    path.extend(f32s(&[20.0, 10.0, 60.0, 10.0, 60.0, 30.0, 20.0, 30.0]));
+    path.extend([0u8, 1, 1, 0x81]);
+    let mut brush = u32s(&[0xDBC0_1002, 3, 1, 0, 0xFF30_C030]);
+    brush.extend(f32s(&[20.0, 10.0]));
+    brush.extend(u32s(&[1, 0xFF08_1F0E, path.len() as u32]));
+    brush.extend(path);
+    let mut fill = u32s(&[1, 1]);
+    fill.extend(f32s(&[20.0, 10.0, 40.0, 20.0]));
+    let body: Vec<u8> = [
+        plus(0x4001, 0, u32s(&[0xDBC0_1002, 1, 96, 96])),
+        plus(0x4008, 0x0101, brush),
+        plus(0x400A, 0, fill),
+        plus(0x4002, 0, vec![]),
+        record(14, u32s(&[0, 16, 20])),
+    ]
+    .concat();
+    let mut fields = ints(&[0, 0, 79, 39, 0, 0, 2000, 1000]);
+    fields.extend(u32s(&[0x464D_4520, 0x10000, 108 + body.len() as u32, 6, 4, 0, 0, 0]));
+    fields.extend(ints(&[320, 160, 80, 40]));
+    fields.extend(u32s(&[0, 0, 0, 80_000, 40_000]));
+    let mut out = record(1, fields);
+    out.extend(body);
+    out
+}
+
+/// The PDF of a shape holding such a picture, drawn by another reader. The frame is stretched on the 2 by 2 inch box, paper
+/// [1, 3] x [1, 3], so the gradient's rectangle is the square of paper [1.5, 2.5], its centre at paper (2, 2).
+#[test]
+fn another_reader_draws_a_path_gradient_of_a_metafile_light_in_the_middle_of_its_rectangle() {
+    if !have("pdftoppm") {
+        eprintln!("SKIPPED: pdftoppm (poppler) is not on this machine");
+        return;
+    }
+    let dir = Scratch::new("pathgrad");
+    let doc = one_page(vec![picture(foreign("image/x-emf", path_gradient_emf()))]);
+    let out = export_page(&mut Renderer::new(), &doc, 1, &PdfOptions::default()).expect("exports");
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+    let file = dir.0.join("page.pdf");
+    std::fs::write(&file, &out.bytes).expect("written");
+    let prefix = dir.0.join("page");
+    let run = Command::new("pdftoppm").args(["-r", "72", "-png", "-singlefile"]).arg(&file).arg(&prefix).output().expect("pdftoppm runs");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let bytes = std::fs::read(dir.0.join("page.png")).expect("a picture");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().expect("a PNG");
+    let mut pixels = vec![0u8; reader.output_buffer_size().expect("a size")];
+    let info = reader.next_frame(&mut pixels).expect("pixels");
+    assert_eq!((info.width, info.height), (288, 288));
+    let channels = info.color_type.samples();
+    let at = |x_in: f64, y_in: f64| {
+        let (px, py) = ((x_in * 72.0) as usize, ((4.0 - y_in) * 72.0) as usize);
+        let i = (py * 288 + px) * channels;
+        [pixels[i], pixels[i + 1], pixels[i + 2]]
+    };
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 14);
+    let (light, dark) = ([0x30, 0xC0, 0x30], [0x08, 0x1F, 0x0E]);
+    assert!(near(at(2.0, 2.0), light), "light in the middle: {:?}", at(2.0, 2.0));
+    for (x, y) in [(2.0, 2.48), (2.0, 1.52), (1.52, 2.0), (2.48, 2.0), (1.52, 2.48), (2.48, 1.52)] {
+        assert!(near(at(x, y), dark), "dark along the edges at ({x}, {y}): {:?}", at(x, y));
+    }
+    assert!(near(at(1.2, 2.0), [255, 255, 255]), "nothing outside the rectangle: {:?}", at(1.2, 2.0));
 }

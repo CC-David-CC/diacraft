@@ -25,6 +25,12 @@ const POLL: Duration = Duration::from_millis(250);
 pub struct InsertState {
     /// The chooser of the picture file: the desktop app's native dialog (`with_picture_picker`).
     pub picker: Option<FilePicker>,
+    /// The chooser of the file a hyperlink's Address points at (`with_link_file_picker`): the system's picker titled Link to File.
+    pub link_picker: Option<FilePicker>,
+    /// That chooser on its thread, until it answers (`insert_links.rs`).
+    pub link_pick: Option<Receiver<Option<PathBuf>>>,
+    /// Local File... asked for that chooser: the next frame shows it.
+    pub want_link_file: bool,
     /// The chooser on its thread, until it answers.
     pub pick: Option<Receiver<Option<PathBuf>>>,
     /// A command asked for the chooser: the next frame shows it.
@@ -33,6 +39,10 @@ pub struct InsertState {
     pub org_target: Option<u32>,
     /// The Hyperlinks dialog while it is open (`insert_links.rs`).
     pub links: Option<crate::insert_links::LinksDialog>,
+    /// The ScreenTip dialog while it is open (`insert_screen_tip.rs`).
+    pub(crate) screen_tip: Option<crate::insert_screen_tip::ScreenTipDialog>,
+    /// The tip of the shape the pointer was last on (`insert_screen_tip.rs`).
+    pub(crate) screen_tip_hover: Option<crate::insert_screen_tip::ScreenTipRead>,
     /// The Field dialog while it is open (`insert_field.rs`).
     pub field: Option<crate::insert_field::FieldDialog>,
     /// The Symbol dialog while it is open (`insert_symbol.rs`).
@@ -53,6 +63,12 @@ impl DiacraftApp {
     /// Gives the window a native chooser for picture files. Without one, Pictures stays quiet.
     pub fn with_picture_picker(mut self, picker: FilePicker) -> DiacraftApp {
         self.ui.insert.picker = Some(picker);
+        self
+    }
+
+    /// Gives the window the chooser of the Hyperlinks dialog's Local File (R24 (c)). Without one, Local File is greyed.
+    pub fn with_link_file_picker(mut self, picker: FilePicker) -> DiacraftApp {
+        self.ui.insert.link_picker = Some(picker);
         self
     }
 
@@ -98,8 +114,10 @@ impl DiacraftApp {
         }
     }
 
-    /// Starts the chooser a command asked for, takes its answer when it has come, and inserts the file. Runs before every frame; and hands a link's address to the system (`link_open.rs`).
+    /// Starts the chooser a command asked for, takes its answer when it has come, and inserts the file. Runs before every frame; it also takes the answer of the Hyperlinks dialog's file
+    /// chooser (`insert_links.rs`) and hands a link's address to the system (`link_open.rs`).
     pub(crate) fn advance_insert(&mut self, ctx: &Context) {
+        self.advance_link_file(ctx);
         if std::mem::take(&mut self.ui.insert.want_dialog) {
             self.pick_picture(ctx);
         }
@@ -194,7 +212,7 @@ impl DiacraftApp {
 }
 
 /// `words` with its first letter a capital, for a notice that is a sentence.
-fn capitalised(words: &str) -> String {
+pub(crate) fn capitalised(words: &str) -> String {
     let mut chars = words.chars();
     chars.next().map_or_else(String::new, |first| first.to_uppercase().collect::<String>() + chars.as_str() + ".")
 }

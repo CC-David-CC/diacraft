@@ -359,6 +359,42 @@ pub(crate) const TABLE: &[Row] = &[
         action: Action::Regenerate,
         words: "a restyle of a paragraph or a run",
     },
+    // **A bevel and a 3-D turn** (the extrusion row and its `draw:secondary-fill-color` row): what the effect cells make of a custom shape's
+    // geometry and of its style, written again when one of them changes (`write::extrude`).
+    Row {
+        family: Family::Outline,
+        attributes: &[
+            "draw:extrusion",
+            "draw:extrusion-depth",
+            "draw:extrusion-rotation-angle",
+            "dr3d:projection",
+            "draw:extrusion-skew",
+            "draw:extrusion-viewpoint",
+            "draw:extrusion-color",
+            "draw:extrusion-first-light-direction",
+            "draw:extrusion-first-light-level",
+            "draw:extrusion-first-light-harsh",
+            "draw:extrusion-second-light-direction",
+            "draw:extrusion-second-light-level",
+            "draw:extrusion-brightness",
+            "draw:extrusion-metal",
+            "draw:extrusion-diffusion",
+            "draw:extrusion-specularity",
+            "draw:extrusion-shininess",
+            "draw:extrusion-light-face",
+            "dr3d:shade-mode",
+        ],
+        cells: &crate::extrusion::CELLS,
+        action: Action::Regenerate,
+        words: "a change of a shape's bevel or 3-D turn",
+    },
+    Row {
+        family: Family::Restyle,
+        attributes: &["draw:secondary-fill-color"],
+        cells: &["BevelDepthColor"],
+        action: Action::Regenerate,
+        words: "a change of the colour of a shape's sides",
+    },
     Row {
         family: Family::Outline,
         // The glue points of a custom shape's geometry are written again when the model's connection points changed (CPDOUBLE.ODG, `glue.rs`).
@@ -869,8 +905,14 @@ pub(crate) struct Tier2Edit {
     pub rebuilt: Vec<&'static str>,
     /// Whether the save writes the shape's words. The fingerprint of the formatting that the file's markup had (`fp-format`) counts them, so it is made again for the words written.
     pub retext: bool,
+    /// Whether the edit changed the shape's shadow: DiaCraft's data of the shadow's cells is then made anew against the style written (`write::shadow`).
+    pub shadow: bool,
     /// The save gives the shape its `ID` whether or not it carries other data: something names it, and the reader would number it by its place.
     pub stamp: bool,
+    /// The fingerprints of an extrusion this save writes: each replaces, or takes out, the one of its cell. Empty when no extrusion is written.
+    pub extruded: Vec<crate::extrusion::Stamped>,
+    /// The record of an inherited extrusion as this save leaves it: `None` when the save writes no extrusion, so that the file's stays, `Some(None)` to take it out.
+    pub record: Option<Option<String>>,
 }
 
 /// What a save writes of a shape's outline.
@@ -923,21 +965,48 @@ fn user_same_but_values(a: &diacraft_doc::Section, b: &diacraft_doc::Section, st
         })
 }
 
+/// **The shadow of an inner shadow in an edit** (the owner's ruling (a)): ODF has no inner shadow, so the file says hidden while the shape's shadow is inner and on, whether this
+/// edit changed the pattern or only made the shadow inner, and the cell is carried. An edit that makes an inner shadow another kind writes the pattern the model has again.
+fn inner_shadow_edit(old: &Sheet, new: &Sheet, edit: &mut super::stylemap::StyleEdit, delta: &mut Tier2Delta) {
+    let Some(cell) = new.cells.get("ShdwPattern") else { return };
+    let written = edit.changes.iter().position(|(c, _)| *c == "ShdwPattern");
+    let value = if super::fx::inner_shadow(new) {
+        // A file that held the inner shadow already says hidden: nothing to write unless the edit writes the cell.
+        if !super::fx::shadow_on(new) || (written.is_none() && super::fx::inner_shadow(old) && super::fx::shadow_on(old)) {
+            return;
+        }
+        super::fx::hidden_shadow()
+    } else if super::fx::inner_shadow(old) && written.is_none() {
+        let Some(value) = super::stylemap::CellVal::of(cell).ok().or_else(|| super::stylemap::CellVal::cached(cell)) else { return };
+        value
+    } else {
+        return;
+    };
+    carry(delta, &diacraft_doc::CellName::new("ShdwPattern"), Some(cell));
+    match written {
+        Some(at) => {
+            if let Some((_, said)) = edit.changes.get_mut(at) {
+                *said = Some(value);
+            }
+        }
+        None => edit.changes.push(("ShdwPattern", Some(value))),
+    }
+}
+
 /// What an edit decides about the display forms before the cells are written: whether the shadow is visible in the file, and the gradient the edit makes, changes or takes off.
 fn fx_before(old: &Sheet, new: &Sheet, edit: &mut super::stylemap::StyleEdit, delta: &mut Tier2Delta) {
+    inner_shadow_edit(old, new, edit, delta);
     // The shadow is visible in the file when this edit writes the cell that says so as 1 (`stylemap`: the reader gives `ShapeShdwType` 1 only with a visible shadow).
     edit.shadow_visible = Some(edit.changes.iter().any(|(c, v)| *c == "ShdwPattern" && v.as_ref().and_then(|v| v.number) == Some(1.0)));
     // **A gradient of DiaCraft's own the edit makes or changes** is written as a display form: its attributes name a definition made from its stops and its layout, and
     // `FillGradientEnabled` is the attribute's own. The layout, the angle and the stops ride in DiaCraft's data, whole, whether or not they changed in this edit (the reader makes a stand-in
     // of the gradient, which the carried cells take the place of). A hatch of an existing shape is not written as a display form: its marks' colour is the attribute the ground
-    // would take, which the file's own fingerprint of the cell would call stale.
-    if let Some(fill @ super::fx::Fill::Gradient(_)) = super::fx::fill_of(new)
-        && super::fx::fill_of(old) != Some(fill)
-    {
-        edit.fx = Some(fill);
-    } else if matches!(super::fx::fill_of(old), Some(super::fx::Fill::Gradient(_)))
-        && !matches!(super::fx::fill_of(new), Some(super::fx::Fill::Gradient(_)))
-    {
+    // would take, which the file's own fingerprint of the cell would call stale. The cells are compared whatever the box ([`super::fx::fill_of_cells`]); a size change alone
+    // renames the definition in [`box_restyle`].
+    let (was, is) = (super::fx::fill_of_cells(old), super::fx::fill_of_cells(new));
+    if matches!(is, Some(super::fx::Fill::Gradient(_))) && was != is {
+        edit.fx = super::fx::fill_of(new);
+    } else if matches!(was, Some(super::fx::Fill::Gradient(_))) && !matches!(is, Some(super::fx::Fill::Gradient(_))) {
         // The shape had a gradient written as a display form and has none now: the style says the plain fill the model has (a pattern of 0 is none, any other solid, which is the
         // colour of the marks for a pattern the file cannot say).
         edit.fx_off = Some(if constant_zero(new, "FillPattern") { "none" } else { "solid" });
@@ -950,16 +1019,32 @@ fn fx_before(old: &Sheet, new: &Sheet, edit: &mut super::stylemap::StyleEdit, de
     }
 }
 
+/// **The definition a resize alone names**: the shape has a linear gradient of DiaCraft's to say, its cells are as they were, and its new box gives another name than its old one.
+/// `None` otherwise, and while the cells are still the stand-in of a gradient the file holds: that one is the file's and is kept, and LibreOffice lays it out on the new box as DiaCraft does.
+fn box_restyle(old: &Shape, new: &Shape) -> Option<super::fx::Fill> {
+    let is = super::fx::fill_of(&new.sheet).filter(super::fx::Fill::is_gradient)?;
+    let was = super::fx::fill_of(&old.sheet)?;
+    (was != is && super::fx::fill_of_cells(&old.sheet) == super::fx::fill_of_cells(&new.sheet)).then_some(())?;
+    let held = new.ext.get().map_or(&[][..], |e| e.odf.held.as_slice());
+    let stamp = diacraft_doc::fill_style_stamp(&new.sheet);
+    let files_own = diacraft_doc::held_fill_attr(held, "fill-gradient-name").is_some_and(|(value, _)| value.stamp == Some(stamp))
+        || diacraft_doc::held_fill_attr(held, "fill").is_some_and(|(value, kind)| kind == "gradient" && value.stamp == Some(stamp));
+    (!files_own).then_some(is)
+}
+
 /// What follows from the cells the edit wrote, where the markup says another thing than the model's unchanged cell: the ground's transparency, which one attribute says
 /// with the marks', and the type of a shadow, which follows its visibility.
 fn fx_follow(new: &Sheet, edit: &super::stylemap::StyleEdit, delta: &mut Tier2Delta) {
-    // **The ground's transparency follows the marks'** (one `draw:opacity` says both, and the reader gives both the share): an edit that writes the marks' share says it for the ground too, so a
-    // ground whose share is another is carried, and one the model has none of is taken out in DiaCraft's data. (The random looks of `fx_native.rs` found a ground left as the file said it.)
+    // **The ground's transparency follows the marks' only for a hatch** (one `draw:opacity` says the marks' share, and the reader gives the ground the same share where the fill is a hatch over
+    // its ground, the owner's ruling (a)): an edit that writes the marks' share says it for the ground of such a fill, so a ground whose share is another is carried, and one the model has
+    // none of is taken out in DiaCraft's data (a file's own hatch is read so, whatever this edit knows of the fill). For any other fill the reader gives the ground nothing, so a ground the
+    // model has is carried whatever its share. (The random looks of `fx_native.rs` found a ground left as the file said it.)
     if let Some((_, written)) = edit.changes.iter().find(|(c, _)| *c == "FillForegndTrans") {
         let share = |c: &diacraft_doc::Cell| c.value.as_ref().and_then(diacraft_doc::Value::number);
         let marks = written.as_ref().and_then(|v| v.number);
+        let read_with_marks = matches!(edit.fx, Some(super::fx::Fill::Hatch(..)));
         match new.cells.get("FillBkgndTrans") {
-            Some(ground) if marks.is_none() || share(ground).zip(marks).is_none_or(|(g, m)| (g - m).abs() > 1e-9) => {
+            Some(ground) if !read_with_marks || marks.is_none() || share(ground).zip(marks).is_none_or(|(g, m)| (g - m).abs() > 1e-9) => {
                 carry(delta, &diacraft_doc::CellName::new("FillBkgndTrans"), Some(ground));
             }
             None if marks.is_some() => carry(delta, &diacraft_doc::CellName::new("FillBkgndTrans"), None),
@@ -1386,11 +1471,19 @@ pub(crate) fn shape_change(
     if !plain {
         return ShapeChange::Refuse(refusal(Family::Style));
     }
-    let (style, geo, mut delta) = match sheet_change(&old.sheet, &new.sheet, route, steps) {
+    let (mut style, geo, mut delta) = match sheet_change(&old.sheet, &new.sheet, route, steps) {
         SheetChange::Same => (None, None, None),
         SheetChange::Edit { style, geo, delta } => (style, geo, delta),
         SheetChange::Refuse(words) => return ShapeChange::Refuse(words),
     };
+    // A resize is a change of the pose, which `sheet_change` leaves to the frame; the gradient's definition follows the box.
+    if new.children.is_empty()
+        && style.as_ref().is_none_or(|edit| edit.fx.is_none() && edit.fx_off.is_none())
+        && let Some(fill) = box_restyle(old, new)
+    {
+        style.get_or_insert_with(Default::default).fx = Some(fill);
+        fx_over_stand_in(&new.sheet, fill, delta.get_or_insert_with(Tier2Delta::default));
+    }
     if fields {
         delta.get_or_insert_with(Tier2Delta::default).fields = true;
     }

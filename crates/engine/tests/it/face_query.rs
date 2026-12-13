@@ -11,11 +11,15 @@ use diacraft_doc::{Document, FaceName, RowKey, SectionKey, TextPart};
 use diacraft_engine::formatting::{look_of_in, look_of_range_in};
 use diacraft_fonts::synth::SynthFont;
 use diacraft_fonts::{FontDb, FontStyle};
+use diacraft_opc::{Limits, Package};
 use diacraft_render::{Paint, Pixmap, Renderer, SkipKind, Target, TextRun};
 use diacraft_testkit::build::{DocBuilder, MasterBuilder, PageBuilder, ShapeBuilder, StyleBuilder};
+use diacraft_testkit::package::{PageSpec, VsdxBuilder};
+use diacraft_testkit::theme::ThemeXml;
 use kurbo::{Affine, BezPath, Stroke};
 use serde_json::json;
 
+use crate::native_common::{Dir, opened};
 use crate::{blank_session, run};
 
 const REGULAR: FontStyle = FontStyle { bold: false, italic: false };
@@ -74,8 +78,13 @@ fn fonts_of(families: &[&str]) -> FontDb {
 
 /// The family the renderer draws each run of text of page 1 in, in the order the runs are drawn, with a renderer that has these faces.
 fn drawn(doc: &Document, families: &[&str]) -> Vec<String> {
+    drawn_with(doc, fonts_of(families))
+}
+
+/// As [`drawn`], with a renderer that has the faces of `fonts`.
+fn drawn_with(doc: &Document, fonts: FontDb) -> Vec<String> {
     let mut target = Families::default();
-    let skipped = Renderer::with_fonts(fonts_of(families)).draw_onto(doc, 1, &mut target);
+    let skipped = Renderer::with_fonts(fonts).draw_onto(doc, 1, &mut target);
     assert!(skipped.iter().all(|s| s.kind != SkipKind::NoSuchPage), "{skipped:?}");
     target.drawn
 }
@@ -138,18 +147,119 @@ fn a_shape_whose_cells_and_styles_name_no_face_is_shown_in_the_face_the_renderer
     agree(&doc, &["Carlito", "Liberation Sans"], "Carlito");
 }
 
+// ---- a `Font` of 0 or empty names no face (issue #39) ---------------------------------------------------------------
+
+/// Adds `names` to the document's font table, in order.
+fn listed(doc: &mut Document, names: &[&str]) {
+    for name in names {
+        Arc::make_mut(&mut doc.fonts).push(FaceName { name_u: Arc::from(*name), raw: Default::default(), ext: Default::default() });
+    }
+}
+
 #[test]
-fn a_font_of_0_or_empty_takes_the_root_styles_face_and_not_the_first_name_of_the_font_table() {
-    // The root style says `Other Face`, the table lists `Some Face` first.
-    let families = ["Some Face", "Other Face"];
+fn a_font_of_0_or_empty_is_shown_in_the_default_face_and_not_the_root_styles_or_the_first_name_of_the_font_table() {
+    // The root style says `Other Face` and the table lists `Some Face` first. `Carlito` is the default of this database.
+    let families = ["Some Face", "Other Face", "Carlito"];
+    assert_eq!(fonts_of(&families).default_family().as_deref(), Some("Carlito"));
     for own in ["0", ""] {
         let mut doc = doc_with(font_row(label(1), 0, own), |r| r.row_cell("Character", None, RowKey::Ix(0), "Font", "Other Face"));
-        Arc::make_mut(&mut doc.fonts).push(FaceName { name_u: Arc::from("Some Face"), raw: Default::default(), ext: Default::default() });
-        agree(&doc, &families, "Other Face");
+        listed(&mut doc, &["Some Face"]);
+        agree(&doc, &families, "Carlito");
     }
-    // No `Font` cell on the shape at all reads the same.
+    // A shape with no `Font` cell at all still inherits the root style's.
     let doc = doc_with(label(1), |r| r.row_cell("Character", None, RowKey::Ix(0), "Font", "Other Face"));
     agree(&doc, &families, "Other Face");
+}
+
+#[test]
+fn a_font_of_0_under_a_theme_is_the_default_face_and_the_marker_still_takes_the_themes_font() {
+    // The page selects a theme whose minor Latin face is `Theme Face`, and the root style says `Arial`. Three shapes: a `Font` of 0, the theme
+    // marker and a face named on the shape.
+    const SELECT: [&str; 5] = ["ThemeIndex", "ColorSchemeIndex", "EffectSchemeIndex", "ConnectorSchemeIndex", "FontSchemeIndex"];
+    let on_the_page = |shape: ShapeBuilder| SELECT.iter().fold(shape, |s, name| s.cell(name, "65534"));
+    let zero = on_the_page(font_row(label(1), 0, "0"));
+    let marker = on_the_page(label(2).row_formula("Character", None, RowKey::Ix(0), "Font", "THEMEVAL()", "Themed"));
+    let named = on_the_page(font_row(label(3), 0, "Courier New"));
+    let sheet = SELECT.iter().fold(page(), |p, name| p.cell(name, "40"));
+    let mut doc = DocBuilder::new()
+        .root(|r| r.row_cell("Character", None, RowKey::Ix(0), "Font", "Arial"))
+        .page(1, sheet.shape(zero).shape(marker).shape(named))
+        .build();
+    listed(&mut doc, &["Arial"]);
+    doc.themes.push(ThemeXml { minor_font: "Theme Face", ..ThemeXml::default() }.part());
+    let families = ["Carlito", "Arial", "Theme Face", "Courier New"];
+    let looks = look_of_in(&doc, 1, &[1, 2, 3], &fonts_of(&families)).unwrap();
+    let said: Vec<Option<&str>> = looks.iter().map(|l| l.font.as_deref()).collect();
+    assert_eq!(said, [Some("Carlito"), Some("Theme Face"), Some("Courier New")]);
+    assert_eq!(drawn(&doc, &families), ["Carlito", "Theme Face", "Courier New"]);
+}
+
+#[test]
+fn a_font_of_0_hands_the_east_asian_and_complex_script_letters_to_the_default_face() {
+    // The table lists `Courier New` first and `Arial` second, and the root style says `Arial`. The run's `Font`, `AsianFont` and
+    // `ComplexScriptFont` are 0, or `Font` is empty. A letter of each script: Latin, Han and Arabic.
+    let families = ["Courier New", "Arial", "Carlito"];
+    let all_letters = || {
+        let mut db = FontDb::empty();
+        for family in families {
+            let face = SynthFont::new(family).ascii(500).chars("\u{4E2D}\u{0628}", 500);
+            assert_eq!(db.add_font_data(face.build()).added, 1, "{family}");
+        }
+        db
+    };
+    for own in ["0", ""] {
+        let shape = font_row(label(1).text_parts(vec![TextPart::Cp(0), TextPart::Chars("A\u{4E2D}\u{0628}".into())]), 0, own)
+            .row_cell("Character", None, RowKey::Ix(0), "AsianFont", "0")
+            .row_cell("Character", None, RowKey::Ix(0), "ComplexScriptFont", "0");
+        let mut doc = doc_with(shape, |r| r.row_cell("Character", None, RowKey::Ix(0), "Font", "Arial"));
+        listed(&mut doc, &["Courier New", "Arial"]);
+        assert_eq!(look_of_in(&doc, 1, &[1], &all_letters()).unwrap().remove(0).font.as_deref(), Some("Carlito"), "`Font` {own:?}");
+        let faces = drawn_with(&doc, all_letters());
+        assert!(!faces.is_empty() && faces.iter().all(|f| f == "Carlito"), "`Font` {own:?}: {faces:?}");
+    }
+}
+
+/// Beside: a theme marker that no theme can answer (the page selects a font scheme and the document holds no theme part) still reads
+/// the root style's face, where a `Font` of 0 reads none. With the formula that asks the theme, and as the bare marker.
+#[test]
+fn a_theme_marker_no_theme_can_answer_still_reads_the_root_styles_face_unlike_a_font_of_0() {
+    let families = ["Carlito", "Other Face"];
+    let asking = |shape: ShapeBuilder| shape.row_formula("Character", None, RowKey::Ix(0), "Font", "THEMEVAL()", "Themed");
+    let bare = |shape: ShapeBuilder| font_row(shape, 0, "Themed");
+    for marker in [&asking as &dyn Fn(ShapeBuilder) -> ShapeBuilder, &bare] {
+        let doc = DocBuilder::new()
+            .root(|r| r.row_cell("Character", None, RowKey::Ix(0), "Font", "Other Face"))
+            .page(1, page().cell("FontSchemeIndex", "40").shape(marker(label(1).cell("FontSchemeIndex", "65534"))))
+            .build();
+        agree(&doc, &families, "Other Face");
+    }
+}
+
+/// Issue #39's drawing, made here: the root style's `Font` is `Arial`, the font table lists it alone, and a box 1.85 inch wide with no margins
+/// holds a bold 12 pt run whose `Font` is 0. The window shows the default face, and a save keeps the 0.
+#[test]
+fn a_font_of_0_is_still_0_after_a_save() {
+    let root = concat!(
+        r#"<StyleSheet ID="0" NameU="No Style" Name="No Style"><Cell N="EnableFillProps" V="1"/><Cell N="EnableLineProps" V="1"/>"#,
+        r#"<Cell N="EnableTextProps" V="1"/><Section N="Character"><Row IX="0"><Cell N="Font" V="Arial"/></Row></Section></StyleSheet>"#
+    );
+    let shape = concat!(
+        r#"<Shape ID="1" Type="Shape"><Cell N="PinX" V="2" U="IN"/><Cell N="PinY" V="2" U="IN"/><Cell N="Width" V="1.85" U="IN"/>"#,
+        r#"<Cell N="Height" V="0.5" U="IN"/><Cell N="LeftMargin" V="0"/><Cell N="RightMargin" V="0"/>"#,
+        r#"<Section N="Character"><Row IX="0"><Cell N="Font" V="0"/><Cell N="Style" V="1"/><Cell N="Size" V="0.1666666666666667" U="PT"/></Row></Section>"#,
+        r#"<Text>Front Panel Module Card</Text></Shape>"#
+    );
+    let bytes = VsdxBuilder::new().styles(root).face_names(r#"<FaceName NameU="Arial"/>"#).page(PageSpec::new(1, "Page-1").shapes(shape)).build();
+    let dir = Dir::new();
+    let mut s = opened(&dir.write("card.vsdx", &bytes));
+    assert_eq!(run(&mut s, "shape.formatting", json!({"ids": [1]}))["shapes"][0]["font"], json!(shown_default()));
+    run(&mut s, "shape.set_text", json!({"id": 1, "text": "Front Panel Module Cards"}));
+    run(&mut s, "file.save_as", json!({"path": dir.path("again.vsdx")}));
+    let saved = Package::read(&dir.read("again.vsdx"), &Limits::default()).unwrap();
+    let page_part = saved.part(concat!("/vi", "sio", "/pages/page1.xml")).expect("the page part");
+    let page_xml = String::from_utf8_lossy(page_part);
+    assert!(page_xml.contains("Front Panel Module Cards"), "the page was written: {page_xml}");
+    assert!(page_xml.contains(r#"<Cell N="Font" V="0"/>"#), "{page_xml}");
 }
 
 #[test]

@@ -12,7 +12,8 @@
 //! field showed when it took the focus** (`fields.rs`), whatever is selected when it lets go: X and Y send `shape.place` with the place typed, for any number
 //! of shapes at any places (the answer's `unplaced`, the shapes it could not place, is told the way a refusal is); Angle sends `shape.rotate {angle}`
 //! (a line takes it too, ROTATE-1D-1); Width and Height send `shape.size` with every shape selected, each keeping its pin; the nine places of
-//! Pin Pos send `shape.pin`; a line's four end fields send `shape.set_end`, one coordinate of one end, and its length `shape.set_length`. **Every shape
+//! Pin Pos send `shape.pin`; a line's four end fields send `shape.set_end`, one coordinate of one end, and its length `shape.set_length`. A selected **guide
+//! point** is shown too (its place, and no size or turn) with its fields quiet: it is moved by dragging it. **Every shape
 //! selected is sent, up to the 4,096 the engine takes**; with more the fields are quiet and say so. A place or a size over the engine's bound
 //! (`draw::MAX_COORD`, a million inches of drawing) is refused in words and nothing is sent. **A field the command would refuse is drawn quiet, with the
 //! reason**: Width and Height with a line in the selection (a group is sized as one shape and its members follow), Pin Pos with a line, the two fields of an end that is glued to a shape (it follows
@@ -28,6 +29,7 @@ use crate::app::DiacraftApp;
 use crate::canvas::page_drawing::PageSettings;
 use crate::edit::inch;
 use crate::edit::scene::Kind;
+use crate::help::ScreenTips as _;
 use crate::measure::{angle_text, length_text, parse_angle, parse_length};
 use crate::panes::fields::{Field, Target, Typed};
 use crate::theme::{self, Tokens, size};
@@ -154,6 +156,12 @@ struct Selected {
 enum Pick {
     /// Nothing selected.
     Nothing,
+    /// A guide point, with its page.
+    Point(u32, u32),
+    /// Several guides selected: how many.
+    Guides(usize),
+    /// Shapes and guides selected together: how many of each.
+    Mixed(usize, usize),
     /// More shapes than one command takes.
     TooMany(usize),
     Some(Box<Selected>),
@@ -211,7 +219,15 @@ impl DiacraftApp {
     /// What is selected on the page on view, for the window to show: **nothing when the selection is of another page** (`selection_on_view`; a field drawn for
     /// the page on view's shape of the same `ID` would show its values and take a value typed for it).
     fn size_position_selection(&mut self) -> Pick {
-        let Some((page, wanted)) = self.selection_here() else { return Pick::Nothing };
+        if let Some((shapes, guides)) = self.selected_mixed_here() {
+            return Pick::Mixed(shapes, guides);
+        }
+        let Some((page, wanted)) = self.selection_here() else {
+            if let Some(count) = self.selected_guides_here() {
+                return Pick::Guides(count);
+            }
+            return self.selected_point_here().map_or(Pick::Nothing, |(page, id)| Pick::Point(page, id));
+        };
         let count = wanted.len();
         if count > MAX_SHAPES {
             return Pick::TooMany(count);
@@ -236,7 +252,10 @@ impl DiacraftApp {
 
     /// The title: "Size & Position" and, with one shape selected, its name as `shape.placement` gives it.
     pub(super) fn size_position_title(&mut self) -> String {
-        let here = self.selection_here();
+        if self.selected_mixed_here().is_some() {
+            return "Size & Position".to_owned();
+        }
+        let here = self.selection_here().or_else(|| self.selected_point_here().map(|(page, id)| (page, vec![id])));
         let name = match here.as_ref().map(|(page, ids)| (*page, ids.as_slice())) {
             Some((page, [only])) => {
                 self.placements(page, &[*only]).and_then(|read| read.shapes.first().map(|p| p.name.clone())).filter(|n| !n.is_empty())
@@ -259,6 +278,18 @@ impl DiacraftApp {
                 words(ui, "Select a shape to see its size and position.");
                 self.quiet_fields(ui, t, "Nothing is selected");
             }
+            Pick::Point(page, id) => {
+                words(ui, "A guide point is moved by dragging it on the drawing.");
+                self.point_fields(ui, t, page, id);
+            }
+            Pick::Mixed(shapes, guides) => {
+                words(ui, &format!("{}. Select them one kind at a time to see a size and a position.", crate::edit::mixed_words(shapes, guides)));
+                self.quiet_fields(ui, t, "Shapes and guides are selected together");
+            }
+            Pick::Guides(count) => {
+                words(ui, &format!("{count} guides are selected. A guide is moved by dragging it on the drawing."));
+                self.quiet_fields(ui, t, "A guide is moved by dragging it on the drawing");
+            }
             Pick::TooMany(count) => {
                 let why =
                     format!("{count} shapes are selected: a command takes at most {MAX_SHAPES}, so the fields are not used. Select fewer shapes.");
@@ -278,6 +309,23 @@ impl DiacraftApp {
             [("X", "pane.size.x"), ("Y", "pane.size.y"), ("Width", "pane.size.width"), ("Height", "pane.size.height"), ("Angle", "pane.size.angle")]
         {
             self.pane_field(ui, t, Field { label, name, shown: None, enabled: false, why_not: Some(why), target: None });
+        }
+    }
+
+    /// A guide point selected: where it is, and no size and no turn, in quiet fields.
+    fn point_fields(&mut self, ui: &mut Ui, t: &Tokens, page: u32, id: u32) {
+        let place = self.placements(page, &[id]).and_then(|read| read.shapes.first().cloned());
+        let (Some(p), Some(s)) = (place, self.page_settings_now(page)) else { return self.quiet_fields(ui, t, "Nothing is selected") };
+        let len = |paper: f64| length_text(paper / s.drawing_scale, s.ruler_unit);
+        let why = "A guide point is moved by dragging it on the drawing";
+        for (label, name, shown) in [
+            ("X", "pane.size.x", len(p.x - s.ruler_origin.0)),
+            ("Y", "pane.size.y", len(p.y - s.ruler_origin.1)),
+            ("Width", "pane.size.width", len(p.width)),
+            ("Height", "pane.size.height", len(p.height)),
+            ("Angle", "pane.size.angle", angle_text(p.angle)),
+        ] {
+            self.pane_field(ui, t, Field { label, name, shown: Some(shown), enabled: false, why_not: Some(why), target: None });
         }
     }
 
@@ -592,7 +640,7 @@ impl DiacraftApp {
                     ui.painter().circle_filled(c, 2.4, ink);
                 }
                 self.note(format!("pane.size.pin.{word}"), r, enabled);
-                let resp = if enabled { resp } else { resp.on_hover_text("A line has no pin of its own: its ends are where it is") };
+                let resp = if enabled { resp } else { resp.screen_tip("A line has no pin of its own: its ends are where it is") };
                 if resp.clicked() && enabled {
                     pressed = Some(*word);
                 }

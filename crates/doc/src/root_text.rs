@@ -15,10 +15,9 @@
 //! refuses a cell it cannot say.
 //!
 //! **Two scopes.** [`Scope::Whole`] is the root of a new drawing, which states every cell, as the root of every file of the census does. [`Scope::Reading`] is what the writers of a model that
-//! came from no VSDX file, or that hold DiaCraft's own earlier root ([`is_an_earlier_root`]), add to a root that lacks them (a `.diacraft` file made by an earlier build, a drawing read from an
-//! `.odg`, a drawing an earlier build made from a template): **only the cells whose absence reads as another value
-//! than the assumed one**, which are the cells whose assumed value is not the kind's default 0. A cell the root holds, whatever it holds (a formula, a value of a drawing that was
-//! left-aligned on purpose), is never changed; a section the root marks deleted is not brought back.
+//! came from no VSDX package add to a root that lacks them (a drawing read from an `.odg`, say): **only the cells whose absence reads as another value than the assumed one**, which are the
+//! cells whose assumed value is not the kind's default 0. A cell the root holds, whatever it holds (a formula, a value of a drawing that was left-aligned on purpose), is never changed; a
+//! section the root marks deleted is not brought back.
 //!
 //! **A text row past the first states the same cells** ([`row_cells`], [`complete_row_cells`]).
 //! A style holds row 0 alone, so a `Character` or `Paragraph` row of `IX` 1 or more takes a cell it lacks from the master's row of that `IX` and from nowhere else: a reader of a file
@@ -31,9 +30,10 @@
 //! `Font` of 0 reads the same).
 //!
 //! **Whose rows they are, and the value a row of an `.odg` is given**. A writer states them only in a drawing whose rows are DiaCraft's to state ([`rows_are_ours_to_state`]): one that
-//! came from no VSDX package, or whose root is DiaCraft's earlier one; the rows of a VSDX file of another program are that program's, and every route writes them as they were read.
+//! came from no VSDX package; the rows of a VSDX file are that file's, and every route writes them as they were read.
 //! A cell of a row of an `.odg` is given the value the format reads ([`odf_row_value`]): a paragraph that states no alignment is left-aligned, 0, where the renderer centres.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::cell::Cell;
@@ -41,7 +41,7 @@ use crate::document::Document;
 use crate::name::CellName;
 use crate::package::Format;
 use crate::part::Style;
-use crate::sheet::{CellAddr, Cells, Lookup, Row, RowKey, SectionKey, Sheet};
+use crate::sheet::{CellAddr, Lookup, Row, RowKey, Sheet};
 use crate::value::Value;
 
 /// One cell of the root that states an assumption.
@@ -123,24 +123,6 @@ impl RootCell {
     }
 }
 
-/// Whether `style` is the root **DiaCraft itself made before it stated the text cells**: the style `No Style` with no `Paragraph` section and a `Character` row 0 that holds a size and a colour
-/// and no other cell. Every root of the census holds the whole `Paragraph` section, so no file of another program's holds this one; it is the root of a
-/// drawing a build before this one made (a `.diacraft` file, a VSDX file, a drawing made from a template), whatever package data the drawing holds beside it: **a drawing with this root is
-/// DiaCraft's own, and what its root lacks is DiaCraft's to state**, which a writer of a model does ([`Scope::Reading`]). A root that is anything else is the file's.
-pub fn is_an_earlier_root(style: &Style) -> bool {
-    let is_named = |name: &Option<Arc<str>>| name.as_deref() == Some("No Style");
-    if !is_named(&style.name_u) || style.sheet.section(&SectionKey::new("Paragraph", None)).is_some() {
-        return false;
-    }
-    let Some(section) = style.sheet.section(&SectionKey::new("Character", None)) else {
-        return false;
-    };
-    let Some(row) = section.row(&RowKey::Ix(0)) else {
-        return false;
-    };
-    row.cells.len() == 2 && row.cells.contains_key("Size") && row.cells.contains_key("Color")
-}
-
 /// The cells of `scope` that `style` lacks.
 pub fn missing(style: &Style, scope: Scope) -> Vec<RootCell> {
     CELLS.iter().filter(|c| (scope == Scope::Whole || c.reading) && c.is_missing_in(&style.sheet)).copied().collect()
@@ -172,7 +154,7 @@ pub fn row_cells(section: &str) -> impl Iterator<Item = &'static RootCell> + '_ 
 
 /// Puts in `cells`, the cells of a row of `section` of `IX` 1 or more, **each cell of [`row_cells`] it lacks**, with the value the renderer assumes. A cell it holds, whatever
 /// it holds (a formula, the theme's marker, a value), is never changed. → how many were put in: 0 for a row that holds them all, and for a section that is not a text one.
-pub fn complete_row_cells(section: &str, cells: &mut Cells) -> usize {
+pub fn complete_row_cells(section: &str, cells: &mut BTreeMap<CellName, Cell>) -> usize {
     let mut added = 0usize;
     for cell in row_cells(section) {
         if !cells.contains_key(cell.name) {
@@ -224,15 +206,11 @@ pub fn came_from_a_vsdx_package(doc: &Document) -> bool {
 }
 
 /// Whether the text rows past the first of `doc` are **DiaCraft's to state**: a drawing that came from no VSDX package (a new one, one read from an `.odg`, one
-/// read from a `.diacraft` file that holds no VSDX package) holds the rows this program and the `.odg` reader made, and a drawing whose root is DiaCraft's own earlier one
-/// ([`is_an_earlier_root`]) holds the rows an earlier build made. **A drawing that came from a VSDX package with any other root holds the file's own rows**, which a writer says as they were read
-/// on every route, as a save into the file does: whatever a row of the file lacks, the program that wrote it left out, and it is no cell to make up for that program. The same test the model
-/// writer applies to the root (`diacraft_vsdx`'s `write::root`).
+/// read from a `.diacraft` file that holds no VSDX package) holds the rows this program and the `.odg` reader made. **A drawing that came from a VSDX package holds the file's own rows**, which
+/// a writer says as they were read on every route, as a save into the file does: whatever a row of the file lacks, the program that wrote it left out, and it is no cell to make up for that
+/// program. The same test the model writer applies to the root (`diacraft_vsdx`'s `write::root`).
 pub fn rows_are_ours_to_state(doc: &Document) -> bool {
-    if !came_from_a_vsdx_package(doc) {
-        return true;
-    }
-    doc.styles.iter().find(|style| style.id == 0).is_some_and(|root| is_an_earlier_root(root))
+    !came_from_a_vsdx_package(doc)
 }
 
 /// Whether `row`, a row of `section`, lacks a cell of [`row_cells`].

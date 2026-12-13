@@ -72,10 +72,11 @@ fn the_option_is_a_box_on_the_advanced_page_of_the_options_dialog() {
     run_command(&mut w, "window.options", json!({"tab": "Advanced"}));
     assert_eq!(w.state().options_dialog_tab(), Some("Advanced"));
     assert_eq!(w.state().window_state()["options"], "Advanced");
-    // Both working sections can be chosen; the others stay quiet.
+    // The three working sections can be chosen; the others stay quiet.
     assert!(w.state().element("options.section.Advanced").unwrap().enabled);
     assert!(w.state().element("options.section.Customize Ribbon").unwrap().enabled);
-    assert!(!w.state().element("options.section.General").unwrap().enabled);
+    assert!(w.state().element("options.section.General").unwrap().enabled);
+    assert!(!w.state().element("options.section.Proofing").unwrap().enabled);
     let boxed = w.state().element("options.partial").expect("the box is drawn").clone();
     assert!(boxed.enabled);
     assert_eq!(w.state().options_dialog_shows_partial(), Some(false));

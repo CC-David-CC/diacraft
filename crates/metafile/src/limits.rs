@@ -128,3 +128,6 @@ impl Budget {
         self.reached.get_or_insert(what);
     }
 }
+
+#[cfg(kani)]
+mod kani_k3;

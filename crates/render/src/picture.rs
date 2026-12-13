@@ -13,6 +13,7 @@
 //! * **A PNG that stops after its pixels.** A part that holds every chunk of its pixel data is drawn although it stops before its `IEND`
 //!   chunk (`with_png_end`). One that stops in its pixel data, or whose pixel data is short or damaged, is a placeholder: no pixel is
 //!   made up. The part's bytes are not changed.
+//! * **A BMP** is read by `bmp.rs`: the fourth byte of a 32-bit pixel is alpha, by the owner's ruling.
 //! * **SVG and WebP** are not decoded here: the PNG stand-in the drawing holds for the picture is drawn (`diacraft_doc::standin`),
 //!   and a picture with none is a placeholder.
 //!
@@ -30,10 +31,12 @@ use kurbo::{Affine, BezPath, Rect, Shape as _};
 use vello_cpu::Pixmap;
 use vello_cpu::color::PremulRgba8;
 
+pub(crate) use crate::bmp::decode_bmp;
 use crate::frame::{Frame, ShapeCtx};
 use crate::geometry::ShapeGeometry;
 use crate::limits::{BYTES_PER_WORK, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, MAX_PICTURE_SIDE, PIXELS_PER_WORK};
 use crate::metafile::{DecodeRoom, MetaPicture};
+use crate::read::Cx;
 use crate::skips::SkipKind;
 use crate::target::{Paint, Refused, Target};
 
@@ -253,7 +256,7 @@ fn decode_metafile(bytes: &[u8], room: &mut DecodeRoom) -> Decoded {
 
 /// The size the decoder reads from the body is the size the header said, when a caller counted pixels from the header (a metafile's running
 /// total): else the count would be a lie the decoder could spend.
-fn agree(width: u32, height: u32, expect: Option<(u32, u32)>) -> Result<(), String> {
+pub(crate) fn agree(width: u32, height: u32, expect: Option<(u32, u32)>) -> Result<(), String> {
     match expect {
         Some(want) if want != (width, height) => Err(format!("an image of {width} by {height} pixels whose header says {} by {}", want.0, want.1)),
         _ => Ok(()),
@@ -303,6 +306,9 @@ fn with_png_end(bytes: &[u8]) -> Cow<'_, [u8]> {
 pub(crate) fn decode_png(bytes: &[u8], expect: Option<(u32, u32)>) -> Result<Raw, String> {
     let bytes = with_png_end(bytes);
     let mut decoder = png::Decoder::new(Cursor::new(bytes.as_ref()));
+    // Only pixels are used; compressed ancillary metadata must not consume unpriced scratch.
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| format!("a PNG that does not read: {e}"))?;
     let (width, height) = {
@@ -350,94 +356,6 @@ pub(crate) fn decode_jpeg(bytes: &[u8], expect: Option<(u32, u32)>) -> Result<Ra
     let rgba = decoder.decode().map_err(|e| format!("a JPEG that does not decode: {e:?}"))?;
     if rgba.len() != width as usize * height as usize * 4 {
         return Err("a JPEG whose size does not fit its header".to_owned());
-    }
-    Ok(Raw { width, height, rgba })
-}
-
-/// A BMP file: the file header, then a core (12), `BITMAPINFOHEADER` (40) or later (108, 124) header, an optional palette or masks, and
-/// rows bottom-up unless the height is negative. 1, 4, 8, 16, 24 and 32 bits, uncompressed or by bit fields; run-length coding is not
-/// decoded. The top byte of a 32-bit pixel is not alpha (Windows documents it as unused).
-pub(crate) fn decode_bmp(bytes: &[u8], expect: Option<(u32, u32)>) -> Result<Raw, String> {
-    let le16 = |at: usize| bytes.get(at..at + 2).map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])));
-    let le32 = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    let bad = || "a BMP that is cut short".to_owned();
-    let data_at = le32(10).ok_or_else(bad)? as usize;
-    let header = le32(14).ok_or_else(bad)? as usize;
-    let (width, raw_height, bits, compression, colors_used) = if header == 12 {
-        (le16(18).ok_or_else(bad)?, i64::from(le16(20).ok_or_else(bad)?), le16(24).ok_or_else(bad)?, 0, 0)
-    } else if header >= 40 {
-        (
-            le32(18).ok_or_else(bad)?,
-            i64::from(le32(22).ok_or_else(bad)? as i32),
-            le16(28).ok_or_else(bad)?,
-            le32(30).ok_or_else(bad)?,
-            le32(46).ok_or_else(bad)?,
-        )
-    } else {
-        return Err("a BMP with a header of an unknown size".to_owned());
-    };
-    let height = raw_height.unsigned_abs();
-    let height = u32::try_from(height).map_err(|_| "a BMP too tall".to_owned())?;
-    check_size(width, height)?;
-    agree(width, height, expect)?;
-    let top_down = raw_height < 0;
-    if !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32) || !matches!(compression, 0 | 3) {
-        return Err(format!("a BMP of {bits} bits and compression {compression}"));
-    }
-    let palette_at = 14 + header;
-    // Bit-field masks: after a 40-byte header, three words; inside a later header, at offset 40.
-    let masks = if compression == 3 {
-        let at = if header == 40 { palette_at } else { 14 + 40 };
-        [le32(at).ok_or_else(bad)?, le32(at + 4).ok_or_else(bad)?, le32(at + 8).ok_or_else(bad)?]
-    } else if bits == 16 {
-        [0x7C00, 0x03E0, 0x001F]
-    } else {
-        [0x00FF_0000, 0x0000_FF00, 0x0000_00FF]
-    };
-    let palette: Vec<[u8; 3]> = if bits <= 8 {
-        let n = if colors_used == 0 { 1usize << bits } else { (colors_used as usize).min(1usize << bits) };
-        let entry = if header == 12 { 3 } else { 4 };
-        let start = palette_at + if compression == 3 && header == 40 { 12 } else { 0 };
-        (0..n).map(|i| bytes.get(start + i * entry..start + i * entry + 3).map_or([0, 0, 0], |b| [b[2], b[1], b[0]])).collect()
-    } else {
-        Vec::new()
-    };
-    let stride = (u64::from(width) * u64::from(bits)).div_ceil(32) * 4;
-    let stride = usize::try_from(stride).map_err(|_| "a BMP too wide".to_owned())?;
-    if data_at.checked_add(stride.checked_mul(height as usize).ok_or_else(bad)?).is_none_or(|end| end > bytes.len()) {
-        return Err(bad());
-    }
-    let channel = |value: u32, mask: u32| -> u8 {
-        if mask == 0 {
-            return 255;
-        }
-        let shift = mask.trailing_zeros();
-        let max = mask >> shift;
-        (((value & mask) >> shift) * 255 / max.max(1)) as u8
-    };
-    let mut rgba = vec![0u8; width as usize * height as usize * 4];
-    for row in 0..height as usize {
-        let source_row = if top_down { row } else { height as usize - 1 - row };
-        let line = bytes.get(data_at + source_row * stride..data_at + (source_row + 1) * stride).ok_or_else(bad)?;
-        for x in 0..width as usize {
-            let out = (row * width as usize + x) * 4;
-            let px: [u8; 3] = match bits {
-                1 => palette.get(usize::from(line[x / 8] >> (7 - x % 8) & 1)).copied().unwrap_or([0; 3]),
-                4 => palette.get(usize::from(if x % 2 == 0 { line[x / 2] >> 4 } else { line[x / 2] & 15 })).copied().unwrap_or([0; 3]),
-                8 => palette.get(usize::from(line[x])).copied().unwrap_or([0; 3]),
-                16 => {
-                    let v = u32::from(u16::from_le_bytes([line[x * 2], line[x * 2 + 1]]));
-                    [channel(v, masks[0]), channel(v, masks[1]), channel(v, masks[2])]
-                }
-                24 => [line[x * 3 + 2], line[x * 3 + 1], line[x * 3]],
-                _ => {
-                    let v = u32::from_le_bytes([line[x * 4], line[x * 4 + 1], line[x * 4 + 2], line[x * 4 + 3]]);
-                    [channel(v, masks[0]), channel(v, masks[1]), channel(v, masks[2])]
-                }
-            };
-            rgba[out..out + 3].copy_from_slice(&px);
-            rgba[out + 3] = 255;
-        }
     }
     Ok(Raw { width, height, rgba })
 }
@@ -565,12 +483,9 @@ impl<T: Target> Frame<'_, '_, '_, T> {
         // A picture that is not drawn from its own bytes (SVG, WebP) shows its PNG stand-in (the replacement).
         let media = cx.doc.stand_ins.png(media).unwrap_or(media);
         // The frame and the box, in the shape's own coordinates; a size of 0 or less draws nothing, and says nothing.
-        let (w, h) = (cx.num(&sc.sheet, "Width"), cx.num(&sc.sheet, "Height"));
-        let (iw, ih) = (cx.num(&sc.sheet, "ImgWidth"), cx.num(&sc.sheet, "ImgHeight"));
-        let (ox, oy) = (cx.num(&sc.sheet, "ImgOffsetX"), cx.num(&sc.sheet, "ImgOffsetY"));
-        if !(w > 0.0 && h > 0.0 && iw > 0.0 && ih > 0.0 && [w, h, iw, ih, ox, oy].iter().all(|n| n.is_finite())) {
+        let Some((clip_local, box_local)) = frame_and_box(cx, sc, geom) else {
             return;
-        }
+        };
         if self.speculative {
             // The kept pictures and the one forced decode of the frame serve the shapes in order: this walk is done in order, on one thread.
             self.bail();
@@ -589,9 +504,6 @@ impl<T: Target> Frame<'_, '_, '_, T> {
         if room.short {
             self.out_of_work(who);
         }
-        let frame_path = Rect::new(0.0, 0.0, w, h).to_path(0.1);
-        let clip_local = clipping_path(cx.text_at(&sc.sheet, &diacraft_doc::CellAddr::direct("ClippingPath")).as_deref(), geom)
-            .unwrap_or_else(|| frame_path.clone());
         let clip = sc.to_paper * clip_local;
         match self.canvas.check(&clip, 0.0) {
             Ok(true) => {}
@@ -601,7 +513,6 @@ impl<T: Target> Frame<'_, '_, '_, T> {
                 return;
             }
         }
-        let box_local = Rect::new(ox, oy, ox + iw, oy + ih);
         match decoded {
             Decoded::Raster(pixmap) => {
                 let (pw, ph) = (f64::from(pixmap.width()), f64::from(pixmap.height()));
@@ -629,6 +540,17 @@ impl<T: Target> Frame<'_, '_, '_, T> {
         }
     }
 
+    /// What the shape's picture is clipped to (its frame, or the clipping path) and the box of its image, in the shape's own frame; `None` for a
+    /// shape with no picture. Their common part is what the picture adds to a silhouette.
+    pub(crate) fn picture_box(&self, sc: &ShapeCtx<'_>, geom: &ShapeGeometry) -> Option<(BezPath, Rect)> {
+        let shape = self.cx.res.shape(&sc.at)?;
+        let foreign = foreign_of(self, sc)?;
+        if !(shape.kind == ShapeType::Foreign || shape.foreign.is_some()) || foreign.picture.is_none() {
+            return None;
+        }
+        frame_and_box(self.cx, sc, geom)
+    }
+
     /// A picture that is not drawn: a pale box with a cross in it, our own art, so that a viewer sees something is there.
     pub(crate) fn placeholder(&mut self, sc: &ShapeCtx<'_>, box_local: Rect, clip: &BezPath) {
         let outline = sc.to_paper * box_local.to_path(0.1);
@@ -648,6 +570,20 @@ impl<T: Target> Frame<'_, '_, '_, T> {
         self.canvas.stroke(&cross, &stroke, &Paint::Solid(Rgba::rgb(170, 170, 170)));
         self.canvas.pop_clip();
     }
+}
+
+/// What a picture is clipped to (its frame, or the clipping path) and the box of its image, in the shape's own coordinates;
+/// `None` for a frame or a box of no size, or one that is not a number.
+fn frame_and_box(cx: &Cx<'_, '_>, sc: &ShapeCtx<'_>, geom: &ShapeGeometry) -> Option<(BezPath, Rect)> {
+    let (w, h) = (cx.num(&sc.sheet, "Width"), cx.num(&sc.sheet, "Height"));
+    let (iw, ih) = (cx.num(&sc.sheet, "ImgWidth"), cx.num(&sc.sheet, "ImgHeight"));
+    let (ox, oy) = (cx.num(&sc.sheet, "ImgOffsetX"), cx.num(&sc.sheet, "ImgOffsetY"));
+    if !(w > 0.0 && h > 0.0 && iw > 0.0 && ih > 0.0 && [w, h, iw, ih, ox, oy].iter().all(|n| n.is_finite())) {
+        return None;
+    }
+    let clip = clipping_path(cx.text_at(&sc.sheet, &diacraft_doc::CellAddr::direct("ClippingPath")).as_deref(), geom)
+        .unwrap_or_else(|| Rect::new(0.0, 0.0, w, h).to_path(0.1));
+    Some((clip, Rect::new(ox, oy, ox + iw, oy + ih)))
 }
 
 /// The ring of the section `ClippingPath` names (`Geometry<n>.Path`, section `IX` n - 1), if it names one that the shape has.
@@ -1016,5 +952,57 @@ mod tests {
         assert_eq!(cache.decoded(), 1, "work done stays done");
         cache.get(&raster, &mut DecodeRoom::unlimited());
         assert_eq!(cache.decoded(), 2, "a picture let go is decoded again, and that is counted");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod metadata_memory_tests {
+    #![allow(clippy::unwrap_used)] // Test helpers must fail when the required process metrics are unavailable.
+    use super::decode_png;
+    use std::borrow::Cow;
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    fn peak_kib() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+    }
+    #[test]
+    fn unused_png_profile_does_not_expand_in_the_renderer() {
+        const INPUT: &str = "DIACRAFT_PNG_PROFILE_CHILD";
+        if std::env::var_os(INPUT).is_some() {
+            let mut bytes = Vec::new();
+            std::io::stdin().take(4 << 20).read_to_end(&mut bytes).unwrap();
+            let before = peak_kib();
+            let raw = decode_png(&bytes, None).unwrap();
+            assert_eq!(raw.rgba, [255, 0, 0, 255]);
+            let growth = peak_kib().saturating_sub(before);
+            assert!(growth < 16 * 1024, "unused metadata grew resident memory by {growth} KiB");
+            return;
+        }
+        let mut bytes = Vec::new();
+        {
+            let mut info = png::Info::with_size(1, 1);
+            info.color_type = png::ColorType::Rgba;
+            info.bit_depth = png::BitDepth::Eight;
+            info.icc_profile = Some(Cow::Owned(vec![0; 32 << 20]));
+            let mut writer = png::Encoder::with_info(&mut bytes, info).unwrap().write_header().unwrap();
+            writer.write_image_data(&[255, 0, 0, 255]).unwrap();
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "picture::metadata_memory_tests::unused_png_profile_does_not_expand_in_the_renderer",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(INPUT, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&bytes).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
     }
 }

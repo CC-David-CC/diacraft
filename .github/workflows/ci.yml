@@ -173,6 +173,13 @@ jobs:
       - name: Build the app and the command line
         run: cargo build --release --locked --target x86_64-pc-windows-msvc -p diacraft -p diacraft-cli
 
+      - name: Write the stencil files beside the programs
+        run: cargo xtask stencils
+
+      # The generator writes the same files on every system (docs/development.md, "The stencil index"): the command above, which writes the index too, has changed nothing.
+      - name: The stencil index is the committed one
+        run: git diff --exit-code -- crates/engine/stencil-index
+
       - name: Smoke test
         run: bash packaging/smoke.sh target/x86_64-pc-windows-msvc/release
 
@@ -241,6 +248,13 @@ jobs:
       # No --target: the machine's own architecture (the release builds both and joins them).
       - name: Build the app and the command line
         run: cargo build --release --locked -p diacraft -p diacraft-cli
+
+      - name: Write the stencil files beside the programs
+        run: cargo xtask stencils
+
+      # The generator writes the same files on every system (docs/development.md, "The stencil index"): the command above, which writes the index too, has changed nothing.
+      - name: The stencil index is the committed one
+        run: git diff --exit-code -- crates/engine/stencil-index
 
       - name: Smoke test
         run: bash packaging/smoke.sh target/release

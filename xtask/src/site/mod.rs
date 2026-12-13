@@ -21,6 +21,8 @@ mod dpr;
 #[cfg(test)]
 mod dpr_tests;
 mod headers;
+#[cfg(test)]
+mod help_tests;
 mod html;
 mod links;
 mod live;
@@ -33,6 +35,9 @@ mod seo;
 #[cfg(test)]
 mod seo_tests;
 mod settings;
+mod stencil_dir;
+#[cfg(test)]
+mod stencil_dir_tests;
 #[cfg(test)]
 mod tests;
 mod web_manifest;
@@ -66,7 +71,8 @@ fn is_font(name: &str) -> bool {
     Path::new(name).extension().and_then(|ext| ext.to_str()).is_some_and(|ext| FONT_KINDS.iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
 }
 
-const USAGE: &str = "usage: cargo xtask site [--write|--release|--web [--dist DIR] [--out DIR] [--app-out DIR] [--app-url URL]]";
+const USAGE: &str =
+    "usage: cargo xtask site [--write|--release|--web [--dist DIR] [--out DIR] [--app-out DIR] [--app-url URL] [--stencils DIR] [--module FILE]]";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq, Eq)]
@@ -96,6 +102,8 @@ fn parse(args: &[&str]) -> Result<Mode, String> {
                     "--out" if web.out.is_none() => web.out = Some(value.into()),
                     "--app-out" if web.app_out.is_none() => web.app_out = Some(value.into()),
                     "--app-url" if web.app_url.is_none() => web.app_url = Some(value.to_owned()),
+                    "--stencils" if web.stencils.is_none() => web.stencils = Some(value.into()),
+                    "--module" if web.module.is_none() => web.module = Some(value.into()),
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -103,6 +111,13 @@ fn parse(args: &[&str]) -> Result<Mode, String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// What makes a page of the website as `--write` keeps it, for the repository at `root` (`cargo xtask help` makes the help pages with it).
+pub(super) fn finisher(root: &Path) -> Result<Box<xtask::help::site::Finish<'static>>, String> {
+    let mut settings = settings::load(&root.join("site"), &workspace_version(root)?)?;
+    settings.licences = workspace_licences(root)?;
+    Ok(Box::new(move |source: &str, name: &str| settings::finish_page(source, &settings, name)))
 }
 
 /// `cargo xtask web-dpr [DIR]`: the web app in a headless Chrome at device scale factors of 1, 1.5, 2 and 3, and a phone-sized page at 3 (`dpr.rs`).

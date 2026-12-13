@@ -1,8 +1,9 @@
-//! The seeds of the three targets: packages built in code, the ones the tests of `crates/vsdx` build (`tests/it/fuzz.rs`, `tests/it/carry.rs`). Nothing here is read from a file.
+//! The seeds of the targets: packages built in code, the ones the tests of `crates/vsdx` build (`tests/it/fuzz.rs`, `tests/it/carry.rs`, `tests/it/shape_data_sets.rs`). Nothing here is read from a file.
 //!
 //! * [`plain`]: a package with a little of everything the reader reads (a group, a master, a theme, a connect, a picture, a solution part of DiaCraft's with no items).
 //! * [`carried`]: a package whose solution part carries the data of the other format in every place it rides, written by the model writer from a model that holds such data
 //!   (the items, their stamps and the parts of DiaCraft's own that hold the bytes are the writer's, so a read keeps them and the judge goes past the stamp).
+//! * [`shape_data_sets_package`]: a package whose shape data sets are in their solution part, which `vsdx_shape_data_sets` changes.
 //!
 //! Each is kept as its **items** (a part's name without its slash, and its bytes, the content types first), so that a target replaces or edits one and packs the rest again with right
 //! checksums: a change of the archive's own bytes is stopped by the container's checksums nearly always, which is the container's own fuzz.
@@ -73,6 +74,24 @@ pub fn plain_package() -> Pkg {
                 .rel(&format!("{DIR}/document.xml"), "rId91", &format!("{VIS}comments"), "comments.xml"),
         )
         .pkg()
+}
+
+/// The shape data sets part in [`shape_data_sets_package`], below the folder of the drawing's parts (`package::DIR`).
+pub const SHAPE_DATA_SETS_PART: &str = "solutions/solution1.xml";
+
+/// A drawing whose shape data sets are in their solution part, in the form the files hold: a set of two fields, a second with none, and the change log.
+pub fn shape_data_sets_package() -> Pkg {
+    let cells = |label: &str, kind: &str| {
+        format!(
+            r#"<Label result="{label}"/><Prompt result=""/><Type result="{kind}"/><Format result=""/><Value result=""/><SortKey result=""/><Invisible result="0"/><Ask result="0"/><LangID result="1033"/><Calendar result=""/>"#
+        )
+    };
+    let part = format!(
+        r#"<SolutionXML Name="CustomPropertySets"><Custom_Property_Sets Version="11.0"><Set_Defns><Set name="Asset"><CustProp rowname="Owner">{}</CustProp><CustProp rowname="Cost">{}</CustProp></Set><Set name="Pump"/></Set_Defns><Change_Log><New_Items><Item name="Asset"/></New_Items><Modified_Items/><Deleted_Items/><Renamed_Items/></Change_Log></Custom_Property_Sets></SolutionXML>"#,
+        cells("Owner", ""),
+        cells("Cost", "2")
+    );
+    VsdxBuilder::new().page(PageSpec::new(1, "P")).solution("CustomPropertySets", &part).pkg()
 }
 
 /// The comments part of the plain seed.
@@ -245,6 +264,8 @@ pub struct Seeds {
     pub plain: Items,
     /// [`carried_package`], as items.
     pub carried: Items,
+    /// [`shape_data_sets_package`], as items.
+    pub shape_data_sets: Items,
 }
 
 /// The seeds, built on first use. A seed that cannot be made is a crash of the target itself, said at once.
@@ -253,6 +274,7 @@ pub fn seeds() -> &'static Seeds {
     SEEDS.get_or_init(|| {
         let plain = items_of(&plain_package().build()).expect("the plain seed is a package");
         let carried = items_of(&carried_package().expect("the carried seed is written")).expect("the carried seed is a package");
-        Seeds { plain, carried }
+        let shape_data_sets = items_of(&shape_data_sets_package().build()).expect("the shape data sets seed is a package");
+        Seeds { plain, carried, shape_data_sets }
     })
 }

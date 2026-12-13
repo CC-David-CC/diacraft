@@ -1,9 +1,9 @@
 //! Opening a web or mail address (vectors).
 //!
 //! **One place.** `DiacraftApp::open_address` is the only place of the window that hands an address to the system: the link a click follows (`insert_links.rs`), `window.followLink` of a
-//! program started with `--automation-open-links`, and the licence names of the splash and About panel (`splash.rs`). Every address passes the engine's last check first
+//! program started with `--automation-open-links`, the licence names of the splash and About panel, and About's GitHub link (`splash.rs`). Every address passes the engine's last check first
 //! (`diacraft_engine::draw::links::check_opening`: an address of the one list, written as a follow writes it, with no backslash and no longer than the limit), whatever wrote it. The licence
-//! addresses are constants of ours and pass it too.
+//! addresses and the repository's are constants of ours and pass it too.
 //!
 //! **Only a person's click opens one** (Q72 (a), Q73 (a)). A click the control channel sends (`ui.click` and the rest: the frame is handed synthetic input) opens nothing and says so in the
 //! status bar. `window.followLink` answers the address and opens nothing, unless the program was started with `--automation-open-links` (`DiacraftApp::with_automation_open_links`, which

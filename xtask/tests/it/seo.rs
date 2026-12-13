@@ -10,11 +10,15 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(xtask::root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-/// The page files of the website, as paths from the repository's root, sorted.
+/// The page files of the website, as paths from the repository's root, sorted: the 17 that are not the help's, and the help's pages, which `cargo xtask help --write` makes.
 fn pages() -> Vec<String> {
     let mut pages = Vec::new();
-    for dir in ["site", "site/guides"] {
-        for entry in std::fs::read_dir(xtask::root().join(dir)).unwrap() {
+    for dir in ["site", "site/guides", "site/help"] {
+        let Ok(entries) = std::fs::read_dir(xtask::root().join(dir)) else {
+            assert_eq!(dir, "site/help", "{dir} is a folder of the site");
+            continue;
+        };
+        for entry in entries {
             let name = entry.unwrap().file_name().into_string().unwrap();
             if name.ends_with(".html") {
                 pages.push(format!("{dir}/{name}"));
@@ -22,7 +26,8 @@ fn pages() -> Vec<String> {
         }
     }
     pages.sort();
-    assert_eq!(pages.len(), 17, "the pages, the guides, their index and 404: {pages:?}");
+    let own = pages.iter().filter(|page| !page.starts_with("site/help/")).count();
+    assert_eq!(own, 17, "the pages, the guides, their index and 404: {pages:?}");
     pages
 }
 
@@ -153,8 +158,8 @@ fn every_page_but_the_missing_one_has_structured_data_of_the_kind_its_place_give
             // The home page links the tour.
             "site/index.html" => &["SoftwareApplication", "WebSite", "VideoObject"],
             "site/404.html" => &[],
-            "site/guides/index.html" => &["CollectionPage"],
-            p if p.starts_with("site/guides/") => &["TechArticle"],
+            "site/guides/index.html" | "site/help/index.html" => &["CollectionPage"],
+            p if p.starts_with("site/guides/") || p.starts_with("site/help/") => &["TechArticle"],
             _ => &["WebPage"],
         };
         assert_eq!(kinds, expected, "{page}");
@@ -296,7 +301,7 @@ fn the_sitemaps_dates_are_dates_that_exist_not_in_the_future_or_the_pages_are_li
             assert!(day <= today.tomorrow().unwrap(), "{loc}: {date} is in the future");
         }
     }
-    assert_eq!(urls, 16, "every page but 404");
+    assert_eq!(urls, pages().len() - 1, "every page but 404");
     // The robots file lets every crawler in and names the sitemap.
     assert_eq!(read("site/robots.txt"), "User-agent: *\nAllow: /\n\nSitemap: https://diacraft.dev/sitemap.xml\n");
 }

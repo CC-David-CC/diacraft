@@ -5,7 +5,8 @@
 //! one), a bar that shows the gradient with a handle for each stop, **Add stop** and **Remove stop**, and the colour, position and transparency of the stop selected (
 //! "transparency belongs to each gradient stop"); for Pattern a grid of the 23 patterns, the colour of the marks, the colour between them and the transparency.
 //! **Line** has No line, Solid line and Gradient line, with the colour, transparency, width, compound type, dash type, cap type, rounding and ends.
-//! **Effects** has the Shadow group: Presets, Color, Transparency, Size, Blur, Angle and Distance. Reflection, Glow, Soft Edges, Bevel and 3-D Rotation stay quiet.
+//! The **Shadow** section of the Effects tab has Presets, Color, Transparency, Size, Blur, Angle and Distance; the tab's sections are in `effect_sections.rs`,
+//! the controls of Reflection, Glow and Soft Edges in `effect_fields.rs`, and those of 3-D Format and 3-D Rotation in `effect_3d.rs`.
 //!
 //! Every control sends one command (`format.shape`, `format.gradient`, `format.shadow`), and the page shows the change at once. **A slider shows its value on the page as
 //! it is dragged and is one undo step** (`DiacraftApp::live_send`). The fields of a number take it as typed on Enter, as the weight does (`fields.rs`).
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 use crate::app::DiacraftApp;
 use crate::format::Mix;
 use crate::format_fx::PaintKind;
+use crate::help::ScreenTips as _;
 use crate::measure::number_text;
 use crate::panes::fields::{Field, LABEL_W, Target, label_column};
 use crate::ribbon::controls::Cx;
@@ -225,34 +227,46 @@ impl DiacraftApp {
         ui.horizontal(|ui| {
             ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
             ui.spacing_mut().slider_width = (ui.available_width() - 12.0).clamp(60.0, 170.0);
-            // The rail is the input border's grey and what is passed is the accent, so that both show on the pane's own ground (egui paints the rail in the fill of an idle
-            // widget, which the theme makes the pane's white).
-            let widgets = &mut ui.visuals_mut().widgets;
-            for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.noninteractive] {
-                state.bg_fill = t.input_border;
-            }
-            ui.visuals_mut().selection.bg_fill = t.accent;
-            let resp = ui.add_enabled(enabled, egui::Slider::new(value, 0.0..=100.0).show_value(false).step_by(1.0));
+            Self::slider_colours(ui, t);
+            let resp =
+                ui.add_enabled(enabled, egui::Slider::new(value, 0.0..=100.0).show_value(false).step_by(1.0).clamping(egui::SliderClamping::Edits));
             self.note(name.to_owned(), resp.rect, enabled);
             resp.widget_info(|| egui::WidgetInfo::slider(enabled, *value, "Transparency"));
-            if resp.changed() && enabled {
+            if enabled {
                 let mut params = serde_json::from_str::<Value>(extra).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
                 if let Some(map) = params.as_object_mut() {
                     map.insert(param.to_owned(), json!(*value));
                 }
-                if resp.dragged() {
-                    self.live_send(name, command, &params);
-                } else {
-                    self.live_end();
-                    if let Err(e) = self.execute(command, &params) {
-                        self.set_notice(&e.to_string());
-                    }
-                }
-            }
-            if resp.drag_stopped() {
-                self.live_end();
+                self.slider_send(&resp, name, command, &params);
             }
         });
+    }
+
+    /// The colours of a pane's slider: the rail is the input border's grey and what is passed is the accent, so that both show on the pane's own ground (egui paints the
+    /// rail in the fill of an idle widget, which the theme makes the pane's white).
+    pub(super) fn slider_colours(ui: &mut Ui, t: &Tokens) {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.noninteractive] {
+            state.bg_fill = t.input_border;
+        }
+        ui.visuals_mut().selection.bg_fill = t.accent;
+    }
+
+    /// What a slider that was changed sends: while it is dragged the live preview (`live_send`: one undo step for the whole drag), else one command of its own.
+    pub(super) fn slider_send(&mut self, resp: &egui::Response, name: &str, command: &str, params: &Value) {
+        if resp.changed() {
+            if resp.dragged() {
+                self.live_send(name, command, params);
+            } else {
+                self.live_end();
+                if let Err(e) = self.execute(command, params) {
+                    self.set_notice(&e.to_string());
+                }
+            }
+        }
+        if resp.drag_stopped() {
+            self.live_end();
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------- colours
@@ -280,13 +294,21 @@ impl DiacraftApp {
             more: Caption { text: "More Colors...", confirmed: false },
             default: Caption { text: "Use Default", confirmed: false },
             themed,
+            keyed: false,
         });
         let Some(palette) = control.palette else { return };
         let current = pickers::bar_colour(self, &control).unwrap_or(Mix::Nothing);
         ui.horizontal(|ui| {
             label_column(ui, t, label, enabled);
             let (rect, resp) = ui.allocate_exact_size(vec2(56.0, 22.0), if enabled { Sense::click() } else { Sense::hover() });
-            widgets::name_button(&resp, enabled, &format!("{label} of the {key}"));
+            // The key names the parameter that is sent: a screen reader hears what the colour is for.
+            let of = match key {
+                "glow_colour" => "glow",
+                "depth_colour" => "depth",
+                "contour_colour" => "contour",
+                other => other,
+            };
+            widgets::name_button(&resp, enabled, &format!("{label} of the {of}"));
             paint_button_bg(ui, rect, &resp, enabled, false, t, 3);
             let swatch = rect.shrink2(vec2(4.0, 4.0));
             match &current {
@@ -297,7 +319,7 @@ impl DiacraftApp {
                 other => pickers::paint_bar(ui.painter(), swatch, other, t, enabled),
             }
             self.note(name.to_owned(), rect, enabled);
-            let resp = resp.on_hover_text(if enabled { "Pick a color" } else { "Not available" });
+            let resp = resp.screen_tip(if enabled { "Pick a color" } else { "Not available" });
             let cx = Cx { t: *t, tab: "pane" };
             if enabled {
                 egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -332,6 +354,8 @@ impl DiacraftApp {
         command: &'static str,
         enabled: bool,
     ) {
+        // What the box shows is kept with what the fields show, for `pane_field_text` and `ui.inspect`.
+        self.note_shown(name, shown.as_deref().unwrap_or(""));
         ui.horizontal(|ui| {
             label_column(ui, t, label, enabled);
             let width = (ui.available_width() - 6.0).clamp(60.0, 170.0);
@@ -504,7 +528,7 @@ impl DiacraftApp {
             if r.clicked() && enabled {
                 self.ui.panes.format.fx.stop = n;
             }
-            r.on_hover_text(format!("Stop {}: {}%", n + 1, number_text(stop.position * 100.0)));
+            r.screen_tip(format!("Stop {}: {}%", n + 1, number_text(stop.position * 100.0)));
         }
     }
 
@@ -542,7 +566,7 @@ impl DiacraftApp {
                         StrokeKind::Inside,
                     );
                     self.note(format!("pane.format.fill.pattern.{number}"), rect, enabled);
-                    let resp = resp.on_hover_text(*label);
+                    let resp = resp.screen_tip(*label);
                     if resp.clicked() && enabled {
                         self.ui.panes.format.fx.pattern = *number;
                         self.pane_send("format.shape", json!({"fill_pattern": number}));
@@ -607,7 +631,7 @@ impl DiacraftApp {
                         StrokeKind::Inside,
                     );
                     self.note(format!("pane.format.fill.pattern.master.{}", master.id), rect, enabled);
-                    let resp = resp.on_hover_text(&master.name);
+                    let resp = resp.screen_tip(&master.name);
                     if resp.clicked() && enabled {
                         self.pane_send("format.shape", json!({"fill_pattern_master": master.id}));
                     }

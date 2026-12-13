@@ -206,7 +206,11 @@ pub(crate) fn line_fill(r: &mut Reader, view: &View<'_>, own: Own<'_>, base: &Ba
         // To nine places, as a share is written: 1 - 0.55 is 0.44999999999999996, which is no share a person set.
         let trans = cells::round9((1.0 - p / 100.0).clamp(0.0, 1.0));
         out.direct.push(("FillForegndTrans", cells::plain(trans)));
-        out.direct.push(("FillBkgndTrans", cells::plain(trans)));
+        // One opacity says the marks' share, and the ground's too only where the fill draws a ground, a hatch over its colour (the owner's ruling (a)): a solid, an empty and a
+        // gradient fill have no ground to give it to, so the style's own `FillBkgndTrans` stands.
+        if draws_ground(r, view) {
+            out.direct.push(("FillBkgndTrans", cells::plain(trans)));
+        }
     }
     // Line.
     if o(P::Stroke) || o(P::StrokeDash) {
@@ -302,6 +306,13 @@ fn cap_of(text: &str) -> Option<u8> {
         "square" => Some(2),
         _ => None,
     }
+}
+
+/// Whether the fill the view reads draws a ground under its marks: a hatch over its colour (`draw:fill-hatch-solid` true, the stand-in `FillPattern` of a hatch with a ground), through the style's
+/// parents as the fill is read.
+fn draws_ground(r: &mut Reader, view: &View<'_>) -> bool {
+    let g = Kind::Graphic;
+    view.value(r, g, P::Fill) == Some("hatch") && view.value(r, g, P::FillHatchSolid).and_then(units::boolean).unwrap_or(false)
 }
 
 /// `FillPattern` and the gradient cells from what the chain resolves `draw:fill` to.

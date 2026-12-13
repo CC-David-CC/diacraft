@@ -71,7 +71,7 @@ fn deny_toml_allows_only_the_intergrado_git_sources() {
         list(&text, "[sources]", "allow-git"),
         [
             // The shared libraries (`craft-atomic`, `craft-pdf`, `craft-print`, `craft-window`, `craft-settings`, `craft-pathops`, `craft-snap`, and the patched
-            // `krilla`, `hayro-*` and `linesweeper`), at immutable revisions of the fork of storytold/craft-libs.
+            // `krilla`, `subsetter`, `hayro-*` and `linesweeper`), at immutable revisions of the fork of storytold/craft-libs.
             "https://github.com/intergrado/craft-libs",
             // `craft-print`'s Windows spooler calls, at immutable revisions of their own.
             "https://github.com/intergrado/winprint.rs",

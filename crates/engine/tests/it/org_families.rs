@@ -471,10 +471,10 @@ const LOCKS: [&str; 25] = [
     "LockDelete",
 ];
 
-/// The `Protection` cells of shape `id` that are on (a cell the sheet does not hold, own or inherited, is off).
-fn locks_on(s: &Session, id: u32) -> Vec<&'static str> {
+/// The `Protection` cells of shape `id` on page `page` that are on (a cell the sheet does not hold, own or inherited, is off).
+fn locks_on_page(s: &Session, page: u32, id: u32) -> Vec<&'static str> {
     let doc = s.document().unwrap();
-    let at = doc.find_shape(diacraft_doc::Owner::Page(1), id).unwrap();
+    let at = doc.find_shape(diacraft_doc::Owner::Page(page), id).unwrap();
     let res = diacraft_doc::Resolver::new(doc);
     LOCKS
         .into_iter()
@@ -484,6 +484,11 @@ fn locks_on(s: &Session, id: u32) -> Vec<&'static str> {
                 .is_some_and(|n| n != 0.0)
         })
         .collect()
+}
+
+/// [`locks_on_page`] of page 1.
+fn locks_on(s: &Session, id: u32) -> Vec<&'static str> {
+    locks_on_page(s, 1, id)
 }
 
 #[test]
@@ -496,16 +501,16 @@ fn a_dropped_outline_positions_locks_are_the_references_on_the_band_and_the_pict
     assert_eq!(locks_on(&s, id), ["LockGroup", "LockCalcWH"], "the group");
     assert_eq!(locks_on(&s, band), ["LockWidth", "LockHeight", "LockAspect", "LockMoveX", "LockMoveY", "LockRotate", "LockDelete"], "the band");
     assert_eq!(locks_on(&s, frame), ["LockTextEdit", "LockFromGroupFormat"], "the picture member");
-    // Owner ruling 2026-11-30, Q39-A (a): the name member locks its move, its rotation and its typing; the name is edited in Shape Data alone.
-    assert_eq!(locks_on(&s, name), ["LockMoveX", "LockMoveY", "LockRotate", "LockTextEdit"], "the name member inside the band");
+    // The name member locks its move and its rotation; the owner's ruling on Q48 (a) of 2026-12-07 unlocks its typing, so it holds no `LockTextEdit`.
+    assert_eq!(locks_on(&s, name), ["LockMoveX", "LockMoveY", "LockRotate"], "the name member inside the band");
 }
 
 #[test]
-fn a_dropped_round_positions_name_member_holds_the_same_four_locks_as_outlines() {
-    // The same Protection cells on every family's name member (Outline is observed; the others provisional).
+fn a_dropped_round_positions_name_member_holds_the_same_three_locks_as_outlines() {
+    // The same Protection cells on every family's name member (Outline is observed; the others provisional); no `LockTextEdit` (owner ruling Q48 (a), 2026-12-07).
     let mut s = Session::isolated();
     let [_, _, name, _] = round_position(&mut s);
-    assert_eq!(locks_on(&s, name), ["LockMoveX", "LockMoveY", "LockRotate", "LockTextEdit"], "the Round name member inside the band");
+    assert_eq!(locks_on(&s, name), ["LockMoveX", "LockMoveY", "LockRotate"], "the Round name member inside the band");
 }
 
 #[test]
@@ -713,17 +718,15 @@ fn the_pages_family_survives_a_diacraft_and_a_vsdx_save_and_reopen() {
     }
 }
 
-/// Owner ruling Q39-A (a), with the rule of (`draw::text_edit_refusal`): a text edit aimed at a dropped position's `name` member is
-/// refused, in words that say its text is locked, since the member holds `LockTextEdit` 1 from its master; the group's own words, the title, stay editable, and so does the name
-/// through its data (`shapedata.set`), which is no text editing. Outline and Round alike.
+/// The owner's ruling on Q48 (a) of 2026-12-07: a text edit aimed at a dropped position's `name` member opens, since the member holds no
+/// `LockTextEdit`; the group's own words, the title, open too, and the name through its data (`shapedata.set`) still shows. Outline and Round alike.
 #[test]
-fn a_text_edit_on_the_name_member_is_refused_in_the_locks_words_and_the_title_on_the_group_is_not() {
+fn a_text_edit_opens_on_the_name_member_and_the_title_on_the_group_is_editable() {
     for family in ["outline", "round"] {
         let mut s = Session::isolated();
         let [id, _, name, _] = if family == "outline" { outline_position(&mut s) } else { round_position(&mut s) };
         let doc = s.document().unwrap();
-        let why = diacraft_engine::draw::text_edit_refusal(doc, 1, name);
-        assert!(why.as_deref().is_some_and(|w| w.contains("is locked") && w.contains("LockTextEdit")), "{family}: the name member's text: {why:?}");
+        assert_eq!(diacraft_engine::draw::text_edit_refusal(doc, 1, name), None, "{family}: the name member's text opens");
         assert_eq!(diacraft_engine::draw::text_edit_refusal(doc, 1, id), None, "{family}: the title on the group is editable");
         run(&mut s, "shapedata.set", json!({"id": id, "row": "Name", "value": "Ada"}));
         assert_eq!(shown(&s, name), ["Ada"], "{family}: the name follows its data");
@@ -954,9 +957,9 @@ fn a_change_of_family_or_kind_gives_new_members_ids_above_the_ones_the_session_g
 
 // ----: a name typed into a position is its Name data, and a change of style keeps it (census) -----------------------------------------------------
 
-/// The words shape `id` of page 1 shows: its characters with the results of its fields in their places.
-fn displayed(s: &Session, id: u32) -> String {
-    let view = diacraft_engine::draw::shown_text_view(s.document().unwrap(), 1, id).unwrap();
+/// The words shape `id` of page `page` shows: its characters with the results of its fields in their places.
+fn displayed_on(s: &Session, page: u32, id: u32) -> String {
+    let view = diacraft_engine::draw::shown_text_view(s.document().unwrap(), page, id).unwrap();
     let mut fields = view.fields.iter().peekable();
     let mut out = String::new();
     for (i, c) in view.chars.chars().enumerate() {
@@ -969,11 +972,21 @@ fn displayed(s: &Session, id: u32) -> String {
     out
 }
 
-/// The value of the Shape Data row `row` of shape `id`.
-fn data_of(s: &mut Session, id: u32, row: &str) -> String {
-    let listed = run(s, "shapedata.list", json!({"id": id, "page": 1}));
+/// [`displayed_on`] of page 1.
+fn displayed(s: &Session, id: u32) -> String {
+    displayed_on(s, 1, id)
+}
+
+/// The value of the Shape Data row `row` of shape `id` on page `page`.
+fn data_of_page(s: &mut Session, page: u32, id: u32, row: &str) -> String {
+    let listed = run(s, "shapedata.list", json!({"id": id, "page": page}));
     let fields = listed["fields"].as_array().cloned().unwrap_or_default();
     fields.iter().find(|f| f["row"].as_str() == Some(row)).and_then(|f| f["value"].as_str()).unwrap_or_default().to_owned()
+}
+
+/// [`data_of_page`] of page 1.
+fn data_of(s: &mut Session, id: u32, row: &str) -> String {
+    data_of_page(s, 1, id, row)
 }
 
 /// The `name` and the `title` member of the position `id` (any family, at any depth).
@@ -1100,6 +1113,93 @@ fn a_style_change_of_a_linked_chart_is_two_undo_steps_and_one_undo_leaves_the_ne
         ("outline", "Bea Cho".to_owned()),
         "the typed name comes back with the old style"
     );
+}
+
+// ----: a position's name opens for typing in every family that has a Position (owner ruling Q48 (a), 2026-12-07) ------------------------------------------
+
+/// The ten families that have a Position master, by the master a drop names (Compact has none).
+const POSITION_FAMILIES: [&str; 10] = [
+    "orgchart.position",
+    "orgchart-shaded.position",
+    "orgchart-round.position",
+    "orgchart-tab.position",
+    "orgchart-stack.position",
+    "orgchart-raised.position",
+    "orgchart-spacious.position",
+    "orgchart-side-bar.position",
+    "orgchart-split.position",
+    "orgchart-underline.position",
+];
+
+/// The position of a reopened drawing that holds one → its page's `ID`, the group's and the `name` member's (a save may number the shapes anew).
+fn the_position(s: &Session) -> (u32, u32, u32) {
+    let doc = s.document().unwrap();
+    let page = doc.pages.iter().find(|p| !p.background).expect("a page").id;
+    let group = doc.page(page).expect("the page").shapes.iter().find(|sh| sh.kind == diacraft_doc::ShapeType::Group).expect("the position").id;
+    let at = doc.find_shape(diacraft_doc::Owner::Page(page), group).expect("the position is on the page");
+    let name = diacraft_engine::draw::relayout::org_group::parts(doc, &at).name().expect("the name member").id;
+    (page, group, name)
+}
+
+/// Whether the text of shape `id` on page `page` holds a field.
+fn holds_a_field(s: &Session, page: u32, id: u32) -> bool {
+    let doc = s.document().unwrap();
+    let at = doc.find_shape(diacraft_doc::Owner::Page(page), id).expect("the shape is on the page");
+    doc.shape(&at).and_then(|shape| shape.text.as_ref()).is_some_and(|t| t.parts.iter().any(|p| matches!(p, diacraft_doc::TextPart::Fld { .. })))
+}
+
+#[test]
+fn a_name_typed_on_a_positions_name_member_is_its_name_data_in_one_step_in_all_ten_families() {
+    for master in POSITION_FAMILIES {
+        let mut s = Session::isolated();
+        run(&mut s, "file.new", json!({"units": "us"}));
+        let id = drop_at(&mut s, master, (4.0, 5.0));
+        run(&mut s, "shapedata.set", json!({"id": id, "row": "Name", "value": "Ana"}));
+        let name = {
+            let doc = s.document().unwrap();
+            let at = doc.find_shape(diacraft_doc::Owner::Page(1), id).unwrap();
+            diacraft_engine::draw::relayout::org_group::parts(doc, &at).name().unwrap_or_else(|| panic!("{master}: a name member")).id
+        };
+        assert_eq!(displayed(&s, name), "Ana", "{master}: the data edit shows on the name line");
+        // The lock is off the name and the member keeps its move and rotation locks (owner ruling Q48 (a), 2026-12-07).
+        assert_eq!(locks_on(&s, name), ["LockMoveX", "LockMoveY", "LockRotate"], "{master}: the name member's locks");
+        let doc = s.document().unwrap();
+        assert_eq!(diacraft_engine::draw::text_edit_refusal(doc, 1, name), None, "{master}: typing opens on the name member");
+        let steps = undo_steps(&s);
+        type_name(&mut s, name, "Rui", false);
+        assert_eq!(undo_steps(&s), steps + 1, "{master}: one undo step");
+        assert_eq!(data_of(&mut s, id, "Name"), "Rui", "{master}: the Shape Data Name is the typed words");
+        assert_eq!(displayed(&s, name), "Rui", "{master}: the name member shows the typed words");
+        assert!(holds_a_field(&s, 1, name), "{master}: the name line keeps its field");
+        assert_eq!(shown(&s, name), ["Rui"], "{master}: the field shows the typed words");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!((data_of(&mut s, id, "Name"), displayed(&s, name)), ("Ana".to_owned(), "Ana".to_owned()), "{master}: one undo gives both back");
+    }
+}
+
+#[test]
+fn a_typed_name_and_an_unlocked_name_member_are_kept_by_a_vsdx_an_odg_and_a_diacraft_save() {
+    let dir = Dir::new();
+    for ext in ["vsdx", "odg", "diacraft"] {
+        let mut s = Session::isolated();
+        run(&mut s, "file.new", json!({"units": "us"}));
+        let id = drop_at(&mut s, "orgchart.position", (4.0, 5.0));
+        run(&mut s, "shapedata.set", json!({"id": id, "row": "Name", "value": "Ana"}));
+        let name = {
+            let doc = s.document().unwrap();
+            let at = doc.find_shape(diacraft_doc::Owner::Page(1), id).unwrap();
+            diacraft_engine::draw::relayout::org_group::parts(doc, &at).name().expect("the name member").id
+        };
+        type_name(&mut s, name, "Rui", false);
+        let path = dir.path(&format!("typed.{ext}"));
+        run(&mut s, "file.save_as", json!({"path": path}));
+        let mut back = Session::isolated();
+        run(&mut back, "file.open", json!({"path": path}));
+        let (page, group, name) = the_position(&back);
+        assert_eq!(locks_on_page(&back, page, name), ["LockMoveX", "LockMoveY", "LockRotate"], "{ext}: no LockTextEdit on the name member");
+        assert_eq!(data_of_page(&mut back, page, group, "Name"), "Rui", "{ext}: the Name data");
+        assert_eq!(displayed_on(&back, page, name), "Rui", "{ext}: the name line shows the typed words");
+    }
 }
 
 // ----: a title typed into a position is its Title data, and a change of style keeps it (the same rule as the name) -------------------------------

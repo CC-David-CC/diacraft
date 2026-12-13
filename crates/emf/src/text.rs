@@ -7,13 +7,21 @@
 //! **Where the letters go.** The reference point is the first glyph's origin; each character's advance comes from the rounded places of the
 //! glyphs along the baseline, not from rounded steps, so a paster that draws another face keeps every letter where DiaCraft laid it. A
 //! control character is not written: the run is split around it, and each piece is its own record.
+//!
+//! **A run above 12 pt** is written in units of a whole number d of twips (owner ruling 2026-12-03, Q58 (a)), because the reference
+//! diagramming program's Ungroup reads no font height above 240 logical units: its font, reference point and advances are in those units,
+//! between two `EMR_SETVIEWPORTEXTEX`, and its font is its own. The records of a run of 12 pt or less keep their units.
+//!
+//! **The box of each text record** (`Bounds`) is the piece's own cell in device pixels, whatever d is: along the baseline from the
+//! reference point over the piece's advances, and across it from the face's ascent above the baseline to its descent below. The same
+//! program's Ungroup reads it, and the whole picture there moved every label down.
 
 use diacraft_color::Rgba;
 use diacraft_render::TextRun;
 use kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::limits::{MAX_TEXT_UNITS, MAX_TWIPS};
-use crate::num::{advances, color_ref, round_within};
+use crate::num::{TextCell, advances, color_ref, round_within, text_units};
 use crate::records::{Out, ty};
 use crate::target::EmfTarget;
 
@@ -70,18 +78,29 @@ pub(crate) fn write_font(out: &mut Out, slot: u32, key: &FontKey) {
     r.u32(DESIGN_VECTOR).u32(0);
 }
 
-/// One piece of a run, written as one record: its reference point, its UTF-16 units and their advances.
+/// One piece of a run, written as one record: its reference point, its UTF-16 units and their advances, all in the run's units, and its
+/// cell in device pixels, the record's `Bounds`, kept so that the run drawn again over a see-through fill has the same.
 struct Piece {
     at: [i32; 2],
     units: Vec<u16>,
     advances: Vec<i32>,
+    bounds: [i32; 4],
 }
 
-/// A run as written: its font, its pieces and its colour, kept to be drawn again over a see-through fill (as amends
-/// it).
+impl Piece {
+    /// The sum of the advances, in the run's units: the cell's length along the baseline. A pair's second unit adds its 0.
+    fn length(&self) -> i64 {
+        self.advances.iter().fold(0i64, |sum, a| sum.saturating_add(i64::from(*a)))
+    }
+}
+
+/// A run as written: its font, its pieces, its units and its colour, kept to be drawn again over a see-through fill (as
+/// amends it).
 pub(crate) struct Written {
     key: FontKey,
     pieces: Vec<Piece>,
+    /// The twips to a unit of the font's height and of the pieces, 1 for a run of 12 pt or less.
+    unit: i32,
     pub(crate) color: Rgba,
 }
 
@@ -92,13 +111,14 @@ impl Written {
     }
 
     /// A box in twips that holds every letter, however the run is turned: about each piece's reference point, its advances and an em on
-    /// every side.
+    /// every side. The pieces and the height are in the run's units, which the box takes back to twips.
     fn bbox(&self) -> Rect {
-        let em = f64::from(self.key.height.unsigned_abs());
+        let unit = f64::from(self.unit);
+        let em = f64::from(self.key.height.unsigned_abs()) * unit;
         let mut out: Option<Rect> = None;
         for p in &self.pieces {
-            let reach = p.advances.iter().map(|a| f64::from(a.unsigned_abs())).sum::<f64>() + em;
-            let (x, y) = (f64::from(p.at[0]), f64::from(p.at[1]));
+            let reach = p.advances.iter().map(|a| f64::from(a.unsigned_abs())).sum::<f64>() * unit + em;
+            let (x, y) = (f64::from(p.at[0]) * unit, f64::from(p.at[1]) * unit);
             let r = Rect::new(x - reach, y - reach, x + reach, y + reach);
             out = Some(out.map_or(r, |o| o.union(r)));
         }
@@ -110,7 +130,9 @@ impl Written {
     /// from a glyph's place that lies before the point or past the end; across it, one em on each side. It is far tighter than the box of the
     /// run ([`Self::bbox`]), which holds the run however it turns.
     pub(crate) fn bands(&self) -> Vec<[Point; 4]> {
-        let em = f64::from(self.key.height.unsigned_abs());
+        // The pieces and the height are in the run's units, the bands in twips.
+        let unit = f64::from(self.unit);
+        let em = f64::from(self.key.height.unsigned_abs()) * unit;
         // The font's angle is counterclockwise as seen, and y runs down.
         let (sin, cos) = (f64::from(self.key.escapement) * std::f64::consts::PI / 1800.0).sin_cos();
         let (along, across) = (Vec2::new(cos, -sin), Vec2::new(sin, cos));
@@ -124,8 +146,8 @@ impl Written {
                     place = place.saturating_add(i64::from(*a));
                 }
                 hi = hi.max(place);
-                let (lo, hi) = (lo as f64 - em / 2.0, hi as f64 + em / 2.0);
-                let at = Point::new(f64::from(p.at[0]), f64::from(p.at[1]));
+                let (lo, hi) = (lo as f64 * unit - em / 2.0, hi as f64 * unit + em / 2.0);
+                let at = Point::new(f64::from(p.at[0]) * unit, f64::from(p.at[1]) * unit);
                 let corner = |a: f64, c: f64| at + along * a + across * c;
                 [corner(lo, -em), corner(hi, -em), corner(hi, em), corner(lo, em)]
             })
@@ -134,11 +156,27 @@ impl Written {
 }
 
 /// Draws `w` again in `color`: its font, the colour and its records, as it was first written.
+///
+/// A run in units above a twip is drawn between the map of its units and the map back to twips, with a font made after the one and
+/// let go before the other: the same `LogFont` can mean two sizes under two maps (14 pt and 28 pt are both 140 units high), so no font is carried
+/// across a change of the map. A run of control characters alone has no pieces and writes nothing, the map among it.
 pub(crate) fn redraw(t: &mut EmfTarget, w: &Written, color: Rgba) {
+    if w.pieces.is_empty() {
+        return;
+    }
+    let scaled = w.unit > 1;
+    if scaled {
+        t.release_font();
+        t.set_text_units(w.unit.unsigned_abs());
+    }
     for piece in &w.pieces {
         t.select_font(w.key.clone());
         t.set_text_color(color_ref(color));
-        write_text(t, piece);
+        write_text(t, piece, w.unit);
+    }
+    if scaled {
+        t.release_font();
+        t.set_text_units(1);
     }
 }
 
@@ -179,8 +217,12 @@ fn letters(run: &TextRun<'_>, len: f64) -> Option<Vec<Letter>> {
     Some(out)
 }
 
-/// The pieces of the run between its control characters, each at most [`MAX_TEXT_UNITS`] units: `to_twips` takes the block's frame to twips.
-fn pieces(letters: &[Letter], to_twips: Affine) -> Option<Vec<Piece>> {
+/// The pieces of the run between its control characters, each at most [`MAX_TEXT_UNITS`] units: `to_twips` takes the block's frame to twips,
+/// and `unit` is the twips to a unit of the run. Every place is rounded once, from the unrounded twips, and none lies past
+/// [`MAX_TWIPS`] in twips.
+fn pieces(letters: &[Letter], to_twips: Affine, unit: i32) -> Option<Vec<Piece>> {
+    let unit = f64::from(unit);
+    let in_units = |twips: f64| round_within(twips / unit, MAX_TWIPS / unit);
     let mut out = Vec::new();
     let mut group: Vec<&Letter> = Vec::new();
     let mut units = 0usize;
@@ -189,15 +231,15 @@ fn pieces(letters: &[Letter], to_twips: Affine) -> Option<Vec<Piece>> {
             return Some(());
         };
         let at = to_twips * head.origin;
-        let at = [round_within(at.x, MAX_TWIPS)?, round_within(at.y, MAX_TWIPS)?];
+        let at = [in_units(at.x)?, in_units(at.y)?];
         let mut places = Vec::with_capacity(group.len());
         for l in group.iter() {
-            places.push(round_within(l.along - head.along, MAX_TWIPS)?);
+            places.push(in_units(l.along - head.along)?);
         }
         let tail = group.last()?;
-        let end = round_within(tail.along - head.along + tail.advance, MAX_TWIPS)?;
+        let end = in_units(tail.along - head.along + tail.advance)?;
         let steps = advances(&places, end);
-        let mut piece = Piece { at, units: Vec::new(), advances: Vec::new() };
+        let mut piece = Piece { at, units: Vec::new(), advances: Vec::new(), bounds: [0; 4] };
         for (l, a) in group.iter().zip(steps) {
             let mut buf = [0u16; 2];
             for (k, u) in l.c.encode_utf16(&mut buf).iter().enumerate() {
@@ -256,21 +298,27 @@ pub(crate) fn write_run(t: &mut EmfTarget, run: &TextRun<'_>, to_px: Affine) -> 
     if !(em.is_finite() && em >= 1.0) {
         return false;
     }
-    let Some(height) = round_within(em, MAX_TWIPS) else {
+    let Some(em) = round_within(em, MAX_TWIPS) else {
         return false;
     };
+    let (unit, height) = text_units(em);
     let Some(letters) = letters(run, len) else {
         return false;
     };
-    let Some(pieces) = pieces(&letters, to_twips) else {
+    let Some(mut pieces) = pieces(&letters, to_twips, unit) else {
         return false;
     };
     // The baseline's angle in tenths of a degree, counterclockwise as seen, 0 to 3599.
     let tenths = ((-b).atan2(a).to_degrees() * 10.0).round();
     let escapement = if tenths.is_finite() { (tenths as i32).rem_euclid(3600) } else { 0 };
+    // Each piece's cell in device pixels, from what its record and font will hold and the face's own line.
+    let (ascent, descent) = (face.ascent_share(), face.descent_share());
+    for p in &mut pieces {
+        p.bounds = TextCell { at: p.at, length: p.length(), unit, height, escapement, ascent, descent }.bounds();
+    }
     let weight = if face.weight() == 0 { 400 } else { i32::from(face.weight()) };
     let key = FontKey { height: -height, escapement, weight, italic: face.is_italic(), pitch: pitch_and_family(face.family()), family };
-    let written = Written { key, pieces, color: run.color };
+    let written = Written { key, pieces, unit, color: run.color };
     // In an EMF+ Dual file a run is GDI only, in a GetDC section, as the reference app writes its own text (owner ruling 2026-11-30, Q43-A
     // revised): both kinds of player draw it once, and there is no EMF+ text.
     t.gdi_only();
@@ -280,11 +328,10 @@ pub(crate) fn write_run(t: &mut EmfTarget, run: &TextRun<'_>, to_px: Affine) -> 
     true
 }
 
-/// `EMR_EXTTEXTOUTW` of one piece.
-fn write_text(t: &mut EmfTarget, piece: &Piece) {
+/// `EMR_EXTTEXTOUTW` of one piece, in units of `unit` twips.
+fn write_text(t: &mut EmfTarget, piece: &Piece, unit: i32) {
     let n = piece.units.len();
     let string = (n * 2).next_multiple_of(4);
-    let (tw, th) = t.twips();
     // The reader keeps and reads each letter.
     if !t.out.charge_reader(n as u64, n as u64) {
         return;
@@ -292,9 +339,12 @@ fn write_text(t: &mut EmfTarget, piece: &Piece) {
     let Some(mut r) = t.out.rec(ty::EXTTEXTOUTW, OFF_STRING - 8 + string + n * 4) else {
         return;
     };
-    r.i32(0).i32(0).i32(tw.saturating_sub(1) as i32).i32(th.saturating_sub(1) as i32);
-    // GM_COMPATIBLE, and hundredths of a millimetre to a twip on each axis.
-    r.u32(1).f32(2540.0 / 1440.0).f32(2540.0 / 1440.0);
+    // The piece's own cell in device pixels, not the whole picture: the reference diagramming program's Ungroup reads it.
+    let [left, top, right, bottom] = piece.bounds;
+    r.i32(left).i32(top).i32(right).i32(bottom);
+    // GM_COMPATIBLE, and hundredths of a millimetre to a unit on each axis: `unit` × 2540 / 1440, whose product is exact in `f32` for every unit.
+    let scale = f32::from(u16::try_from(unit).unwrap_or(1)) * 2540.0 / 1440.0;
+    r.u32(1).f32(scale).f32(scale);
     let count = u32::try_from(n).unwrap_or(0);
     r.i32(piece.at[0]).i32(piece.at[1]).u32(count).u32(OFF_STRING as u32).u32(0);
     r.i32(0).i32(0).i32(0).i32(0);
@@ -313,11 +363,23 @@ fn write_text(t: &mut EmfTarget, piece: &Piece) {
 #[cfg(test)]
 impl Written {
     /// A black run for the tests: an em of `em` twips at `escapement` tenths of a degree, and a piece of one letter an advance for each of
-    /// `pieces`, which gives its reference point and its advances.
+    /// `pieces`, which gives its reference point and its advances; its face's line is 0.8 em above the baseline and 0.2 below.
     pub(crate) fn sample(em: i32, escapement: i32, pieces: &[([i32; 2], &[i32])]) -> Written {
+        Written::sample_in(1, em, escapement, pieces)
+    }
+
+    /// As [`Written::sample`], in units of `unit` twips: `em` and the pieces are in those units.
+    pub(crate) fn sample_in(unit: i32, em: i32, escapement: i32, pieces: &[([i32; 2], &[i32])]) -> Written {
         let key = FontKey { height: -em, escapement, weight: 400, italic: false, pitch: SWISS_VARIABLE, family: vec![u16::from(b'a')] };
-        let pieces = pieces.iter().map(|&(at, advances)| Piece { at, units: vec![0x61; advances.len()], advances: advances.to_vec() }).collect();
-        Written { key, pieces, color: Rgba { r: 0, g: 0, b: 0, a: 255 } }
+        let pieces = pieces
+            .iter()
+            .map(|&(at, advances)| {
+                let mut p = Piece { at, units: vec![0x61; advances.len()], advances: advances.to_vec(), bounds: [0; 4] };
+                p.bounds = TextCell { at, length: p.length(), unit, height: em, escapement, ascent: 0.8, descent: 0.2 }.bounds();
+                p
+            })
+            .collect();
+        Written { key, pieces, unit, color: Rgba { r: 0, g: 0, b: 0, a: 255 } }
     }
 }
 
@@ -358,6 +420,25 @@ mod tests {
                 vec![(1880.0, 760.0), (2220.0, 760.0), (2220.0, 1240.0), (1880.0, 1240.0)],
             ]
         );
+    }
+
+    /// A run in units of two twips has the bands of the same run in twips, the units taken back to twips.
+    #[test]
+    fn a_band_of_a_run_in_units_is_in_twips() {
+        let twips = Written::sample(240, 0, &[([360, 360], &[144, 116, 100, 172])]);
+        let units = Written::sample_in(2, 120, 0, &[([180, 180], &[72, 58, 50, 86])]);
+        assert_eq!(corners(&units), corners(&twips));
+        assert_eq!(corners(&units), vec![vec![(240.0, 120.0), (1012.0, 120.0), (1012.0, 600.0), (240.0, 600.0)]]);
+    }
+
+    /// Each piece keeps its cell in device pixels, from its own reference point and advances, whatever the units: the run drawn
+    /// again writes the same.
+    #[test]
+    fn each_piece_keeps_its_cell_in_pixels() {
+        let w = Written::sample(240, 0, &[([360, 360], &[144, 115, 101, 173]), ([1080, 360], &[173])]);
+        assert_eq!(w.pieces.iter().map(|p| p.bounds).collect::<Vec<_>>(), vec![[24, 11, 60, 28], [72, 11, 84, 28]]);
+        let units = Written::sample_in(2, 150, 0, &[([180, 180], &[72, 58, 50, 86])]);
+        assert_eq!(units.pieces[0].bounds, [24, 8, 60, 28]);
     }
 
     #[test]

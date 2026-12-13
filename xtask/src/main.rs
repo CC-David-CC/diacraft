@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use xtask::ci::{Outcome, Step, run_steps};
 use xtask::{
     assets, brands, cargo, deny, docs_check, fuzzcheck, has_cargo_tool, help, icons, kani, langdata, layers, licenses, mcp, metadata, parity,
-    require_nextest, root, run, stats, version,
+    previews, require_nextest, root, run, stats, stencils, version,
 };
 
 const USAGE: &str = "\
@@ -24,7 +24,9 @@ usage: cargo xtask <command>
 
 commands:
   ci              fmt --check, clippy -D warnings, fuzz check, kani check, test, doctest, assets, brands, docs, help check,
-                  site, deny, licenses --check, parity --check, layers, wasm (stops at the first failure; prints a `CI summary:` block)
+                  site, deny, licenses --check, parity --check, layers, stencils --check, previews --check, wasm (stops at the first
+                  failure; prints
+                  a `CI summary:` block)
   test            the workspace tests under cargo-nextest (needed: `cargo install cargo-nextest --locked --version 0.9.152`), then the doctests
   fuzz-check      type-check every fuzz crate (a folder named fuzz, a `cargo-fuzz = true` line, or a dependency on libfuzzer-sys) with
                   `cargo check --all-targets --all-features` and `--cfg fuzzing` on the stable toolchain: no nightly, no sanitizer, no C++
@@ -33,7 +35,7 @@ commands:
                   target, when one does not compile, when a file in fuzz_targets is not a [[bin]] of its manifest, and for any Cargo.toml
                   that no step builds. Builds into <target>/fuzz-check
   kani [-j N]     prove every Kani harness (a crate's src/kani_proofs.rs, behind `#[cfg(kani)]`) with `cargo kani` 0.68.0, N at a time (4 unless
-                  given), each with a 300 s limit. Fails, naming the harness, on a failure, a timeout, or a `kani::cover!` no input reaches; fails
+                  given), each with a 1,500 s limit. Fails, naming the harness, on a failure, a timeout, or a `kani::cover!` no input reaches; fails
                   without Kani 0.68.0 (cargo install --locked kani-verifier --version 0.68.0, then cargo kani setup). Minutes: not part of ci,
                   which only compiles the harnesses (the `kani check` step: `cargo kani --only-codegen`, skipped without Kani 0.68.0)
   help check | help --write
@@ -41,14 +43,16 @@ commands:
                   header is complete, ids are unique, named by their file, and none that was published is lost, every `topic:` link and `#anchor` resolves, every
                   `ctl:` names a ribbon control and every `cmd:` a registered command, every topic is in a section or `unlisted`, the tips table and the help map name
                   only controls, commands, places and topics that exist, the sites a link may open are the site's own, and the words follow the rules of `brands`;
-                  each problem is printed as `file:line: what`. `--write` runs that check and writes what is generated from the tree (nothing yet). `help` alone is
+                  each problem is printed as `file:line: what`. `check` then fails on a page of the website that is not what its topic makes. `--write` runs the check
+                  and writes the website's help pages and guides (`site/help/`, `site/guides/`) and `help/published.txt`; run `site --write` after it. `help` alone is
                   this text
   langdata --cldr <DIR> --icu <DIR> [--i18n-source <FILE>] [--check]
-                  write the four generated tables of `diacraft_doc::lang` (crates/doc/src/lang: lcid.rs, names.rs, quotes.rs, scripts.rs): LCID numbers and
-                  language tags from ICU4C's locmap.cpp, English names of languages, quotation marks and likely scripts from Unicode CLDR's JSON, both data under the
-                  Unicode License V3 at the releases pinned in xtask/src/langdata.rs. It reads folders you made (docs/development.md) and fetches nothing; each
-                  source is checked first (CLDR version and licence, ICU licence, locmap.cpp's SHA-256). --i18n-source refuses a CLDR release other than the one
-                  craft-i18n's data record names; --check writes nothing and fails naming each committed table that is not what the sources give. Not part of ci
+                  write the five generated tables of `diacraft_doc::lang` (crates/doc/src/lang: lcid.rs, names.rs, quotes.rs, scripts.rs, weekdays.rs): LCID
+                  numbers and language tags from ICU4C's locmap.cpp, English names of languages, quotation marks, likely scripts and the first day of each region's
+                  week from Unicode CLDR's JSON, both data under the Unicode License V3 at the releases pinned in xtask/src/langdata.rs. It reads folders you made
+                  (docs/development.md) and fetches nothing; each source is checked first (CLDR version and licence, ICU licence, locmap.cpp's SHA-256).
+                  --i18n-source refuses a CLDR release other than the one craft-i18n's data record names; --check writes nothing and fails naming each committed
+                  table that is not what the sources give. Not part of ci
   icons [--check] [--root DIR]
                   import the outline icons and the filled icons of the pinned lists (assets/icons/*/manifest.toml) into editable master data: every listed file is read and
                   checked against its SHA-256, and every icon is parsed within budgets, before anything is written; a file outside the list, a brand mark,
@@ -63,21 +67,26 @@ commands:
   docs            check ROADMAP.md and docs/*.md for repeated table rows and stacked status lines, and that only the ten scored docs
                   have a status line, which holds their review date alone (`> **Last reviewed:** YYYY-MM-DD`): no `Last updated`
                   date, no `**Change:**` list and no history, which git records
-  site [--write|--release|--web [--dist DIR] [--out DIR] [--app-out DIR] [--app-url URL]]
+  site [--write|--release|--web [--dist DIR] [--out DIR] [--app-out DIR] [--app-url URL] [--stencils DIR] [--module FILE]]
                   check the static website; --write refreshes generated links and metadata (the pages' links to the app take app_url of site.json); --release
                   also checks release settings; --web also makes the two sites the website is: the pages (site/ with its links to the app at app_url, or at
                   --app-url / DIACRAFT_APP_URL for a preview on this machine) in the pages' folder (--out, dist/site when none), and the web app
                   (`trunk build --release` in apps/diacraft-web, or the finished build in DIR) at the root of a folder of its own (--app-out, dist/app when
                   none) with its own _headers; and checks that: every file and link of the app, each file under the 25 MiB Cloudflare Pages
                   allows and the budget below it, no inline script or style, no shared memory, no network call in the glue, the registry's proof of the domain
-                  at .well-known/mcp-registry-auth, and each folder's _headers
+                  at .well-known/mcp-registry-auth, its page for an address with no file (404.html), and each folder's _headers; the app's stencils/ holds the stencil files the stencil index names, of
+                  their size and SHA-256, and no other (from the generator, run into the target folder, or from the folder it wrote, --stencils DIR), and
+                  the module as cargo built it (under the target folder, or --module FILE) holds no function of the modules that build the stencils
+                  outside the basic set
   deploy-check <BASE_URL> [<BASE_URL>]
                   after a deploy: for each site (the pages, then the app) fetch the start page, every file it loads and the pictures from BASE_URL with
                   `Accept-Encoding: br, gzip` (through curl), and say for each the status, Cache-Control, Content-Encoding and ETag, and whether a
                   second request with If-None-Match gets 304. Fails on a status that is not 200 (but for the 308 Pages sends `/x.html` to `/x` with,
                   which it follows once) and on a wrong Cache-Control (a file named by its
                   hash must be immutable for a year, any other must not be kept; for the app's site also the proof at /.well-known/mcp-registry-auth: 200, text/plain,
-                  a record); warns when a .wasm part or another text file comes back
+                  a record, the smallest stencil file of this tree's stencil index at /stencils/<name>: 200, kept for a year, of the index's size and SHA-256, and a stencil
+                  file no release has: 404);
+                  warns when a .wasm part or another text file comes back
                   uncompressed, or has no ETag. BASE_URL is https://host, or http://host:port for a server of your own
   web-dpr [DIR]   the built web app (DIR, or dist/app from `site --web`) in a headless Chrome or Chromium (the program on the PATH, or CHROME; extra
                   arguments in CHROME_ARGS) at device scale factors of 1, 1.5, 2 and 3, a phone-sized page at 3, and a running app that is resized: serves
@@ -105,9 +114,29 @@ commands:
   wasm            cargo clippy -D warnings --target wasm32-unknown-unknown for the crates of layer 5 or lower, ui-egui
                   and the web app (\"nothing to check\" until they exist)
   stats [--exact] count tests and lines per crate (--exact: ask the test harness via `-- --list`)
+  stencils [--out <DIR> | --check]
+                  make the pre-built stencil files (one .diacraft-stencil for each built-in stencil outside the basic ones, and files.tsv, their table) and
+                  the stencil index, by running apps/diacraft-stencil-gen: into <target>/stencils, with a copy beside each built diacraft, and the committed
+                  index (crates/engine/stencil-index) made what the run wrote; or into DIR, the index in DIR/index. Run it after a change of a stencil's masters
+                  or of the version, and to resolve a merge conflict in the index. --check makes them twice and fails when a file differs between the runs or
+                  when the committed index is not what they wrote, naming each stale stencil
+  previews [--check]
+                  draw the pictures of the templates on the New screen from their recipes (crates/engine/src/template/previews.txt), by running
+                  apps/diacraft-stencil-gen previews: each recipe made a drawing of its template with the template's own masters, drawn by DiaCraft's renderer
+                  with no words, into crates/ui-egui/previews/<template>.png (a palette PNG at the tile's size and at twice it), the pictures no recipe draws
+                  taken away, and the table the window reads them from (crates/ui-egui/src/template_previews/table.rs) written; refuses when the pictures pass
+                  600,000 bytes together. Run it after a change of a recipe. --check writes nothing and fails, naming each, on a picture that is missing or
+                  stale (within a shade), one no recipe draws, a table that is not the recipes' and pictures past the cap
   version [set X.Y.Z[-pre]]
                   print the workspace version, or set it (Cargo.toml and Cargo.lock)
 ";
+
+/// `cargo xtask help <rest>`, with the website's own way of finishing a page (`site::finisher`).
+fn help_command(rest: &[&str]) -> Result<(), String> {
+    let root = root();
+    let finish = site::finisher(&root)?;
+    help::run(&root, rest, &*finish)
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -132,8 +161,10 @@ fn main() -> ExitCode {
         Some("parity") => cmd_parity(&rest),
         Some("wasm") => report("wasm", cmd_wasm()),
         Some("stats") => cmd_stats(&rest),
+        Some("stencils") => stencils::run(&rest),
+        Some("previews") => previews::run(&rest),
         Some("version") => version::run(&root(), &rest),
-        Some("help") if !rest.is_empty() => help::run(&root(), &rest),
+        Some("help") if !rest.is_empty() => help_command(&rest),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
             Ok(())
@@ -269,12 +300,14 @@ fn cmd_ci() -> Result<(), String> {
         ("assets", Box::new(|| assets::run(&root()).map(|()| Outcome::Ok))),
         ("brands", Box::new(|| brands::run(&root()).map(|()| Outcome::Ok))),
         ("docs", Box::new(|| docs_check::run(&root()).map(|()| Outcome::Ok))),
-        ("help check", Box::new(|| help::check::run(&root()).map(|()| Outcome::Ok))),
+        ("help check", Box::new(|| help_command(&["check"]).map(|()| Outcome::Ok))),
         ("site", Box::new(|| site::run(&root().join("site"), &[]).map(|()| Outcome::Ok))),
         ("deny", Box::new(deny::run)),
         ("licenses --check", Box::new(|| licenses::run(&root(), &["--check"]).map(|()| Outcome::Ok))),
         ("parity --check", Box::new(|| parity::check(&root()))),
         ("layers", Box::new(|| cmd_layers().map(|()| Outcome::Ok))),
+        ("stencils --check", Box::new(|| stencils::run(&["--check"]).map(|()| Outcome::Ok))),
+        ("previews --check", Box::new(|| previews::run(&["--check"]).map(|()| Outcome::Ok))),
         ("wasm", Box::new(cmd_wasm)),
     ];
     let (text, result) = run_steps(&steps);

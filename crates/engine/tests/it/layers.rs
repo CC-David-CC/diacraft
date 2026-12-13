@@ -115,6 +115,21 @@ fn a_name_that_cannot_be_a_layers_is_refused_in_words_and_nothing_changes() {
     assert_eq!(snapshot(&s), before, "a refusal changes nothing, not even the history");
 }
 
+/// What the window's New Layer dialog asks before it keeps a name in its draft: the engine's own rules against the names the layers would have.
+#[test]
+fn a_new_layers_name_is_checked_against_the_names_taken_as_layer_add_checks_it() {
+    use diacraft_engine::draw::layers::check_new_name;
+    assert_eq!(check_new_name("  Notes ", ["Old"]).map_err(|p| p.message), Ok("Notes".to_owned()), "the ends are trimmed");
+    assert_eq!(check_new_name("old", ["Old"]).map_err(|p| p.message), Ok("old".to_owned()), "names differ by their case, as layer.add says");
+    let long = "x".repeat(300);
+    for (name, why) in
+        [("", "empty"), ("   ", "empty"), (" Old ", "already"), ("a\u{1}b", "control"), ("layout", "reserves"), (long.as_str(), "long")]
+    {
+        let refused = check_new_name(name, ["Old", "Guides"]).map_err(|p| p.message);
+        assert!(refused.as_ref().is_err_and(|m| m.contains(why)), "{name:?}: {refused:?}");
+    }
+}
+
 #[test]
 fn adding_a_layer_is_one_undo_step() {
     let mut s = blank_session();

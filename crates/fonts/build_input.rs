@@ -153,6 +153,21 @@ pub fn render(faces: &[(Row, PathBuf)]) -> String {
     src
 }
 
+/// The handwriting face DiaCraft carries, relative to the crate's folder: the upstream file,
+/// unchanged, with its `OFL.txt` beside it.
+pub const HANDWRITING_FILE: &str = "faces/handwriting/Caveat-Regular.ttf";
+
+/// The Rust source of `HANDWRITING_FACE`: the face's bytes on a desktop build, and none on `wasm32`, whose module does not carry the
+/// face, so that the web build stays small (the browser fetches it).
+pub fn handwriting(wasm: bool) -> String {
+    if wasm {
+        return "pub(crate) static HANDWRITING_FACE: Option<&[u8]> = None;\n".to_owned();
+    }
+    format!(
+        "pub(crate) static HANDWRITING_FACE: Option<&[u8]> = Some(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{HANDWRITING_FILE}\")));\n"
+    )
+}
+
 /// Everything the build script does with `CRAFT_FONTS_DIR`, apart from writing the file: the source to write and the warnings
 /// to print. `dir` is `None` when the variable is unset (an empty list, no warning), and `wasm` leaves the list empty, to keep
 /// the web build small (the browser shell may supply faces another way).

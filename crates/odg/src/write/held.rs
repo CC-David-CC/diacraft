@@ -186,6 +186,21 @@ pub(crate) fn graphic_ops_of(sheet: &diacraft_doc::Sheet, values: &[Held], ops: 
     ops.extend(held);
 }
 
+/// Whether the cells an extrusion is made from are as they were when the reader read the `draw:extrusion` of the shape's geometry element: `None` for a shape whose element said none.
+pub(crate) fn extrusion_as_read(shape: &Shape) -> Option<bool> {
+    let slot = shape.ext.get()?;
+    let entry = slot.odf.held.iter().find(|h| h.group == HeldGroup::Geometry && h.attrs.get(crate::read::EXTRUSION_HELD).is_some())?;
+    Some(entry.stamp == Value::Extrusion.stamp(&shape.sheet))
+}
+
+/// Whether the shadow of `shape`, whose cells are `sheet`'s, is written from what its file said of it: a held value of the shadow whose stamp the cells still match.
+pub(crate) fn shadow_held(shape: &Shape, sheet: &diacraft_doc::Sheet) -> bool {
+    shape
+        .ext
+        .get()
+        .is_some_and(|slot| slot.odf.held.iter().any(|entry| value_of(entry) == Some(Value::Shadow) && entry.stamp == Value::Shadow.stamp(sheet)))
+}
+
 /// The `draw:enhanced-geometry` element a custom shape kept, **when it is still the shape's outline**: the value of the geometry group that holds nothing but a stamp
 /// ([`HeldValue::EnhancedGeometry`], whose element stays in the shape's kept markup), with the stamp of the `Geometry` sections and the equations' rows the reader set it with
 /// still the cells' now. `None` for a shape that holds none, and for one whose outline was edited (a save then writes the outline again from the rows, as for a new shape). **The

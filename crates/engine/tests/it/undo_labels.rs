@@ -394,15 +394,24 @@ fn shape_data_comments_swimlanes_pictures_and_links_take_the_references_names() 
 }
 
 #[test]
-fn a_swimlane_inserted_or_dropped_on_a_lane_is_insert_swimlane_and_the_other_swimlane_drops_keep_theirs() {
+fn a_swimlane_or_a_pool_dropped_on_a_page_is_drop_on_page_and_one_dropped_on_a_lane_is_insert_swimlane() {
+    // The first Swimlane, Swimlane (vertical) or BPMN Pool on a page with no lanes is the reference's "Drop On Page"; a Swimlane dropped on a lane is "Insert Swimlane".
     let mut s = blank_session();
-    // On a page with no lanes the Swimlane makes a whole flowchart: it keeps its name.
     run(&mut s, "shape.drop", json!({"master": "xfunc.swimlane", "page": 1, "x": 5.0, "y": 6.0}));
-    assert_eq!(last(&s), "Drop swimlane");
+    assert_eq!(last(&s), "Drop On Page", "the first Swimlane makes a whole flowchart");
     run(&mut s, "shape.drop", json!({"master": "xfunc.swimlane", "page": 1, "x": 5.0, "y": 6.0}));
     assert_eq!(last(&s), "Insert Swimlane", "dropped on a lane");
     run(&mut s, "swimlane.insert", json!({}));
     assert_eq!(last(&s), "Insert Swimlane");
+    check_session(&s).unwrap();
+    let mut s = blank_session();
+    run(&mut s, "shape.drop", json!({"master": "xfunc.swimlane-vertical", "page": 1, "x": 5.0, "y": 6.0}));
+    assert_eq!(last(&s), "Drop On Page", "the first Swimlane (vertical)");
+    check_session(&s).unwrap();
+    let mut s = blank_session();
+    run(&mut s, "stencil.open", json!({"id": "bpmn"}));
+    run(&mut s, "shape.drop", json!({"master": "bpmn.pool", "page": 1, "x": 5.0, "y": 6.0}));
+    assert_eq!(last(&s), "Drop On Page", "the first BPMN Pool");
     check_session(&s).unwrap();
 }
 

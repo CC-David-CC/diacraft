@@ -275,6 +275,17 @@ fn font_tab_size_from_the_list_position_and_transparency() {
     assert!(!near(held_number(&w, id, Some("Character"), 0, "Size"), 24.0 / 72.0));
 }
 
+/// With the find box empty the Language list holds every language a person can pick, none left out.
+#[test]
+fn the_language_list_holds_every_language() {
+    let (mut w, _) = window_with_text();
+    open(&mut w, "Font");
+    click_on(&mut w, "textdialog.language");
+    let all = diacraft_engine::doc::lang::known();
+    let missing: Vec<&&str> = all.iter().filter(|tag| w.state().element(&format!("textdialog.language.item.{tag}")).is_none()).collect();
+    assert!(missing.is_empty(), "{} of {} not listed: {missing:?}", missing.len(), all.len());
+}
+
 #[test]
 fn font_tab_case_and_language() {
     let (mut w, id) = window_with_text();

@@ -51,8 +51,11 @@ After each save or export of a diagram, inside a picture or not, a card over the
 ## What the file keeps {#kept}
 
 - A shape locked against moving, resizing, turning, deleting or text editing keeps that lock, and a shape whose aspect ratio is locked keeps it. Connectors keep these locks too.
-- Text that is not in the middle of its shape, such as the text of a Basic Ellipse, keeps its place: the file holds it as margins. A text turned against its shape is placed in the shape, and the card says so.
+- Text that is not in the middle of its shape, such as the text of a Basic Ellipse, keeps its place: the file holds it as margins. Text that stands above, below, left or right of its shape, such as the note of the second flowchart annotation, is saved as the label position the file type has, and stays there when you open the file again. A text turned against its shape is placed in the shape, and the card says so.
+- A shape that opened from a shape library of the diagram and that DiaCraft draws with its own shape is saved with the data it holds, the data the file gave it and the data you filled in. The fields DiaCraft's shape brings with it are not written, so a diagram that you open and save gains no data.
 - A connector end glued to another connector or to a line is written as glue to it. One that floats at the middle of a connector floats there again.
+- A connector text that is turned is written as a label of its own on the connector, at the angle you see. A field in such a label opens again as plain text.
+- The other labels that an opened diagram had on a connector are written as labels of that connector, so they still move with it. A fill or a line you gave such a label stays as a coloured box with a border round its words. A label you moved away on its own is saved as a shape of its own.
 - A connector with a route too long to write is saved straight or shortened, and the card says so.
 
 ## Open the file again {#again}

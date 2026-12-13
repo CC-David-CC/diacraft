@@ -191,6 +191,21 @@ fn a_linear_gradient_of_emf_plus_runs_from_one_colour_to_the_other() {
 }
 
 #[test]
+fn a_path_gradient_is_centred_in_its_rectangle_even_when_the_file_names_a_corner() {
+    // Light in the middle of the rectangle, dark along its edges, whatever point the centre field holds.
+    for centre in [[20.0, 10.0], [40.0, 20.0]] {
+        let pic = draw_meta(path_gradient_rect(centre));
+        assert!(pic.r.skipped.is_empty(), "{centre:?}: {:?}", pic.r.skipped);
+        assert!(is(&pic, 40.0, 20.0, (0x30, 0xC0, 0x30)), "{centre:?}: light in the middle, not {:?}", pic.at(at(40.0, 20.0).0, at(40.0, 20.0).1));
+        for (u, v) in [(40.0, 10.5), (40.0, 29.5), (20.5, 20.0), (59.5, 20.0), (20.5, 10.5), (59.5, 29.5)] {
+            let (x, y) = at(u, v);
+            assert!(is(&pic, u, v, (0x08, 0x1F, 0x0E)), "{centre:?}: dark at the edge ({u}, {v}), not {:?}", pic.at(x, y));
+        }
+        assert!(blank(&pic, 10.0, 20.0) && blank(&pic, 40.0, 5.0), "{centre:?}: nothing outside the rectangle");
+    }
+}
+
+#[test]
 fn a_pen_of_emf_plus_strokes_a_path_object() {
     // A path of two lines drawn with a pen of width 4 in blue (DrawPath).
     let mut path = u32s(&[0xDBC0_1002, 3, 0]);

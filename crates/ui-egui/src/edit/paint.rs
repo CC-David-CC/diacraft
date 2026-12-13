@@ -285,6 +285,8 @@ impl DiacraftApp {
         self.paint_auto(painter, t, cx);
         // The markers of the comments of the page (`comments_ui.rs`); they are the window's, over the picture, and no part of what a print or an export draws.
         self.paint_comment_markers(painter, t, cx);
+        // The outlines of Compare Drawings' changes (`compare_ui.rs`): the window's too, and shown only while the Compare pane is open.
+        self.paint_compare_marks(painter, t, cx);
         let net = self.ui.edit.gesture.as_ref().filter(|g| matches!(g.mode, Mode::Marquee { .. }) && g.now != g.origin);
         if let Some(gesture) = net.filter(|_| self.ui.edit.scene.as_ref().is_some_and(|s| s.page == cx.page)) {
             select_look::paint_net(painter, t, cx, gesture);
@@ -337,7 +339,8 @@ impl DiacraftApp {
         if let Some(gesture) = moving {
             self.paint_gesture(painter, t, cx, scene, gesture);
         }
-        // The ends of the path a drawing tool goes on from (`draw.rs`).
+        // The vertices and the middle of each segment of the shape the Pencil is on (`points.rs`), and over them the ends of the path a drawing tool goes on from (`draw.rs`).
+        self.paint_vertex_marks(painter, t, cx);
         self.paint_selected_vertices(painter, t, cx);
         self.paint_pending(painter, t, cx);
     }
@@ -384,9 +387,7 @@ impl DiacraftApp {
         }
         if let Some((.., at)) = lit {
             crate::work::count(|w| w.points_marked += 1);
-            let at = cx.screen_at(at);
-            painter.circle_filled(at, POINT_HIGHLIGHT + 4.0, t.glue_halo);
-            painter.circle(at, POINT_HIGHLIGHT, t.glue_on, Stroke::new(1.5, t.handle_fill));
+            paint_lit_point(painter, t, cx.screen_at(at));
         }
         if let Some(Target::Shape(id)) = focus
             && let Some(item) = scene.get(id)
@@ -419,10 +420,14 @@ impl DiacraftApp {
                 // Where Members and Separators would join a classifier list (`list_place.rs`).
                 super::list_place::paint_places(painter, t, cx, &gesture.landing.places);
             }
-            Mode::Guide { axis, at, held, .. } => {
+            Mode::Guide { held, .. } | Mode::GuidePoint { held, .. } => {
                 // The guide is drawn where it goes by `paint_guides`; the shapes glued to it go with it.
-                let Some(to) = gesture.landing.guide_at else { return };
-                let (dx, dy) = if *axis == Axis::X { (to - at, 0.0) } else { (0.0, to - at) };
+                let by = match &gesture.mode {
+                    Mode::Guide { axis, at, .. } => gesture.landing.guide_at.map(|to| if *axis == Axis::X { (to - at, 0.0) } else { (0.0, to - at) }),
+                    Mode::GuidePoint { at, .. } => gesture.landing.guide_point.map(|to| (to.0 - at.0, to.1 - at.1)),
+                    _ => None,
+                };
+                let Some((dx, dy)) = by else { return };
                 for item in held.iter().filter_map(|id| scene.get(*id)) {
                     for path in preview_paths(item) {
                         let moved: Vec<P> = path.iter().map(|p| (p.0 + dx, p.1 + dy)).collect();
@@ -513,6 +518,7 @@ impl DiacraftApp {
             }
             Mode::BlockMove { .. } | Mode::BlockResize { .. } | Mode::BlockRotate { .. } => self.paint_block_gesture(painter, t, cx, gesture),
             Mode::Draw { .. } => self.paint_draw(painter, t, cx, gesture),
+            Mode::Points(_) => self.paint_points_gesture(painter, t, cx, gesture),
             Mode::TextBox { on: None } => self.paint_text_box_drag(painter, t, cx, gesture),
             Mode::TextBox { on: Some(_) } => {}
             Mode::Join { from } => self.paint_join(painter, t, cx, scene, *from, gesture),
@@ -555,6 +561,12 @@ impl DiacraftApp {
         }
         painter.circle(cx.screen_at(end), END_RADIUS, if free { t.glue_off } else { t.glue_on }, Stroke::new(1.5, t.edit_line));
     }
+}
+
+/// The mark of a connection point that a release would glue an end to.
+pub(super) fn paint_lit_point(painter: &Painter, t: &Tokens, at: Pos2) {
+    painter.circle_filled(at, POINT_HIGHLIGHT + 4.0, t.glue_halo);
+    painter.circle(at, POINT_HIGHLIGHT, t.glue_on, Stroke::new(1.5, t.handle_fill));
 }
 
 #[cfg(test)]

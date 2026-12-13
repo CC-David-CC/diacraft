@@ -79,11 +79,13 @@ fn assert_same_after_a_reopen(what: &str, a: &mut Session, name: &str) {
     b.pin_clock(Some(PINNED));
     run(&mut b, "file.open", json!({ "path": path }));
     if name.ends_with(".diacraft-template") {
-        // A template opens as a new drawing, whose creation date is the time it is made: the one field that differs.
+        // A template opens as a new drawing, whose creation date is the time it is made and which has no last save: the two fields that differ.
         let mut read = b.document().unwrap().clone();
         assert_eq!(read.props.created.as_deref(), Some(PINNED_ISO), "{what}");
+        assert_eq!(read.props.modified, None, "{what}");
         std::sync::Arc::make_mut(&mut read.props).created.clone_from(&a.document().unwrap().props.created);
-        assert!(a.document() == Some(&read), "{what}: the model read back is not the model saved, but for the creation date");
+        let read = crate::native_common::with_time_of(read, a.document().unwrap());
+        assert!(a.document() == Some(&read), "{what}: the model read back is not the model saved, but for the dates of a new drawing");
     } else {
         assert!(a.document() == b.document(), "{what}: the model read back is not the model saved");
     }
@@ -228,9 +230,8 @@ fn a_drawing_read_from_a_vsdx_file_saved_as_diacraft_and_reopened_is_saved_as_a_
     let mut t = Session::isolated();
     run(&mut t, "file.open", json!({ "path": dir.path("a.diacraft") }));
     run(&mut t, "file.save_as", json!({ "path": dir.path("b.vsdx") }));
+    crate::native_common::same_but_for_the_save_time(&original, &dir.read("b.vsdx"));
     let limits = diacraft_vsdx::Limits::default();
-    let same = diacraft_vsdx::compare_content(&original, &dir.read("b.vsdx"), &limits).unwrap();
-    assert!(same.same(), "the content of the VSDX file is what it was: {:?}", same.shown);
     let mut e = Session::isolated();
     run(&mut e, "file.open", json!({ "path": dir.path("a.diacraft") }));
     let first = e.document().unwrap().pages.get(0).unwrap().shapes.get(0).unwrap().id;
@@ -378,6 +379,8 @@ fn odg_to_diacraft_and_reopen_is_the_same_model() {
     let mut t = t;
     assert_eq!(status(&mut t)["format"], "diacraft");
     let after = t.document().cloned().expect("a drawing");
+    assert_eq!(after.props.modified.as_deref(), Some(PINNED_ISO), "the time of the save");
+    let before = crate::native_common::with_time_of(before, &after);
     assert!(before == after, "the drawing is the same model after the trip");
     // The same after the encoding: each word is in the package's parts.
     let file = dir.read("a.diacraft");
@@ -684,7 +687,11 @@ fn the_content_stamp_is_kept_through_diacraft() {
     let stamp: Stamp = v.content_stamp().expect("a drawing read from a VSDX file is stamped when it is read");
     assert_eq!(v.content_unchanged(), Some(true));
     run(&mut v, "file.save_as", json!({ "path": dir.path("x.diacraft") }));
-    assert_eq!(v.content_stamp(), Some(stamp), "a Save As does not move the stamp");
+    // The save gives the drawing its time, which the stamp covers: the stamp is taken again, and the drawing is still the one the foreign file held.
+    let read_as = stamp;
+    let stamp: Stamp = v.content_stamp().expect("stamped");
+    assert_ne!(stamp, read_as);
+    assert_eq!(v.content_unchanged(), Some(true));
     // The file says it.
     let (_, read) = diacraft_native::read(&dir.read("x.diacraft"), &diacraft_native::Limits::default()).unwrap();
     assert_eq!(read.state.content_stamp, Some(stamp));

@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
 use crate::format::OnView;
+use crate::help::ScreenTips as _;
 use crate::ribbon::controls::{Cx, chosen};
 use crate::theme::{self, Tokens, size};
 use crate::widgets;
@@ -141,7 +142,7 @@ pub(crate) fn gallery_menu(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx) {
                         Stroke::new(1.0, t.input_border)
                     };
                     ui.painter().rect_stroke(rect, CornerRadius::same(3), ring, StrokeKind::Inside);
-                    resp.clone().on_hover_text(if enabled { tile.name.to_owned() } else { format!("{} (nothing to lay out)", tile.name) });
+                    resp.clone().menu_tip(if enabled { tile.name.to_owned() } else { format!("{} (nothing to lay out)", tile.name) });
                     app.note(format!("menu.relayout.{}", tile_key(tile)), rect, enabled);
                     if resp.clicked() && enabled {
                         let mut params = json!({"style": tile.style});
@@ -235,6 +236,26 @@ impl DiacraftApp {
         }
         self.commit_pending_text();
         let answer = self.execute("shape.move_off_page_breaks", &params)?;
+        self.relayout_notice(&answer);
+        Ok(())
+    }
+
+    /// `arrange.rotate_diagram`: `shape.rotate_diagram` of the selection, or of every joined set of the page when nothing is selected. The selection stays as it is.
+    pub(crate) fn window_rotate_diagram(&mut self, how: &str) -> diacraft_engine::Result<()> {
+        let (page, ids) = self.window_scope().ok_or_else(|| diacraft_engine::EngineError::BadParams {
+            cmd: "arrange.rotate_diagram".to_owned(),
+            msg: "no document open".to_owned(),
+        })?;
+        let mut params = json!({"page": page, "how": how});
+        if let (Some(map), Some(ids)) = (params.as_object_mut(), &ids) {
+            map.insert("ids".to_owned(), json!(ids));
+        }
+        self.commit_pending_text();
+        let before = self.session.revision();
+        let answer = self.execute("shape.rotate_diagram", &params)?;
+        if self.session.revision() != before {
+            self.keep_preview(page, ids.as_deref().unwrap_or(&[]));
+        }
         self.relayout_notice(&answer);
         Ok(())
     }
@@ -559,6 +580,7 @@ impl DiacraftApp {
                 ui.add_space(4.0);
             }
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "relayout", None);
                 for (label, key) in [("OK", "relayout.ok"), ("Cancel", "relayout.cancel"), ("Apply", "relayout.apply")] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));
@@ -641,6 +663,7 @@ impl DiacraftApp {
                 ui.add_space(4.0);
             }
             ui.horizontal(|ui| {
+                crate::widgets::dialog_help(ui, "spacing", None);
                 for (label, key, primary) in [("OK", "spacing.ok", true), ("Cancel", "spacing.cancel", false)] {
                     let b = ui.add(egui::Button::new(RichText::new(label).font(theme::font(size::LABEL))).min_size(vec2(84.0, 26.0)));
                     seen.push((key.to_owned(), b.rect, true));

@@ -4,6 +4,7 @@
 //! (`route.rs`) when a command has moved one of its ends and one of its ends is glued, whether DiaCraft made it or a file did. A connector made
 //! by DiaCraft (it has `User.DiaCraftRoute`) is also routed when the command is about it (`connector.add`, `connector.reconnect`), whatever moved.
 //! The rows a reroute writes replace the connector's `Geometry` section 0 rows and nothing else of the connector but its label (`label.rs`).
+//! A drawn line is no connector and is not routed (`pen/oned.rs`), unless a command forces it.
 //!
 //! **When a route is fixed** (the connector's ends still follow what they are glued to, by their formulas, and the route follows its ends square, below):
 //!
@@ -42,10 +43,11 @@ use diacraft_doc::{CellAddr, CellEdit, Document, ShapeRef, SheetRef, Value};
 
 use super::Problem;
 use super::connectors::{EndFacts, TO_PART_BASE};
-use super::glue::{WHOLE_SHAPE, exit_at_among};
+use super::glue::{WHOLE_SHAPE, exit_at_among, point_way};
 use super::hand::{self, Followed, MAX_HAND_POINTS, base_route_within, follow_ends};
+use super::pen::oned::keeps_its_path;
 use super::read::{GluedPoints, Reader};
-use super::route::{Dir, P};
+use super::route::P;
 use super::route_clear;
 use super::scan::{Located, scan};
 use super::style::{PathStyle, path_style};
@@ -280,22 +282,25 @@ impl EndIndex {
     }
 
     /// What the test or the route needs of an end at `at`, the other end being at `other`: the direction of the connection point it is glued to, through the shape's
-    /// turns, flips and groups and snapped to an axis; an end glued to the whole of a shape (`ToPart` 3) leaves by the point of the shape it is at
-    /// ([`exit_at_among`]); and the box of the shape it is glued to, in the frame of the connector's parent.
+    /// turns, flips and groups and snapped to an axis, and whether that point faces no way and stands on its box; an end glued to the whole of a shape (`ToPart` 3)
+    /// leaves by the point of the shape it is at ([`exit_at_among`]), and is not glued to a point; and the box of the shape it is glued to, in the frame of the
+    /// connector's parent.
     fn facts(&mut self, reader: &Reader<'_>, located: &Located, connector: &ShapeRef, glued: Option<Glued>, at: P, other: P) -> EndFacts {
-        let none = EndFacts { dir: None, quad: None };
+        let none = EndFacts { dir: None, outline_point: false, quad: None };
         let Some(glued) = glued else { return none };
         let Some(target) = located.get(&glued.to) else { return none };
-        let dir = match glued.part {
+        let (dir, outline_point) = match glued.part {
             Some(part) if part >= TO_PART_BASE => {
                 let index = part - TO_PART_BASE;
-                self.points.points(reader, glued.to, target).iter().find(|p| p.index == index).and_then(|p| Dir::from_vector(p.dir_x, p.dir_y))
+                let points = self.points.points(reader, glued.to, target);
+                let way = points.iter().find(|p| p.index == index).and_then(|p| point_way(reader, target, p, other));
+                (way.map(|w| w.dir), way.is_some_and(|w| w.from_outline))
             }
-            Some(WHOLE_SHAPE) => exit_at_among(reader, target, self.points.points(reader, glued.to, target), at, other),
-            _ => None,
+            Some(WHOLE_SHAPE) => (exit_at_among(reader, target, self.points.points(reader, glued.to, target), at, other), false),
+            _ => (None, false),
         };
         let quad = reader.corners(target).map(|corner| reader.point_from_page(connector, corner));
-        EndFacts { dir, quad: Some(quad) }
+        EndFacts { dir, outline_point, quad: Some(quad) }
     }
 }
 
@@ -451,12 +456,16 @@ pub(crate) fn connectors_to_route(
         {
             continue;
         }
-        let sheet = SheetRef::Shape(at);
+        let sheet = SheetRef::Shape(at.clone());
         if !reader.is_one_d(&sheet) {
             continue;
         }
         if forced.contains(id) {
             routed.push(*id);
+            continue;
+        }
+        // **A drawn line is not routed**, glued or not: its path follows its ends by its own formulas.
+        if keeps_its_path(&reader, &at) {
             continue;
         }
         let subject = subjects.contains(id);

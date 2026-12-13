@@ -838,12 +838,16 @@ fn parse_linear_gradient(b: Bytes, d: usize) -> Option<(Brush, usize)> {
     Some((Brush::Linear { rect, stops, transform: if transform.is_usable() { transform } else { Xf::IDENTITY } }, at))
 }
 
-/// A path gradient is played as a radial one: the centre colour at the centre point and the first surrounding colour at the boundary's
-/// extent (project rule: R23 counts path gradients in 2,648 parts, and a radial fill is the nearest a target draws).
+/// A path gradient is played as a radial one: the centre colour at the middle of the boundary's box and the first surrounding colour at
+/// the box's edges (project rule: R23 counts path gradients in 2,648 parts, and a radial fill is the nearest a target draws).
+///
+/// The centre is the middle of the box whatever point the centre field holds: a file can hold a corner of the boundary,
+/// and the picture must still be light in the middle of its shape. The box is that of the boundary's stored points, a Bézier's control
+/// points included, as for the radii. The field is used only when the boundary has no finite point, and so no middle.
 fn parse_path_gradient(b: Bytes, d: usize, limit: u64) -> Option<(Brush, usize)> {
     let flags = b.u32(d)?;
     let center_color = argb(b.u32(d + 8)?);
-    let center = [b.f64_f32(d + 12)?, b.f64_f32(d + 16)?];
+    let stored = [b.f64_f32(d + 12)?, b.f64_f32(d + 16)?];
     let n = b.count(d + 20)?;
     if n == 0 || n > 4096 || d.checked_add(24)?.checked_add(n.checked_mul(4)?)? > b.len() {
         return None;
@@ -890,6 +894,8 @@ fn parse_path_gradient(b: Bytes, d: usize, limit: u64) -> Option<(Brush, usize)>
     };
     let radii = [((hi[0] - lo[0]) / 2.0).max(1e-3), ((hi[1] - lo[1]) / 2.0).max(1e-3)];
     let radii = if radii.iter().all(|r| r.is_finite()) { radii } else { [1.0, 1.0] };
+    let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let center = if middle.iter().all(|v| v.is_finite()) { middle } else { stored };
     // The boundary's colour is the end of the ramp and the centre's the start.
     Some((
         Brush::Path {
@@ -1177,23 +1183,47 @@ fn known_image(data: &[u8]) -> Result<Meta, &'static str> {
     }
 }
 
-/// A bitmap of raw pixels in one of the four formats files use: 32 bits with alpha, with premultiplied alpha, without, and 24 bits.
-fn raw_bitmap(w: i32, h: i32, stride: i32, format: u32, data: &[u8], cv: &mut Canvas) -> Result<Meta, &'static str> {
-    let (w, h) = (u32::try_from(w).map_err(|_| "a bitmap of no size")?, u32::try_from(h).map_err(|_| "a bitmap of no size")?);
-    let stride = usize::try_from(stride).map_err(|_| "a bottom-up bitmap")?;
+/// Where the pixels of a raw bitmap lie, as the guard of [`raw_bitmap`] finds them.
+#[derive(Clone, Copy, Debug)]
+struct RawLayout {
+    w: u32,
+    h: u32,
+    /// `w` and `h` as sizes.
+    width: usize,
+    rows: usize,
+    /// The bytes of a pixel.
+    bytes: usize,
+    /// The bytes from the start of a row to the start of the next.
+    stride: usize,
+}
+
+/// The guard of [`raw_bitmap`] over `len` bytes of pixels: where they lie, or why they cannot be read and whether that is the size cap.
+fn raw_layout(w: i32, h: i32, stride: i32, format: u32, len: usize) -> Result<RawLayout, (&'static str, bool)> {
+    let (w, h) = (u32::try_from(w).map_err(|_| ("a bitmap of no size", false))?, u32::try_from(h).map_err(|_| ("a bitmap of no size", false))?);
+    let stride = usize::try_from(stride).map_err(|_| ("a bottom-up bitmap", false))?;
     if w == 0 || h == 0 || w > MAX_BITMAP_SIDE || h > MAX_BITMAP_SIDE || u64::from(w) * u64::from(h) > MAX_BITMAP_PIXELS {
-        cv.budget.note_cap("bitmap size");
-        return Err("a bitmap past the size cap");
+        return Err(("a bitmap past the size cap", true));
     }
     let bytes = match format {
         0x0026_200A | 0x000E_200B | 0x0002_2009 => 4usize,
         0x0002_1808 => 3,
-        _ => return Err("a bitmap of a pixel format this crate does not read"),
+        _ => return Err(("a bitmap of a pixel format this crate does not read", false)),
     };
     let (width, rows) = (w as usize, h as usize);
-    if stride < width * bytes || stride.checked_mul(rows).is_none_or(|n| n > data.len()) {
-        return Err("a bitmap whose pixels are not all there");
+    if stride < width * bytes || stride.checked_mul(rows).is_none_or(|n| n > len) {
+        return Err(("a bitmap whose pixels are not all there", false));
     }
+    Ok(RawLayout { w, h, width, rows, bytes, stride })
+}
+
+/// A bitmap of raw pixels in one of the four formats files use: 32 bits with alpha, with premultiplied alpha, without, and 24 bits.
+fn raw_bitmap(w: i32, h: i32, stride: i32, format: u32, data: &[u8], cv: &mut Canvas) -> Result<Meta, &'static str> {
+    let RawLayout { w, h, width, rows, bytes, stride } = raw_layout(w, h, stride, format, data.len()).map_err(|(why, cap)| {
+        if cap {
+            cv.budget.note_cap("bitmap size");
+        }
+        why
+    })?;
     if !cv.budget.pixels(u64::from(w) * u64::from(h)) {
         return Err("a bitmap past the size cap");
     }
@@ -1217,3 +1247,8 @@ fn raw_bitmap(w: i32, h: i32, stride: i32, format: u32, data: &[u8], cv: &mut Ca
     let _ = dib::SRCCOPY;
     Ok(Meta::Bitmap(Image::Rgba { width: w, height: h, data: Arc::new(rgba) }))
 }
+
+#[cfg(kani)]
+mod kani_k3;
+#[cfg(kani)]
+mod kani_k5;

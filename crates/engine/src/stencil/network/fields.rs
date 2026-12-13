@@ -60,6 +60,7 @@ pub(in crate::stencil) enum Groups {
     #[allow(dead_code, reason = "the backbones hold their spec's rows now; the group's tests read it")]
     Backbone,
     /// Equipment, network, computer and `Department`: a computer.
+    #[allow(dead_code, reason = "the computers hold their spec's rows; the group's tests read it")]
     Computer,
 }
 
@@ -145,11 +146,7 @@ macro_rules! device {
             static DATA: [FieldDef; GROUPS.count()] = fields::data::<{ GROUPS.count() }>($kind, GROUPS);
             static TEXT: [FieldText; 2] = fields::label($kind);
             static DRESS: Dress = Dress { $($over)* ..fields::device_dress(GROUPS, $kind, &DATA, &TEXT) };
-            #[allow(dead_code, reason = "a master that a later stencil replaces is hidden")]
             pub(super) static MORE: More = More { dress: Some(&DRESS), hidden: false, brings: &[] };
-            /// The same master hidden: one a later stencil replaces, kept for the drawings that hold it.
-            #[allow(dead_code, reason = "only the masters that a later stencil replaces are hidden")]
-            pub(super) static HIDDEN: More = More { dress: Some(&DRESS), hidden: true, brings: &[] };
         }
     };
 }

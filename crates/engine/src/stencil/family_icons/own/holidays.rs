@@ -2,11 +2,12 @@
 //! stroke style. Each is drawn new from the subject the spec names; nothing is traced.
 
 use crate::stencil::family_icons::art::Pen;
+use crate::stencil::maths::SameMaths;
 
 /// A point at `r` from (cx, cy) at `deg` degrees (0 to the right, 90 down).
 fn polar(cx: f64, cy: f64, r: f64, deg: f64) -> (f64, f64) {
     let a = deg.to_radians();
-    (cx + r * a.cos(), cy + r * a.sin())
+    (cx + r * a.same_cos(), cy + r * a.same_sin())
 }
 
 /// Rays about (cx, cy) from `r0` to `r1`, `n` of them, the first at `from` degrees.

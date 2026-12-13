@@ -60,8 +60,9 @@ struct Made {
     highest: u32,
 }
 
-/// Inserts `external` on `page` centred at `centre` (paper inches, [`external_centre`]). New ids are above `above`.
-pub(crate) fn insert(doc: &mut Document, page: u32, external: &External, centre: (f64, f64), above: u32) -> Result<Pasted, Problem> {
+/// Inserts `external` on `page` centred at `centre` (paper inches, [`external_centre`]). New ids are above `above`. A text box made of it follows the page's theme with `follow`
+/// (Apply Theme to New Shapes).
+pub(crate) fn insert(doc: &mut Document, page: u32, external: &External, centre: (f64, f64), above: u32, follow: bool) -> Result<Pasted, Problem> {
     super::require_page(doc, page)?;
     let mut made = Made { ids: Vec::new(), highest: above };
     match &external.content {
@@ -73,7 +74,7 @@ pub(crate) fn insert(doc: &mut Document, page: u32, external: &External, centre:
                 insert_picture(doc, page, &file.picture, (centre.0 + offset, centre.1 - offset), &mut made)?;
             }
         }
-        Content::Text(text) => insert_text(doc, page, text, centre, &mut made)?,
+        Content::Text(text) => insert_text(doc, page, text, centre, &mut made, follow)?,
         Content::Shapes(fragment) => return insert_shapes(doc, page, fragment, centre, &made, &external.notes),
     }
     let created = made.ids.len();
@@ -118,6 +119,7 @@ pub(crate) fn insert_link(
     at: Option<(f64, f64)>,
     steps: u32,
     above: u32,
+    follow: bool,
 ) -> Result<Pasted, Problem> {
     super::require_page(doc, page)?;
     let centre = match at {
@@ -125,20 +127,20 @@ pub(crate) fn insert_link(
         None => middle(doc, page, steps)?,
     };
     let mut made = Made { ids: Vec::new(), highest: above };
-    insert_text(doc, page, text, centre, &mut made)?;
+    insert_text(doc, page, text, centre, &mut made, follow)?;
     let link = LinkSpec { address: Some(address.to_owned()), description: Some(text.to_owned()), ..LinkSpec::default() };
     super::links::set_links(doc, page, made.highest, &[link])?;
     let created = made.ids.len();
     Ok(Pasted { ids: made.ids, created, highest: made.highest, notes: Vec::new() })
 }
 
-fn insert_text(doc: &mut Document, page: u32, text: &str, (x, y): (f64, f64), made: &mut Made) -> Result<(), Problem> {
+fn insert_text(doc: &mut Document, page: u32, text: &str, (x, y): (f64, f64), made: &mut Made, follow: bool) -> Result<(), Problem> {
     let setup = super::read_setup(doc, page)?;
     let k = setup.units_per_inch;
     let (width, height) = box_of(text, setup.width, setup.height);
-    let info = super::add_text_box_above(doc, page, (x * k, y * k), (width * k, height * k), text, made.highest)?;
+    let info = super::add_text_box_above(doc, page, (x * k, y * k), (width * k, height * k), text, made.highest, false)?;
     // As a text box the person draws (`text.box`).
-    crate::theme::follow_page_theme(doc, page, info.id)?;
+    crate::theme::new_shapes(doc, page, &[info.id], follow)?;
     super::layers::join_active(doc, page, info.id)?;
     super::fit_page(doc, page, &[info.id])?;
     made.highest = info.id;

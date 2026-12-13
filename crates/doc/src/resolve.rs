@@ -144,6 +144,16 @@ pub struct MasterStep {
     pub master: u32,
 }
 
+/// **The functions whose answer is the shape's and not the sheet's that holds the formula**: `THEMEVAL` reads the shape's scheme and Quick Style cells
+/// `DOCLASTSAVE` is the drawing's time in any cell and `CONTAINERSHEETREF` the
+/// shape's own containers. A value a master or a style saved beside one is not the shape's
+/// ([`Resolved::inherits_instance_cache`]), and nor is the value of a cell that reads such a cell ([`Resolved::inherits_formula_cache`], and `calc`'s
+/// `Evaluator::needs_working_out`). `THEMEVAL` stands first.
+///
+/// **`SHAPETEXT` is not one of them** (the owner's ruling of 2026-12-09 on how an opened file reads a container): an
+/// instance's cell that calls it keeps the value its file holds, its own row's or its master's cache, and is worked out on the instance when an edit changes the text.
+pub const INSTANCE_ANSWERED_CALLS: [&str; 3] = ["THEMEVAL", "DOCLASTSAVE", "CONTAINERSHEETREF"];
+
 /// The answer to a resolution. It says where things came from and leaves evaluating to `calc`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resolved<'a> {
@@ -173,6 +183,54 @@ impl Resolved<'_> {
     /// it reads a cell to draw or to show it, and not read it as holding the default of its kind.
     pub fn holds_unsaved_formula(&self) -> bool {
         self.value.cell.and_then(|c| c.value.as_ref()).is_none() && self.formula.cell.is_some_and(|c| matches!(c.formula, FormulaSlot::Local(_)))
+    }
+
+    /// Whether the value is **a cache of another sheet for a call that answers for this shape**: the shape holds no value of its own, the nearest one is a master's or a
+    /// style's, and the formula found calls one of [`INSTANCE_ANSWERED_CALLS`]. Such a value is what the sheet that holds the formula came to, with its own theme cells,
+    /// text and containers, and not what this shape does. The marker `Themed` is no cache: it is asked of the theme as it is read.
+    pub fn inherits_instance_cache(&self) -> bool {
+        self.inherits_formula_cache()
+            && self.formula.cell.is_some_and(|c| matches!(&c.formula, FormulaSlot::Local(f) if f.calls_any(&INSTANCE_ANSWERED_CALLS)))
+    }
+
+    /// Whether the value is **a cache of another sheet for a formula**: the shape holds no value of its own, the nearest one is a master's or a style's and is no marker,
+    /// and the formula found is a formula. Such a cell is worked out on the shape when the formula calls one of [`INSTANCE_ANSWERED_CALLS`]
+    /// ([`Resolved::inherits_instance_cache`]) or reads a cell that is ([`Resolved::answers_for_the_shape`], and `calc`'s `Evaluator::needs_working_out` for the chain).
+    /// This is the question that comes first and costs nothing: a cell that is no such cache is read as saved.
+    pub fn inherits_formula_cache(&self) -> bool {
+        matches!(self.on, SheetRef::Shape(_))
+            && self.value.source != Source::Local
+            && self.formula.cell.is_some_and(|c| matches!(c.formula, FormulaSlot::Local(_)))
+            && self.value.cell.and_then(|c| c.value.as_ref()).is_some_and(|v| !v.is_themed())
+    }
+
+    /// Whether the value is **a cache of a call that answers for the shape, other than `THEMEVAL`**: the cells a chain of readers starts from.
+    /// `THEMEVAL` answers only where the shape selects a theme ([`Resolved::cache_waits_for_a_theme`]) and starts no chain.
+    pub fn answers_for_the_shape(&self) -> bool {
+        self.inherits_instance_cache() && !self.cache_waits_for_a_theme()
+    }
+
+    /// Whether the cell holds **a value of its own** (the shape's, `Inh` or not): the last word on the cell until it is worked out, and the end of a chain of cells that follow
+    /// a call that answers for the shape.
+    pub fn holds_own_value(&self) -> bool {
+        self.value.source == Source::Local && self.value.cell.is_some_and(|c| c.value.is_some())
+    }
+
+    /// Of an inherited cache ([`Resolved::inherits_instance_cache`]): whether `THEMEVAL` is the only one of the listed functions its formula calls, which answers for a
+    /// shape only where the shape selects a theme (`calc`'s `Evaluator::evaluate_worked_out`).
+    pub fn cache_waits_for_a_theme(&self) -> bool {
+        self.formula.cell.is_some_and(|c| matches!(&c.formula, FormulaSlot::Local(f) if !f.calls_any(&INSTANCE_ANSWERED_CALLS[1..])))
+    }
+
+    /// **The first question of a reader of cells** that draws or shows them: whether the formula is worked out on [`Resolved::on`] in place of reading the saved value,
+    /// because there is none anywhere ([`Resolved::holds_unsaved_formula`]) or because it is another sheet's ([`Resolved::inherits_instance_cache`]). A formula that then
+    /// gives no value leaves an inherited cache as it was read, and a cell with no value to the reader's own rule ([`Resolver::root_standin`]).
+    ///
+    /// **It is the first question and not the only one:** a cell whose cache another sheet saved is worked out as well when it reads, through any chain of such cells, a cell
+    /// that calls a function that answers for the shape ([`Resolved::inherits_formula_cache`] says whether to ask; the question is `calc`'s `Evaluator::needs_working_out`,
+    /// which needs the formulas' references and the `doc` crate has no evaluator). A reader asks that one.
+    pub fn needs_working_out(&self) -> bool {
+        self.holds_unsaved_formula() || self.inherits_instance_cache()
     }
 
     /// Whether the cell follows the theme: its value is the marker `Themed`, or it holds **a call of `THEMEVAL` and no value** (a file that leaves the value out beside the call
@@ -685,6 +743,10 @@ impl<'a> Resolver<'a> {
         let Some(shape) = chain.last() else {
             return MasterLink::None;
         };
+        // A deleted-member marker names the member that is deleted: it stands for none, and takes nothing of it.
+        if shape.del {
+            return MasterLink::None;
+        }
         if let Some(master_id) = shape.master {
             // An instance: its master's one top-level shape. `MasterShape` is ignored beside `Master`.
             let Some(master) = self.master(master_id) else {
@@ -1396,9 +1458,9 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// Every shape of a master part by `ID`.
+/// Every shape of a master part by `ID`, a deleted-member marker apart.
 fn shape_paths(top: &ShapeList) -> ShapePaths {
-    map_shapes(top, |shape| (Visit::Descend, Some(shape.id)))
+    map_shapes(top, |shape| (Visit::Descend, (!shape.del).then_some(shape.id)))
 }
 
 /// The first member that stands for each master shape, in document order: a shape deleted (`Del`) and a shape with its own `Master` are

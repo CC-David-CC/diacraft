@@ -3,7 +3,7 @@
 //! **What is written.** A style says what it can for a program that draws it, and DiaCraft's data carries the exact cells, as it does for every cell the markup cannot say whole:
 //!
 //! * **A shadow**: `draw:shadow`, `-color`, `-opacity`, `-offset-x` and `-offset-y` are the cells' own (`stylemap`), which the reader gives back; the type 1 comes with a visible shadow
-//!   ([`display_of`] says so to the rebuild). The blur and the size are carried.
+//!   ([`display_of`] says so to the rebuild). The blur and the size are carried. **An inner shadow** ([`inner_shadow`]) is written hidden, since ODF has none, and its cells are carried.
 //! * **A hatch**: a pattern of 2 to 7, 13 to 16 and 19 to 23 is a `draw:hatch` of DiaCraft's own in `office:styles` ([`HatchKey`]: its name says the number and the colour of the
 //!   marks), named by `draw:fill-hatch-name`, over the ground of `draw:fill-color` (`draw:fill-hatch-solid`). The pattern, the marks and the ground are carried; the reader gives back the solid
 //!   stand-in, which [`Display`] tells the rebuild. A stipple (8 to 12, 17, 18 and 24) is drawn as one flat mixture of its two colours (`render`'s `pattern.rs`), and ODF has no such
@@ -21,8 +21,9 @@
 //! machinery that line ends use (`markers.rs`).
 
 use diacraft_doc::{Cell, SectionKey, Sheet, Value};
+use diacraft_sort::SharedSort as _;
 
-use super::stylemap::{Op, Val};
+use super::stylemap::{CellVal, Op, Val};
 use crate::ext::native::Display;
 use crate::read::names::Ns;
 
@@ -30,7 +31,7 @@ use crate::read::names::Ns;
 pub(crate) const MOST_STOPS: usize = 10;
 
 /// The prefix of DiaCraft's own gradient names.
-pub(crate) const GRADIENT_PREFIX: &str = "DiaCraft_20_gradient_20_";
+pub(crate) const GRADIENT_PREFIX: &str = diacraft_doc::OWN_GRADIENT_PREFIX;
 /// The prefix of DiaCraft's own hatch names.
 pub(crate) const HATCH_PREFIX: &str = "DiaCraft_20_hatch_20_";
 
@@ -303,7 +304,7 @@ impl GradientKey {
         }
         // The stops in the order of their offsets: from the start, which is the last of the ramp for a layout with a centre.
         let mut offsets: Vec<(u32, u32)> = ramp.iter().map(|(at, rgb)| (if centre.is_none() { *at } else { 1000 - *at }, *rgb)).collect();
-        offsets.sort_by_key(|(offset, _)| *offset);
+        offsets.shared_sort_by_key(|(offset, _)| *offset);
         // The declaration of the extension goes on the element, whatever the root binds.
         let mut text = open.replacen(&format!("<{draw}:gradient"), &format!("<{draw}:gradient xmlns:loext=\"{LOEXT_URI}\""), 1);
         text.push('>');
@@ -320,24 +321,24 @@ impl GradientKey {
 }
 
 /// The lines of a hatch: `draw:style`, the direction of its lines in degrees counterclockwise from the right (`draw:rotation`), and the distance between lines in inches
-/// (`render`'s `pattern.rs` draws the same number's lines this far apart, across the lines).
+/// (`render`'s `pattern.rs` draws the same number's lines this far apart, across the lines: in a cell of 6 points).
 pub(crate) fn hatch_form(pattern: u8) -> Option<(&'static str, u16, &'static str)> {
     Some(match pattern {
-        2 => ("single", 45, "0.1in"),
-        3 => ("double", 0, "0.1in"),
-        4 => ("double", 45, "0.1in"),
-        5 => ("single", 135, "0.1in"),
-        6 => ("single", 0, "0.1in"),
-        7 => ("single", 90, "0.1in"),
-        13 => ("single", 0, "0.06in"),
-        14 => ("single", 90, "0.06in"),
-        15 => ("single", 135, "0.06in"),
-        16 => ("single", 45, "0.06in"),
-        19 => ("single", 0, "0.04in"),
-        20 => ("single", 90, "0.04in"),
-        21 => ("single", 135, "0.04in"),
-        22 => ("single", 45, "0.04in"),
-        23 => ("double", 0, "0.04in"),
+        2 => ("single", 45, "0.058926in"),
+        3 => ("double", 0, "0.083333in"),
+        4 => ("double", 45, "0.058926in"),
+        5 => ("single", 135, "0.058926in"),
+        6 => ("single", 0, "0.083333in"),
+        7 => ("single", 90, "0.083333in"),
+        13 => ("single", 0, "0.041667in"),
+        14 => ("single", 90, "0.041667in"),
+        15 => ("single", 135, "0.029463in"),
+        16 => ("single", 45, "0.029463in"),
+        19 => ("single", 0, "0.041667in"),
+        20 => ("single", 90, "0.041667in"),
+        21 => ("single", 135, "0.029463in"),
+        22 => ("single", 45, "0.029463in"),
+        23 => ("double", 0, "0.041667in"),
         _ => return None,
     })
 }
@@ -458,9 +459,20 @@ fn constant_colour(cell: Option<&Cell>) -> Option<u32> {
     rgb_of(cell.value.as_ref()?.text())
 }
 
+/// **Where a linear gradient of `FillGradientAngle` `a` is written for a shape's frame `w` by `h`**, so that a program whose bands are square to the angle and run from corner to corner
+/// (`draw:style="linear"`) draws DiaCraft's unit box: the angle `a' = atan2(w sin a, h cos a)`, which is `a` itself for a frame of no positive size, and the number `S = |cos a| + |sin a|`
+/// of times the places move toward the middle (a place `p` is written at `0.5 + (p - 0.5) / S`). At 0, 90, 180 and 270 degrees `a'` is `a` and `S` is 1.
+pub(crate) fn box_layout(a: f64, w: f64, h: f64) -> (f64, f64) {
+    let (sin, cos) = a.sin_cos();
+    let sized = |v: f64| v.is_finite() && v > 0.0;
+    let turned = if sized(w) && sized(h) { (w * sin).atan2(h * cos) } else { a };
+    (turned, cos.abs() + sin.abs())
+}
+
 /// The stops of the shape's own `FillGradient` rows: `GradientStopColor` and `GradientStopPosition` of each, constants, a colour of `#rrggbb` and a place from 0 to 1, in place order (a
-/// stable sort). `None` when the shape has no such rows, more than [`MOST_STOPS`] or fewer than two, or a row with a cell that is not a constant of that form.
-fn stops_of(sheet: &Sheet) -> Option<([Stop; MOST_STOPS], usize)> {
+/// stable sort), each place moved toward the middle by `squeeze` (1 leaves it). `None` when the shape has no such rows, more than [`MOST_STOPS`] or fewer than two, or a row
+/// with a cell that is not a constant of that form.
+fn stops_of(sheet: &Sheet, squeeze: f64) -> Option<([Stop; MOST_STOPS], usize)> {
     let section = sheet.section(&SectionKey::new("FillGradient", None))?;
     if section.del {
         return None;
@@ -475,12 +487,13 @@ fn stops_of(sheet: &Sheet) -> Option<([Stop; MOST_STOPS], usize)> {
         }
         let rgb = constant_colour(row.cells.get("GradientStopColor"))?;
         let at = plain(row.cells.get("GradientStopPosition")?)?.number().filter(|n| n.is_finite() && (0.0..=1.0).contains(n))?;
+        let at = 0.5 + (at - 0.5) / squeeze;
         list.push(Stop { rgb, pos: (at * 1000.0).round().clamp(0.0, 1000.0) as u16 });
     }
     if list.len() < 2 {
         return None;
     }
-    list.sort_by_key(|s| s.pos);
+    list.shared_sort_by_key(|s| s.pos);
     let mut stops = [Stop::default(); MOST_STOPS];
     for (slot, stop) in stops.iter_mut().zip(&list) {
         *slot = *stop;
@@ -499,8 +512,18 @@ pub(crate) fn odf_angle_tenths(radians: f64) -> u16 {
 
 /// The fill a shape's own cells say, as a display form: **a gradient** when `FillGradientEnabled` is a constant other than 0 beside a `FillPattern` that is a constant other than 0, with a
 /// layout ODF has a form for and its own stops; **a hatch** when `FillPattern` is a constant of a hatch's and the marks and the ground are constant colours. `None` for any other fill: it is
-/// written as it always was.
+/// written as it always was. **A linear gradient is laid out for the shape's frame** (its `Width` and `Height`), so its name depends on the box's proportions.
 pub(crate) fn fill_of(sheet: &Sheet) -> Option<Fill> {
+    fill_as(sheet, true)
+}
+
+/// [`fill_of`] with a linear gradient's angle and places as the cells give them, whatever the box: two sheets that differ only in size give the same answer, so a change of it is a change of the
+/// gradient's cells.
+pub(crate) fn fill_of_cells(sheet: &Sheet) -> Option<Fill> {
+    fill_as(sheet, false)
+}
+
+fn fill_as(sheet: &Sheet, for_box: bool) -> Option<Fill> {
     // A master as the pattern, whose tile the save was given: `FillPattern` 254 by a formula of its own that is `USE("<name>")`.
     if let Some(tile) = tile_of(sheet) {
         return Some(tile);
@@ -519,12 +542,18 @@ pub(crate) fn fill_of(sheet: &Sheet) -> Option<Fill> {
             return None;
         }
         let dir = dir as u8;
-        let (stops, n) = stops_of(sheet)?;
         // A cell that is there and is not a constant is the model's own, which the markup cannot say.
         let angle = match sheet.cell("FillGradientAngle") {
             None => std::f64::consts::FRAC_PI_2,
             Some(_) => constant(sheet, "FillGradientAngle")?,
         };
+        let (angle, squeeze) = if dir == 0 && for_box {
+            let size = |name: &str| super::own::cell_number(sheet, name).unwrap_or(f64::NAN);
+            box_layout(angle, size("Width"), size("Height"))
+        } else {
+            (angle, 1.0)
+        };
+        let (stops, n) = stops_of(sheet, squeeze)?;
         let key = GradientKey { dir, angle: if dir == 0 { odf_angle_tenths(angle) } else { 0 }, n: u8::try_from(n).ok()?, stops };
         return key.valid().then_some(Fill::Gradient(key));
     }
@@ -593,6 +622,22 @@ impl Fill {
     pub(crate) fn is_gradient(&self) -> bool {
         matches!(self, Fill::Gradient(_))
     }
+}
+
+/// **Whether the shape's shadow is an inner one**: the value of its own `ShapeShdwType` is 3, whatever formula gives it. ODF has no inner shadow, so a visible `draw:shadow`
+/// would draw an outer one at the same offsets: the shadow is written hidden and its cells ride in DiaCraft's data (the owner's ruling (a)).
+pub(crate) fn inner_shadow(sheet: &Sheet) -> bool {
+    sheet.cell("ShapeShdwType").and_then(|c| c.value.as_ref()?.number()) == Some(3.0)
+}
+
+/// Whether the shape's own `ShdwPattern` shows a shadow: any value that is not 0, a theme's marker among them.
+pub(crate) fn shadow_on(sheet: &Sheet) -> bool {
+    sheet.cell("ShdwPattern").and_then(|c| c.value.as_ref()).is_some_and(|v| v.number() != Some(0.0))
+}
+
+/// The value `ShdwPattern` is written with for a shadow that is hidden in the file whatever the cell says (an inner shadow).
+pub(crate) fn hidden_shadow() -> CellVal {
+    CellVal { text: "0".to_owned(), number: Some(0.0), unit: None }
 }
 
 /// **The blur of a visible shadow, as the file says it**: `loext:shadow-blur`, the one attribute LibreOffice reads for it (measured: 26.8.2.2 reads no `draw:shadow-blur`), under the
@@ -838,7 +883,7 @@ mod tests {
         let two = HatchKey { pattern: 4, rgb: 0x202020 }.element("draw", "");
         assert_eq!(
             two,
-            "<draw:hatch draw:name=\"DiaCraft_20_hatch_20_4_20_202020\" draw:display-name=\"DiaCraft hatch 4 202020\" draw:style=\"double\" draw:color=\"#202020\" draw:distance=\"0.1in\" draw:rotation=\"45deg\"/>"
+            "<draw:hatch draw:name=\"DiaCraft_20_hatch_20_4_20_202020\" draw:display-name=\"DiaCraft hatch 4 202020\" draw:style=\"double\" draw:color=\"#202020\" draw:distance=\"0.058926in\" draw:rotation=\"45deg\"/>"
         );
         assert!(HatchKey { pattern: 15, rgb: 0 }.element("draw", "").contains("draw:rotation=\"135deg\""));
         assert_eq!(HatchKey { pattern: 9, rgb: 0 }.element("draw", ""), "");

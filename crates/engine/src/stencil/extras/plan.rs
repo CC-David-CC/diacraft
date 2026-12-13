@@ -16,6 +16,7 @@ use super::super::meta::exact_length;
 use super::super::{Units, flagged_section, length, plain, put, row};
 use crate::draw::callout_fields::MARK_ROW;
 use crate::formatting::Rgb;
+use crate::stencil::maths::SameMaths;
 
 /// A formula as text, with `{n}` for a fixed length of `n` millimetres.
 pub(super) type F = &'static str;
@@ -682,7 +683,7 @@ pub(super) fn dress(plan: &Plan, units: Units, vector: Option<(f64, f64)>, shape
     }
     if plan.measure {
         // The width of a measuring link is its length on drop: the vector's, in inches.
-        measure(units, plan.vector.0.hypot(plan.vector.1) / 25.4, shape);
+        measure(units, plan.vector.0.same_hypot(plan.vector.1) / 25.4, shape);
     }
 }
 

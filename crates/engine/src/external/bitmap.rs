@@ -1,8 +1,9 @@
 //! Pasted pictures (ours). PNG, JPEG, BMP, EMF and WMF are kept as they are, judged by their bytes as Insert, Pictures judges them
 //! (a size past the most is refused from the header, before anything is decoded). A metafile is also read whole by the
 //! metafile reader, so that a broken one is refused here and not shown as a placeholder. A device-independent bitmap and a TIFF are decoded to straight RGBA
-//! and kept as a PNG, so that they are drawn as pictures; a TIFF of a form this does not decode is kept as it is (it is drawn as a placeholder). A bitmap's
-//! alpha is its alpha mask's; a bitmap whose alpha is nothing anywhere is opaque (many programs leave that byte clear).
+//! and kept as a PNG, so that they are drawn as pictures; a TIFF of a form this does not decode is kept as it is (it is drawn as a placeholder). A device-independent bitmap's
+//! alpha is its alpha mask's; one whose alpha is nothing anywhere is opaque (many programs leave that byte clear). A BMP file is no such bitmap:
+//! its fourth byte is alpha, and a paste of one whose every pixel is see-through says that it has no visible pixels.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -23,7 +24,13 @@ pub(super) fn as_is(kind: Kind, bytes: &[u8]) -> Result<Read, String> {
             return Err(format!("the {} is broken", kind.word()));
         }
     }
-    Ok(content(Content::Picture(Picture { bytes: Arc::from(bytes), info })))
+    let no_visible = info.format == Format::Bmp && pictures::has_no_visible_pixels(bytes);
+    let Read::Content(mut external) = content(Content::Picture(Picture { bytes: Arc::from(bytes), info })) else { return Ok(Read::Nothing(None)) };
+    // A BMP file whose every pixel is see-through is kept as it is and shows nothing, and the paste says so.
+    if no_visible {
+        external.notes.push(pictures::NO_VISIBLE_PIXELS_NOTE.to_owned());
+    }
+    Ok(Read::Content(external))
 }
 
 /// Whether an EMF's header record, and as many bytes as the header says the file has, are there: the reader draws what it can of one cut short.

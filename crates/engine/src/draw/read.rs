@@ -404,14 +404,20 @@ pub fn connection_points_within(doc: &Document, page: u32, id: u32, max_rows: us
     }
 }
 
-/// Drawing units to a paper inch on a page: `DrawingScale` over `PageScale`; 1 when either is missing or not
-/// positive.
+/// Drawing units to a paper inch on a page: `DrawingScale` over `PageScale`, read by [`scale_ratio`]. A page with one good
+/// scale cell has a scale, and the size a command gives the page in paper inches is the size the renderer draws (`diacraft_render::page_paper_size`).
 pub fn units_per_inch(doc: &Document, page: u32) -> f64 {
     let reader = Reader::new(doc);
     let sheet = SheetRef::Page(page);
-    let (paper, drawing) = (reader.number(&sheet, "PageScale"), reader.number(&sheet, "DrawingScale"));
-    let k = drawing / paper;
-    if paper > 0.0 && drawing > 0.0 && k.is_finite() && k > 0.0 { k } else { 1.0 }
+    scale_ratio(reader.number(&sheet, "PageScale"), reader.number(&sheet, "DrawingScale"))
+}
+
+/// `drawing` over `paper`, the two scale cells of a page: each that is missing, 0, negative or not a number counts as 1 on its own
+/// And a ratio that overflows or underflows is 1. The answer is always a positive number, so no division by it fails.
+pub(crate) fn scale_ratio(paper: f64, drawing: f64) -> f64 {
+    let positive = |n: f64| if n.is_finite() && n > 0.0 { n } else { 1.0 };
+    let k = positive(drawing) / positive(paper);
+    if k.is_finite() && k > 0.0 { k } else { 1.0 }
 }
 
 #[cfg(test)]
@@ -459,4 +465,22 @@ mod tests {
         assert!(frame_1(false, false).is_turned_or_flipped());
         assert!(Pose { pin: (0.0, 0.0), loc: (0.0, 0.0), angle: 0.0, flip_x: true, flip_y: false }.is_turned_or_flipped());
     }
+
+    #[test]
+    fn a_scale_cell_that_is_no_positive_number_counts_as_one_on_its_own() {
+        // Drawing over paper, each cell that is no positive number read as 1 by itself.
+        assert_eq!(scale_ratio(1.0, 50.0), 50.0);
+        assert_eq!(scale_ratio(4.0, 1.0), 0.25);
+        for bad in [0.0, -0.0, -2.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(scale_ratio(bad, 50.0), 50.0, "paper {bad}");
+            assert_eq!(scale_ratio(4.0, bad), 0.25, "drawing {bad}");
+            assert_eq!(scale_ratio(bad, bad), 1.0, "both {bad}");
+        }
+        // A ratio past the largest number, or below the smallest, is 1.
+        assert_eq!(scale_ratio(f64::MIN_POSITIVE, f64::MAX), 1.0);
+        assert_eq!(scale_ratio(f64::MAX, f64::MIN_POSITIVE), 1.0);
+    }
 }
+
+#[cfg(kani)]
+mod kani_proofs;

@@ -12,6 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use diacraft_clipboard::{CustomFormat, Format, Item, MAX_OFFER_BYTES, RenderBudget};
 use diacraft_engine::draw::{ClipboardPicture, PictureBudget, Raster};
+use diacraft_engine::external::mark_page_picture;
 
 use super::offer::Platform;
 
@@ -73,8 +74,9 @@ fn budget(given: &RenderBudget, cap: usize) -> PictureBudget {
     PictureBudget { deadline: given.deadline, max_bytes: given.max_bytes.min(cap) }
 }
 
-/// Adds the picture formats of `picture` to `item`, each made when it is asked for; the notes say what is left out.
-pub(super) fn offer(item: &mut Item, picture: &ClipboardPicture, labels: &str, platform: Platform, notes: &mut Vec<String>) {
+/// Adds the picture formats of `picture` to `item`, each made when it is asked for; the notes say what is left out. With `alone` (Copy Page as Picture) the SVG
+/// is marked as a picture of a page, so that DiaCraft's own paste does not make shapes of it.
+pub(super) fn offer(item: &mut Item, picture: &ClipboardPicture, labels: &str, platform: Platform, alone: bool, notes: &mut Vec<String>) {
     let bitmaps = picture.check_raster();
     if let Err(why) = &bitmaps {
         notes.push(format!("The picture is not offered as a bitmap: {why}"));
@@ -92,7 +94,7 @@ pub(super) fn offer(item: &mut Item, picture: &ClipboardPicture, labels: &str, p
             let b = budget(given, cap);
             let said = |why: diacraft_engine::draw::PictureError| why.to_string();
             match kind {
-                Kind::Svg => picture.svg(&b).map_err(said),
+                Kind::Svg => picture.svg(&b).map(|svg| if alone { mark_page_picture(&svg).unwrap_or(svg) } else { svg }).map_err(said),
                 Kind::Pdf => picture.pdf(&b).map_err(said),
                 // A refusal is said in the writer's own words, which the status bar puts after "The EMF picture was left out:".
                 Kind::Emf => picture.emf(&b).map_err(|why| match why {

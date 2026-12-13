@@ -65,16 +65,21 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 }
 
 /// → `{backgrounds, borders}`: each a list in board order of `{id, name, board, row, column, inks}`: the board of DiaCraft's own design handoff each was drawn from, the place on it counted
-/// from 1, and the inks as `#RRGGBB`. The lists do not depend on the document.
+/// from 1, and the inks as `#RRGGBB`. The Sketch Paper, which comes last, was drawn from no board and has no `board`, `row` or `column`. The lists do not depend on the document.
 fn designs(_: &mut Session, _: &Value) -> Result<Value> {
     let list = |family: Family| -> Vec<Value> {
         decor::designs(family)
             .iter()
             .enumerate()
             .map(|(index, d)| {
-                let (board, row, column) = decor::board_place(family, index);
                 let inks: Vec<String> = d.inks.iter().map(|ink| ink.hex()).collect();
-                json!({ "id": d.id, "name": d.name, "board": board, "row": row, "column": column, "inks": inks })
+                let mut entry = json!({ "id": d.id, "name": d.name, "inks": inks });
+                if let (Some((board, row, column)), Some(map)) = (decor::board_place(family, index), entry.as_object_mut()) {
+                    map.insert("board".to_owned(), json!(board));
+                    map.insert("row".to_owned(), json!(row));
+                    map.insert("column".to_owned(), json!(column));
+                }
+                entry
             })
             .collect()
     };

@@ -20,6 +20,7 @@ use diacraft_doc::{
     MAX_LIST_LEVELS, OdfDoc, OdfListLevel, OdfPage, OdfParagraph, OdfRow, OdfRun, OdfShape, OdfStyle, OdfText, OdfTextStyle, Part, PartRole,
     Passthrough, RawAttrs, RawElement, RawNode, Rel, TextGroup, VsdxHeld, VsdxRest,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::decode::{Dec, Ours, limit};
 use super::encode::{Encoder, MAX_KEPT_DEPTH};
@@ -316,7 +317,7 @@ impl Encoder<'_> {
     /// another namespace it is refused: the part could not be written, and read back its elements would be in that namespace).
     pub(super) fn push_native_attr(&self, e: &mut El, name: &str, value: &str) -> Result<(), CodecError> {
         if name == format!("xmlns:{PREFIX}") {
-            return if diacraft_doc::is_diacraft_urn(value) {
+            return if value == diacraft_doc::DIACRAFT_URN {
                 Ok(())
             } else {
                 Err(CodecError::malformed("document", "the codec's own prefix bound to another namespace on an attribute"))
@@ -337,7 +338,7 @@ impl Encoder<'_> {
         if nodes.is_empty() {
             return Ok(());
         }
-        nodes.sort_by_key(|(after, _)| *after);
+        nodes.shared_sort_by_key(|(after, _)| *after);
         let old = std::mem::take(&mut e.children);
         let mut out: Vec<Node> = Vec::with_capacity(old.len().saturating_add(nodes.len()));
         let mut next = nodes.into_iter().peekable();

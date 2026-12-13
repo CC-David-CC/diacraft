@@ -1,6 +1,6 @@
 //! In the window: the Cross-Functional Flowchart tab shows while the page on view has swimlanes (after Help, before Container Format) and goes when it has none, its controls send the
-//! engine's commands (Swimlane, Separator, Orientation, Move Earlier and Later, Rotate Lane Label), a right click on a lane has the Swimlane row, and the window state tells what the tab
-//! knows. The pointer is given to egui as a person's would be; what is checked is the drawing the commands changed and what the window showed.
+//! engine's commands (Swimlane, Separator, Orientation, Move Earlier and Later, Rotate Lane Label), a right click on a lane has its two Insert rows and DiaCraft's own Swimlane row, and the
+//! window state tells what the tab knows. The pointer is given to egui as a person's would be; what is checked is the drawing the commands changed and what the window showed.
 
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value as Json, json};
@@ -164,14 +164,126 @@ fn the_orientation_menu_turns_the_structure_and_marks_the_one_it_has_and_move_la
     assert!(e.to_string().contains("needs a `value`"), "{e}");
 }
 
+// Census F43: the tab's Arrange group holds Direction after Orientation, a menu of Left to Right and Right to Left, both
+// enabled, with the way the structure runs marked; Right to Left mirrors the structure in one undo step, "Change Direction".
+#[test]
+fn the_direction_menu_marks_the_way_the_flowchart_runs_and_right_to_left_mirrors_it_in_one_step() {
+    let tab = diacraft_ui_egui::ribbon::spec::tab_by_label(TAB).expect("the tab is in the tables");
+    let arrange = tab.groups.iter().find(|g| g.id == "GroupSwimlaneArrange").expect("the Arrange group");
+    let ids_there: Vec<&str> = arrange.top_level().iter().map(|c| c.id).take(3).collect();
+    assert_eq!(ids_there, ["SwimlaneOrientation", "SwimlaneDirection", "ContainerMargins"]);
+
+    let (mut w, made) = with_lanes();
+    let frame = info(&mut w)["frame"].as_u64().expect("a frame") as u32;
+    let lanes = ids(&made["lanes"]);
+    select(&mut w, &[frame]);
+    run_command(&mut w, "window.tab", json!({"tab": TAB}));
+    w.rest();
+    let marked = |w: &Window| -> Vec<&'static str> {
+        ["Left to Right", "Right to Left"]
+            .into_iter()
+            .filter(|label| w.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+            .collect()
+    };
+    press(&mut w, &format!("ribbon.{TAB}.SwimlaneDirection"));
+    w.rest();
+    assert!(enabled(&w, "menu.SwimlaneLeftToRight") && enabled(&w, "menu.SwimlaneRightToLeft"), "both rows are live");
+    assert_eq!(marked(&w), ["Left to Right"]);
+    let steps = undo_steps(&w);
+    press(&mut w, "menu.SwimlaneRightToLeft");
+    w.rest();
+    assert_eq!(undo_steps(&w), steps + 1, "one step");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label().map(str::to_owned)).as_deref(), Some("Change Direction"));
+    let st = info(&mut w);
+    assert_eq!(st["direction"], "right_to_left");
+    assert_eq!(st["lanes"][0]["heading"], "right", "the lane titles are at the right");
+    assert_eq!(w.state().window_state()["swimlane"]["direction"], "right_to_left");
+    // The menu marks the way it runs now, with a lane selected too, and choosing it makes no step.
+    select(&mut w, &[lanes[1]]);
+    w.rest();
+    press(&mut w, &format!("ribbon.{TAB}.SwimlaneDirection"));
+    w.rest();
+    assert_eq!(marked(&w), ["Right to Left"]);
+    press(&mut w, "menu.SwimlaneRightToLeft");
+    w.rest();
+    assert_eq!(undo_steps(&w), steps + 1, "the way it runs already makes no step");
+    run_command(&mut w, "edit.undo", json!({}));
+    w.rest();
+    assert_eq!(info(&mut w)["direction"], "left_to_right", "one undo gives it back");
+    // The window command says it in words when it has no value.
+    let e = w.state_mut().execute("window.swimlaneDo", &json!({"op": "direction"})).unwrap_err();
+    assert!(e.to_string().contains("needs a `value`"), "{e}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+// Census answer: with a pool's frame selected the tab shows and Direction is enabled, Left to Right marked; Right to Left moves the pool's name strip to the right edge in
+// one undo step, "Change Direction", and one Undo puts it back.
+#[test]
+fn the_direction_menu_is_live_for_a_pool_and_right_to_left_moves_its_name_strip_in_one_step() {
+    let mut w = edit_window([1400.0, 900.0]);
+    w.state_mut().execute("shape.drop", &json!({"master": "bpmn.pool", "page": 1, "x": 4.0, "y": 5.0})).unwrap();
+    w.state_mut().execute("swimlane.insert", &json!({})).unwrap();
+    settled(&mut w);
+    let st = info(&mut w);
+    let frame = st["frame"].as_u64().expect("a frame") as u32;
+    let lane_boxes: Vec<Json> = st["lanes"].as_array().unwrap().iter().map(|l| l["rect"].clone()).collect();
+    let frame_was = st["rect"].clone();
+    select(&mut w, &[frame]);
+    run_command(&mut w, "window.tab", json!({"tab": TAB}));
+    w.rest();
+    assert!(tabs(&w).iter().any(|t| t == TAB), "the pool brings the tab: {:?}", tabs(&w));
+    let marked = |w: &Window| -> Vec<&'static str> {
+        ["Left to Right", "Right to Left"]
+            .into_iter()
+            .filter(|label| w.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+            .collect()
+    };
+    press(&mut w, &format!("ribbon.{TAB}.SwimlaneDirection"));
+    w.rest();
+    assert!(enabled(&w, "menu.SwimlaneLeftToRight") && enabled(&w, "menu.SwimlaneRightToLeft"), "both rows are live on a pool");
+    assert_eq!(marked(&w), ["Left to Right"]);
+    let steps = undo_steps(&w);
+    press(&mut w, "menu.SwimlaneRightToLeft");
+    w.rest();
+    assert_eq!(undo_steps(&w), steps + 1, "one step");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label().map(str::to_owned)).as_deref(), Some("Change Direction"));
+    let st = info(&mut w);
+    assert_eq!(st["direction"], "right_to_left");
+    assert_eq!(w.state().window_state()["swimlane"]["direction"], "right_to_left");
+    let width = |r: &Json| r[2].as_f64().unwrap() - r[0].as_f64().unwrap();
+    assert!((width(&st["rect"]) - width(&frame_was)).abs() < 1.0e-6, "the frame keeps its width");
+    assert!(
+        st["rect"][0].as_f64().unwrap() > frame_was[0].as_f64().unwrap() + 0.29,
+        "the frame moved right by the strip: {:?} {:?}",
+        st["rect"],
+        frame_was
+    );
+    for (lane, was) in st["lanes"].as_array().unwrap().iter().zip(&lane_boxes) {
+        for n in 0..4 {
+            assert!(
+                (lane["rect"][n].as_f64().unwrap() - was[n].as_f64().unwrap()).abs() < 1.0e-6,
+                "a lane keeps its place and size: {:?} {was:?}",
+                lane["rect"]
+            );
+        }
+    }
+    run_command(&mut w, "edit.undo", json!({}));
+    w.rest();
+    let st = info(&mut w);
+    assert_eq!(st["direction"], "left_to_right", "one undo gives it back");
+    assert_eq!(st["rect"], frame_was);
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
 #[test]
 fn the_lane_right_click_rows_name_the_master_in_quotes_while_the_tab_menu_keeps_its_words() {
     let lane_menu = diacraft_ui_egui::ribbon::spec::LANE_MENU;
-    let swimlane = lane_menu.iter().find(|c| c.id == "CanvasSwimlane").expect("the lane's Swimlane row");
+    let inserts: Vec<(&str, &str)> =
+        lane_menu.iter().filter(|c| matches!(c.id, "CanvasSwimlaneBefore" | "CanvasSwimlaneAfter")).map(|c| (c.id, c.label)).collect();
     assert_eq!(
-        swimlane.items.iter().map(|c| (c.id, c.label)).take(2).collect::<Vec<_>>(),
+        inserts,
         [("CanvasSwimlaneBefore", "Insert 'Swimlane' Before"), ("CanvasSwimlaneAfter", "Insert 'Swimlane' After"),],
-        "M11: the master's name in straight single quotes"
+        "M11: the master's name in straight single quotes, as rows of their own after the clipboard rows"
     );
     let tab = diacraft_ui_egui::ribbon::spec::tab_by_label(TAB).expect("the tab is in the tables");
     let insert = tab.groups.iter().flat_map(|g| g.top_level()).find(|c| c.id == "InsertSwimlane").expect("the tab's Swimlane button");
@@ -188,8 +300,9 @@ fn a_right_click_on_a_lane_has_the_swimlane_row_and_on_other_shapes_it_does_not(
     let lanes = ids(&made["lanes"]);
     select(&mut w, &[lanes[0]]);
     w.rest();
-    let rows: Vec<String> = diacraft_ui_egui::ribbon::spec::LANE_MENU.iter().map(|c| c.id.to_owned()).collect();
-    assert!(rows.contains(&"CanvasSwimlane".to_owned()));
+    for menu in [diacraft_ui_egui::ribbon::spec::LANE_MENU, diacraft_ui_egui::ribbon::spec::PHASE_MENU] {
+        assert!(menu.iter().any(|c| c.id == "CanvasSwimlane"));
+    }
     assert!(!diacraft_ui_egui::ribbon::spec::CANVAS_MENU.iter().any(|c| c.id == "CanvasSwimlane"));
     assert_eq!(w.state().window_state()["swimlane"]["selected"][0]["id"], lanes[0]);
 }
@@ -335,7 +448,11 @@ fn the_page_button_copies_the_lanes_and_orientation_of_the_structure_on_view() {
     assert_eq!(structures.len(), 1, "the new page holds one structure: {found}");
     assert_eq!(structures[0]["lanes"].as_array().map(Vec::len), Some(3), "three lanes: {found}");
     assert_eq!(structures[0]["orientation"], "vertical", "the structure's orientation: {found}");
-    assert_eq!(new.shapes.len(), 5, "the frame, the list of lanes and the three lanes, and none of the authored shapes");
+    assert_eq!(
+        new.shapes.len(),
+        7,
+        "the frame, the lists of lanes and phases, the three lanes and the one phase the structure with none gets, and none of the authored shapes"
+    );
     // One undo takes the page away and leaves the first page's structure as it was.
     run_command(&mut w, "edit.undo", json!({}));
     w.rest();
@@ -345,12 +462,87 @@ fn the_page_button_copies_the_lanes_and_orientation_of_the_structure_on_view() {
     assert_eq!(w.state().ui_panics(), 0);
 }
 
+// Step B (census): the tab's Page always gives the new page one phase, whatever the structure on view has, so a structure of one
+// phase gives the new page a list of phases holding one phase.
+#[test]
+fn the_page_button_gives_one_phase_when_the_structure_on_view_has_one() {
+    let mut w = edit_window([1400.0, 900.0]);
+    let made = w.state_mut().execute("swimlane.create", &json!({"x": 1.0, "y": 8.0, "lanes": 2, "phases": 1})).unwrap();
+    settled(&mut w);
+    let lanes = ids(&made["lanes"]);
+    select(&mut w, &[lanes[0]]);
+    run_command(&mut w, "window.tab", json!({"tab": TAB}));
+    w.rest();
+    press(&mut w, &format!("ribbon.{TAB}.InsertPage"));
+    w.rest();
+    let pages = w.state().session().document().unwrap().pages.clone();
+    assert_eq!(pages.len(), 2, "Page added a page");
+    let new = pages.get(1).expect("the second page").id;
+    let found = w.state_mut().execute("swimlane.info", &json!({"page": new})).unwrap();
+    let structures = found["structures"].as_array().map(Vec::as_slice).unwrap_or_default();
+    assert_eq!(structures.len(), 1, "the new page holds one structure: {found}");
+    assert!(structures[0]["phase_list"].as_u64().is_some(), "the new page has a list of phases: {found}");
+    assert_eq!(structures[0]["phases"].as_array().map(Vec::len), Some(1), "the structure's one phase: {found}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+// Step B (census): a structure of two phases still gives the new page one phase.
+#[test]
+fn the_page_button_gives_one_phase_when_the_structure_on_view_has_two() {
+    let mut w = edit_window([1400.0, 900.0]);
+    let made = w.state_mut().execute("swimlane.create", &json!({"x": 1.0, "y": 8.0, "lanes": 2, "phases": 2})).unwrap();
+    settled(&mut w);
+    let lanes = ids(&made["lanes"]);
+    select(&mut w, &[lanes[0]]);
+    run_command(&mut w, "window.tab", json!({"tab": TAB}));
+    w.rest();
+    press(&mut w, &format!("ribbon.{TAB}.InsertPage"));
+    w.rest();
+    let pages = w.state().session().document().unwrap().pages.clone();
+    assert_eq!(pages.len(), 2, "Page added a page");
+    let new = pages.get(1).expect("the second page").id;
+    let found = w.state_mut().execute("swimlane.info", &json!({"page": new})).unwrap();
+    let structures = found["structures"].as_array().map(Vec::as_slice).unwrap_or_default();
+    assert_eq!(structures.len(), 1, "the new page holds one structure: {found}");
+    assert_eq!(structures[0]["phases"].as_array().map(Vec::len), Some(1), "the new page's one phase: {found}");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+// Step B (census): the page and its structure, one phase, join in the one undo step, "New Page".
+#[test]
+fn one_undo_after_the_page_button_leaves_one_page() {
+    let mut w = edit_window([1400.0, 900.0]);
+    let made = w.state_mut().execute("swimlane.create", &json!({"x": 1.0, "y": 8.0, "lanes": 2, "phases": 2})).unwrap();
+    settled(&mut w);
+    let lanes = ids(&made["lanes"]);
+    select(&mut w, &[lanes[0]]);
+    run_command(&mut w, "window.tab", json!({"tab": TAB}));
+    w.rest();
+    press(&mut w, &format!("ribbon.{TAB}.InsertPage"));
+    w.rest();
+    let pages = w.state().session().document().unwrap().pages.clone();
+    assert_eq!(pages.len(), 2, "Page added a page");
+    let new = pages.get(1).expect("the second page").id;
+    let found = w.state_mut().execute("swimlane.info", &json!({"page": new})).unwrap();
+    assert_eq!(
+        found["structures"][0]["phases"].as_array().map(Vec::len),
+        Some(1),
+        "the new page's structure is made in the same step, with one phase: {found}"
+    );
+    run_command(&mut w, "edit.undo", json!({}));
+    w.rest();
+    assert_eq!(w.state().session().document().unwrap().pages.len(), 1, "one undo leaves one page");
+    let still = w.state_mut().execute("swimlane.info", &json!({"page": 1})).unwrap();
+    assert_eq!(still["structures"][0]["phases"].as_array().map(Vec::len), Some(2), "the first page keeps its two phases");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
 // The tab's Page copies each lane's title, the lanes' length and thickness (so the frame's size) and the
 // structure's style, besides the lane count and the orientation, in the same one undo step. The new page's size is the printer paper's.
 #[test]
 fn the_page_button_copies_the_titles_the_sizes_and_the_style_of_the_structure_on_view() {
     let mut w = edit_window([1400.0, 900.0]);
-    let made = w.state_mut().execute("swimlane.create", &json!({"x": 1.0, "y": 8.0, "lanes": 2, "length": 7.0})).unwrap();
+    let made = w.state_mut().execute("swimlane.create", &json!({"x": 1.0, "y": 8.0, "lanes": 2, "phases": 2, "length": 7.0})).unwrap();
     let lanes = ids(&made["lanes"]);
     for (lane, title) in lanes.iter().zip(["censusone", "censustwo"]) {
         w.state_mut().execute("shape.set_text", &json!({"id": lane, "text": title})).unwrap();
@@ -522,14 +714,14 @@ fn the_page_buttons_new_frame_draws_its_title_bar_as_thick_as_its_heading_height
     select(&mut w, &[made["frame"].as_u64().unwrap() as u32]);
     let (new, _setup, copied) = press_page_on(&mut w);
     let id = |key: &str| copied[key].as_u64().unwrap_or_else(|| panic!("no {key}: {copied}")) as u32;
-    // The tab's Page copies no phases, so the frame holds the lane list alone.
-    let (frame, lane_list) = (id("frame"), id("lane_list"));
+    // The tab's Page gives the new page one phase whatever the structure on view has (step B, census), so the frame holds the lane list and the phase list.
+    let (frame, lane_list, phase_list) = (id("frame"), id("lane_list"), id("phase_list"));
     inches_are(user_number_on(&w, new, frame, "visHeadingHeight"), 0.5);
     let doc = w.state().session().document().unwrap();
     let box_of = |shape: u32| diacraft_engine::draw::shape_frame(doc, new, shape).unwrap_or_else(|| panic!("no shape {shape} on page {new}"));
-    let (f, lanes) = (box_of(frame), box_of(lane_list));
-    // The list's bottom and right are the frame's: the bar is what the frame is taller than its lanes, and the edge band what it is wider.
-    inches_are(f.height - lanes.height, 0.5);
+    let (f, lanes, phases) = (box_of(frame), box_of(lane_list), box_of(phase_list));
+    // The lists' bottom and right are the frame's: the bar is what the frame is taller than its phase list, and the edge band what it is wider.
+    inches_are(f.height - phases.height, 0.5);
     inches_are(f.width - lanes.width, 0.5 / 3.0);
     assert_eq!(w.state().ui_panics(), 0);
 }
@@ -778,4 +970,67 @@ fn a_selected_part_of_a_cross_functional_flowchart_brings_no_container_format_ta
         }
         assert_eq!(w.state().ui_panics(), 0);
     }
+}
+
+// The owner's ruling of 2026-12-10: a lane has Insert 'Swimlane' Before and Insert 'Swimlane' After as rows of its own, first in its menu, and DiaCraft keeps a Swimlane
+// submenu, a deliberate addition of its own, holding Insert Separator and Rotate Lane Label, on a lane and on a phase.
+#[test]
+fn the_swimlane_submenu_is_diacrafts_deliberate_addition_holding_the_separator_and_the_label_turn_on_lanes_and_phases() {
+    for menu in [diacraft_ui_egui::ribbon::spec::LANE_MENU, diacraft_ui_egui::ribbon::spec::PHASE_MENU] {
+        let submenu = menu.iter().find(|c| c.id == "CanvasSwimlane").expect("DiaCraft's own Swimlane row");
+        assert_eq!(
+            submenu.items.iter().map(|c| (c.id, c.label)).collect::<Vec<_>>(),
+            [("CanvasSwimlaneSeparator", "Insert Separator"), ("CanvasSwimlaneRotate", "Rotate Lane Label")],
+            "the Insert rows are the lane's own, not the submenu's"
+        );
+    }
+}
+
+#[test]
+fn a_phases_menu_is_a_lanes_without_the_two_insert_rows_of_its_own() {
+    let lane: Vec<&str> = diacraft_ui_egui::ribbon::spec::LANE_MENU
+        .iter()
+        .filter(|c| !c.id.starts_with("CanvasSwimlaneDivide") && !matches!(c.id, "CanvasSwimlaneBefore" | "CanvasSwimlaneAfter"))
+        .map(|c| c.id)
+        .collect();
+    let phase: Vec<&str> = diacraft_ui_egui::ribbon::spec::PHASE_MENU.iter().map(|c| c.id).collect();
+    assert_eq!(lane, phase);
+}
+
+#[test]
+fn the_lanes_first_row_inserts_a_lane_before_it_and_the_second_one_after_it() {
+    for (row, at) in [("menu.CanvasSwimlaneBefore", 1), ("menu.CanvasSwimlaneAfter", 2)] {
+        let (mut w, made) = with_lanes();
+        let lanes = ids(&made["lanes"]);
+        select(&mut w, &[lanes[1]]);
+        w.rest();
+        shift_f10(&mut w);
+        press(&mut w, row);
+        w.rest();
+        let now = lane_ids(&mut w);
+        assert_eq!(now.len(), 3, "{row}: a lane was added");
+        assert!(!lanes.contains(&now[at]), "{row}: the new lane is the one at place {at} of {now:?}");
+        assert_eq!(w.state().selection(), [now[at]], "{row}: and it is selected");
+    }
+}
+
+#[test]
+fn a_phases_menu_has_no_insert_row_and_its_swimlane_submenu_still_adds_a_separator() {
+    let (mut w, made) = with_lanes();
+    let phases = ids(&made["phases"]);
+    select(&mut w, &[phases[0]]);
+    w.rest();
+    shift_f10(&mut w);
+    assert!(w.state().element("menu.CanvasSwimlaneBefore").is_none() && w.state().element("menu.CanvasSwimlaneAfter").is_none());
+    press(&mut w, "menu.CanvasSwimlane");
+    w.rest();
+    assert!(w.state().element("menu.CanvasSwimlaneRotate").is_some(), "the submenu is open");
+    press(&mut w, "menu.CanvasSwimlaneSeparator");
+    w.rest();
+    assert_eq!(info(&mut w)["phases"].as_array().unwrap().len(), 3, "the separator split a phase");
+}
+
+/// Shift+F10 with the keyboard on the drawing: the menu of what is selected.
+fn shift_f10(w: &mut Window) {
+    crate::editing::key(w, egui::Key::F10, egui::Modifiers::SHIFT);
 }

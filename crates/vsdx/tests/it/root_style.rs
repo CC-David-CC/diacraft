@@ -291,18 +291,15 @@ fn a_drawing_read_from_a_package_is_written_from_the_model_with_the_root_the_fil
 }
 
 #[test]
-fn a_drawing_read_from_a_package_whose_root_is_the_one_diacraft_made_before_is_given_the_cells_too() {
-    // A VSDX file a build before this one wrote, or a drawing made from a template that build had (it holds the package data of DiaCraft's own skeleton): a package behind it, and DiaCraft's own
-    // earlier root, which no file of another program holds. What that root lacks is DiaCraft's to state, as for a drawing that came from no package.
+fn a_drawing_read_from_a_package_whose_root_is_the_one_diacraft_made_before_is_written_as_it_is() {
+    // The sparse root an older DiaCraft made, behind a package: nothing is owed to what an older DiaCraft wrote before 1.0.0 (owner, 2026-12-05), so it is the file's own root like any other.
     let (mut doc, _) = read_ok(&sparse_package());
     doc.styles = SharedVec::from_vec(vec![Arc::new(old_root())]);
     assert!(doc.vsdx.as_deref().is_some_and(|held| !held.holds_windows_alone()), "the drawing holds a package");
     let written = write_new(&doc);
     let root = root_of(&written.bytes);
-    for (section, name, value) in READING {
-        assert_eq!(reading_cell(&root, section, name).as_deref(), Some(value), "{section} {name}");
-    }
-    assert_eq!(written.document.style(0).map(|s| &s.sheet), doc.style(0).map(|s| &s.sheet), "the baseline's root is the caller's own");
+    assert!(!has_section(&root, "Paragraph"), "a root a file holds is the file's: the model writer adds nothing to it");
+    assert!(!direct(&root).contains_key("DefaultTabStop"));
 }
 
 #[test]

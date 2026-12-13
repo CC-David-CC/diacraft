@@ -193,13 +193,13 @@ pub(crate) fn held_package() -> Vec<u8> {
         .rel("/customXml/item1.xml", "rId1", &format!("{OD}customXmlProps"), "itemProps1.xml")
         .part("/visio/comments.xml", "application/vnd.ms-visio.comments+xml", "<Comments xmlns=\"urn:c\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId91", &format!("{VIS}comments"), "comments.xml")
-        .part("/visio/data/connections.xml", "application/vnd.ms-visio.connections+xml", "<DataConnections/>") // brand-ok: a content type the format defines
+        .part("/visio/data/connections.xml", "application/vnd.ms-visio.connections+xml", "<DataConnections xmlns=\"urn:d\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId92", &format!("{VIS}connections"), "data/connections.xml")
-        .part("/visio/data/recordsets.xml", "application/vnd.ms-visio.recordsets+xml", "<DataRecordSets/>") // brand-ok: a content type the format defines
+        .part("/visio/data/recordsets.xml", "application/vnd.ms-visio.recordsets+xml", "<DataRecordSets xmlns=\"urn:d\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId93", &format!("{VIS}recordsets"), "data/recordsets.xml")
         .part("/visio/data/recordset1.xml", "application/vnd.ms-visio.recordset+xml", "<rowset/>") // brand-ok: a content type the format defines
         .rel("/visio/data/recordsets.xml", "rId1", &format!("{VIS}recordset"), "recordset1.xml")
-        .part("/visio/validation.xml", "application/vnd.ms-visio.validation+xml", "<Validation/>") // brand-ok: a content type the format defines
+        .part("/visio/validation.xml", "application/vnd.ms-visio.validation+xml", "<Validation xmlns=\"urn:v\"/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId94", &format!("{VIS}validation"), "validation.xml")
         .part("/visio/extensions.xml", "application/vnd.ms-visio.extensions+xml", "<Extensions/>") // brand-ok: a content type the format defines
         .rel(DOC, "rId95", &format!("{VIS}extensions"), "extensions.xml")
@@ -1350,7 +1350,7 @@ fn splice_save(original: &[u8], edit: impl FnOnce(&mut Document)) -> Written {
 }
 
 #[test]
-fn a_change_to_any_field_of_the_properties_is_an_edit_the_save_stamps_and_a_time_or_a_custom_list_alone_is_not() {
+fn a_change_to_any_field_of_the_properties_or_to_the_custom_list_is_an_edit_the_save_stamps_and_a_time_alone_is_not() {
     let original = props_package();
     let stamp = "2023-11-14T22:13:20Z";
     type Setter = fn(&mut diacraft_doc::DocProps);
@@ -1388,7 +1388,7 @@ fn a_change_to_any_field_of_the_properties_is_an_edit_the_save_stamps_and_a_time
             "a change to {name} alone is no edit: nothing is stamped"
         );
     }
-    // The custom list is the part's own: it is written, and the core part is not stamped for it.
+    // The custom list is written, and a change to it is an edit like any other property's (owner ruling (a), 2026-12-12): the save stamps `modified`.
     let written = splice_save(&original, |doc| {
         let props = Arc::make_mut(&mut doc.props);
         let mut added = props.custom.first().cloned().unwrap();
@@ -1396,11 +1396,9 @@ fn a_change_to_any_field_of_the_properties_is_an_edit_the_save_stamps_and_a_time
         props.custom.push(added);
     });
     assert!(text_of(&written.bytes, "/docProps/custom.xml").contains("Another"));
-    assert_eq!(
-        text_of(&written.bytes, "/docProps/core.xml"),
-        text_of(&original, "/docProps/core.xml"),
-        "a custom property alone does not stamp the core part"
-    );
+    let core = text_of(&written.bytes, "/docProps/core.xml");
+    assert!(core.contains(stamp), "a change to the custom properties is an edit, and the save stamps `modified`: {core}");
+    assert!(text_of(&written.bytes, "/docProps/app.xml").contains("<Application>DiaCraft</Application>"), "custom properties");
 }
 
 #[test]

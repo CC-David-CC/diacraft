@@ -287,14 +287,20 @@ fn create_app(
         .with_fonts(first.fonts)
         .with_file_picker(dialogs::open_picker())
         .with_stencil_picker(dialogs::stencil_picker())
+        .with_compare_pickers(dialogs::compare_picker(), dialogs::compare_results_picker())
         .with_picture_picker(dialogs::picture_picker())
+        .with_link_file_picker(dialogs::link_file_picker())
         .with_employee_picker(dialogs::employee_picker())
+        .with_data_pickers(dialogs::data_pickers())
         .with_save_picker(dialogs::save_picker())
         .with_export_picker(dialogs::export_picker())
+        .with_csv_picker(dialogs::csv_picker())
         .with_print_service(Arc::new(printing::SystemPrint))
         .with_print_pdf_picker(dialogs::print_pdf_picker())
         // A web or mail address a person's click asks for goes to the system's browser.
-        .with_url_opener(diacraft_desktop::open_link::opener());
+        .with_url_opener(diacraft_desktop::open_link::opener())
+        // A web page the window wrote is shown in the browser when the Save as Web Page card says so: a file of its own writing, not an address of a drawing.
+        .with_file_opener(diacraft_desktop::open_link::file_opener());
     if launch.open_links {
         app = app.with_automation_open_links();
     }
@@ -312,6 +318,10 @@ fn create_app(
         app = app.with_notice(notice);
     }
     app = app.with_prefs(launch.profile).with_recent(launch.recent);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(root) = launch.copies.as_deref().and_then(std::path::Path::parent) {
+        app = app.with_recovery(root.join("Recovery"));
+    }
     // The window takes the clipboard's keys itself, as the native options ask the toolkit to give them.
     app = app.with_raw_clipboard_keys();
     // Copy and Cut of shapes hand the system clipboard one item in several formats, and Paste reads it (CLIP.LIB); with none, the window gives their text to egui's.
@@ -335,6 +345,8 @@ fn create_app(
     }
     // Last, after the settings, the file and the requests: with Show New screen on launch on and no file named for this start, the File view's Home page (and -3).
     app = app.with_launch_page();
+    // After every other notice: the status bar says once that DiaCraft was updated, when it was.
+    app = app.with_update_notice();
     // The window is ready once it has drawn: this start's mark goes then.
     sentinel::watch(&cc.egui_ctx, launch.start);
     Ok(Box::new(app))

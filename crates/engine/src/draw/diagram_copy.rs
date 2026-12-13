@@ -13,10 +13,13 @@
 //! * **A picture** (PNG, JPEG, GIF, BMP, WebP or SVG) is `shape=image` with its bytes in the style as a data address (S-W5, SVG percent-encoded), stretched to the box; a picture of another
 //!   kind, or too large, is a rectangle, counted in a note.
 //! * **A group** is a vertex of style `group` (or its own outline, when it has one) whose members are its children, their boxes measured from its box's top left.
-//! * **A connector** (a one-dimensional shape) is an edge when it is glued or draws straight lines only, with its path's points on the page, the first and last its ends (`sourcePoint`,
+//! * **A one-dimensional group** (a block arrow) glued at neither end is a group, as above; one glued at an end is an edge without its members, counted (`drawio_write_group_as_line`).
+//! * **A connector** (a one-dimensional shape) is an edge when it is glued, or draws straight lines only and does not close on itself, with its path's points on the page, the first and last its ends (`sourcePoint`,
 //!   `targetPoint`) and the others its waypoints; its ends' glue to shapes of the copy as `source` and `target`, glue to a connection point as `exitX`/`exitY` (`entryX`/`entryY`) of that
 //!   point in the box with no perimeter; `orthogonalEdgeStyle` for a route DiaCraft keeps at right angles, `curved=1` for a curved one; its arrows by the table read backwards, with
-//!   their sizes. Any other one-dimensional shape is a vertex of its path's box with its path as a stencil.
+//!   their sizes. Any other one-dimensional shape is a vertex of its path's box with its path as a stencil (a polygon filled as a two-dimensional shape is).
+//! * **A label tied to a connector's route** (a shape whose pin is `POINTALONGPATH` on that route, as a `.drawio` open makes of a connector's other label cells) is that connector's label cell,
+//!   at its share of the route, its distance to the side and its offset, when the connector is copied too (`tied.rs`).
 //! * **Text** is the label (`text.rs`). **A wrapper** (`data.rs`) holds what the cell says beside it: each `Prop` row as a property, the `Comment` as the tooltip, and one link, that of the
 //!   first `Hyperlink` row that leads anywhere: an `http`, `https` or `mailto` address as it is, or, for a row with no address, a page that the file writes (`data:page/id,p<ID>`). Save As
 //!   also puts the page's own `Prop` rows on the root cell and the drawing's custom properties in the file's `vars`; a copy writes no page, so it leaves a page link out.
@@ -28,9 +31,9 @@ use std::collections::{HashMap, HashSet};
 
 use diacraft_doc::{CellAddr, Connect, Document, Owner, ShapeRef, ShapeType, SheetRef};
 use diacraft_mxfile::write::{Shape as Kind, encode_component};
-use diacraft_mxfile::write_file::{FileCell, write_cells_model};
+use diacraft_mxfile::write_file::write_cells_model;
 
-use self::shape::{Mapper, Node};
+use self::shape::{Mapper, Node, parts_are_the_library_shapes};
 use super::read::Reader;
 use super::route::P;
 use super::{MAX_COPY_SHAPES, Problem};
@@ -46,6 +49,9 @@ mod picture;
 mod save;
 mod shape;
 mod text;
+mod tied;
+
+pub(crate) use outline::line_thickness;
 
 pub use save::{
     DrawingBudgets, DrawioOptions, DrawioSave, save_drawio, save_drawio_in_picture, save_drawio_within, save_drawio_within_budgets,
@@ -122,6 +128,7 @@ pub fn copy_diagram(doc: &Document, page: u32, ids: &[u32]) -> Result<DiagramCop
         ids: HashMap::new(),
         refs,
         glue: HashMap::new(),
+        glued_to: held.connects.iter().map(|connect| connect.to_sheet).collect(),
         boxes: HashMap::new(),
         page_ids: data::PageIds::new(),
         pictures: picture::Pictures::new(MAX_DRAWIO_BYTES),
@@ -130,6 +137,10 @@ pub fn copy_diagram(doc: &Document, page: u32, ids: &[u32]) -> Result<DiagramCop
         point_rows: &point_rows,
         data_rows: &data_rows,
     };
+    // The `Connect` rows first: a one-dimensional group that is glued is an edge, whose members are not written.
+    for connect in held.connects.iter() {
+        mapper.glue.entry(connect.from_sheet).or_default().push(Connect::clone(connect));
+    }
     // Ids first, so that a connector names a shape written after it.
     let mut order: Vec<(Node, String, Option<String>)> = Vec::new();
     let mut stack: Vec<(Node, Option<String>)> = tops.into_iter().rev().map(|at| (Node::of(at), None)).collect();
@@ -145,26 +156,29 @@ pub fn copy_diagram(doc: &Document, page: u32, ids: &[u32]) -> Result<DiagramCop
         if node.left_out.is_empty() {
             mapper.ids.insert(shape.id, id.clone());
         }
-        if let Some(members) = reader.resolver().effective_members(node.at()) {
+        if edge::group_way(&mapper, &node, shape) != Some(edge::GroupWay::Line)
+            && !parts_are_the_library_shapes(&reader, &node.sheet(), shape)
+            && let Some(members) = reader.resolver().effective_members(node.at())
+        {
             for member in members.into_iter().rev() {
                 stack.push((node.child(member), Some(id.clone())));
             }
         }
         order.push((node, id, parent));
     }
-    for connect in held.connects.iter().filter(|c| mapper.ids.contains_key(&c.from_sheet)) {
-        mapper.glue.entry(connect.from_sheet).or_default().push(Connect::clone(connect));
-    }
+    // Only the rows of connectors that are written are kept.
+    mapper.glue.retain(|from, _| mapper.ids.contains_key(from));
     let mut origins: HashMap<String, P> = HashMap::new();
-    let mut cells: Vec<FileCell> = Vec::with_capacity(order.len());
+    let mut cells = tied::Cells::default();
     for (node, id, parent) in order {
         let origin = parent.as_ref().and_then(|p| origins.get(p)).copied().unwrap_or((0.0, 0.0));
-        let cell = mapper.cell(&node, id, parent.unwrap_or_else(|| "1".to_owned()), origin)?;
+        let (cell, text_cell) = mapper.cell(&node, id, parent.unwrap_or_else(|| "1".to_owned()), origin)?;
         if let Kind::Vertex { x, y, .. } = &cell.cell.shape {
             origins.insert(cell.cell.id.clone(), (origin.0 + x, origin.1 + y));
         }
-        cells.push(cell);
+        cells.push(cell, text_cell);
     }
+    let cells = cells.finish();
     let xml = write_cells_model(&cells, MAX_DRAWIO_BYTES).map_err(|e| Problem::failed(e.to_string()))?;
     let text = encode_component(&xml, MAX_DRAWIO_BYTES).map_err(|e| Problem::failed(e.to_string()))?;
     let notes = copy_notes(&mapper.written);
@@ -224,7 +238,7 @@ fn say(n: u64, one: &str, more: &str, what: &str) -> String {
 /// The colour a cell holds, as `#RRGGBB`: `#RRGGBB` text, an index of the drawing's colour table, or what a formula with no saved value works out to.
 fn colour(reader: &Reader<'_>, sheet: &SheetRef, addr: &CellAddr) -> Option<String> {
     let found = reader.resolver().resolve(sheet, addr)?;
-    if found.holds_unsaved_formula()
+    if reader.worked().needs_working_out(sheet, addr, &found)
         && let Some(super::worked::Answer::Colour(r, g, b)) = reader.worked().answer(sheet, addr)
     {
         return Some(format!("#{r:02X}{g:02X}{b:02X}"));

@@ -132,6 +132,50 @@ fn a_gradient_follows_the_shape_when_it_turns_and_the_page_when_it_does_not() {
     assert!(reddish(&page, 1.1, 2.0) && bluish(&page, 2.9, 2.0), "the page's left is still red");
 }
 
+/// A 2 by 1 inch box at (1, 1) with a linear gradient at 45 degrees from black to `#C80064` (the box and stops).
+fn unit_box_gradient() -> ShapeBuilder {
+    stops(
+        rect(1, 1.0, 1.0, 2.0, 1.0)
+            .cell("LinePattern", "0")
+            .cell("FillGradientEnabled", "1")
+            .cell("FillGradientAngle", &std::f64::consts::FRAC_PI_4.to_string()),
+        &[("#000000", 0.0), ("#C80064", 1.0)],
+    )
+}
+
+/// Whether the pixel is within `tol` of the colour `t` of the way from black to `#C80064`.
+fn at_t(pic: &Pic, x: f64, y: f64, t: f64, tol: f64) -> bool {
+    let p = pic.at(x, y);
+    (f64::from(p[0]) - 200.0 * t).abs() <= tol && f64::from(p[1]) <= tol && (f64::from(p[2]) - 100.0 * t).abs() <= tol
+}
+
+#[test]
+fn grad_v5_a_gradient_at_an_angle_stretches_with_a_box_that_is_not_square() {
+    // The layout is the unit square's, stretched to the box. The pixel just inside the middle of the top edge is at t 0.15, the one just inside
+    // the middle of the bottom edge at 0.85, and the top-left corner holds the first stop. A layout square to the angle on the page gives 0.34 and 0.66.
+    let pic = draw(&one_page(vec![unit_box_gradient()]));
+    assert!(at_t(&pic, 2.005, 1.995, 0.151, 5.0), "middle of the top edge: {:?}", pic.at(2.005, 1.995));
+    assert!(at_t(&pic, 2.005, 1.005, 0.849, 5.0), "middle of the bottom edge: {:?}", pic.at(2.005, 1.005));
+    assert!(at_t(&pic, 1.005, 1.995, 0.0, 1.0), "the top-left corner is the first stop: {:?}", pic.at(1.005, 1.995));
+}
+
+#[test]
+fn a_line_gradient_is_laid_out_in_the_unit_box_too() {
+    // The same layout for the stroke's gradient (the same layouts), over the box of the stroked path.
+    let sb = rect(1, 1.0, 1.0, 2.0, 1.0)
+        .cell("FillPattern", "0")
+        .cell("LineWeight", "0.1")
+        .cell("LineGradientEnabled", "1")
+        .cell("LineGradientAngle", &std::f64::consts::FRAC_PI_4.to_string())
+        .row_cell("LineGradient", None, RowKey::Ix(0), "GradientStopColor", "#000000")
+        .row_cell("LineGradient", None, RowKey::Ix(0), "GradientStopPosition", "0")
+        .row_cell("LineGradient", None, RowKey::Ix(1), "GradientStopColor", "#C80064")
+        .row_cell("LineGradient", None, RowKey::Ix(1), "GradientStopPosition", "1");
+    let pic = draw(&one_page(vec![sb]));
+    assert!(at_t(&pic, 2.005, 2.005, 0.145, 5.0), "middle of the top edge: {:?}", pic.at(2.005, 2.005));
+    assert!(at_t(&pic, 2.005, 0.995, 0.855, 5.0), "middle of the bottom edge: {:?}", pic.at(2.005, 0.995));
+}
+
 #[test]
 fn a_hatch_paints_marks_over_a_ground() {
     // Pattern 6 is spaced horizontal lines; the marks are the foreground and what lies between them the background.

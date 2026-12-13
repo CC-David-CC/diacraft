@@ -10,7 +10,8 @@
 //!
 //! **Variants and Colors.** The engine keeps four variants of each theme and of each colour set (`theme.variant`): the strip's four tiles pick one for the
 //! colours and the styles together, and the Colors menu picks one for the colours alone. A page with a colour set shows that set's four variants, on its
-//! theme or on the set's own part. Effects, Connectors and Embellishments have no engine command and stay quiet.
+//! theme or on the set's own part. The More menu's Effects and Connectors sub-menus hold a tile for each scheme `theme.list` offers (`scheme_tiles.rs`),
+//! and Embellishment its four levels, the page's marked; all three are quiet while the page on view has no theme.
 //!
 //! **Connectors.** The rows are static controls that name `connector.style` and `connector.line_jumps`. A press adds what only the window knows: the page
 //! on view, and the connectors among the shapes selected (`design_params`). With none selected the style is the page's default for new connectors
@@ -28,6 +29,7 @@ use super::controls::{Cx, chosen};
 use super::spec::{Body, Ctl, Mark};
 use crate::app::DiacraftApp;
 use crate::format::MAX_LOOKED_AT;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, label_colour, paint_button_bg};
 
@@ -38,8 +40,8 @@ const MAX_SELECTED: usize = 65_536;
 const STRIP_TILE_W: f32 = 42.0;
 const STRIP_STEP: f32 = 46.0;
 /// The size of a tile in the gallery's menu, and the room its caption takes under it.
-const MENU_TILE: egui::Vec2 = egui::vec2(72.0, 52.0);
-const CAPTION_H: f32 = 16.0;
+pub(super) const MENU_TILE: egui::Vec2 = egui::vec2(72.0, 52.0);
+pub(super) const CAPTION_H: f32 = 16.0;
 /// The tiles of the Themes menu in a row.
 const THEME_COLUMNS: usize = 3;
 /// The width the Themes menu has for its tiles in a row, and the Variants menu for its four, in points.
@@ -73,6 +75,32 @@ struct ThemeTile {
     variants: Vec<[Rgb; 6]>,
 }
 
+/// A custom set of the drawing, as `theme.list` gives it: what a row of the Colors menu draws.
+#[derive(Clone, Debug)]
+pub(super) struct CustomTile {
+    /// The set's name as the drawing holds it, which the commands take.
+    pub name: String,
+    /// The name as it is drawn and read out: a file may hold a name of any length and with any characters, so it is cut and escaped.
+    pub label: String,
+    pub accents: [Rgb; 6],
+    pub dark: Rgb,
+    pub light: Rgb,
+    pub background: Rgb,
+}
+
+/// A scheme of `theme.list` that the Effects and Connectors sub-menus offer.
+#[derive(Debug)]
+pub(super) struct SchemeEntry {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) number: u32,
+}
+
+fn parse_scheme(s: &Value) -> Option<SchemeEntry> {
+    let number = u32::try_from(s.get("number")?.as_u64()?).ok()?;
+    Some(SchemeEntry { id: s.get("id")?.as_str()?.to_owned(), name: s.get("name")?.as_str()?.to_owned(), number })
+}
+
 /// What the Design tab shows of the page on view.
 #[derive(Debug, Default)]
 pub struct DesignState {
@@ -90,6 +118,13 @@ pub struct DesignState {
     /// The places (0 to 3) of the colour variant and the style variant the page has.
     colours: u32,
     styles: u32,
+    /// The schemes the Effects and Connectors sub-menus offer, in the order of `theme.list`.
+    pub(super) schemes: Arc<Vec<SchemeEntry>>,
+    /// The numbers of the page's effect scheme and connector scheme, whose tiles are marked; 0 where the list did not say.
+    pub(super) effects: u32,
+    pub(super) connector_scheme: u32,
+    /// The page's embellishment level, as `theme.list` spells it (`custom` for a number that is none of the four).
+    embellishment: String,
     /// How many of the shapes selected on the page are connectors (of the first [`MAX_LOOKED_AT`]).
     connectors: usize,
     /// The page's default connector style, as `connector.style` spells it.
@@ -97,6 +132,12 @@ pub struct DesignState {
     /// The theme of the Themes menu that was right clicked, whose rows (the current page, all pages) show under the tiles until the menu closes. A
     /// context menu cannot open from inside a menu in egui (it takes the menu's place), so the menu holds the rows itself.
     pub(crate) picked: Option<String>,
+    /// The drawing's own sets of theme colours, under Custom in the Colors menu, and the name of the one the page has (`theme.list` `page.custom_colors`).
+    pub(super) custom_sets: Arc<Vec<CustomTile>>,
+    pub(super) page_custom: Option<String>,
+    /// The set of the Colors menu that was right clicked, whose rows (the two applications, Edit, Duplicate and Delete) show under its row until the menu closes, as `picked` does for the
+    /// Themes menu.
+    pub(crate) picked_set: Option<String>,
 }
 
 fn colour(v: &Value) -> Option<Rgb> {
@@ -132,6 +173,20 @@ fn parse_set(s: &Value) -> Option<ThemeTile> {
         Look { ground: c.get("light_background").and_then(colour)?, ink: c.get("text_on_light").and_then(colour)?, accents: six(c.get("accents")?)? };
     let variants = s.get("variants")?.as_array()?.iter().filter_map(|v| six(v.get("colours")?)).collect();
     Some(ThemeTile { id: s.get("id")?.as_str()?.to_owned(), name: s.get("name")?.as_str()?.to_owned(), look, variants })
+}
+
+/// A custom set of `theme.list`.
+fn parse_custom(s: &Value) -> Option<CustomTile> {
+    let c = s.get("colours")?;
+    let name = s.get("name")?.as_str()?;
+    Some(CustomTile {
+        label: diacraft_engine::shown(name, diacraft_engine::theme::MAX_SET_NAME_CHARS),
+        name: name.to_owned(),
+        accents: six(c.get("accents")?)?,
+        dark: c.get("dark").and_then(colour)?,
+        light: c.get("light").and_then(colour)?,
+        background: c.get("background").and_then(colour)?,
+    })
 }
 
 fn theme_named<'a>(list: &'a [ThemeTile], id: &str) -> Option<&'a ThemeTile> {
@@ -191,11 +246,23 @@ impl DiacraftApp {
                     .and_then(Value::as_array)
                     .map_or_else(Vec::new, |all| all.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()),
             );
+            state.custom_sets = Arc::new(
+                list.get("custom_sets").and_then(Value::as_array).map_or_else(Vec::new, |all| all.iter().filter_map(parse_custom).collect()),
+            );
             let held = list.get("page").cloned().unwrap_or(Value::Null);
+            state.page_custom = held.get("custom_colors").and_then(Value::as_str).map(str::to_owned);
             state.page_theme = held.get("theme").and_then(Value::as_str).unwrap_or("none").to_owned();
             state.page_color_set = held.get("color_set").and_then(Value::as_str).map(str::to_owned);
             let place = |name: &str| held.get(name).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
             (state.colours, state.styles) = (place("colors"), place("styles"));
+            state.schemes =
+                Arc::new(list.get("schemes").and_then(Value::as_array).map_or_else(Vec::new, |all| all.iter().filter_map(parse_scheme).collect()));
+            let of_page = list.get("pages").and_then(Value::as_array).and_then(|all| all.iter().find(|p| p["page"] == json!(page)));
+            if let Some(held) = of_page {
+                let number = |name: &str| held.get(name).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+                (state.effects, state.connector_scheme) = (number("effects"), number("connectors"));
+                state.embellishment = held.get("embellishment").and_then(Value::as_str).unwrap_or_default().to_owned();
+            }
         }
         state.key = Some(key);
         self.ui.design = state;
@@ -213,7 +280,7 @@ impl DiacraftApp {
         self.session.document().zip(self.page_on_view()).is_some_and(|(doc, page)| line_jump_settings(doc, page).code != 0)
     }
 
-    /// Why Variants cannot be used now: the page on view has no theme, and a variant is a variant of one (`theme.variant` would refuse).
+    /// Why Variants cannot be used now, its Effects, Connectors and Embellishment too: the page on view has no theme ( `theme.variant`, `theme.effects`, `theme.connectors` and `theme.embellishment` would refuse).
     pub(crate) fn variant_refusal(&self) -> Option<String> {
         let (doc, page) = (self.session.document()?, self.page_on_view()?);
         let themed = diacraft_engine::theme::selection_of(doc, page).is_some_and(|s| s.is_themed());
@@ -228,6 +295,7 @@ impl DiacraftApp {
             // way to tell their style (the style of a connector is read by `connector_path` only for a path of lines), so nothing is marked.
             Mark::ConnectorStyle(word) => d.connectors == 0 && d.default_style == Some(word),
             Mark::NoTheme => d.page_theme == "none",
+            Mark::Embellishment(level) => d.embellishment == level,
             Mark::None
             | Mark::Orientation(_)
             | Mark::Case(_)
@@ -236,6 +304,7 @@ impl DiacraftApp {
             | Mark::ContainerHeading(_)
             | Mark::ContainerMargin(_)
             | Mark::SwimlaneOrientation(_)
+            | Mark::SwimlaneDirection(_)
             | Mark::OrgLayout(_)
             | Mark::OrgArrangement(_) => false,
         }
@@ -249,7 +318,7 @@ impl DiacraftApp {
         placements(doc, page, ids).map_or_else(|_| Vec::new(), |found| found.iter().filter(|s| s.one_d).map(|s| s.id).collect())
     }
 
-    /// What a press on a control that names `connector.style`, `connector.line_jumps` or `theme.apply` sends: its own parameters, the page on view, the
+    /// What a press on a control that names `connector.style`, `connector.line_jumps`, `theme.apply` or `theme.embellishment` sends: its own parameters, the page on view, the
     /// connectors selected (a style goes to them, and to the page's default when none is selected), and for Show Line Jumps the state the page is not in.
     pub(crate) fn design_params(&mut self, ctl: &Ctl) -> Result<Value, String> {
         let internal = |what: &str| format!("internal error: `{}` {what}; please report this bug", ctl.id);
@@ -333,7 +402,7 @@ fn draw_tile(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, rect: Rect, tile: &Tile
         app.ask_theme_preview(request.clone());
     }
     app.note(&tile.element, rect, tile.enabled);
-    resp.clone().on_hover_text(if tile.enabled { tile.label.to_owned() } else { format!("{} ({})", tile.label, tile.why_quiet) });
+    resp.clone().menu_tip(if tile.enabled { tile.label.to_owned() } else { format!("{} ({})", tile.label, tile.why_quiet) });
     resp
 }
 
@@ -433,6 +502,8 @@ pub(super) fn strip(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, ctl: &Ctl, area:
         Body::None
         | Body::PageSizes
         | Body::VariantColours
+        | Body::ThemeEffects
+        | Body::ThemeConnectors
         | Body::Callouts
         | Body::Layouts
         | Body::Masters
@@ -445,6 +516,9 @@ pub(super) fn strip(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, ctl: &Ctl, area:
         | Body::OrgStyles
         | Body::OrgFamilies
         | Body::SwimlaneStyles
+        | Body::RuleSets
+        | Body::RuleSources
+        | Body::LinkedRows
         | Body::DataGraphics => {}
     }
 }
@@ -557,6 +631,8 @@ pub(super) fn gallery_menu(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, ctl: &Ctl
         Body::None
         | Body::PageSizes
         | Body::VariantColours
+        | Body::ThemeEffects
+        | Body::ThemeConnectors
         | Body::Callouts
         | Body::Layouts
         | Body::Masters
@@ -569,6 +645,9 @@ pub(super) fn gallery_menu(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx, ctl: &Ctl
         | Body::OrgStyles
         | Body::OrgFamilies
         | Body::SwimlaneStyles
+        | Body::RuleSets
+        | Body::RuleSources
+        | Body::LinkedRows
         | Body::DataGraphics => {}
     }
 }
@@ -606,7 +685,7 @@ pub(super) fn colour_rows(app: &mut DiacraftApp, ui: &mut Ui, cx: Cx) {
             app.ask_theme_preview(PreviewRequest::Variants { colours: Some(n), styles: None });
         }
         if !enabled {
-            resp.clone().on_hover_text("the page has no theme: apply one first");
+            resp.clone().menu_tip("the page has no theme: apply one first");
         }
         if resp.clicked() && enabled {
             app.apply_variant(ui.ctx(), place, true);
@@ -620,16 +699,45 @@ pub(super) fn body_width(body: Body) -> f32 {
     match body {
         Body::Themes => THEMES_WIDTH,
         Body::Variants => VARIANTS_WIDTH,
+        Body::ThemeEffects | Body::ThemeConnectors => super::scheme_tiles::WIDTH,
         Body::Callouts => super::callouts::WIDTH,
         Body::Layouts => crate::relayout_ui::WIDTH,
         Body::Masters => super::change_shape::GALLERY_WIDTH,
         Body::QuickStyles => super::quick_styles::WIDTH,
-        Body::None | Body::PageSizes | Body::VariantColours | Body::SheetSections | Body::ContainerMargins => 0.0,
+        Body::None
+        | Body::PageSizes
+        | Body::VariantColours
+        | Body::SheetSections
+        | Body::ContainerMargins
+        | Body::RuleSets
+        | Body::RuleSources
+        | Body::LinkedRows => 0.0,
         Body::PageBackgrounds | Body::PageBorders => crate::page_design_ui::WIDTH,
         Body::OrgStyles => crate::org_style_ui::WIDTH,
         Body::OrgFamilies => crate::org_family_ui::WIDTH,
         Body::DataGraphics => crate::data_graphic_ui::WIDTH,
         Body::ContainerStyles => crate::container_ui::menu_width(),
         Body::SwimlaneStyles => crate::swimlane_ui::STYLE_MENU_WIDTH,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+
+    #[test]
+    fn a_set_of_the_drawing_is_drawn_by_a_cut_and_escaped_name_and_commanded_by_its_own() {
+        // A drawing from elsewhere may hold a name of any length with any characters.
+        let name = format!("Harbour\n{}", "q".repeat(100_000));
+        let set = json!({"name": name, "colours": {"accents": ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666"], "dark": "#000000", "light": "#ffffff", "background": "#f0f0f0"}});
+        let tile = parse_custom(&set).unwrap();
+        assert_eq!(tile.name, name, "commands take the name as it is");
+        assert!(tile.label.chars().count() <= diacraft_engine::theme::MAX_SET_NAME_CHARS + 1, "{}", tile.label.chars().count());
+        assert!(!tile.label.contains('\n') && tile.label.starts_with("Harbour"), "{:?}", tile.label);
+        // A set with a colour missing is no row.
+        let broken = json!({"name": "Quay", "colours": {"accents": ["#111111"], "dark": "#000000", "light": "#ffffff", "background": "#f0f0f0"}});
+        assert!(parse_custom(&broken).is_none());
     }
 }

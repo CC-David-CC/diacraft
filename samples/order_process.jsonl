@@ -1,0 +1,46 @@
+{"sample": {"name": "Order process", "description": "A cross-functional flowchart of an online order. Four swimlanes show who does each step, and a decision splits the flow when an item is not in stock.", "stencils": ["flowchart", "cross-functional"]}}
+{"command":"page.orientation","params":{"orientation":"landscape"}}
+{"command":"theme.apply","params":{"theme":"tidepool"}}
+{"command":"swimlane.create","params":{"labels":["Customer","Sales","Warehouse","Finance"],"x":0.4,"y":7.6,"length":10.2,"thickness":1.5,"margin":0.25}}
+{"command":"shape.set_text","params":{"id":1,"text":"How an order is fulfilled"}}
+{"command":"shape.drop","params":{"master":"terminator","stencil":"flowchart","page":1,"x":2.0,"y":6.85}}
+{"command":"shape.size","params":{"ids":[7],"width":1.25,"height":0.5}}
+{"command":"shape.set_text","params":{"id":7,"text":"Order placed"}}
+{"command":"shape.drop","params":{"master":"process","stencil":"flowchart","page":1,"x":2.0,"y":5.35}}
+{"command":"shape.size","params":{"ids":[8],"width":1.2,"height":0.75}}
+{"command":"shape.set_text","params":{"id":8,"text":"Check the order"}}
+{"command":"shape.drop","params":{"master":"decision","stencil":"flowchart","page":1,"x":3.9,"y":5.35}}
+{"command":"shape.size","params":{"ids":[9],"width":1.2,"height":0.85}}
+{"command":"shape.set_text","params":{"id":9,"text":"In stock?"}}
+{"command":"shape.drop","params":{"master":"terminator","stencil":"flowchart","page":1,"x":3.9,"y":6.85}}
+{"command":"shape.size","params":{"ids":[10],"width":1.5,"height":0.5}}
+{"command":"shape.set_text","params":{"id":10,"text":"Offered a new date"}}
+{"command":"shape.drop","params":{"master":"process","stencil":"flowchart","page":1,"x":3.9,"y":3.85}}
+{"command":"shape.size","params":{"ids":[11],"width":1.2,"height":0.75}}
+{"command":"shape.set_text","params":{"id":11,"text":"Pick the items"}}
+{"command":"shape.drop","params":{"master":"process","stencil":"flowchart","page":1,"x":5.6,"y":3.85}}
+{"command":"shape.size","params":{"ids":[12],"width":1.2,"height":0.75}}
+{"command":"shape.set_text","params":{"id":12,"text":"Pack the parcel"}}
+{"command":"shape.drop","params":{"master":"process","stencil":"flowchart","page":1,"x":7.3,"y":3.85}}
+{"command":"shape.size","params":{"ids":[13],"width":1.2,"height":0.75}}
+{"command":"shape.set_text","params":{"id":13,"text":"Ship it"}}
+{"command":"shape.drop","params":{"master":"terminator","stencil":"flowchart","page":1,"x":9.5,"y":6.85}}
+{"command":"shape.size","params":{"ids":[14],"width":1.25,"height":0.5}}
+{"command":"shape.set_text","params":{"id":14,"text":"Parcel arrives"}}
+{"command":"shape.drop","params":{"master":"document","stencil":"flowchart","page":1,"x":7.3,"y":2.35}}
+{"command":"shape.size","params":{"ids":[15],"width":1.2,"height":0.75}}
+{"command":"shape.set_text","params":{"id":15,"text":"Send the invoice"}}
+{"command":"shape.drop","params":{"master":"process","stencil":"flowchart","page":1,"x":9.5,"y":2.35}}
+{"command":"shape.size","params":{"ids":[16],"width":1.2,"height":0.75}}
+{"command":"shape.set_text","params":{"id":16,"text":"Receive payment"}}
+{"command":"connector.add","params":{"from":{"id":7},"to":{"id":8},"context":"tool"}}
+{"command":"connector.add","params":{"from":{"id":8},"to":{"id":9},"context":"tool"}}
+{"command":"connector.add","params":{"from":{"id":9},"to":{"id":10},"context":"tool"}}
+{"command":"shape.set_text","params":{"id":19,"text":"No"}}
+{"command":"connector.add","params":{"from":{"id":9},"to":{"id":11},"context":"tool"}}
+{"command":"shape.set_text","params":{"id":20,"text":"Yes"}}
+{"command":"connector.add","params":{"from":{"id":11},"to":{"id":12},"context":"tool"}}
+{"command":"connector.add","params":{"from":{"id":12},"to":{"id":13},"context":"tool"}}
+{"command":"connector.add","params":{"from":{"id":13},"to":{"id":14},"context":"tool"}}
+{"command":"connector.add","params":{"from":{"id":13},"to":{"id":15},"context":"tool"}}
+{"command":"connector.add","params":{"from":{"id":15},"to":{"id":16},"context":"tool"}}

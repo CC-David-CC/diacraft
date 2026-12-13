@@ -29,7 +29,7 @@ const SIMPLIFY: f32 = 1.5;
 impl DiacraftApp {
     /// The press of Area Select (`lasso` false) or of Lasso Select: the selection is dropped unless Shift or Ctrl is held, and the net or the loop begins here.
     pub(super) fn press_with_select(&mut self, additive: bool, lasso: bool, at: P) -> Mode {
-        self.ui.edit.guide = None;
+        self.ui.edit.guides.clear();
         let base = if additive { self.ui.edit.selection.clone() } else { Vec::new() };
         if !additive {
             self.ui.edit.selection.clear();

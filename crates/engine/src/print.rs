@@ -12,12 +12,15 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use craft_i18n::{CalendarDate, DateFormat, DateLength, DateStyle, Region, TimePrecision};
 use diacraft_doc::Document;
 use diacraft_render::export::ExportError;
-use diacraft_render::print::{job_of, plan_job, plan_page, plan_view};
+use diacraft_render::print::{PrintFields, job_of, plan_job, plan_page, plan_view};
 use diacraft_render::{Renderer, WorkedCache};
+use jiff::tz::TimeZone;
 pub use kurbo::Rect;
 use serde_json::{Map, Value, json};
 
@@ -56,9 +59,133 @@ pub const MAX_PRINT_SHAPES: usize = 1 << 20;
 /// the shadows and a text that the box does not hold (**ours**).
 const SELECTION_REACH: f64 = 0.5;
 
+/// The original drawing's name and time. A worker keeps this snapshot even if a document is saved
+/// under another name or the window has changed pages before printing finishes.
+#[derive(Clone, Debug, Default)]
+pub struct PrintOrigin {
+    pub source: Option<PathBuf>,
+    pub unix_seconds: Option<i64>,
+    /// The zone the date and time fields are told in. `None` is the computer's own, asked when a field needs it (owner's ruling of 2026-12-12: the local
+    /// date and time).
+    pub zone: Option<TimeZone>,
+    /// For a drawing with no file, the name its Save offers (`Drawing1.diacraft`), whose stem and extension `&f` and `&e` print. The window gives it;
+    /// with none, `&f` is the drawing's title and `&e` empty.
+    pub unsaved_name: Option<String>,
+    /// The region whose formats the date and the time are written in, a BCP 47 tag (`en-US`); `None` is the system's (owner's ruling of 2026-12-12:
+    /// the system's regional formats).
+    pub region: Option<String>,
+}
+
+/// The forms of the fields ((f); owner's ruling of 2026-12-12): the region's short date for `&d`, its full date for `&D` and its
+/// time with seconds for `&t`, as CLDR writes them; hours and minutes on the 24-hour clock for `&T` in every region.
+const SHORT_DATE: DateStyle = DateStyle { date: Some(DateLength::Short), time: None };
+const FULL_DATE: DateStyle = DateStyle { date: Some(DateLength::Full), time: None };
+const TIME: DateStyle = DateStyle { date: None, time: Some(TimePrecision::Seconds) };
+const SHORT_TIME: &str = "%H:%M";
+
+thread_local! {
+    /// The system's regional formats, read once on each thread that prints.
+    static SYSTEM_FORMATS: DateFormat = DateFormat::new(&Region::system());
+}
+
+/// The moment as the regional formats take it; none for a year they cannot hold.
+fn regional_time(at: &jiff::civil::DateTime) -> Option<craft_i18n::DateTime> {
+    let date = CalendarDate::new(i64::from(at.year()), u8::try_from(at.month()).ok()?, u8::try_from(at.day()).ok()?)?;
+    let (hour, minute, second) = (u8::try_from(at.hour()).ok()?, u8::try_from(at.minute()).ok()?, u8::try_from(at.second()).ok()?);
+    Some(craft_i18n::DateTime { date, hour, minute, second })
+}
+
+/// The short date, the full date and the time with seconds of `at` in `formats`. CLDR's narrow no-break space (before AM and PM in English) is written
+/// as a plain space, which every print font has.
+fn regional_fields(formats: &DateFormat, at: craft_i18n::DateTime) -> [String; 3] {
+    [SHORT_DATE, FULL_DATE, TIME].map(|style| formats.format(at, style).replace('\u{202f}', " "))
+}
+
+impl PrintOrigin {
+    pub fn from_session(s: &crate::Session) -> Self {
+        Self { source: s.path().map(Path::to_path_buf), unix_seconds: s.now(), zone: None, unsaved_name: None, region: None }
+    }
+
+    /// The moment of the print as the fields tell it.
+    fn local_datetime(&self) -> Option<jiff::civil::DateTime> {
+        let instant = jiff::Timestamp::from_second(self.unix_seconds?).ok()?;
+        let zone = self.zone.clone().unwrap_or_else(local_zone);
+        Some(zone.to_datetime(instant))
+    }
+
+    /// The timestamp as fine as the unescaped fields in the preview need it.
+    pub fn preview_clock_key(&self, doc: &Document) -> Option<String> {
+        let (mut uses_date, mut uses_time) = (false, false);
+        for slot in doc.print_header_footer().text.into_iter().flatten() {
+            let mut chars = slot.chars();
+            while let Some(c) = chars.next() {
+                if c == '&' {
+                    match chars.next() {
+                        Some('d' | 'D') => uses_date = true,
+                        Some('t' | 'T') => uses_time = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let format = match (uses_date, uses_time) {
+            (true, true) => "%Y-%m-%dT%H:%M:%S",
+            (true, false) => "%Y-%m-%d",
+            (false, true) => "%H:%M:%S",
+            (false, false) => return None,
+        };
+        Some(self.local_datetime()?.strftime(format).to_string())
+    }
+
+    fn fields(&self, doc: &Document) -> PrintFields {
+        let path = self.source.as_deref().or_else(|| self.unsaved_name.as_deref().map(Path::new));
+        let safe_text = |text: &str| text.chars().take(256).filter(|c| !c.is_control()).collect::<String>();
+        let file_stem = path.and_then(Path::file_stem).map(|name| safe_text(&name.to_string_lossy())).unwrap_or_else(|| safe_text(&doc.title));
+        let file_extension = path.and_then(Path::extension).map(|name| format!(".{}", safe_text(&name.to_string_lossy()))).unwrap_or_default();
+        let mut fields = PrintFields { file_stem, file_extension, ..PrintFields::default() };
+        let Some(at) = self.local_datetime() else { return fields };
+        fields.short_time = at.strftime(SHORT_TIME).to_string();
+        if let Some(moment) = regional_time(&at) {
+            let [short_date, long_date, time] = match &self.region {
+                Some(tag) => regional_fields(&DateFormat::from_tag(tag), moment),
+                None => SYSTEM_FORMATS.with(|formats| regional_fields(formats, moment)),
+            };
+            (fields.short_date, fields.long_date, fields.time) = (short_date, long_date, time);
+        }
+        fields
+    }
+}
+
+/// The computer's time zone: the system's, or UTC when the system names none jiff can read.
+#[cfg(not(target_arch = "wasm32"))]
+fn local_zone() -> TimeZone {
+    TimeZone::system()
+}
+
+/// The browser's offset from UTC now, which is the offset of the print's moment: the web build carries no zone database. UTC if the browser gives none.
+#[cfg(target_arch = "wasm32")]
+fn local_zone() -> TimeZone {
+    // `getTimezoneOffset` is in minutes west of UTC.
+    let minutes = js_sys::Date::new_0().get_timezone_offset();
+    let east = -minutes * 60.0;
+    if !(east.is_finite() && east.abs() <= 86_400.0) {
+        return TimeZone::UTC;
+    }
+    // A finite value of at most a day of seconds.
+    let seconds = east.round() as i32;
+    jiff::tz::Offset::from_seconds(seconds).map_or(TimeZone::UTC, TimeZone::fixed)
+}
+
+pub use crate::cmd::print_snapshot;
+
 /// Plans a print of `pages`.
 pub fn plan(doc: &Document, pages: Pages) -> Result<JobPlan, PrintError> {
-    match pages {
+    plan_with_origin(doc, pages, &PrintOrigin::default())
+}
+
+/// Plans the sheets and attaches the original drawing's field values.
+pub fn plan_with_origin(doc: &Document, pages: Pages, origin: &PrintOrigin) -> Result<JobPlan, PrintError> {
+    let mut plan = match pages {
         Pages::All => plan_job(doc, &printable_pages(doc)),
         Pages::One(id) => plan_job(doc, &[id]),
         Pages::Custom { from, to } => {
@@ -71,7 +198,9 @@ pub fn plan(doc: &Document, pages: Pages) -> Result<JobPlan, PrintError> {
         }
         Pages::View { page, area } => job_of(vec![plan_view(doc, page, area)?]),
         Pages::Selection { page, shapes } => plan_selection(doc, page, &shapes),
-    }
+    }?;
+    plan.prepare_header_footer(doc, origin.fields(doc));
+    Ok(plan)
 }
 
 /// **Custom Print**'s pages `from` to `to` (counted from 1) among `count`, as indices from 0: `None` for a range that starts at 0, runs backwards
@@ -111,9 +240,11 @@ fn plan_selection(doc: &Document, page: u32, shapes: &[u32]) -> Result<JobPlan, 
             plan.sheets = touched;
         }
     }
-    // Each sheet draws those top shapes and nothing else (a print sheet's list, not the page's: `places_guard` counts no write here).
+    // Each sheet draws those top shapes and nothing else (a print sheet's list, not the page's: `places_guard` lists this write).
     let list: Arc<[u32]> = Arc::from(tops);
-    plan.sheets = std::mem::take(&mut plan.sheets).into_iter().map(|sheet| Sheet { shapes: Some(Arc::clone(&list)), ..sheet }).collect();
+    for sheet in &mut plan.sheets {
+        sheet.shapes = Some(Arc::clone(&list));
+    }
     job_of(vec![plan])
 }
 
@@ -317,6 +448,103 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
+
+    /// 1 July 2009 at 23:30 UTC: a day whose date is a single digit, on which most zones are not at UTC's date or hour.
+    fn a_summer_night() -> i64 {
+        "2009-07-01T23:30:00Z".parse::<jiff::Timestamp>().unwrap().as_second()
+    }
+
+    /// A print told in the United States' formats.
+    fn us(origin: PrintOrigin) -> PrintOrigin {
+        PrintOrigin { region: Some("en-US".to_owned()), ..origin }
+    }
+
+    /// Owner's rulings of 2026-12-12: the date and time fields are the computer's local date and time, written in the region's formats: in the United
+    /// States the short date `7/1/09`, the full date `Wednesday, July 1, 2009` (no zero before the day) and the time with seconds `11:30:00 PM`.
+    #[test]
+    fn the_date_and_time_fields_are_the_computers_local_ones_in_the_regions_formats() {
+        let at = a_summer_night();
+        let fields = us(PrintOrigin { unix_seconds: Some(at), ..PrintOrigin::default() }).fields(&Document::new_blank());
+        let local = TimeZone::system().to_datetime(jiff::Timestamp::from_second(at).unwrap());
+        let short = format!("{}/{}/{:02}", local.month(), local.day(), local.year() % 100);
+        assert_eq!(fields.short_date, short);
+        assert_eq!(fields.long_date, local.strftime("%A, %B %-d, %Y").to_string());
+        assert_eq!(fields.time, local.strftime("%-I:%M:%S %p").to_string());
+        assert_eq!(fields.short_time, local.strftime("%H:%M").to_string());
+    }
+
+    #[test]
+    fn the_fields_are_told_in_the_zone_the_print_names() {
+        let doc = Document::new_blank();
+        let told = |hours: i8| {
+            let zone = TimeZone::fixed(jiff::tz::Offset::from_hours(hours).unwrap());
+            let fields = us(PrintOrigin { unix_seconds: Some(a_summer_night()), zone: Some(zone), ..PrintOrigin::default() }).fields(&doc);
+            (fields.short_date, fields.long_date, fields.time)
+        };
+        let owned = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        assert_eq!(told(0), owned("7/1/09", "Wednesday, July 1, 2009", "11:30:00 PM"));
+        assert_eq!(told(-5), owned("7/1/09", "Wednesday, July 1, 2009", "6:30:00 PM"));
+        assert_eq!(told(3), owned("7/2/09", "Thursday, July 2, 2009", "2:30:00 AM"));
+        // No time, no date: a print with no clock fills only the names.
+        let fields = PrintOrigin::default().fields(&doc);
+        assert!(fields.short_date.is_empty() && fields.long_date.is_empty() && fields.time.is_empty());
+    }
+
+    /// F: `&t` prints the time with seconds and `&T` hours and minutes, both on the 24-hour clock (owner's ruling of 2026-12-12).
+    #[test]
+    fn the_time_has_seconds_and_the_short_time_hours_and_minutes() {
+        let zone = TimeZone::fixed(jiff::tz::Offset::from_hours(0).unwrap());
+        let fields =
+            us(PrintOrigin { unix_seconds: Some(a_summer_night()), zone: Some(zone), ..PrintOrigin::default() }).fields(&Document::new_blank());
+        assert_eq!((fields.time.as_str(), fields.short_time.as_str()), ("11:30:00 PM", "23:30"));
+    }
+
+    /// The formats follow the region: German writes its own month and day names and a 24-hour clock, Japanese its own date order; `&T` is hours and
+    /// minutes on the 24-hour clock in every region. The space CLDR puts before AM or PM (U+202F) is written as a plain space, which every print font has.
+    #[test]
+    fn the_date_and_time_follow_the_regions_formats() {
+        let zone = TimeZone::fixed(jiff::tz::Offset::from_hours(0).unwrap());
+        let told = |tag: &str| {
+            let origin = PrintOrigin {
+                unix_seconds: Some(a_summer_night()),
+                zone: Some(zone.clone()),
+                region: Some(tag.to_owned()),
+                ..PrintOrigin::default()
+            };
+            origin.fields(&Document::new_blank())
+        };
+        let german = told("de-DE");
+        assert!(
+            german.long_date.contains("Mittwoch") && german.long_date.contains("Juli") && german.long_date.contains("2009"),
+            "{}",
+            german.long_date
+        );
+        assert!(german.short_date.contains("07") && german.short_date.contains("09"), "{}", german.short_date);
+        assert_eq!((german.time.as_str(), german.short_time.as_str()), ("23:30:00", "23:30"));
+        let japanese = told("ja-JP");
+        assert!(japanese.long_date.contains("2009年7月1日") && japanese.long_date.contains("水曜日"), "{}", japanese.long_date);
+        assert!(japanese.short_date.starts_with("2009/"), "{}", japanese.short_date);
+        assert_eq!(japanese.short_time, "23:30");
+        let american = told("en-US");
+        assert!(!american.time.contains('\u{202f}') && american.time.ends_with(" PM"), "{:?}", american.time);
+    }
+
+    /// F: `&f` and `&e` of a drawing never saved print the name the window gives it and the extension its Save offers first: the name Save
+    /// offers, which the window gives the print. A file's own name comes first; with neither, the drawing's title and no extension.
+    #[test]
+    fn an_unsaved_drawing_prints_the_name_its_save_offers() {
+        let doc = Document::new_blank();
+        let named = |source: Option<&str>, unsaved: Option<&str>| {
+            let origin = PrintOrigin { source: source.map(PathBuf::from), unsaved_name: unsaved.map(str::to_owned), ..PrintOrigin::default() };
+            let fields = origin.fields(&doc);
+            (fields.file_stem, fields.file_extension)
+        };
+        let pair = |stem: &str, extension: &str| (stem.to_owned(), extension.to_owned());
+        assert_eq!(named(None, Some("Drawing3.diacraft")), pair("Drawing3", ".diacraft"));
+        assert_eq!(named(None, Some("plan.v2.drawio")), pair("plan.v2", ".drawio"));
+        assert_eq!(named(Some("/notes/field.vsdx"), Some("Drawing3.diacraft")), pair("field", ".vsdx"));
+        assert_eq!(named(None, None), pair(&doc.title, ""));
+    }
 
     #[test]
     fn the_sheets_of_a_print_are_drawn_with_a_cache_for_the_document_drawn_and_the_renderers_own_is_put_back() {

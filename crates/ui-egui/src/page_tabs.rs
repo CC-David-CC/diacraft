@@ -2,18 +2,21 @@
 //! page.
 //!
 //! A tab shows the page's name as the document holds it and switches the drawing area to the page (`page.select`). The add
-//! button runs `page.add`. The All menu lists every page, which is how a page is reached when there are more tabs than the row
+//! button adds a page like the page on view and shows it. The All menu lists every page, which is how a page is reached when there are more tabs than the row
 //! holds. **The tabs of background pages come after those of the pages that are not backgrounds** (`tab_order`), set apart by a gap and a line, and are not dragged.
-//! The menu a right click opens has the six rows, each wired to the command that does it; a row that cannot run now is quiet and says why in its
-//! tooltip. The Insert tab's Pages group (`run_pages_control`) works on the page in view.
+//! The menu a right click opens has the six rows of and **Copy Page as Picture** after Duplicate (ours), each wired to the command that
+//! does it; a row that cannot run now is quiet and says why in its tooltip. The Insert tab's Pages group (`run_pages_control`) works on the page in view.
 
-use diacraft_engine::shown;
+use std::time::Duration;
+
 use diacraft_engine::stencil::Units;
+use diacraft_engine::{shown, undo_label};
 use egui::text::CCursorRange;
 use egui::{Align2, CornerRadius, Frame, Id, Key, Rect, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2, vec2};
 use serde_json::json;
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::icons::{self, Base, Icon};
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, label_colour, paint_button_bg, text_width, tip};
@@ -24,11 +27,49 @@ pub const ROW_H: f32 = 28.0;
 /// The most characters of a page's name a tab shows.
 const NAME_CHARS: usize = 40;
 
-/// A page tab being dragged to another place (`page.move`), and the name being typed in a tab (`page.rename`).
+/// A page tab being dragged to another place (`page.move`), the name being typed in a tab (`page.rename`), and the tab that shapes being moved are over, with when they came to it
+/// (they go to that page when let go: `shape.transfer_page`; it is drawn in the drawing area after a rest of `TRANSFER_DWELL`).
 #[derive(Default)]
 pub struct TabsState {
     drag: Option<TabDrag>,
     rename: Option<Rename>,
+    transfer: Option<(u32, Duration)>,
+}
+
+/// How long shapes being moved rest over a tab before the drawing area shows that page.
+const TRANSFER_DWELL: Duration = Duration::from_millis(400);
+
+impl TabsState {
+    /// Notes the tab that shapes being moved are over now (`over`, none when they are over none), when they came to it, and asks for a frame when the rest of `TRANSFER_DWELL` ends.
+    fn rest_on(&mut self, ctx: &egui::Context, over: Option<u32>, now: Duration) {
+        self.transfer = rested(self.transfer, over, now);
+        if let Some(left) = self.transfer.and_then(|(_, since)| dwell_left(since, now)) {
+            ctx.request_repaint_after(left);
+        }
+    }
+
+    /// The page whose tab shapes being moved are over: where they go when let go.
+    pub(crate) fn transfer_target(&self) -> Option<u32> {
+        self.transfer.map(|(page, _)| page)
+    }
+
+    /// The page whose tab shapes being moved have rested on for `TRANSFER_DWELL` at `now`: the drawing area shows it.
+    pub(crate) fn transfer_preview(&self, now: Duration) -> Option<u32> {
+        self.transfer.filter(|(_, since)| dwell_left(*since, now).is_none()).map(|(page, _)| page)
+    }
+}
+
+/// The tab shapes being moved rest on at `now`, and since when: `over` (none when they are over no tab), since `now` unless it is the tab of `prior`, whose start it keeps.
+fn rested(prior: Option<(u32, Duration)>, over: Option<u32>, now: Duration) -> Option<(u32, Duration)> {
+    over.map(|target| match prior {
+        Some((page, since)) if page == target => (page, since),
+        _ => (target, now),
+    })
+}
+
+/// What is left at `now` of a rest begun at `since` before the page shows: none once `TRANSFER_DWELL` has passed, so that no frame is asked for after it.
+fn dwell_left(since: Duration, now: Duration) -> Option<Duration> {
+    TRANSFER_DWELL.checked_sub(now.saturating_sub(since)).filter(|left| !left.is_zero())
 }
 
 /// A foreground tab on its way to another place among the foreground tabs: the place it had and the place it would take if let go now.
@@ -125,6 +166,10 @@ impl DiacraftApp {
         let (pages, widths, foreground) = tabs;
         let font = theme::font(size::BAR);
         let mut moved: Option<(u32, usize)> = None;
+        let pointer = ui.input(|input| input.pointer.latest_pos());
+        let now = self.clock.now();
+        let carrying = self.is_moving_shapes(pointer);
+        let mut transfer = None;
         egui::ScrollArea::horizontal()
             .id_salt("page_tab_scroll")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -166,6 +211,7 @@ impl DiacraftApp {
                     self.note(format!("page-tab.{id}"), r, true);
                     let lifted = self.ui.tabs.drag.as_ref().is_some_and(|d| d.id == *id);
                     paint_tab(ui, t, r, name, active, lifted, &resp, &font);
+                    transfer = transfer_over(ui, t, r, *id, carrying && !active, pointer).or(transfer);
                     // Brought into view once, when the page changes: a scroll asked for every frame can ask for what a narrow
                     // row can never give and keep the window repainting.
                     if active && self.ui.tab_scrolled_to != Some(*id) {
@@ -186,7 +232,7 @@ impl DiacraftApp {
                     if resp.secondary_clicked() && !active {
                         self.select_page_by_tab(*id);
                     }
-                    let tip = resp.clone().on_hover_text(if movable { name.to_owned() } else { format!("{name} (background page)") });
+                    let tip = resp.clone().screen_tip(if movable { name.to_owned() } else { format!("{name} (background page)") });
                     if tip.clicked() {
                         self.select_page_by_tab(*id);
                     }
@@ -196,6 +242,7 @@ impl DiacraftApp {
                     paint_drop_marker(ui, t, &layout, foreground, drag);
                 }
             });
+        self.ui.tabs.rest_on(ui.ctx(), transfer, now);
         if let Some((id, to)) = moved {
             self.move_page_tab(id, to);
         }
@@ -214,8 +261,9 @@ impl DiacraftApp {
         }
     }
 
-    /// The menu a right click on a tab opens: Insert, Delete, Rename, Duplicate, Page Setup..., a divider, Reorder Pages.... Every
-    /// row is wired to what does it; a row that cannot run now is quiet, and its tooltip says why.
+    /// The menu a right click on a tab opens: Insert, Delete, Rename, Duplicate, **Copy Page as Picture** (ours: the
+    /// page of the tab, a background page and an empty page too, as pictures alone on the system clipboard), Page Setup..., a divider, Reorder Pages.... Every row is wired to what
+    /// does it; a row that cannot run now is quiet, and its tooltip says why.
     fn page_tab_menu(&mut self, tab: &egui::Response, id: u32) {
         let t = Tokens::get(&tab.ctx);
         let mut chosen: Option<&'static str> = None;
@@ -227,6 +275,7 @@ impl DiacraftApp {
                 ("Delete", self.delete_page_verdict(id)),
                 ("Rename", self.command_enabled("page.rename")),
                 ("Duplicate", self.command_enabled("page.duplicate")),
+                ("Copy Page as Picture", self.command_enabled("window.copyPagePicture")),
                 ("Page Setup...", self.command_enabled("window.pageSetup")),
             ];
             for (label, verdict) in &rows {
@@ -253,6 +302,7 @@ impl DiacraftApp {
                 Ok(())
             }
             "Duplicate" => self.execute("page.duplicate", &json!({ "id": id })).map(|_| ()),
+            "Copy Page as Picture" => self.execute("window.copyPagePicture", &json!({ "page": id })).map(|_| ()),
             "Page Setup..." => self.open_page_setup(crate::page_setup::DialogTab::PageSize, Some(id)),
             _ => {
                 self.open_reorder_pages();
@@ -284,20 +334,33 @@ impl DiacraftApp {
         self.set_notice(&format!("{words} Undo puts it back."));
     }
 
-    /// The Insert tab's Pages group: **New Page > Blank Page** adds a page like the page on view, as the plus does; **Duplicate This Page** copies the page on
-    /// view and shows the copy (`app.rs` shows a copy). **Background Page...** is not here: it opens Page Setup on a new background page's draft (`window.pageSetup` with `new`,
-    /// `page_setup.rs`), whose OK adds the page like the page on view and shows it.
+    /// The Insert tab's Pages group: **New Page**'s own part and its **Blank Page** add a page like the page on view and show it, as Shift+F11 does
+    /// ([`Self::add_page_like_and_show`]); **Duplicate This Page** copies the page on view and shows the copy (`app.rs` shows a copy). **Background Page...** is not here: it opens Page
+    /// Setup on a new background page's draft (`window.pageSetup` with `new`, `page_setup.rs`), whose OK adds the page like the page on view and shows it.
     pub(crate) fn run_pages_control(&mut self, ctx: &egui::Context, control: &str) {
         let Some(page) = self.current_page() else { return };
         let result = match control {
             "InsertPage" => self.insert_page_copying_lanes(page),
             "DuplicateThisPage" => self.execute("page.duplicate", &json!({ "id": page })).map(|_| ()),
-            _ => self.execute("page.add", &json!({ "like": page })).map(|_| ()),
+            _ => self.add_page_like_and_show(page).map(|_| ()),
         };
         if let Err(e) = result {
             self.set_notice(&e.to_string());
         }
         ctx.request_repaint();
+    }
+
+    /// Adds a page after the others with the setup of page `like` (`page.add {like}`) and shows it → the new page's id. `page.select` is no undo step, so the page's own step is
+    /// the one Undo takes ("New Page"). Shift+F11, Insert's New Page and Blank Page and the page tabs' plus all add their page this way; a page tab's Insert puts its page
+    /// after its tab ([`Self::insert_page_like`]).
+    pub(crate) fn add_page_like_and_show(&mut self, like: u32) -> diacraft_engine::Result<u32> {
+        let made = self.execute("page.add", &json!({ "like": like }))?;
+        let new = made.get("id").and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok());
+        let Some(new) = new else {
+            return Err(diacraft_engine::EngineError::Internal { cmd: "page.add".to_owned(), msg: "the page just added is missing".to_owned() });
+        };
+        self.execute("page.select", &json!({ "id": new }))?;
+        Ok(new)
     }
 
     /// The Cross-Functional Flowchart tab's Page: a page like the one on view but the printer paper's size, as
@@ -332,20 +395,26 @@ impl DiacraftApp {
         ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(size::LABEL), label_colour(t, enabled));
         self.note(format!("page-menu.{label}"), rect, enabled);
         if let Err(why) = verdict {
-            resp.clone().on_hover_text(format!("{label} ({why})"));
+            resp.clone().menu_tip(format!("{label} ({why})"));
         }
         resp.clicked() && enabled
     }
 
-    /// Insert: a page that has the setup of page `id`, which is shown, and the Page Setup dialog on its Page Properties. **Ours**: the reference app opens the
-    /// dialog first and makes the page when it is closed, which needs a page that does not exist yet; here the page is made first (Undo takes it away).
+    /// Insert: a page that has the setup and the background page of page `id`, **put right after that tab's page** (census: `page.add {like, after}`; a
+    /// background page's tab has no place among the pages that are not backgrounds, so its Insert puts the page after the last of them, as the plus does), in one undo step, "Insert Page"
+    /// Which is shown, and the Page Setup dialog on its Page Properties. **Ours**: the reference app opens the dialog first and makes the page when it is closed, which needs
+    /// a page that does not exist yet; here the page is made first (Undo takes it away).
     fn insert_page_like(&mut self, id: u32) -> diacraft_engine::Result<()> {
-        let made = self.execute("page.add", &json!({ "like": id }))?;
-        let new = made.get("id").and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok());
-        if let Some(new) = new {
-            self.execute("page.select", &json!({ "id": new }))?;
-            self.open_page_setup(crate::page_setup::DialogTab::PageProperties, Some(new))?;
-        }
+        let foreground = self.session().document().and_then(|doc| doc.page(id)).is_some_and(|page| !page.background);
+        let params = if foreground { json!({ "like": id, "after": id }) } else { json!({ "like": id }) };
+        let made =
+            self.execute("command.batch", &json!({ "commands": [{ "command": "page.add", "params": params }], "label": undo_label::INSERT_PAGE }))?;
+        let new = made["results"][0]["id"].as_u64().and_then(|n| u32::try_from(n).ok());
+        let Some(new) = new else {
+            return Err(diacraft_engine::EngineError::Internal { cmd: "page.add".to_owned(), msg: "the page just added is missing".to_owned() });
+        };
+        self.execute("page.select", &json!({ "id": new }))?;
+        self.open_page_setup(crate::page_setup::DialogTab::PageProperties, Some(new))?;
         Ok(())
     }
 
@@ -374,6 +443,11 @@ impl DiacraftApp {
                 .desired_width(area.width()),
         );
         out.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Page name"));
+        // Escape is the box's. Without this egui takes the focus from the box as the frame begins, and the drawing, whose keys run before the panes are
+        // drawn, takes the Escape to clear the selection.
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(field, egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true })
+        });
         let (escape, enter) = ui.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::Enter)));
         let finished = out.lost_focus() || enter || escape;
         let (id, original, typed) = (rename.id, rename.original.clone(), rename.text.trim().to_owned());
@@ -393,16 +467,20 @@ impl DiacraftApp {
     fn add_page_button(&mut self, ui: &mut Ui, t: &Tokens, r: Rect) {
         let enabled = self.command_enabled("page.add").is_ok();
         let resp = ui.interact(r, ui.scope_id().with("add_page"), if enabled { Sense::click() } else { Sense::hover() });
-        widgets::name_button(&resp, enabled, "Add Page");
+        let label = "Insert Page (Shift+F11)";
+        widgets::name_button(&resp, enabled, label);
         paint_button_bg(ui, r, &resp, enabled, false, t, 4);
         icons::paint(ui.painter(), r.shrink(5.0), Icon::of(Base::Page).with(icons::Badge::Plus), t, enabled);
         self.note("page-tabs.add", r, enabled);
-        // The new page copies the setup of the page on view.
-        let params = self.current_page().map_or_else(|| json!({}), |page| json!({ "like": page }));
-        if resp.on_hover_text(tip("Add Page", enabled)).clicked()
-            && let Err(e) = self.execute("page.add", &params)
-        {
-            self.set_notice(&e.to_string());
+        // The new page copies the setup of the page on view and is shown, as the other routes that add a page show theirs.
+        if resp.screen_tip(tip(label, enabled)).clicked() {
+            let result = match self.current_page() {
+                Some(page) => self.add_page_like_and_show(page).map(|_| ()),
+                None => self.execute("page.add", &json!({})).map(|_| ()),
+            };
+            if let Err(e) = result {
+                self.set_notice(&e.to_string());
+            }
         }
     }
 
@@ -415,7 +493,7 @@ impl DiacraftApp {
         icons::chevron(ui.painter(), pos2(r.right() - 10.0, r.center().y), 2.5, colour);
         self.note("page-tabs.all", r, true);
         let mut chosen = None;
-        egui::Popup::menu(&resp.on_hover_text("All pages")).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+        egui::Popup::menu(&resp.screen_tip("All pages")).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
             // A drawing can have more pages than the window has room for: the list scrolls, and the arrow keys follow. Its width is its longest name's, and no less than 160 points.
             let font = egui::TextStyle::Button.resolve(ui.style());
             let widest = pages.iter().map(|(_, name)| text_width(ui, name, &font)).fold(0.0_f32, f32::max);
@@ -438,9 +516,9 @@ impl DiacraftApp {
     }
 }
 
-/// What the tab's Page copies of a structure (R260, "Insert > Page, what it copies" and "A new lane's margin, and the margin Insert > Page
-/// gives"): its orientation, each lane's title and thickness (so the number of lanes), the lanes' length (so, with the thicknesses, the frame's size), its style and the structure's margin, as
-/// `swimlane.info` tells them.
+/// What the tab's Page copies of a structure ("A new lane's margin, and the margin
+/// Insert > Page gives" and "Insert > Page, the phases"): its orientation, each lane's title and thickness (so the number of lanes), the lanes' length (so, with the thicknesses, the frame's size),
+/// its style and the structure's margin, as `swimlane.info` tells them. The new page always gets one phase, whatever the structure on view has (step B, census).
 #[derive(Clone, Debug, PartialEq)]
 struct Copied {
     orientation: String,
@@ -517,8 +595,8 @@ fn new_page_params(page: u32) -> serde_json::Value {
 
 /// The commands the tab's Page sends as one undo step, "New Page": `page.add` ([`new_page_params`]), `page.size` making the new page `new_page` the printer paper's size as it is held
 /// ([`NewPage`]), and, when the page on view has a structure, `swimlane.create` on the new page with its orientation, each lane's title and thickness, the lanes' length,
-/// the style and the structure's margin (observed census). The lanes' length is capped at [`NewPage::frame_cap`]. A lane whose thickness or length cannot be told keeps
-/// `swimlane.create`'s. A page with no structure takes the page and its size alone.
+/// one phase whatever the structure on view has (step B, census), the style and the structure's margin (observed census). The lanes' length is
+/// capped at [`NewPage::frame_cap`]. A lane whose thickness or length cannot be told keeps `swimlane.create`'s. A page with no structure takes the page and its size alone.
 fn new_page_steps(page: u32, new_page: Option<u32>, copy: Option<Copied>, on_view: Option<NewPage>) -> Vec<serde_json::Value> {
     let mut steps = vec![json!({ "command": "page.add", "params": new_page_params(page) })];
     if let (Some(new_page), Some(on_view)) = (new_page, on_view) {
@@ -528,7 +606,7 @@ fn new_page_steps(page: u32, new_page: Option<u32>, copy: Option<Copied>, on_vie
     }
     if let (Some(new_page), Some(copy)) = (new_page, copy) {
         let labels: Vec<&str> = copy.lanes.iter().map(|(title, _)| title.as_str()).collect();
-        let mut params = json!({ "page": new_page, "lanes": copy.lanes.len(), "orientation": copy.orientation, "labels": labels });
+        let mut params = json!({ "page": new_page, "lanes": copy.lanes.len(), "phases": 1, "orientation": copy.orientation, "labels": labels });
         if let Some(map) = params.as_object_mut() {
             if copy.lanes.iter().all(|(_, thick)| thick.is_finite() && *thick > 0.0) {
                 let thick: Vec<f64> = copy.lanes.iter().map(|(_, thick)| *thick).collect();
@@ -568,6 +646,15 @@ fn paint_drop_marker(ui: &Ui, t: &Tokens, layout: &[Rect], foreground: usize, dr
     }
 }
 
+/// The tab `id`, drawn at `r`, when shapes being moved (`wanted`) are over it: it is marked with the accent along its top, and it is where they go when let go.
+fn transfer_over(ui: &Ui, t: &Tokens, r: Rect, id: u32, wanted: bool, pointer: Option<egui::Pos2>) -> Option<u32> {
+    if !wanted || !pointer.is_some_and(|p| r.intersect(ui.clip_rect()).contains(p)) {
+        return None;
+    }
+    ui.painter().hline(r.x_range(), r.top(), Stroke::new(2.0, t.accent));
+    Some(id)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_tab(ui: &Ui, t: &Tokens, r: Rect, name: &str, active: bool, lifted: bool, resp: &egui::Response, font: &egui::FontId) {
     let painter = ui.painter();
@@ -588,8 +675,24 @@ fn paint_tab(ui: &Ui, t: &Tokens, r: Rect, name: &str, active: bool, lifted: boo
 
 #[cfg(test)]
 mod tests {
-    use super::{Copied, NewPage, new_page_steps, structure_to_copy};
+    use std::time::Duration;
+
+    use super::{Copied, NewPage, TRANSFER_DWELL, dwell_left, new_page_steps, rested, structure_to_copy};
     use serde_json::json;
+
+    #[test]
+    fn a_rest_on_a_tab_shows_its_page_after_the_dwell_and_starts_again_on_another_tab() {
+        let ms = Duration::from_millis;
+        let rest = rested(None, Some(2), ms(1000));
+        assert_eq!(rest, Some((2, ms(1000))));
+        assert_eq!(rested(rest, Some(2), ms(1300)), rest, "the same tab keeps its start");
+        assert_eq!(rested(rest, Some(3), ms(1300)), Some((3, ms(1300))), "another tab starts again");
+        assert_eq!(rested(rest, None, ms(1300)), None, "off the tabs, no rest");
+        assert_eq!(dwell_left(ms(1000), ms(1300)), Some(ms(100)));
+        assert_eq!(dwell_left(ms(1000), ms(1400)), None, "the page shows once the dwell has passed");
+        assert_eq!(dwell_left(ms(1000), ms(5000)), None);
+        assert_eq!(dwell_left(ms(1000), ms(900)), Some(TRANSFER_DWELL), "a clock that went back counts no time");
+    }
 
     #[test]
     fn the_tab_page_copies_the_structure_holding_the_selection_else_the_first_and_none_for_a_page_with_none() {
@@ -597,9 +700,11 @@ mod tests {
         assert_eq!(structure_to_copy(&none), None, "a page with no structure has none to copy");
         let structures = json!([
             { "lane_list": 2, "orientation": "horizontal", "length": 6.0, "style": "no-fill-1", "margin": 0.25,
-              "lanes": [{ "id": 3, "text": "A", "thickness": 1.25 }, { "id": 4, "text": "B", "thickness": 2.0 }] },
+              "lanes": [{ "id": 3, "text": "A", "thickness": 1.25 }, { "id": 4, "text": "B", "thickness": 2.0 }],
+              "phases": [{ "id": 9, "width": 3.0 }] },
             { "lane_list": 5, "orientation": "vertical", "length": 4.0, "style": null, "margin": 0.5,
-              "lanes": [{ "id": 6, "text": "", "thickness": 1.0 }, { "id": 7, "text": "Y", "thickness": 1.0 }, { "id": 8, "text": "Z", "thickness": 1.5 }] }
+              "lanes": [{ "id": 6, "text": "", "thickness": 1.0 }, { "id": 7, "text": "Y", "thickness": 1.0 }, { "id": 8, "text": "Z", "thickness": 1.5 }],
+              "phases": [{ "id": 10, "width": 2.0 }, { "id": 11, "width": 2.0 }] }
         ]);
         let selected = json!({ "structures": structures.clone(), "selected": [{ "id": 7, "role": "lane", "lane_list": 5 }] });
         let want = Copied {
@@ -631,7 +736,7 @@ mod tests {
                 json!({ "command": "page.add", "params": { "like": 1 } }),
                 json!({ "command": "page.size", "params": { "page": 2, "width": 11.0, "height": 8.5 } }),
                 json!({ "command": "swimlane.create", "params": {
-                    "page": 2, "lanes": 2, "orientation": "vertical", "labels": ["A", "B"], "thicknesses": [1.25, 2.0], "length": 6.0, "style": "fill-2", "margin": 0.5
+                    "page": 2, "lanes": 2, "phases": 1, "orientation": "vertical", "labels": ["A", "B"], "thicknesses": [1.25, 2.0], "length": 6.0, "style": "fill-2", "margin": 0.5
                 } }),
             ]
         );
@@ -650,3 +755,6 @@ mod tests {
         assert_eq!(capped[2]["params"]["length"], json!(7.768), "the frame's width is capped: {capped:?}");
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs;

@@ -87,8 +87,9 @@ impl Report {
         match self.entries.iter_mut().find(|(d, _, _)| *d == detail) {
             Some((_, count, _)) => *count = count.saturating_add(n),
             None => {
-                self.entries.push((detail, n, first()));
-                self.entries.sort_by_key(|(d, _, _)| *d);
+                // Into its place, not pushed and sorted: this function is written out for every closure that calls it, and a sort here would be too.
+                let at = self.entries.partition_point(|(d, _, _)| *d < detail);
+                self.entries.insert(at, (detail, n, first()));
             }
         }
     }

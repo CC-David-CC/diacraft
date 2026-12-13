@@ -23,6 +23,7 @@
 use std::collections::{HashMap, HashSet};
 
 use diacraft_doc::{CellAddr, Document, Owner, RowKey, ShapeRef, ShapeType, SheetRef};
+use diacraft_sort::SharedSort as _;
 use kurbo::{BezPath, PathEl, Shape as _};
 
 use super::layers::{Layer, MemberBudget, read_layers, shape_layers_worked, standing_of};
@@ -622,7 +623,7 @@ pub fn by_region(doc: &Document, page: u32, polygon: &[P], partial: bool) -> Res
     }
     let poly = normalised(polygon);
     let mut distinct = poly.clone();
-    distinct.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    distinct.shared_sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     distinct.dedup();
     let Some(pbox) = Rect::round(&poly).filter(|_| distinct.len() >= 3) else {
         return Err(Problem::bad("a region needs at least three different points"));

@@ -1,6 +1,6 @@
 //! **The rack**: the Rack and the Cabinet, two-dimensional frames
 //! with one connection point at each rack unit of each rail, and fifteen pieces of 19-inch equipment, one-dimensional shapes whose ends are the lower corners of their front panel, so that
-//! dropping the ends on two facing points of the rails seats them. The masters are drawn at 1:20 (MAPSCALE's `rack-equipment` row): every length here is a drawing length.
+//! dropping the ends on two facing points of the rails seats them. The masters are drawn at 1:20 (MAPSCALE's `rack-equipment` row), but the two dimension lines at 1:1: every length here is a drawing length.
 //!
 //! * Our rule: a frame is `BaseHeight + UCount * OneUHeight + TopHeight` high and a piece of equipment `UCount * OneUHeight` (its height locked: the
 //!   count sets it, and a drop scale keeps the formula), read from the Shape Data's
@@ -227,7 +227,7 @@ pub(super) fn finish(spec: &MasterSpec, facts: &Facts, units: Units, shape: &mut
         put(sheet, &CellAddr::direct(name), exact(value));
     }
     let height = if is_dimension(local) {
-        // The dimension line's frame: 7 mm on paper at 1:20 (its M5), a drawing length times the drop factor.
+        // The dimension line's frame: its 7 mm (its M5) as a drawing length of its own scale, times the drop factor.
         let paper = facts.metric_mm.1 / 25.4;
         format!(
             "{}*{}",

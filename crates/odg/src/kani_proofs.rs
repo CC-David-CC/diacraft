@@ -1,5 +1,5 @@
 //! Kani proof harnesses for the byte code of DiaCraft's document file in an `.odg` package: the charge of a picture before its base64 text is decoded
-//! (`body::picture_bytes`), and the age of a file's `version` (`docfile::Age::of`); the glue of the (`glue_box`, `past_frame_point`); and what the
+//! (`body::picture_bytes`); the glue of the (`glue_box`, `past_frame_point`); and what the
 //! model writer charges and declares of kept markup (`bounded`, `node_total` of a text, `head_total`, `Left::plus`, `need_of`, `declared_by`); and,
 //! the law of the memory tests (`read::cost::held`, `slot`, `priced`), the charge of a text (`read::cost::text`, the codec's), what a read cost (`index::ReadCost`), a group's own entry of the document file
 //! (`docfile::is_group_entry`), a field's text an element holds (`runs::model::field_text_ok`), and a held length's unit and a connector's type
@@ -41,7 +41,6 @@
 use diacraft_container::xml::El;
 
 use crate::ext::body::{base64_decoded, picture_bytes};
-use crate::ext::docfile::{Age, VERSION};
 
 /// One character of each kind `base64_decoded` tells apart: a character of the alphabet, the padding, a blank, and one that is none of them.
 const KINDS: &[u8; 4] = b"A= !";
@@ -89,38 +88,6 @@ charged_no_less_than_it_decodes_to! {
     a_blob_of_two_characters_is_charged_no_less_than_it_decodes_to: 2, 4,
     a_blob_of_three_characters_is_charged_no_less_than_it_decodes_to: 3, 5,
     a_blob_of_four_characters_is_charged_no_less_than_it_decodes_to: 4, 6,
-}
-
-/// The longest `version` a harness reads.
-const WORD: usize = 3;
-
-/// `Age::of`: the `version` of a document file is the current one **exactly** when it is `2` ([`VERSION`]), an old one exactly when it is a canonical decimal
-/// number below it (`0` or `1`, and not `01`, `+1` or ` 1`: an old file is kept and left unread, so a current file taken for an old one would lose what it holds), and
-/// another for every other word of up to [`WORD`] bytes and for a root with no `version`.
-#[kani::proof]
-#[kani::unwind(10)] // the name `version` is compared byte by byte, seven of them
-fn a_document_files_version_is_old_exactly_when_it_is_a_number_below_the_current_one() {
-    let raw: [u8; WORD] = kani::any();
-    let len: usize = kani::any();
-    kani::assume(len <= WORD);
-    let Ok(word) = std::str::from_utf8(&raw[..len]) else { return };
-    let root = El { name: "diacraft:document".to_owned(), attrs: vec![("version".to_owned(), word.to_owned())], children: Vec::new() };
-    match Age::of(&root) {
-        Age::Current => {
-            assert!(word == VERSION);
-        }
-        Age::Old(n) => {
-            assert!((word == "0" && n == 0) || (word == "1" && n == 1));
-            kani::cover!(n == 1, "version 1");
-        }
-        Age::Other => {
-            assert!(word != VERSION && word != "0" && word != "1");
-            kani::cover!(word == "01", "a number that is not canonical");
-            kani::cover!(word == "3", "a newer version");
-        }
-    }
-    let bare = El { name: "diacraft:document".to_owned(), attrs: Vec::new(), children: Vec::new() };
-    assert!(Age::of(&bare) == Age::Other);
 }
 
 // --- Glue points ---
@@ -341,7 +308,7 @@ declaration_law! {
 
 /// `glue_box` (the box LibreOffice measures a shape's glue points in) for **every** kind of shape the reader tells apart and every `draw:kind` of up to four
 /// characters of `ful` and another letter, or none: a frame's box for a custom shape, a rectangle and a frame (a text box, a picture) whatever the kind says; a whole ellipse's own box
-/// for an ellipse and a circle exactly when the kind says none or `full`; and the shape's own frame for every other kind and every other ellipse.
+/// for an ellipse and a circle exactly when the kind says none or `full`; the box of its two ends for a line; and the shape's own frame for every other kind and every other ellipse.
 #[kani::proof]
 #[kani::unwind(6)]
 fn a_shapes_glue_points_are_measured_in_the_box_of_its_kind() {
@@ -377,6 +344,7 @@ fn a_shapes_glue_points_are_measured_in_the_box_of_its_kind() {
     let measured = match kind {
         Kindof::Custom | Kindof::Rect | Kindof::Frame => matches!(got, Boxed::Frame),
         Kindof::Ellipse | Kindof::Circle => matches!(got, Boxed::Ellipse) == whole && matches!(got, Boxed::Ellipse | Boxed::Own),
+        Kindof::Line => matches!(got, Boxed::Line),
         _ => matches!(got, Boxed::Own),
     };
     assert!(measured);

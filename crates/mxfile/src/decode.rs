@@ -165,7 +165,11 @@ pub fn b64_quad(q: [u8; 4], n: usize) -> Option<([u8; 3], usize)> {
 /// in it is removed, one or two `=` at the end are removed when the length is then a multiple of four, a length that leaves one over four fails, and so does a character
 /// outside the alphabet (an `=` that is not at the end among them). One pass, with an output of the size of what it makes.
 pub fn base64_forgiving(text: &str) -> Result<Vec<u8>, StepError> {
-    let bytes = trim_js(text).as_bytes();
+    base64_forgiving_bytes(trim_js(text).as_bytes())
+}
+
+/// [`base64_forgiving`] of the bytes of a text already trimmed: the walk that removes the white space and the padding and decodes the groups.
+fn base64_forgiving_bytes(bytes: &[u8]) -> Result<Vec<u8>, StepError> {
     let mut out: Vec<u8> = Vec::new();
     out.try_reserve_exact(bytes.len() / 4 * 3 + 3).map_err(|_| StepError::OutOfMemory)?;
     let (mut group, mut k, mut values, mut pad) = ([0u8; 4], 0usize, 0usize, 0usize);
@@ -245,6 +249,12 @@ fn escape_at(bytes: &[u8], at: usize) -> Option<u8> {
 /// `%XX` each and follow one another, and anything else stands for itself (a `+` stays a `+`). A `%` that is no escape, a multi-byte character that is cut or whose
 /// continuation is not one, and a result that is not UTF-8 (overlong forms, surrogates, past U+10FFFF) fail. One pass, with an output of at most the size of the input.
 pub fn uri_decode(bytes: &[u8]) -> Result<String, StepError> {
+    let out = uri_decode_bytes(bytes)?;
+    String::from_utf8(out).map_err(|_| StepError::Invalid)
+}
+
+/// The bytes [`uri_decode`] makes, before the check that they are UTF-8: the escapes decoded, and each lead byte followed by its count of continuations.
+fn uri_decode_bytes(bytes: &[u8]) -> Result<Vec<u8>, StepError> {
     let mut out: Vec<u8> = Vec::new();
     out.try_reserve_exact(bytes.len()).map_err(|_| StepError::OutOfMemory)?;
     let mut i = 0usize;
@@ -267,7 +277,7 @@ pub fn uri_decode(bytes: &[u8]) -> Result<String, StepError> {
             i += 3;
         }
     }
-    String::from_utf8(out).map_err(|_| StepError::Invalid)
+    Ok(out)
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------------------ the clean
@@ -650,3 +660,6 @@ fn walk_page(
     page(reading, None, read)?;
     Ok(Walked::default())
 }
+
+#[cfg(kani)]
+mod kani_k6;

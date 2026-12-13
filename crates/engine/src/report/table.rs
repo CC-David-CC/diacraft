@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use diacraft_doc::cells_of;
 use diacraft_doc::{Cell, CellName, Document, Links, MAX_SHAPES_PER_PAGE, Row, Section, Shape, ShapeList, ShapeType, Sheet, Text, TextPart, Value};
 
 use super::defs::Report;
@@ -131,14 +132,14 @@ fn ix_row(ix: u32, row_type: Option<&str>, cells: Vec<(&str, Cell)>) -> Arc<Row>
     Arc::new(Row {
         ix: Some(ix),
         row_type: row_type.map(Arc::from),
-        cells: cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect(),
+        cells: cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(name), cell))),
         ..Row::default()
     })
 }
 
 /// A section made whole from its cells and rows.
 fn section(name: &str, ix: Option<u32>, cells: Vec<(&str, Cell)>, rows: Vec<Arc<Row>>) -> Arc<Section> {
-    let mut made = Section { cells: cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect(), ..Section::new(name, ix) };
+    let mut made = Section { cells: cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(name), cell))), ..Section::new(name, ix) };
     for row in rows {
         made.append_row(row);
     }
@@ -232,7 +233,7 @@ fn member(id: u32, (x, y): (f64, f64), (w, h): (f64, f64), look: Look, text: &st
     ];
     let sheet = Sheet {
         links: Links { line: Some(0), fill: Some(0), text: Some(0) },
-        cells: cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect(),
+        cells: cells_of(cells.into_iter().map(|(name, cell)| (CellName::new(name), cell))),
         sections,
         ..Sheet::default()
     };
@@ -247,7 +248,7 @@ pub fn place(doc: &mut Document, page: u32, report: &Report, scanned: &Scanned, 
     let (x, y) = (crate::draw::checked("x", x)?, crate::draw::checked("y", y)?);
     require_page(doc, page)?;
     let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
-    let headings: Vec<&str> = report.columns.iter().map(|c| c.label).collect();
+    let headings: Vec<&str> = scanned.columns.iter().map(|c| c.label).collect();
     let plan = layout(&headings, &scanned.kept);
     let (width, height) = (plan.width(), plan.height());
     let (highest, count) = page_stats(doc, page).ok_or_else(|| Problem::bad(format!("there is no page {page}")))?;
@@ -301,13 +302,13 @@ pub fn place(doc: &mut Document, page: u32, report: &Report, scanned: &Scanned, 
         Vec::new(),
         vec![Arc::new(Row {
             name: Some(Arc::from(REPORT_ROW)),
-            cells: std::iter::once((CellName::new("Value"), text_cell(report.id))).collect(),
+            cells: cells_of([(CellName::new("Value"), text_cell(report.id))]),
             ..Row::default()
         })],
     );
     let sheet = Sheet {
         links: Links { line: Some(0), fill: Some(0), text: Some(0) },
-        cells: group_cells.into_iter().map(|(name, cell)| (CellName::new(name), cell)).collect(),
+        cells: cells_of(group_cells.into_iter().map(|(name, cell)| (CellName::new(name), cell))),
         sections: vec![user],
         ..Sheet::default()
     };

@@ -101,8 +101,15 @@ pub(super) fn of<'a>(
     let _ = carried;
     let mut props = super::meta::odf_props(&doc.props);
     props.app_version = None;
-    // The fields ODF has none for are carried by the document file, and a read of the package does not give them.
-    (props.category, props.company, props.manager, props.hyperlink_base) = (None, None, None, None);
+    // The base of hyperlinks, which ODF has no field for, is carried by the document file alone, and a read of the package does not give it. The category, the company and the manager are
+    // carried there too, and each that holds text also by a user-defined field of `meta.xml` that a read of the package gives back: the model the splice is
+    // given holds them, or it would find them changed and write `meta.xml` again without them.
+    props.hyperlink_base = None;
+    for slot in [&mut props.category, &mut props.company, &mut props.manager] {
+        if slot.as_deref() == Some("") {
+            *slot = None;
+        }
+    }
     // A field of `meta.xml` with no text is no field to the reader of it: an empty one rides in the document file (`ext::shell`), and a read of the package does not give it.
     for slot in crate::ext::shell::typed_texts_mut(&mut props) {
         if slot.as_deref() == Some("") {

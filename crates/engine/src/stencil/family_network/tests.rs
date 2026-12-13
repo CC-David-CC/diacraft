@@ -136,21 +136,36 @@ fn sv1_a_search_finds_masters_by_their_names_and_words() {
 }
 
 #[test]
-fn the_old_ids_find_the_moved_masters_and_their_old_names_the_masters_that_replace_them() {
-    // An old id finds the moved master itself, hidden: a program that names it drops what it dropped before.
-    for id in ["computers.server", "computers.desktop", "computers.mobile-phone", "computers.rack-server", "computers.tablet", "computers.web-server"]
-    {
-        let found = find_master(id).unwrap_or_else(|| panic!("{id}"));
-        assert_eq!(found.id, id);
-        assert!(found.is_hidden(), "{id}: hidden");
+fn neither_the_old_ids_nor_the_old_names_of_the_moved_masters_find_a_master() {
+    // Nothing is owed to an older DiaCraft before 1.0.0, so a program that names an old id or an old name is told there is no such master.
+    for id in [
+        "computers.server",
+        "computers.desktop",
+        "computers.database-server",
+        "computers.web-server",
+        "computers.file-server",
+        "computers.mail-server",
+        "computers.application-server",
+        "computers.print-server",
+        "computers.rack-server",
+        "computers.tablet",
+        "computers.mobile-phone",
+        "computers.telephone",
+        "computers.printer",
+        "computers.user",
+    ] {
+        assert_eq!(find_master(id).map(|m| m.id), None, "{id}");
     }
+    for name in ["Desktop", "Mobile Phone", "Rack Server"] {
+        assert_eq!(find_master(name).map(|m| m.id), None, "{name}");
+    }
+    let computers = crate::stencil::builtin_stencil("computers").unwrap();
+    for name in ["Desktop", "Mobile Phone", "Rack Server", "Tablet"] {
+        assert_eq!(find_master_in(computers, name).map(|m| m.id), None, "{name} in Computers and Monitors");
+    }
+    // A name a master shows today still finds it.
     for (key, id) in [
-        ("Mobile Phone", "network.smart-phone"),
-        ("Desktop", "computers.pc"),
-        // A shown master's own name wins the global lookup: Office Equipment's Tablet. The old Computers Tablet reaches its replacement by its stencil and
-        // name (below), and a drawing that holds it keeps its own master by its identity (release lead, 2026-11-30).
         ("Tablet", "office-equipment.tablet"),
-        ("Rack Server", "rack-equipment.server"),
         ("Server", "network.server"),
         ("Database Server", "servers.database-server"),
         ("Web Server", "servers.web-server"),
@@ -165,9 +180,6 @@ fn the_old_ids_find_the_moved_masters_and_their_old_names_the_masters_that_repla
     ] {
         assert_eq!(find_master(key).map(|m| m.id), Some(id), "{key}");
     }
-    // The old name in its own stencil finds the master that replaces it, whatever another stencil shows by that name.
-    let computers = crate::stencil::builtin_stencil("computers").unwrap();
-    assert_eq!(find_master_in(computers, "Tablet").map(|m| m.id), Some("computers.tablet-device"));
     // The old titles are taken for the stencils.
     assert_eq!(find_stencil("Network Devices").map(|s| s.id), Some("network"));
     assert_eq!(find_stencil("Computers and Devices").map(|s| s.id), Some("computers"));

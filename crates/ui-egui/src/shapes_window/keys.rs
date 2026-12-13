@@ -1,7 +1,8 @@
 //! The keyboard in the Shapes window (to -17 and -27).
 //!
 //! **F6** goes into the pane and out of it. In the pane, **Tab and Shift+Tab** go through its parts from the top (the minimise arrow, the search
-//! box, More Shapes, the title list and the gallery). In the title list the arrows move between rows, Enter or Space shows
+//! box, More Shapes, the title list and the gallery, and after the gallery each **More results** of the search results,
+//! which Enter or Space presses). In the title list the arrows move between rows, Enter or Space shows
 //! one and Shift+F10 opens its menu. In the gallery the arrows, Home, End, Page Up and Page Down move between masters, Shift+Enter selects or
 //! deselects, Ctrl+A selects all, Esc cancels, **Ctrl+Enter inserts the selected masters** and Enter adds nothing. **Alt+Spacebar** opens the
 //! pane's own menu (Float Window).
@@ -29,6 +30,8 @@ pub enum Part {
     Title(String),
     /// The tile of the master with this key.
     Tile(String),
+    /// **More results** under the heading of the stencil with this id in the search results.
+    Results(String),
 }
 
 /// The part's kind, for the order of Tab: the same for every row and every tile.
@@ -39,11 +42,13 @@ fn stop(part: &Part) -> u8 {
         Part::More => 2,
         Part::Title(_) => 3,
         Part::Tile(_) => 4,
+        Part::Results(_) => 5,
     }
 }
 
 impl Part {
-    /// What the window's state says has the keyboard: `collapse`, `expand`, `search`, `more`, `title:<stencil id>` or `tile:<master id>`.
+    /// What the window's state says has the keyboard: `collapse`, `expand`, `search`, `more`, `title:<stencil id>`, `tile:<master id>` or
+    /// `moreResults:<stencil id>`.
     pub fn word(&self) -> String {
         match self {
             Part::Collapse => "collapse".to_owned(),
@@ -52,6 +57,7 @@ impl Part {
             Part::More => "more".to_owned(),
             Part::Title(id) => format!("title:{id}"),
             Part::Tile(key) => format!("tile:{}", super::master_of_key(key)),
+            Part::Results(id) => format!("moreResults:{id}"),
         }
     }
 
@@ -59,7 +65,7 @@ impl Part {
     fn filter(&self) -> Option<EventFilter> {
         let (arrows, escape) = match self {
             Part::Search => return None,
-            Part::Collapse | Part::Expand | Part::More => (false, false),
+            Part::Collapse | Part::Expand | Part::More | Part::Results(_) => (false, false),
             Part::Title(_) => (true, false),
             Part::Tile(_) => (true, true),
         };
@@ -169,12 +175,12 @@ impl DiacraftApp {
         match &here.part {
             Part::Title(_) => self.title_keys(ctx, &here),
             Part::Tile(key) => self.tile_keys(ctx, &here, key),
-            Part::Collapse | Part::Expand | Part::Search | Part::More => {}
+            Part::Collapse | Part::Expand | Part::Search | Part::More | Part::Results(_) => {}
         }
     }
 
     /// Where Tab goes from the top: the first drawn part of each kind, with the row of the stencil on view and the gallery's tile the keyboard was
-    /// last on.
+    /// last on, and then every More results of the search results.
     fn stops(&mut self) -> Vec<Drawn> {
         let current = self.current_stencil();
         let pane = &self.ui.stencils.pane;
@@ -182,7 +188,7 @@ impl DiacraftApp {
         let title = of(3).find(|d| matches!(&d.part, Part::Title(id) if Some(id) == current.as_ref())).or_else(|| of(3).next());
         let wanted = pane.roving.as_ref().into_iter().chain(pane.selection.keys().first());
         let tile = wanted.filter_map(|key| of(4).find(|d| matches!(&d.part, Part::Tile(k) if k == key))).next().or_else(|| of(4).next());
-        [of(0).next(), of(1).next(), of(2).next(), title, tile].into_iter().flatten().cloned().collect()
+        [of(0).next(), of(1).next(), of(2).next(), title, tile].into_iter().flatten().chain(of(5)).cloned().collect()
     }
 
     /// F6: into the pane at its top, or back to the drawing from it.
@@ -200,7 +206,8 @@ impl DiacraftApp {
     /// Tab and Shift+Tab walk the parts, round from the last to the first.
     fn tab_within_pane(&mut self, ctx: &Context, part: &Part, back: bool) {
         let stops = self.stops();
-        let Some(at) = stops.iter().position(|d| stop(&d.part) == stop(part)) else { return };
+        // The very part, where it is a stop (there are several More results), else the stop of its kind.
+        let Some(at) = stops.iter().position(|d| d.part == *part).or_else(|| stops.iter().position(|d| stop(&d.part) == stop(part))) else { return };
         let count = stops.len();
         let next = if back { (at + count - 1) % count } else { (at + 1) % count };
         if let Some(next) = stops.get(next) {
@@ -217,6 +224,7 @@ impl DiacraftApp {
                 self.ui.stencils.pane.roving = Some(key.clone());
                 self.ui.stencils.pane.reveal_tile = Some(key);
             }
+            Part::Results(id) => self.ui.stencils.pane.reveal_more = Some(id),
             _ => {}
         }
     }
@@ -262,8 +270,12 @@ impl DiacraftApp {
             (Key::PageUp, Move::ColumnStart),
             (Key::PageDown, Move::ColumnEnd),
         ];
-        // Nothing typed, copied or deleted in the stencil acts on the drawing.
+        // Ctrl+C copies the selected masters. Nothing typed, copied or deleted in the stencil acts on the drawing.
+        let copy = ctx.input(|i| i.events.contains(&Event::Copy));
         ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Text(_) | Event::Copy | Event::Cut | Event::Paste(_))));
+        if copy && let Err(e) = self.execute("shapes.copy", &serde_json::json!({})) {
+            self.set_notice(&e.to_string());
+        }
         for gone in [Key::Delete, Key::Backspace, Key::F2] {
             take(ctx, Modifiers::NONE, gone);
         }
@@ -306,13 +318,21 @@ mod tests {
 
     #[test]
     fn each_part_has_a_word_and_a_stop_from_the_top() {
-        let parts = [Part::Collapse, Part::Search, Part::More, Part::Title("basic".into()), Part::Tile("file-1\u{1}5".into())];
+        let parts = [
+            Part::Collapse,
+            Part::Search,
+            Part::More,
+            Part::Title("basic".into()),
+            Part::Tile("file-1\u{1}5".into()),
+            Part::Results("plumbing".into()),
+        ];
         let words: Vec<String> = parts.iter().map(Part::word).collect();
-        assert_eq!(words, ["collapse", "search", "more", "title:basic", "tile:5"]);
-        assert_eq!(parts.iter().map(stop).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        assert_eq!(words, ["collapse", "search", "more", "title:basic", "tile:5", "moreResults:plumbing"]);
+        assert_eq!(parts.iter().map(stop).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
         assert_eq!(stop(&Part::Expand), stop(&Part::Collapse));
         assert!(Part::Search.filter().is_none(), "the box keeps egui's own");
         assert!(Part::Tile("a".into()).filter().is_some_and(|f| f.tab && f.escape && f.horizontal_arrows));
         assert!(Part::More.filter().is_some_and(|f| f.tab && !f.horizontal_arrows && !f.escape));
+        assert!(Part::Results("a".into()).filter().is_some_and(|f| f.tab && !f.horizontal_arrows && !f.escape));
     }
 }

@@ -25,6 +25,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use diacraft_sort::SharedSort as _;
 use std::sync::Arc;
 
 use diacraft_container::xml::{El, Node};
@@ -556,7 +557,7 @@ fn paragraph<'t, 's>(
     run.pieces.retain(|p| !matches!(p, Piece::Chars { text, .. } if text.is_empty()));
     // The spans in the order they begin, an outer span before an inner one that begins where it does.
     let mut spans = std::mem::take(&mut run.spans);
-    spans.sort_by(|a, b| a.from.cmp(&b.from).then(b.to.cmp(&a.to)).then(a.opened.cmp(&b.opened)));
+    spans.shared_sort_by(|a, b| a.from.cmp(&b.from).then(b.to.cmp(&a.to)).then(a.opened.cmp(&b.opened)));
     let characters = characters_stamp(&run.pieces, &spans, run.count);
     // What the paragraph named is held until the text's `.odg` data is made, and is charged here, before it is: a text of a million paragraphs is a million of them.
     r.take_items(super::cost::TEXT_PARAGRAPH)?;

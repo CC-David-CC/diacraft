@@ -20,6 +20,7 @@ use std::cmp::Ordering;
 use crate::forest::{Forest, forest};
 use crate::frame::Item;
 use crate::model::{Error, Spread, Work};
+use diacraft_sort::SharedSort as _;
 
 /// A block's measure and where its parts are: shape `v`'s middle is `left[v]` from the block's left edge and `right[v]` from its right edge; the block is `height[v]` along the flow;
 /// each report `k` of `v` has its middle `rel_c[k]` across from `v`'s middle and its block's top `rel_top[k]` along from `v`'s block's top.
@@ -69,7 +70,7 @@ fn sort_columns(f: &mut Forest, items: &[Item], spread: &dyn Fn(usize) -> Spread
         }
         let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else { continue };
         if let Some(row) = list.get_mut(a..b) {
-            row.sort_by(|&x, &y| along_then_across(items, x, y));
+            row.shared_sort_by(|&x, &y| along_then_across(items, x, y));
         }
     }
 }

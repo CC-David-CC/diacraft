@@ -10,8 +10,8 @@
 //! * S-R7, in `draw/container`. The outer list takes only a part of the category `LegendContainer` (a field container), so an ordinary shape dropped on it does
 //!   not join it, and Add to Underlying Container naming it is refused; a field container and an inner list take an ordinary shape when the call names them.
 //! * S-R3. Every part has the metric and the US size the tester read, each a variant of its own.
-//! * **Not built** (each spec field that is `not seen`, and the code, which offers no Insert Legend yet): the command that builds a legend of these parts from the page's data graphics,
-//!   and the layout of a list of anything but lanes (a list's members lie where they are put).
+//! * **The legend built of them** (`draw/data_graphic/legend.rs`): Insert Legend drops the parts by their ids and lays the lists out once, when the legend is made. **Not built** (each
+//!   spec field that is `not seen`): the reference's own entries, which the census has not read yet, and the layout of a list of anything but lanes after an edit (a list's members lie where they are put).
 
 use std::sync::Arc;
 
@@ -200,7 +200,7 @@ static TEXT_ROWS: [UserRow; 4] =
 const UNKNOWN: &[&str] = &[
     "what a double-click does",
     "the least size",
-    "the legend the data graphics' Insert Legend builds of these parts: its order and what each entry shows (DiaCraft has no Insert Legend yet)",
+    "the legend the data graphics' Insert Legend builds of these parts: its order and what each entry shows (not read yet)",
 ];
 
 const fn catalog(place: usize, user: &'static [UserRow]) -> Catalog {

@@ -561,12 +561,10 @@ pub(super) fn route_after_within(
             }
             (plans, labels)
         };
-        let routable_cells = write_planned(doc, page, &mut plans)?;
-        let mut round_cells: Vec<(SheetRef, CellAddr)> = labels.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
+        write_planned(doc, page, &mut plans)?;
+        let round_cells: Vec<(SheetRef, CellAddr)> = labels.iter().map(|(sheet, write)| (sheet.clone(), write.addr.clone())).collect();
         label::write(doc, labels)?;
         crate::drawiofile::room::observe(doc)?;
-        // The cells that made a connector of ours one the VSDX application routes are worked out with the labels: a formula may read them.
-        round_cells.extend(routable_cells);
         routed_ids.extend(plans.iter().map(|plan| plan.id));
         let Some(follow_up) = glued.as_mut() else {
             label_cells.extend(round_cells);
@@ -584,7 +582,7 @@ pub(super) fn route_after_within(
         // The rows the followers' ends are glued to are placed on the routes just made, and the ends are worked out from them, before the followers are looked for and routed.
         let tried_ids: Vec<u32> = tried.iter().map(|next| next.id).collect();
         follow_up.note_routed(doc, page, &tried_ids);
-        let connector_glue::Placed { cells: rows, targets, moved } = follow_up.place(doc, before, page, &tried_ids, rounds == 1)?;
+        let connector_glue::Placed { changed: rows, targets, moved } = follow_up.place(doc, before, page, &tried_ids, rounds == 1)?;
         if !rows.is_empty() {
             let changes = connector_glue::changes_of(rows);
             match commit_within(doc, page, &changes, steps) {
@@ -690,7 +688,7 @@ fn recalculate_routes(
     page: u32,
     plans: &[Planned],
     hopped: Vec<ShapeRef>,
-    cells: Vec<(SheetRef, CellAddr)>,
+    changed: Vec<(SheetRef, CellAddr)>,
     steps: &mut u64,
 ) -> Result<(), Problem> {
     // A connector the command routed that was given a jump is in both lists, and its route is listed once.
@@ -703,7 +701,7 @@ fn recalculate_routes(
         .map(|at| (SheetRef::Shape(at), SectionKey::new("Geometry", Some(0))))
         .collect();
     // Nothing may read them: a page that no cell reads a route on is not worked out, and the edit made the one commit it made.
-    let changes = Changes { cells, sections, only_if_read: true, ..Changes::default() };
+    let changes = Changes { cells: changed, sections, only_if_read: true, ..Changes::default() };
     commit_within(doc, page, &changes, steps)
 }
 
@@ -819,9 +817,9 @@ pub(super) fn settle_text_within(doc: &mut Document, page: u32, at: &ShapeRef, s
 /// After cells were written by an edit that moved nothing (a replacement of texts, names and the values of shape data): the cells in `cells` and what reads them are
 /// worked out again, and no others, in one commit for the page. A text is a cell of its shape, `TheText`, so its readers are found as any cell's are. **The connectors glued to the shapes
 /// that recalculation moved or resized are routed again** ([`route_recalculated`]): the edit moved nothing itself, but a cell a formula reads can.
-pub(super) fn settle_cells(doc: &mut Document, page: u32, cells: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
+pub(super) fn settle_cells(doc: &mut Document, page: u32, changed: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
     let written = doc.clone();
-    if !work_out_cells(doc, page, cells)? {
+    if !work_out_cells(doc, page, changed)? {
         return Ok(());
     }
     // A text or a value that a formula reads may resize the shape that reads it: the connectors glued to it follow.
@@ -831,19 +829,19 @@ pub(super) fn settle_cells(doc: &mut Document, page: u32, cells: Vec<(SheetRef, 
 /// [`settle_cells`] for the cells of several pages (a replacement over a drawing): each page's cells are worked out in a commit of its own, and the connectors glued to the shapes that
 /// any of them moved are routed again **within one budget of steps for the call** ([`route_recalculated_pages`]), not a budget for each page. `was` is the drawing before the call's writes.
 pub(super) fn settle_cells_on_pages(doc: &mut Document, was: &Document, pages: Vec<(u32, Vec<(SheetRef, CellAddr)>)>) -> Result<(), Problem> {
-    for (page, cells) in pages {
-        work_out_cells(doc, page, cells)?;
+    for (page, changed) in pages {
+        work_out_cells(doc, page, changed)?;
     }
     route_recalculated_pages(doc, was)
 }
 
 /// The commit of `cells` and what reads them on `page`, and the refresh of the fields they changed: → whether there was a cell to work out.
-fn work_out_cells(doc: &mut Document, page: u32, cells: Vec<(SheetRef, CellAddr)>) -> Result<bool, Problem> {
+fn work_out_cells(doc: &mut Document, page: u32, changed: Vec<(SheetRef, CellAddr)>) -> Result<bool, Problem> {
     require_page(doc, page)?;
-    if cells.is_empty() {
+    if changed.is_empty() {
         return Ok(false);
     }
-    let changes = Changes { cells, ..Changes::default() };
+    let changes = Changes { cells: changed, ..Changes::default() };
     commit(doc, page, &changes)?;
     super::fields::refresh_changed(doc, page, &changes.cells);
     Ok(true)
@@ -879,9 +877,9 @@ pub(super) fn settle_kept_within(doc: &mut Document, page: u32, changes: &Change
 /// `connectors` and the cells in `cells` (a label's, written with a route), and what reads those, are worked out, and no others (`Changes::only_if_read`). The same work
 /// [`route_after_within`] does for the routes it writes, in the budget a commit has when no edit shares one; a page that nothing reads a route on makes no commit. A budget that runs
 /// out is the refusal [`commit`] gives.
-pub(super) fn recalculate_written(doc: &mut Document, page: u32, connectors: &[ShapeRef], cells: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
+pub(super) fn recalculate_written(doc: &mut Document, page: u32, connectors: &[ShapeRef], changed: Vec<(SheetRef, CellAddr)>) -> Result<(), Problem> {
     let sections = connectors.iter().map(|at| (SheetRef::Shape(at.clone()), SectionKey::new("Geometry", Some(0)))).collect();
-    recalculate_sections(doc, page, sections, cells)
+    recalculate_sections(doc, page, sections, changed)
 }
 
 /// [`recalculate_written`] for the sections it is told were written whole, which are not only the first `Geometry` section of a shape: Reverse Ends writes every section of a shape's path.
@@ -889,15 +887,15 @@ pub(super) fn recalculate_sections(
     doc: &mut Document,
     page: u32,
     sections: Vec<(SheetRef, SectionKey)>,
-    cells: Vec<(SheetRef, CellAddr)>,
+    changed: Vec<(SheetRef, CellAddr)>,
 ) -> Result<(), Problem> {
-    commit(doc, page, &Changes { cells, sections, only_if_read: true, ..Changes::default() })
+    commit(doc, page, &Changes { cells: changed, sections, only_if_read: true, ..Changes::default() })
 }
 
 /// The commit of `changes` within `steps`, **the routing of the connectors of the pages it reached included** (the commits a refit of a group and the placing of a
 /// glued end make reached the pages that read what they wrote, and left their connectors where they were), which takes its steps from the same budget. **What it takes comes off `steps` whether
 /// or not it finishes**: after a commit that passed its budget the call has only what that commit did not take.
-fn commit_within(doc: &mut Document, page: u32, changes: &Changes, steps: &mut u64) -> Result<(), Problem> {
+pub(super) fn commit_within(doc: &mut Document, page: u32, changes: &Changes, steps: &mut u64) -> Result<(), Problem> {
     let _call = CallScope::enter();
     // A drawing of one page has no other page for a commit to reach, and keeps no copy of the document for it.
     let was = (doc.pages.len() >= 2).then(|| doc.clone());
@@ -950,7 +948,7 @@ fn commit_routing(doc: &mut Document, page: u32, changes: &Changes, own: Option<
         return Err(Problem::failed("the page is too large to recalculate"));
     }
     if let Some(before) = watched {
-        super::data_graphic::refresh_tags(doc, page, &before)?;
+        super::data_graphic::refresh_tags(doc, page, &before, changes)?;
     }
     let Some(was) = was else { return Ok(()) };
     let reached = reached_pages(&was, doc, own);

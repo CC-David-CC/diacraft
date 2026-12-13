@@ -5,6 +5,7 @@ use diacraft_engine::formatting::{Case, Direction, ShapeLook, look_of};
 use diacraft_ui_egui::format::{Mix, Pressed};
 use diacraft_ui_egui::ribbon::spec::Press;
 use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use crate::editing::{click_at, edit_window, key, three_shapes};
@@ -104,6 +105,20 @@ fn the_indent_buttons_step_a_quarter_inch_and_stop_at_nothing() {
     press(&mut w, "ribbon.Home.IndentDecreaseWord");
     w.rest();
     assert_eq!(look(&w, id).ind_left, 0.0, "no further");
+}
+
+/// The open menu reads as the census saw it.
+#[test]
+fn the_open_change_case_menu_reads_as_the_census_saw_it() {
+    let (mut w, _id) = lines();
+    press(&mut w, "ribbon.Home.ChangeCaseDialogClassic");
+    w.rest();
+    for (id, label) in
+        [("TextNormalCase", "Normal"), ("TextAllCaps", "All Caps"), ("TextInitialCaps", "Capitalize Each Word"), ("TextSmallCaps", "Small Caps")]
+    {
+        let item = w.state().element(&format!("menu.{id}")).unwrap_or_else(|| panic!("{id} is not drawn")).rect;
+        assert!(w.query_all_by_label(label).any(|node| item.contains(node.rect().center())), "{id} reads {label}");
+    }
 }
 
 #[test]

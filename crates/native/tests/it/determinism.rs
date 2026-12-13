@@ -94,14 +94,16 @@ fn child() {
 /// more in `document.xml`, and nothing else of the bytes changed: `PINNED_DRAWING_WITHOUT_THE_FACTOR` is the digest the drawing had, which it has again once the cell is taken out of
 /// its root (`the_drawing_is_the_bytes_it_was_but_for_the_cell_in_its_root`). **Moved it** (`1d4c3933...` before): the root style of a new drawing states the text cells the
 /// renderer assumes, a `Paragraph` row, the rest of the text block and the cells of the first run, and nothing else of the bytes changed (`PINNED_DRAWING_WITHOUT_THE_TEXT_CELLS`).
-const PINNED_DRAWING: &str = "61100a8fb2b06921df2c9a5c006afe66d073a9a3725f041838bc0b21b2166b78";
+/// **Moved it and the two below** (`61100a8f...`, `1d4c3933...` and `defd6ec5...` before): a place's cells are written in the order gives, and no longer by
+/// name. The content stamp, which is over the cells by name, did not move (`crates/sheetxml/tests/it/model_vectors.rs`).
+const PINNED_DRAWING: &str = "b55dfd8dd391effff176107c34c20c7228e10674f22f7b3cac00d3ef25fa1bf7";
 
 /// The digest of the 50-shape drawing before its root style stated the text cells the renderer assumes: the pin of `PINNED_DRAWING` as moved it, which the drawing has again
 /// once those cells are taken out of its root (`the_drawing_is_the_bytes_it_was_but_for_the_text_cells_in_its_root`).
-const PINNED_DRAWING_WITHOUT_THE_TEXT_CELLS: &str = "1d4c3933e002e2332b420dd23c2d32d4370035980468088f0ec3237087eb9637";
+const PINNED_DRAWING_WITHOUT_THE_TEXT_CELLS: &str = "bed0fc64b4af1a36ec33a508e3a048077f4f581a995eaaa08a690a6d65e31cec";
 
 /// The digest of the 50-shape drawing before the root style held `DropOnPageScale`: the pin of the vocabulary freeze, as APPID moved it.
-const PINNED_DRAWING_WITHOUT_THE_FACTOR: &str = "defd6ec513128578bfb6e9bf7fcc3b2abf29bb24ee01687c3065e4d7eaff6e5f";
+const PINNED_DRAWING_WITHOUT_THE_FACTOR: &str = "7173baf1261458ca84d448c34b996ac6f4a0dfb31722f8624a12fb871f653870";
 
 /// The drawing with the cell, and the text cells, out of its root writes the bytes the writer wrote before they were there: the encoder is as it was, and those cells are what moved the pins.
 #[test]

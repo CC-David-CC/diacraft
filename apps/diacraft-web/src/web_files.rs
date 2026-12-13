@@ -20,7 +20,7 @@ use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, DragEvent, File, HtmlAnchorElement, HtmlInputElement, Url, Window};
 
-use crate::files::{self, MAX_DROPPED, MAX_HANDLES};
+use crate::files::{self, MAX_DROPPED, MAX_HANDLES, Turns};
 
 /// How long after the window gets the keyboard back a file input that has said nothing is taken to have been cancelled: a browser that sends no `cancel` event says nothing when the chooser is closed.
 const CANCEL_GRACE_MS: i32 = 1500;
@@ -42,6 +42,8 @@ struct State {
     waiting: Option<PathBuf>,
     /// The handles of the files the person chose with the File System Access API, newest last: where a save writes in place.
     handles: Vec<(PathBuf, JsValue)>,
+    /// Which hand-over of each file is the newest: an older one that is still writing does not finish over it.
+    turns: Turns,
     /// The window's context, to ask for a frame when a file has arrived.
     ctx: Option<egui::Context>,
 }
@@ -169,9 +171,9 @@ async fn take_file(file: File, keep: Keep) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// What `want` keeps its file as: a stencil stays while it is open (the window opens it again in each drawing it reads), the others are read once.
+/// What `want` keeps its file as: a stencil stays while it is open (the window opens it again in each drawing it reads) and a table stays while its dialog reads it, the others are read once.
 fn keep_for(want: Want) -> Keep {
-    if matches!(want, Want::Stencil | Want::EmployeeTable) { Keep::Held } else { Keep::Once }
+    if matches!(want, Want::Stencil | Want::EmployeeTable) || want.is_data() { Keep::Held } else { Keep::Once }
 }
 
 /// Lets go of the drawing that was waiting and says `path` is the one that waits now. A file that is not a drawing is not waited for.
@@ -304,6 +306,10 @@ async fn choose_and_take(want: Want) -> Result<Option<PathBuf>, String> {
     if want == Want::EmployeeTable && file.size() > diacraft_engine::data::MAX_INPUT_BYTES as f64 {
         return Err("An employee table may be at most 16 MiB.".into());
     }
+    // Refused by its size before a byte is read (the engine's reader takes no more).
+    if want.is_data() && file.size() > diacraft_engine::data::MAX_INPUT_BYTES as f64 {
+        return Err("A data file may be at most 16 MiB.".into());
+    }
     let path = take_file(file, keep_for(want)).await?;
     note_chosen(&path, want);
     if let Some(handle) = handle
@@ -377,15 +383,35 @@ pub fn install(ctx: &egui::Context) {
     drop.forget();
 }
 
-/// Writes `bytes` to the file `handle` stands for, in place.
-async fn write_in_place(handle: &JsValue, bytes: &[u8]) -> Result<(), JsValue> {
+/// How a write to the file the person chose ended.
+enum Written {
+    /// The file holds the bytes.
+    Done,
+    /// A later save of the same file began before this one finished, or the window gave up on this one, and it left the file alone.
+    Superseded,
+}
+
+/// Writes `bytes` to the file `handle` stands for, in place, **unless `newest` says that this hand-over is no longer the newest**: a later save of the file has begun, or the window gave up on this one
+/// ([`Turns::give_up`]). What is written goes to the file only when the stream is closed, so `newest` is asked as soon as the browser has opened the stream (its question, "Save changes to ...?", blocks
+/// the tab and may be answered minutes after the window gave up, from another tab's point of view) and again last thing before the close, after every wait (for the person's permission, for the disk).
+async fn write_in_place(handle: &JsValue, bytes: &[u8], newest: impl Fn() -> bool) -> Result<Written, JsValue> {
     let writable = call_async(handle, "createWritable", &[]).await?;
+    if !newest() {
+        // Nothing was written: `abort` lets go of the file and the stream's own swap file is thrown away.
+        let _ = call_async(&writable, "abort", &[]).await;
+        return Ok(Written::Superseded);
+    }
     let data = Uint8Array::from(bytes);
     let written = call_async(&writable, "write", &[data.into()]).await;
+    if !newest() {
+        // `abort` throws away what was written and lets go of the file. A stream that failed has let go of it already, and its refusal says nothing new.
+        let _ = call_async(&writable, "abort", &[]).await;
+        return Ok(Written::Superseded);
+    }
     // The stream is closed whether or not the write worked: an open one holds the file.
     let closed = call_async(&writable, "close", &[]).await;
     written?;
-    closed.map(|_| ())
+    closed.map(|_| Written::Done)
 }
 
 /// Downloads `bytes` as a file called `name`: a Blob, an address for it, and a click on a link that asks to save it. The page makes no request: the address is the browser's own, of memory it holds.
@@ -445,7 +471,7 @@ impl FileHost for WebFiles {
                 }
             };
             if let Err(std::sync::mpsc::SendError(Some(path))) = tx.send(answer)
-                && want == Want::EmployeeTable
+                && (want == Want::EmployeeTable || want.is_data())
             {
                 memfs::remove(&path);
             }
@@ -485,10 +511,17 @@ impl FileHost for WebFiles {
         };
         let name = files::download_name(path);
         let handle = handle_of(path);
+        let turn = with(|s| s.turns.take(path));
+        let path = path.to_path_buf();
         wasm_bindgen_futures::spawn_local(async move {
+            let newest = || turn.is_none_or(|turn| with(|s| s.turns.holds(&path, turn)).unwrap_or(true));
+            let superseded = || Err("a later save of the same file took its place, or the save was given up".to_owned());
             let result = match handle {
-                Some(handle) => match write_in_place(&handle, &bytes).await {
-                    Ok(()) => Ok(Delivered::Wrote),
+                Some(handle) => match write_in_place(&handle, &bytes, newest).await {
+                    Ok(Written::Done) => Ok(Delivered::Wrote),
+                    Ok(Written::Superseded) => superseded(),
+                    // The older save failed, or the person refused the browser's question after the window gave up: its bytes are not wanted as a download either, beside the newer save of the same file.
+                    Err(_) if !newest() => superseded(),
                     // The file could not be written (the person said no, the disk is full, the file is gone): the bytes are still here, and are downloaded instead.
                     Err(e) => download(&name, &bytes).map(|()| Delivered::Fallback(describe(&e))),
                 },
@@ -497,6 +530,11 @@ impl FileHost for WebFiles {
             send(&tx, result);
         });
         rx
+    }
+
+    fn give_up(&self, path: &Path) {
+        // The write that waits for the browser (its question about the file, the disk) is ended where it stands: it aborts its stream when the answer comes, and writes and downloads nothing.
+        let _ = with(|s| s.turns.give_up(path));
     }
 
     fn dropped(&self) -> Vec<DroppedFile> {

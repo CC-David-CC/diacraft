@@ -510,6 +510,21 @@ fn a_selected_band_of_a_pyramid_moves_its_words_by_its_own_handle() {
     assert!((after.0 - before.0 - 0.25).abs() < 1e-6 && (after.1 - before.1 - 0.1).abs() < 1e-6, "{before:?} to {after:?}");
 }
 
+/// Each arrow's text block has no side margins, so that a five-letter word fits on one line at the drop size.
+#[test]
+fn each_arrow_of_circular_arrows_has_no_side_margins() {
+    let mut s = drawing("metric");
+    let group = drop_at(&mut s, "marketing.circular-arrows", AT);
+    let count = held(&s, group, &CellAddr::in_row("User", None, RowKey::name("Count"), "Value"));
+    assert_eq!(count, Some(3.0), "a drop holds the default three arrows");
+    let arrows: Vec<(String, u32)> = members(&s, group).into_iter().filter(|(name, _)| name.starts_with("Circle ")).collect();
+    assert_eq!(arrows.len(), 6, "the master draws six arrows");
+    for (name, id) in arrows {
+        assert_eq!(cell(&s, id, "LeftMargin"), 0.0, "{name}: the left margin");
+        assert_eq!(cell(&s, id, "RightMargin"), 0.0, "{name}: the right margin");
+    }
+}
+
 /// The arrows of Circular arrows go round the circle at every count the row offers: as many show as the count says, and they start `360 / count` degrees apart.
 #[test]
 fn circular_arrows_are_spaced_round_the_circle_at_every_count() {

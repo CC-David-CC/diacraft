@@ -1,6 +1,6 @@
 //! One file dialog at a time.
 //!
-//! The window has six ways to ask the person for a file or a name: Open, Save As, Export, a picture to insert, a stencil to open and a PDF to print to. The desktop shows a
+//! The window has seven ways to ask the person for a file or a name: Open, Save As, Export, a picture to insert, a stencil to open, a PDF to print to and a file for a hyperlink to point at. The desktop shows a
 //! system dialog on a thread of its own for each, and the browser a chooser the page answers later or the window's own card that names a file. Each had a guard against its own
 //! second start and none against the others, so File, Open, then Save As, then Export started three dialogs at once (the desktop's dialog service held six requests).
 //! **While one of them is on the screen, the others are refused**: their buttons are greyed, their keys do nothing but say why, and a program that asks for one through a command is
@@ -24,6 +24,8 @@ pub enum FileDialog {
     Stencil,
     /// Print to a PDF: the name of the PDF.
     Print,
+    /// The Hyperlinks dialog's Local File: the file a link points at.
+    LinkFile,
 }
 
 impl FileDialog {
@@ -36,6 +38,7 @@ impl FileDialog {
             FileDialog::Picture => "picture",
             FileDialog::Stencil => "stencil",
             FileDialog::Print => "print",
+            FileDialog::LinkFile => "linkFile",
         }
     }
 
@@ -48,6 +51,7 @@ impl FileDialog {
             FileDialog::Picture => "The dialog that chooses a picture",
             FileDialog::Stencil => "The dialog that chooses a stencil",
             FileDialog::Print => "The dialog that names the PDF",
+            FileDialog::LinkFile => "The Link to File dialog",
         }
     }
 }
@@ -68,6 +72,8 @@ impl DiacraftApp {
             Some(FileDialog::Stencil)
         } else if self.print_dialog_open() || self.name_card_for(Purpose::PrintPdf) {
             Some(FileDialog::Print)
+        } else if self.link_file_dialog_open() {
+            Some(FileDialog::LinkFile)
         } else {
             None
         }

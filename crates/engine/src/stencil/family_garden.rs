@@ -15,7 +15,7 @@ use super::meta::Catalog;
 use super::{Flag, MasterSpec, More, Outline, OwnedPath, Seg, StencilSpec, TextBox, Units, fh, fw, names, tree};
 
 const STENCIL: &str = "garden-planning";
-const BED: &str = "garden-planning.raised-bed";
+const BED: &str = crate::draw::garden::BED_MASTER;
 const KEY: &str = "garden-planning.planting-key";
 
 static NAMES: [(&str, &str); 2] = [(BED, "Raised Bed"), (KEY, "Planting Key")];

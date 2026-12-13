@@ -100,25 +100,37 @@ fn v37_the_group_menus_convert_a_selected_svg_picture() {
     assert_eq!(kinds(&w), [diacraft_engine::doc::ShapeType::Group]);
 }
 
+/// Convert to Group renders live for a rectangle, and a click makes it a group of no members, the very shape, still selected. For a PNG picture it renders
+/// live too, and the click is refused in words and leaves the picture.
 #[test]
-fn v37_the_rows_are_greyed_for_a_rectangle_and_for_a_png_alone() {
-    let dir = TempDir::new("svg-grey");
-    // A PNG alone, or a rectangle alone, leaves the whole Group menu greyed, as a shape that is not a group always did.
-    let w = with_picture(&dir, "a.png", &png(200, 100));
-    assert!(!enabled(&w, "ribbon.Home.ObjectsGroupMenu"), "a PNG alone");
+fn v37_the_convert_row_converts_a_rectangle_alone_and_refuses_a_png_alone_in_words() {
+    let dir = TempDir::new("svg-live");
+    let mut w = with_picture(&dir, "a.png", &png(200, 100));
+    let picture = w.state().selection()[0];
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    assert!(enabled(&w, "menu.ObjectsGroup"), "a PNG alone");
+    assert!(enabled(&w, "menu.ObjectsConvertToGroup"), "a PNG alone");
+    hit(&mut w, "menu.ObjectsConvertToGroup");
+    let notice = w.state().notice().unwrap_or_default().to_owned();
+    assert!(notice.contains("is a PNG: Convert to Group converts only SVG pictures"), "{notice}");
+    assert_eq!(w.state().selection(), [picture]);
     let mut w = edit_window([1280.0, 900.0]);
     run_command(&mut w, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [[3.0, 3.0], [5.0, 5.0]]}));
     run_command(&mut w, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [[6.0, 3.0], [8.0, 5.0]]}));
     let ids = shape_ids(&w);
     run_command(&mut w, "edit.select", json!({"ids": [ids[0]]}));
     w.rest();
-    assert!(!enabled(&w, "ribbon.Home.ObjectsGroupMenu"), "a rectangle alone");
-    // Two rectangles can be grouped, and the menu opens, but Convert to Group stays greyed: they are no SVG picture.
-    run_command(&mut w, "edit.select", json!({"ids": ids}));
-    w.rest();
     hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
-    assert!(enabled(&w, "menu.ObjectsGroup"));
-    assert!(!enabled(&w, "menu.ObjectsConvertToGroup"), "two rectangles");
+    assert!(enabled(&w, "menu.ObjectsGroup"), "a rectangle alone");
+    assert!(enabled(&w, "menu.ObjectsConvertToGroup"), "a rectangle alone");
+    hit(&mut w, "menu.ObjectsConvertToGroup");
+    assert_eq!(shape_ids(&w), ids, "the very shapes, none added");
+    assert_eq!(kinds(&w), [diacraft_engine::doc::ShapeType::Group, diacraft_engine::doc::ShapeType::Shape]);
+    assert_eq!(w.state().selection(), [ids[0]], "still selected");
+    // It is a group now, so the menu offers neither Group nor Convert to Group for it alone.
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    assert!(!enabled(&w, "menu.ObjectsGroup") && !enabled(&w, "menu.ObjectsConvertToGroup"), "a group alone");
+    assert_eq!(w.state().ui_panics(), 0);
 }
 
 #[test]
@@ -301,5 +313,131 @@ fn a_look_at_the_svg_picture_the_menu_and_the_group() {
         shot(&w, "4-placeholder");
         let said = w.state().notice().unwrap_or_default().to_owned();
         assert!(!said.is_empty());
+    }
+}
+
+/// With two rectangles selected, Convert to Group makes each a group of its own, and both stay selected, in one step.
+#[test]
+fn v37_the_convert_row_makes_each_of_two_rectangles_a_group() {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [[3.0, 3.0], [5.0, 5.0]]}));
+    run_command(&mut w, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": [[6.0, 3.0], [8.0, 5.0]]}));
+    let ids = shape_ids(&w);
+    run_command(&mut w, "edit.select", json!({"ids": ids}));
+    w.rest();
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    assert!(enabled(&w, "menu.ObjectsConvertToGroup"), "two rectangles");
+    hit(&mut w, "menu.ObjectsConvertToGroup");
+    assert_eq!(shape_ids(&w), ids, "two shapes still");
+    assert_eq!(kinds(&w), [diacraft_engine::doc::ShapeType::Group, diacraft_engine::doc::ShapeType::Group]);
+    assert_eq!(w.state().selection(), ids.as_slice(), "both selected");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label()), Some("Convert to Group"));
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A window with one rectangle dropped from a stencil, selected.
+fn with_a_stencil_rectangle() -> (Window, u32) {
+    let mut w = edit_window([1280.0, 900.0]);
+    run_command(&mut w, "shape.drop", json!({"master": "rectangle", "page": 1, "x": 4.0, "y": 4.0}));
+    let id = shape_ids(&w)[0];
+    run_command(&mut w, "edit.select", json!({"ids": [id]}));
+    w.rest();
+    (w, id)
+}
+
+fn linked_to_a_master(w: &Window) -> bool {
+    w.state().session().document().unwrap().pages.get(0).unwrap().shapes.iter().any(|s| s.master.is_some())
+}
+
+/// Convert to Group of a shape from a stencil asks first. Cancel changes nothing; OK converts it and breaks its link to the master, in one step.
+#[test]
+fn v37_converting_a_stencil_shape_asks_first_and_cancel_changes_nothing() {
+    let (mut w, id) = with_a_stencil_rectangle();
+    let before = w.state().session().revision();
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    assert!(enabled(&w, "menu.ObjectsConvertToGroup"));
+    hit(&mut w, "menu.ObjectsConvertToGroup");
+    assert!(w.state().element("breakmaster.ok").is_some() && w.state().element("breakmaster.cancel").is_some(), "the question is asked");
+    assert_eq!(w.state().session().revision(), before, "nothing changed while it is asked");
+    hit(&mut w, "breakmaster.cancel");
+    assert!(w.state().element("breakmaster.ok").is_none(), "the question is gone");
+    assert_eq!(w.state().session().revision(), before);
+    assert_eq!(kinds(&w), [diacraft_engine::doc::ShapeType::Shape]);
+    assert!(linked_to_a_master(&w));
+    hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+    hit(&mut w, "menu.ObjectsConvertToGroup");
+    hit(&mut w, "breakmaster.ok");
+    assert_eq!(kinds(&w), [diacraft_engine::doc::ShapeType::Group]);
+    assert!(!linked_to_a_master(&w), "the link to the master is broken");
+    assert_eq!(w.state().selection(), [id], "still selected");
+    assert_eq!(w.state().session().history().and_then(|h| h.next_undo_label()), Some("Convert to Group"));
+    run_command(&mut w, "edit.undo", json!({}));
+    w.rest();
+    assert!(linked_to_a_master(&w), "one Undo brings back the instance");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// A program is not asked: it is refused in words that name `break_master`, and converts the shape when it says so.
+#[test]
+fn v37_a_program_converts_a_stencil_shape_only_when_it_says_break_master() {
+    let (mut w, tx) = controlled();
+    call(&mut w, &tx, "engine.execute", json!({"command": "file.new", "params": {}})).unwrap();
+    call(&mut w, &tx, "engine.execute", json!({"command": "shape.drop", "params": {"master": "rectangle", "page": 1, "x": 4.0, "y": 4.0}})).unwrap();
+    let id = shape_ids(&w)[0];
+    call(&mut w, &tx, "engine.execute", json!({"command": "edit.select", "params": {"ids": [id]}})).unwrap();
+    let said = call(&mut w, &tx, "engine.execute", json!({"command": "arrange.convert_to_group"})).unwrap_err();
+    assert!(said.contains("break_master"), "{said}");
+    w.rest();
+    assert!(w.state().element("breakmaster.ok").is_none(), "no dialog for a program");
+    assert!(linked_to_a_master(&w));
+    call(&mut w, &tx, "engine.execute", json!({"command": "arrange.convert_to_group", "params": {"break_master": true}})).unwrap();
+    assert!(!linked_to_a_master(&w));
+    assert_eq!(kinds(&w), [diacraft_engine::doc::ShapeType::Group]);
+}
+
+/// Pictures of Group on one member and of Convert to Group on a rectangle, written to the folder `GROUPLIVE_DUMP` names, for a person to look at. Not a test of anything.
+#[test]
+#[ignore = "writes pictures to GROUPLIVE_DUMP, for a person to look at"]
+fn a_look_at_group_on_one_member_and_convert_to_group_of_a_rectangle() {
+    use crate::stencils::{Textures, paint, save_png};
+    let out = PathBuf::from(std::env::var_os("GROUPLIVE_DUMP").expect("GROUPLIVE_DUMP names the folder to write to"));
+    for theme in ["light", "dark"] {
+        let textures = Textures::default();
+        let session = diacraft_testkit::fixtures::landscape_session();
+        let app = DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+        let mut w = crate::support::fast_window_with(app, [1280.0, 900.0], textures.clone());
+        w.ctx.set_theme(if theme == "dark" { egui::Theme::Dark } else { egui::Theme::Light });
+        w.rest();
+        run_command(&mut w, "view.zoom", json!({"percent": 100}));
+        let shot = |w: &Window, what: &str| save_png(&out.join(format!("{theme}-{what}.png")), paint(w, &textures));
+        for points in [[[2.0, 5.0], [3.5, 6.0]], [[4.5, 5.0], [6.0, 6.0]], [[7.0, 5.0], [8.5, 6.0]], [[2.0, 2.0], [3.5, 3.0]]] {
+            run_command(&mut w, "shape.draw", json!({"page": 1, "tool": "rectangle", "points": points}));
+        }
+        w.rest();
+        let ids = shape_ids(&w);
+        run_command(&mut w, "edit.select", json!({"ids": [ids[0], ids[1], ids[2]]}));
+        run_command(&mut w, "arrange.group", json!({}));
+        run_command(&mut w, "edit.select", json!({"ids": [ids[1]]}));
+        w.rest();
+        hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+        shot(&w, "1-one-member-menu");
+        hit(&mut w, "menu.ObjectsGroup");
+        shot(&w, "2-new-group-selected");
+        run_command(&mut w, "edit.select", json!({"ids": [ids[3]]}));
+        w.rest();
+        hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+        shot(&w, "3-rectangle-menu");
+        hit(&mut w, "menu.ObjectsConvertToGroup");
+        shot(&w, "4-converted-selected");
+        hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+        shot(&w, "5-converted-menu");
+        hit(&mut w, "menu.ObjectsUngroup");
+        run_command(&mut w, "shape.drop", json!({"master": "rectangle", "page": 1, "x": 6.0, "y": 2.5}));
+        let dropped = *shape_ids(&w).last().unwrap();
+        run_command(&mut w, "edit.select", json!({"ids": [dropped]}));
+        w.rest();
+        hit(&mut w, "ribbon.Home.ObjectsGroupMenu");
+        hit(&mut w, "menu.ObjectsConvertToGroup");
+        shot(&w, "6-stencil-shape-question");
     }
 }

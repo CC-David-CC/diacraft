@@ -358,6 +358,51 @@ fn letters_that_are_not_one_glyph_each_are_outlines_and_counted() {
     assert_eq!(out.count(SkipKind::TextAsOutlines), 1, "{:?}", out.skipped);
 }
 
+#[test]
+fn case_capitalize_each_word_writes_the_letters_dia_craft_draws() {
+    // `Case` 2 draws the first letter of each word as a capital and the text stays as stored. The `<text>` element says
+    // what DiaCraft draws, so "NASA plan" is "NASA Plan" in it, not the stored letters. Wrong before a change: "NASA plan".
+    let sb = label("NASA plan", 0.3).row_cell("Character", None, RowKey::Ix(0), "Case", "2");
+    let (out, root) = export(&one_page(vec![sb]), &defaults());
+    let texts = named(&root, "text");
+    assert_eq!(texts.len(), 1, "{:?}", out.skipped);
+    assert_eq!(texts[0].text(), "NASA Plan");
+    assert_eq!(out.count(SkipKind::TextAsOutlines), 0);
+}
+
+#[test]
+fn case_all_caps_writes_capitals() {
+    // `Case` 1 draws every letter as a capital. Wrong before a change: the stored "abc def".
+    let sb = label("abc def", 0.3).row_cell("Character", None, RowKey::Ix(0), "Case", "1");
+    let (out, root) = export(&one_page(vec![sb]), &defaults());
+    let texts = named(&root, "text");
+    assert_eq!(texts.len(), 1, "{:?}", out.skipped);
+    assert_eq!(texts[0].text(), "ABC DEF");
+    assert_eq!(out.count(SkipKind::TextAsOutlines), 0);
+}
+
+#[test]
+fn small_capitals_write_capitals_at_the_small_capital_size() {
+    // A lower-case letter draws as its capital at 80% of `Size`. Wrong before a change: the stored lower-case "abc" at that size.
+    let sb = label("abc", 0.3).row_cell("Character", None, RowKey::Ix(0), "Style", "8");
+    let (out, root) = export(&one_page(vec![sb]), &defaults());
+    let texts = named(&root, "text");
+    assert_eq!(texts.len(), 1, "{:?}", out.skipped);
+    assert_eq!(texts[0].text(), "ABC");
+    let size = attr_f(texts[0], "font-size");
+    assert!((size - 0.3 * 0.8 * 96.0).abs() < 0.01, "3 points at 80% is 2.4 points, 23.04 pixels: {size}");
+    assert_eq!(out.count(SkipKind::TextAsOutlines), 0);
+}
+
+#[test]
+fn a_capital_that_is_two_letters_is_outlines() {
+    // The drawn letters are not one for one with the stored ones ("ß" draws "SS"), so the run is outlines, as unpaired letters already are.
+    let sb = label("straße", 0.3).row_cell("Character", None, RowKey::Ix(0), "Case", "1");
+    let (out, root) = export(&one_page(vec![sb]), &defaults());
+    assert!(named(&root, "text").is_empty());
+    assert_eq!(out.count(SkipKind::TextAsOutlines), 1, "{:?}", out.skipped);
+}
+
 /// A renderer with, beside the bundled faces, `Plain Sans` in a regular face only and `Duo Sans` in a regular and a bold face.
 fn renderer_with_families() -> Renderer {
     let mut db = FontDb::bundled();
@@ -665,6 +710,72 @@ fn a_metafile_is_drawn_as_paths_and_the_page_says_nothing_of_it() {
     let b = bbox(attr(blue[0], "d"));
     assert!(close(b.0, 96.0) && close(b.2, 192.0) && close(b.1, 96.0) && close(b.3, 288.0), "{b:?}");
     assert!(named(&root, "image").is_empty());
+}
+
+/// V29 of the metafile spec: an EMF+ picture of 80 by 40 device pixels whose rectangle (20, 10) to (60, 30) is filled by a
+/// path-gradient brush of that boundary, light in the centre and dark around, with the centre field on the rectangle's corner.
+fn path_gradient_emf() -> Vec<u8> {
+    let u32s = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let f32s = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let ints = |v: &[i32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let record = |t: u32, fields: Vec<u8>| -> Vec<u8> {
+        let mut out = u32s(&[t, 8 + fields.len() as u32]);
+        out.extend(fields);
+        out
+    };
+    // An EMF+ record, and the comment record that holds it.
+    let plus = |t: u16, flags: u16, data: Vec<u8>| -> Vec<u8> {
+        let mut r = [t.to_le_bytes(), flags.to_le_bytes()].concat();
+        r.extend(u32s(&[12 + data.len() as u32, data.len() as u32]));
+        r.extend(data);
+        record(70, [u32s(&[4 + r.len() as u32, 0x2B46_4D45]), r].concat())
+    };
+    let mut path = u32s(&[0xDBC0_1002, 4, 0]);
+    path.extend(f32s(&[20.0, 10.0, 60.0, 10.0, 60.0, 30.0, 20.0, 30.0]));
+    path.extend([0u8, 1, 1, 0x81]);
+    let mut brush = u32s(&[0xDBC0_1002, 3, 1, 0, 0xFF30_C030]);
+    brush.extend(f32s(&[20.0, 10.0]));
+    brush.extend(u32s(&[1, 0xFF08_1F0E, path.len() as u32]));
+    brush.extend(path);
+    let mut fill = u32s(&[1, 1]);
+    fill.extend(f32s(&[20.0, 10.0, 40.0, 20.0]));
+    let body: Vec<u8> = [
+        plus(0x4001, 0, u32s(&[0xDBC0_1002, 1, 96, 96])),
+        plus(0x4008, 0x0101, brush),
+        plus(0x400A, 0, fill),
+        plus(0x4002, 0, vec![]),
+        record(14, u32s(&[0, 16, 20])),
+    ]
+    .concat();
+    let mut fields = ints(&[0, 0, 79, 39, 0, 0, 2000, 1000]);
+    fields.extend(u32s(&[0x464D_4520, 0x10000, 108 + body.len() as u32, 6, 4, 0, 0, 0]));
+    fields.extend(ints(&[320, 160, 80, 40]));
+    fields.extend(u32s(&[0, 0, 0, 80_000, 40_000]));
+    let mut out = record(1, fields);
+    out.extend(body);
+    out
+}
+
+#[test]
+fn a_path_gradient_of_a_metafile_is_a_radial_gradient_in_the_middle_of_its_rectangle() {
+    // The frame is stretched on the 2 by 2 inch box, paper [1, 3] x [1, 3], so the rectangle (20, 10) to (60, 30) of its pixels is the
+    // square of paper [1.5, 2.5], CSS pixels [144, 240] both ways: centre (192, 192), and a radius of 48 across and down.
+    let doc = one_page(vec![picture(foreign("image/x-emf", path_gradient_emf()))]);
+    let (out, root) = export(&doc, &defaults());
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+    let radials = named(&root, "radialGradient");
+    assert_eq!(radials.len(), 1);
+    let g = radials[0];
+    let m = matrix_of(attr(g, "gradientTransform"));
+    let (cx, cy, reach) = (attr_f(g, "cx"), attr_f(g, "cy"), attr_f(g, "r"));
+    let centre = apply(m, cx, cy);
+    assert!(close(centre.0, 192.0) && close(centre.1, 192.0), "the centre {centre:?}");
+    let right = apply(m, cx + reach, cy);
+    let down = apply(m, cx, cy + reach);
+    assert!(close((right.0 - 192.0).abs(), 48.0) && close(right.1, 192.0), "the right edge {right:?}");
+    assert!(close((down.1 - 192.0).abs(), 48.0) && close(down.0, 192.0), "the bottom edge {down:?}");
+    let colours: Vec<&str> = g.elements().filter(|e| e.is("stop")).map(|e| attr(e, "stop-color")).collect();
+    assert_eq!(colours, ["#30c030", "#081f0e"], "light in the centre, dark at the boundary");
 }
 
 /// A horizontal line 3 inches long at paper height 2, green, of weight 0.02 inch, with the text of the pattern's cell as given.

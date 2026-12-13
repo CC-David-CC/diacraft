@@ -22,7 +22,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use diacraft_engine::doc::standin::Original;
 use diacraft_engine::doc::{CellAddr, Document, Owner, Resolver, SectionKey, Shape, ShapeRef, ShapeType, SheetRef, Value};
 use diacraft_engine::draw::layers::{Standing, page_standing};
 use diacraft_engine::draw::protect::SizeLocks;
@@ -30,6 +29,7 @@ use diacraft_engine::draw::worked::{WORKED_STEPS, Worked, WorkedBudget};
 use diacraft_engine::draw::{Pose, connection_points_within, text_block_in_frame, units_per_inch};
 use diacraft_engine::snap::MAX_CONNECTION_ROWS;
 use diacraft_geom::{Polyline, SectionFlags};
+use diacraft_render::{CellValue, read_cell};
 
 use super::geom::{self, Basis, Handle, P, bounds_of, box_inside, distance, inside_polygon, near_polyline};
 
@@ -90,6 +90,23 @@ pub enum Kind {
     Connector,
 }
 
+/// What the page puts on a path of a shape, for a picture that draws lines and no fills (a master's tile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ink {
+    /// It draws a line along the path.
+    pub line: bool,
+    /// It fills the path with something that shows on white paper (`fill_shows`).
+    pub colour: bool,
+}
+
+impl Ink {
+    /// A path the page draws a line along, with no fill that matters.
+    pub const LINE: Ink = Ink { line: true, colour: false };
+}
+
+/// The lowest channel of a colour that white paper hides: the paper's own white, and a theme's near-white (`#fcfbf8`).
+const PAPER_WHITE: u8 = 245;
+
 /// One top-level shape of the page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -105,8 +122,6 @@ pub struct Item {
     pub in_turned_group: bool,
     /// Whether the shape's `LockRotate` is set: the engine leaves it unturned and no rotation handle is offered for it.
     pub rotate_locked: bool,
-    /// Whether the shape is a picture of an SVG, which Convert to Group takes.
-    pub svg_picture: bool,
     /// The shape's size locks: a sizing handle that they leave nothing to change takes no press.
     pub size_locks: SizeLocks,
     /// The pin, on the page: the point a turn is about.
@@ -130,6 +145,8 @@ pub struct Item {
     /// is: `NoLine` and `NoFill` of the section, and the shape's `LinePattern` and `FillPattern`, as the renderer reads them (`diacraft_geom::SectionFlags::paint`), and the shape itself
     /// is not drawn when its `DisplayMode` is 0. A text box of a group (a rectangle with no line and no fill) has an outline for the pointer to meet and paints nothing.
     pub painted: Vec<bool>,
+    /// For each path of [`Item::outline`], what the page puts on it (the same length). [`Ink::colour`] is read for a tile alone ([`Scene::build_all`]): `false` in any other scene.
+    pub inks: Vec<Ink>,
     /// Whether every one of the shape's `Geometry` sections is hidden (`NoShow`), and the shape is not a group, shows no text and draws no picture: nothing of it is seen, and a click passes over it
     /// (a hit test ignores hidden geometry). A hidden marker of a group's member is such a shape. A group is picked by its box whatever its own geometry says, and **a shape that
     /// shows text is picked in its frame, the text block, as a shape with no geometry is**: its text is there to be clicked.
@@ -162,6 +179,12 @@ impl Item {
     /// paints nothing (a text box with no line and no fill) has none, and a picture that wants something to show draws its box.
     pub fn painted_paths(&self) -> impl Iterator<Item = &Vec<P>> {
         self.outline.iter().zip(&self.painted).filter(|(_, painted)| **painted).map(|(path, _)| path)
+    }
+
+    /// [`Item::painted_paths`], each with what the page puts on it ([`Item::inks`]).
+    pub fn inked_paths(&self) -> impl Iterator<Item = (&Vec<P>, Ink)> {
+        let all = self.outline.iter().zip(&self.painted).enumerate();
+        all.filter(|(_, (_, painted))| **painted).map(|(at, (path, _))| (path, self.inks.get(at).copied().unwrap_or(Ink::LINE)))
     }
 
     /// The smallest box that holds the paths the page paints ([`Item::painted_paths`]), or `None` when it paints none.
@@ -315,12 +338,22 @@ struct Look {
     fill_none: bool,
     /// `DisplayMode` is not 0 (a missing cell reads 2): the shape's own geometry is drawn, behind its members at 1 and in front of them at 2.
     shown: bool,
+    /// The shape's fill shows on white paper ([`fill_shows`]). Read for a tile alone: `false` in any other reading.
+    colour: bool,
+}
+
+impl Look {
+    /// What the page puts on the paths of a section that may be filled (`fill`) and stroked (`stroke`).
+    fn ink(self, fill: bool, stroke: bool) -> Ink {
+        Ink { line: self.shown && stroke && self.line, colour: self.shown && fill && self.colour }
+    }
 }
 
 /// One path of a shape's geometry, in the shape's own frame (drawing units), and whether the page paints anything of it.
 struct Run {
     points: Vec<P>,
     painted: bool,
+    ink: Ink,
     /// The most points the path keeps: [`MAX_POINTS`] and the vertices its `PolylineTo` rows read.
     most: usize,
 }
@@ -375,6 +408,31 @@ fn look_number(res: &Resolver<'_>, worked: &Worked<'_>, sheet: &SheetRef, name: 
     root.and_then(|root| root.value.cell.and_then(|cell| cell.value.as_ref().and_then(Value::number))).filter(|n| n.is_finite()).unwrap_or(default)
 }
 
+/// Whether the fill of the shape `sheet` shows on white paper: a pattern or a gradient does, and so does a solid colour that is neither the paper's white nor wholly clear. The colour is
+/// read as the renderer reads it ([`read_cell`]): an index is one of the drawing's colours, and a shape with none is filled white.
+fn fill_shows(doc: &Document, res: &Resolver<'_>, worked: &Worked<'_>, sheet: &SheetRef) -> bool {
+    let n = |name: &str| look_number(res, worked, sheet, name, 0.0);
+    let pattern = n("FillPattern");
+    if pattern == 0.0 {
+        return false;
+    }
+    if pattern != 1.0 || n("FillGradientEnabled") != 0.0 {
+        return true;
+    }
+    if n("FillForegndTrans") >= 0.995 {
+        return false;
+    }
+    let colour = match read_cell(doc, sheet, &CellAddr::direct("FillForegnd")) {
+        CellValue::Color(colour) => Some(colour),
+        CellValue::Num(at) => {
+            let at = if at.is_finite() && (0.0..1.0e9).contains(&at) { at.round() as i64 } else { 0 };
+            doc.color(at).or_else(|| doc.color(0))
+        }
+        CellValue::Text(_) | CellValue::Missing => None,
+    };
+    colour.is_some_and(|c| c.r.min(c.g).min(c.b) < PAPER_WHITE)
+}
+
 /// Whether the flag cell `name` of the section `key` is set, as the renderer reads a flag: any number but 0.
 fn section_flag(res: &Resolver<'_>, worked: &Worked<'_>, sheet: &SheetRef, key: &SectionKey, name: &str) -> bool {
     worked.number_at(res, sheet, &CellAddr::in_section("Geometry", key.ix, name)).is_some_and(|n| n != 0.0)
@@ -408,6 +466,7 @@ fn paths_of(res: &Resolver<'_>, worked: &Worked<'_>, sheet: &SheetRef, size: (f6
             no_show: false,
         };
         let paint = flags.paint(look.fill_none);
+        let ink = look.ink(paint.fill, paint.stroke);
         let painted = look.shown && (paint.fill || paint.stroke && look.line);
         let Some(rows) = res.effective_rows(sheet, key) else { continue };
         // Each path with the vertices it read from constructors.
@@ -453,7 +512,7 @@ fn paths_of(res: &Resolver<'_>, worked: &Worked<'_>, sheet: &SheetRef, size: (f6
             }
         }
         paths.push((current, held));
-        runs.extend(paths.into_iter().map(|(points, held)| Run { points, painted, most: MAX_POINTS.saturating_add(held) }));
+        runs.extend(paths.into_iter().map(|(points, held)| Run { points, painted, ink, most: MAX_POINTS.saturating_add(held) }));
     }
     runs.retain(|run| !run.points.is_empty() && run.points.iter().all(|p| p.0.is_finite() && p.1.is_finite()));
     runs.iter_mut().for_each(|run| run.points.truncate(run.most));
@@ -485,9 +544,12 @@ fn row_text<'a>(
     name: &str,
 ) -> Option<Cow<'a, str>> {
     let (n, found) = row.cells.iter().find(|(n, _)| n.as_str() == name)?;
-    if found.holds_unsaved_formula() {
+    // The address is made only for a cell that is a cache of a formula or has none: a cell read as saved costs no clone of the names.
+    if found.needs_working_out() || found.inherits_formula_cache() {
         let addr = CellAddr { section: Some(key.clone()), row: Some(row.key.clone()), cell: n.clone() };
-        return worked.text_of(sheet, &addr, found).map(Cow::Owned);
+        if worked.needs_working_out(sheet, &addr, found) {
+            return worked.text_of(sheet, &addr, found).map(Cow::Owned);
+        }
     }
     found.value.cell.and_then(|c| c.value.as_ref()).map(|v| Cow::Borrowed(v.text()))
 }
@@ -613,22 +675,27 @@ fn read_item(reading: &Reading<'_>, place: &Place<'_>, shape: &Shape) -> Option<
         line: look_number(res, worked, &sheet, "LinePattern", 0.0) != 0.0,
         fill_none: look_number(res, worked, &sheet, "FillPattern", 0.0) == 0.0,
         shown: look_number(res, worked, &sheet, "DisplayMode", 2.0) >= 0.5,
+        colour: reading.all_members && fill_shows(reading.doc, res, worked, &sheet),
     };
     let geometry = paths_of(res, worked, &sheet, (width, height), look, &reading.polylines);
     let own_block = text_block_of(reading, &at, shape, &pose, place.groups);
     let picture = if kind == Kind::Connector { None } else { picture_box(res, worked, &sheet, &at, shape, (width, height)) };
     let hidden = kind == Kind::Shape && geometry.all_hidden && own_block.is_none() && picture.is_none();
+    let mut inks: Vec<Ink> = geometry.runs.iter().map(|run| run.ink).collect();
     let (mut outline, mut painted): (Vec<Vec<P>>, Vec<bool>) =
         geometry.runs.into_iter().map(|run| (run.points.into_iter().map(up).collect(), run.painted)).unzip();
     // A connector that has no geometry shown is a straight line from its begin to its end.
     if let (Some((begin, end)), true) = (ends, outline.is_empty()) {
         outline.push(vec![begin, end]);
         painted.push(true);
+        inks.push(Ink::LINE);
     }
     // The picture is met where it is drawn, as a closed outline the page paints.
     if let Some([a, b, c, d]) = picture {
         outline.push([a, b, c, d, a].into_iter().map(up).collect());
         painted.push(true);
+        // A picture shows whatever is under it, and what is drawn over it shows against it.
+        inks.push(Ink { line: true, colour: true });
     }
     // A line the Line tool drew: no members, one open path, and a first section with no fill (the engine's own test, `connector_glue::takes_places`, less the closed outlines it would take too).
     let open_line = kind == Kind::Shape
@@ -645,7 +712,6 @@ fn read_item(reading: &Reading<'_>, place: &Place<'_>, shape: &Shape) -> Option<
         turned: pose.is_turned_or_flipped(),
         in_turned_group: place.groups.iter().any(Pose::is_turned_or_flipped),
         rotate_locked: n("LockRotate") != 0.0,
-        svg_picture: shape.foreign.as_ref().and_then(|f| f.picture.as_ref()).is_some_and(|m| Original::of_media(m) == Some(Original::Svg)),
         size_locks: SizeLocks { width: n("LockWidth") != 0.0, height: n("LockHeight") != 0.0, aspect: n("LockAspect") != 0.0 },
         select_mode: if kind == Kind::Group { select_mode_of(res, worked, &sheet) } else { 1 },
         pin: inches(lift(pose.pin), per_inch),
@@ -654,6 +720,7 @@ fn read_item(reading: &Reading<'_>, place: &Place<'_>, shape: &Shape) -> Option<
         open_line,
         outline,
         painted,
+        inks,
         hidden,
         text_blocks: own_block.into_iter().collect(),
         ends,
@@ -665,6 +732,7 @@ fn read_item(reading: &Reading<'_>, place: &Place<'_>, shape: &Shape) -> Option<
 
 /// What reading the shapes of a page needs to know.
 struct Reading<'a> {
+    doc: &'a Document,
     res: &'a Resolver<'a>,
     worked: &'a Worked<'a>,
     page: u32,
@@ -808,8 +876,16 @@ impl Scene {
         let budget = WorkedBudget::new(steps);
         let _scope = budget.enter();
         let worked = Worked::new(doc);
-        let reading =
-            Reading { res: &res, worked: &worked, page, per_inch, all_members, visits: Cell::new(MAX_BLOCK_VISITS), polylines: Polylines::new() };
+        let reading = Reading {
+            doc,
+            res: &res,
+            worked: &worked,
+            page,
+            per_inch,
+            all_members,
+            visits: Cell::new(MAX_BLOCK_VISITS),
+            polylines: Polylines::new(),
+        };
         let stamp = Stamp { page, per_inch, all_members, masters: doc.masters.clone(), styles: doc.styles.clone() };
         let before = previous.filter(|scene| scene.carry.fits(&stamp));
         let mut carry = Carry::new(stamp);
@@ -1099,6 +1175,55 @@ mod tests {
         assert!(!item.turned && item.kind == Kind::Shape);
         assert_eq!(scene.hit((4.0, 3.0), 0.05).map(|i| i.id), Some(ids[0]));
         assert!(scene.hit((6.0, 3.0), 0.05).is_none());
+    }
+
+    /// A sketch changes the drawing only: a click is judged by the true outline, however far the drawn line wanders from it.
+    #[test]
+    fn a_sketched_shape_is_hit_by_its_true_outline() {
+        // The dark pixels of the page, in inches. Dark against their own alpha: the paper's last column and row cover their pixels only in part, and a
+        // premultiplied white that is half there is no ink.
+        let ink = |doc: &Document, page: u32| -> Vec<(f64, f64)> {
+            let view = diacraft_render::View::fit_page(doc, page, 96.0).unwrap();
+            let picture = diacraft_render::Renderer::new().render(doc, page, &view);
+            let (width, page_height) = (view.width as usize, f64::from(view.height) / 96.0);
+            picture
+                .rgba_premul
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p[3] > 128 && u32::from(p[0]) * 255 < u32::from(p[3]) * 200)
+                .map(|(i, _)| (((i % width) as f64 + 0.5) / 96.0, page_height - ((i / width) as f64 + 0.5) / 96.0))
+                .collect()
+        };
+        // The true rectangle is 1.5 by 1 inch, centred at (4, 3). How far a point is outside it, negative inside.
+        let outside = |(x, y): (f64, f64)| (3.25 - x).max(x - 4.75).max(2.5 - y).max(y - 3.5);
+        let (mut s, ids) = session_with(&[("rectangle", 4.0, 3.0)]);
+        let id = ids[0];
+        let page = s.document().unwrap().pages.get(0).unwrap().id;
+        let plain = ink(s.document().unwrap(), page);
+        let far: Vec<(f64, f64)> = plain.iter().copied().filter(|&p| outside(p).abs() > 0.08).take(4).collect();
+        assert!(!plain.is_empty() && far.is_empty(), "the plain outline is drawn where it is: {} dark pixels, such as {far:?}", plain.len());
+        for (cell, formula) in [
+            ("SketchEnabled", "1"),
+            ("SketchAmount", "3"),
+            ("SketchLineChange", "100%"),
+            ("SketchFillChange", "100%"),
+            ("SketchLineWeight", "0"),
+            ("SketchSeed", "7"),
+        ] {
+            set_cell(&mut s, page, id, cell, formula);
+        }
+        let doc = s.document().unwrap();
+        let sketched = ink(doc, page);
+        let out = sketched.iter().copied().find(|&p| outside(p) > 0.08).expect("the drawn line bulges out of the true outline");
+        assert!(sketched.iter().any(|&p| outside(p) < -0.08), "and in from it");
+        let scene = Scene::build(doc, page, s.revision()).unwrap();
+        assert!(scene.hit(out, 0.05).is_none(), "{out:?} is on the drawn line and off the shape");
+        // Just inside each true side, where the drawn line may have left the paper bare.
+        for p in [(4.0, 2.52), (4.0, 3.48), (3.27, 3.0), (4.73, 3.0), (3.7, 2.52), (4.3, 3.48)] {
+            assert_eq!(scene.hit(p, 0.02).map(|i| i.id), Some(id), "{p:?}");
+        }
     }
 
     /// Window-free: the selection box of a group is the group's frame, which `Scene` reads from the cells (`read_item`), so a

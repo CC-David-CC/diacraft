@@ -30,6 +30,8 @@
 mod ast;
 mod currency;
 mod error;
+#[cfg(kani)]
+mod kani_proofs;
 mod page_refs;
 mod parser;
 mod print;
@@ -82,6 +84,11 @@ impl Formula {
     /// Whether a call of `name`, in any letter case, is anywhere in the formula ([`Expr::calls`]). `false` for a text that did not parse: there is no tree to find it in.
     pub fn calls(&self, name: &str) -> bool {
         self.ast.as_ref().is_ok_and(|e| e.calls(name))
+    }
+
+    /// [`Formula::calls`] for any of `names`, in one walk of the tree.
+    pub fn calls_any(&self, names: &[&str]) -> bool {
+        self.ast.as_ref().is_ok_and(|e| e.calls_any(names))
     }
 }
 

@@ -51,18 +51,20 @@ fn a_shape_id_used_twice_in_a_part_is_warned_of_and_a_reference_finds_the_first(
         r#"<Shape ID="7" Name="third"/>"#
     ));
     assert_eq!(report.warning_count("duplicate_shape_id"), 2);
-    assert_eq!(report.warning_count("duplicate_shape_id_deleted"), 0);
     // The document's own lookup is the first in document order: the model keeps all three.
     let found = doc.find_shape(diacraft_doc::Owner::Page(1), 7).unwrap();
     assert_eq!(doc.shape(&found).unwrap().name.as_deref(), Some("first"));
 }
 
 #[test]
-fn a_shape_id_used_twice_with_one_of_them_deleted_has_a_class_of_its_own() {
-    // 487 of the sample files' 495 repeated IDs are between shapes of which one is deleted: they are said apart.
-    let (_, report) = doc_of(r#"<Shape ID="7"/><Shape ID="7" Del="1"/><Shape ID="9" Del="1"/><Shape ID="9"/><Shape ID="7"/>"#);
-    assert_eq!(report.warning_count("duplicate_shape_id_deleted"), 2);
-    assert_eq!(report.warning_count("duplicate_shape_id"), 1, "the third 7 follows two shapes of that ID");
+fn a_deleted_member_marker_is_no_part_of_the_check_of_ids() {
+    // A shape with `Del="1"` is no shape, so it shares no `ID` with one, and two of them share none.
+    let (doc, report) = doc_of(r#"<Shape ID="7"/><Shape ID="7" Del="1"/><Shape ID="9" Del="1"/><Shape ID="9"/><Shape ID="7"/>"#);
+    assert_eq!(report.warning_count("duplicate_shape_id"), 1, "the two live shapes of ID 7");
+    assert_eq!(report.stats.shapes_per_page, [3], "the markers are no shapes");
+    // A lookup finds the live shape of an `ID` that a marker holds first in document order.
+    let found = doc.find_shape(diacraft_doc::Owner::Page(1), 9).unwrap();
+    assert!(!doc.shape(&found).unwrap().del);
     let (_, parts) = {
         // The same ID in two parts is not a repeat.
         let b = VsdxBuilder::new().page(PageSpec::new(1, "P").shapes(r#"<Shape ID="7"/>"#)).page(PageSpec::new(2, "Q").shapes(r#"<Shape ID="7"/>"#));

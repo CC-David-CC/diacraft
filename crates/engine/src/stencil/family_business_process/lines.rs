@@ -117,11 +117,9 @@ pub(super) static FIFO: [PathSpec; 2] = [
 
 /// An arrow bowing upward.
 pub(super) static BOW: [PathSpec; 1] = [open(&[to(0.0, 0.5), Seg::Arc { to: (fw(1.0), fh(0.5)), via: (fw(0.5), fh(0.5).plus(fw(0.2))) }])];
-/// A line with one right-angle bend, on the right of its way.
-pub(super) static BEND_RIGHT: [PathSpec; 1] = [open(&[to(0.0, 0.5), Seg::Line(fw(0.5), fh(0.5).plus(fw(-0.5))), on(1.0, 0.5)])];
-/// A line with one corner, on the left of its way.
-pub(super) static BEND_LEFT: [PathSpec; 1] = [open(&[to(0.0, 0.5), Seg::Line(fw(0.5), fh(0.5).plus(fw(0.5))), on(1.0, 0.5)])];
-/// A line that bends twice to turn back on itself.
-pub(super) static TURN_BACK: [PathSpec; 1] = [open(&[to(0.0, 0.5), Seg::Line(fw(0.0), fk(0.9843)), Seg::Line(fw(1.0), fk(0.9843)), on(1.0, 0.5)])];
+/// A line with one right-angle corner, in the box of the run of its ends: across to above or below its end, then straight to it.
+pub(super) static CORNER: [PathSpec; 1] = [open(&[to(0.0, 0.0), on(1.0, 0.0), on(1.0, 1.0)])];
+/// A line that bends twice to turn back on itself, in the box of the run of its ends: 25 mm below them (M8's handle distance) and across.
+pub(super) static TURN_BACK: [PathSpec; 1] = [open(&[to(0.0, 0.0), Seg::Line(fw(0.0), fk(-0.9843)), Seg::Line(fw(1.0), fk(-0.9843)), on(1.0, 1.0)])];
 /// A zig-zag line (electronic information).
 pub(super) static ZIGZAG: [PathSpec; 1] = [open(&[to(0.0, 0.5), on(0.4, 0.5), on(0.5, 1.0), on(0.5, 0.0), on(0.6, 0.5), on(1.0, 0.5)])];

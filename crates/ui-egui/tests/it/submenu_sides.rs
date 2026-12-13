@@ -8,7 +8,7 @@
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
 use serde_json::json;
 
-use diacraft_ui_egui::ribbon::spec::{CANVAS_MENU, CONNECTOR_MENU, Ctl, LANE_MENU, TabContext, visible_tabs};
+use diacraft_ui_egui::ribbon::spec::{CANVAS_MENU, CONNECTOR_MENU, Ctl, EMPTY_CANVAS_MENU, LANE_MENU, TabContext, visible_tabs};
 
 use crate::editing::edit_window;
 use crate::support::{Rest, Window, click, elements_named, move_to, run_command};
@@ -197,7 +197,7 @@ fn every_submenu_of_the_ribbon_opens_beside_its_parent_in_every_size_of_window()
     );
 }
 
-/// A window whose target (a shape, a connector or a lane) sits at the screen point `(cx, cy)` of its drawing area: → the window, the rows of
+/// A window whose target (a shape, a connector, a lane, or nothing for the page's own menu) sits at the screen point `(cx, cy)` of its drawing area: → the window, the rows of
 /// its menu and the point to right-click. A right click on no shape opens the short menu of the page now, so the target is put where
 /// the pointer is, and the menu opens at the left edge, the right edge, the bottom or the middle of the window.
 fn window_at(kind: &str, size: [f32; 2], (cx, cy): (f32, f32)) -> (Window, &'static [Ctl], Pos2) {
@@ -224,6 +224,7 @@ fn window_at(kind: &str, size: [f32; 2], (cx, cy): (f32, f32)) -> (Window, &'sta
             let at = w.state().screen_point_at((px, py)).expect("the page is drawn");
             (w, CONNECTOR_MENU, at)
         }
+        "page" => (w, EMPTY_CANVAS_MENU, wanted),
         _ => {
             // A structure wider and taller than the page, so that the right click anywhere on the drawing lands in one of its lanes.
             let made = w
@@ -237,12 +238,12 @@ fn window_at(kind: &str, size: [f32; 2], (cx, cy): (f32, f32)) -> (Window, &'sta
     }
 }
 
-/// The menus of a right click: on a shape, on a connector and on a lane, at the left edge, the right edge, the bottom and the middle of windows of each size.
+/// The menus of a right click: on a shape, on a connector, on a lane and on no shape, at the left edge, the right edge, the bottom and the middle of windows of each size.
 #[test]
 fn every_submenu_of_a_right_click_menu_opens_beside_its_parent() {
     let (mut checked, mut scrolled) = (0, 0);
     for size in SIZES {
-        for kind in ["shape", "connector", "lane"] {
+        for kind in ["shape", "connector", "lane", "page"] {
             for (cx, cy) in [(0.12, 0.35), (0.5, 0.5), (0.9, 0.5), (0.9, 0.9), (0.5, 0.92)] {
                 let (mut w, rows, at) = window_at(kind, size, (cx, cy));
                 for pressed in [true, false] {
@@ -262,6 +263,7 @@ fn every_submenu_of_a_right_click_menu_opens_beside_its_parent() {
                 let marker = match kind {
                     "shape" => "menu.CanvasGroupMenu",
                     "connector" => "menu.ConnectorResetConnector",
+                    "page" => "menu.CanvasGridMenu",
                     _ => "menu.CanvasSwimlane",
                 };
                 assert!(
@@ -270,6 +272,7 @@ fn every_submenu_of_a_right_click_menu_opens_beside_its_parent() {
                     elements_named(&w, "menu.")
                 );
                 let (n, off) = check_menu(&mut w, size, &format!("right click on a {kind} at {at:?}"), rows);
+                assert!(kind != "page" || n == 1, "the page's menu has one list, Grid's: {n} were looked at in a window {size:?}");
                 (checked, scrolled) = (checked + n, scrolled + off);
                 assert_eq!(w.state().ui_panics(), 0);
             }

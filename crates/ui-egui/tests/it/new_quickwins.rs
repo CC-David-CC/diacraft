@@ -3,7 +3,8 @@
 //! The window is driven by the pointer as a person would, and what is checked is the drawing a tile makes and where the tiles lie.
 
 use egui::Rect;
-use egui_kittest::kittest::Queryable;
+use egui::accesskit::{Role, Toggled};
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 use crate::editing::edit_window;
@@ -31,6 +32,245 @@ fn new_page(size: [f32; 2]) -> Window {
 
 fn rect_of(w: &Window, name: &str) -> Rect {
     w.state().element(name).unwrap_or_else(|| panic!("{name} is not drawn")).rect
+}
+
+#[test]
+fn a_template_query_filters_the_gallery_and_down_focuses_the_first_result() {
+    use crate::editing::{key, type_text};
+    use egui::{Key, Modifiers};
+
+    let mut w = new_page(WIDE);
+    w.rest();
+    press(&mut w, "backstage.template.search");
+    type_text(&mut w, "GaN SchE");
+    w.rest();
+    assert!(w.state().element("backstage.tile.template.gantt_chart").is_some());
+    assert!(w.state().element("backstage.tile.blank").is_none());
+    key(&mut w, Key::ArrowDown, Modifiers::NONE);
+    key(&mut w, Key::Enter, Modifiers::NONE);
+    w.rest();
+    assert!(w.state().element("backstage.detail.create").is_some(), "Enter opens the result's detail");
+
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    press(&mut w, "backstage.template.search");
+    type_text(&mut w, " unicorn");
+    w.rest();
+    assert!(w.state().element("backstage.template.no_matches").is_some());
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    w.rest();
+    assert!(w.state().element("backstage.template.search").is_some());
+    assert!(w.state().element("backstage.tile.blank").is_some());
+
+    press(&mut w, "backstage.template.search");
+    type_text(&mut w, "gantt");
+    press(&mut w, "backstage.heading.Sample Diagrams");
+    w.rest();
+    assert!(w.state().element("backstage.template.search").is_none());
+    assert!(w.state().element("backstage.tile.template.gantt_chart").is_none());
+}
+
+/// Ruling of 2026-12-12: "Search templates" is the box's own words and not a caption before it, and a magnifier button stands after the box, as the reference's New page
+/// has one ("Start searching").
+#[test]
+fn the_search_box_holds_its_words_and_a_magnifier_button_follows_it() {
+    let mut w = new_page(WIDE);
+    w.rest();
+    let heading = rect_of(&w, "backstage.heading.Featured");
+    let search = rect_of(&w, "backstage.template.search");
+    let button = rect_of(&w, "backstage.template.search_button");
+    assert!((search.left() - heading.left()).abs() < 1.0, "no caption stands before the box: {search:?} against {heading:?}");
+    assert!(button.left() >= search.right() && (button.center().y - search.center().y).abs() < 1.0, "the button follows the box: {button:?}");
+    assert!(search.width() > button.width() * 4.0, "the box is the wide control: {search:?}");
+    w.get_by_label("Search templates");
+    w.get_by_label("Start searching");
+}
+
+/// The union of the bounds of what the last frame painted wholly inside `r`, short of its edge (where a pressed button's fill and a focus ring lie).
+fn ink_inside(w: &Window, r: Rect) -> Rect {
+    fn open(shape: &egui::Shape, r: Rect, ink: &mut Rect) {
+        if let egui::Shape::Vec(inner) = shape {
+            inner.iter().for_each(|s| open(s, r, ink));
+        } else {
+            let bounds = shape.visual_bounding_rect();
+            if bounds.is_positive() && r.contains_rect(bounds) {
+                *ink = ink.union(bounds);
+            }
+        }
+    }
+    let mut ink = Rect::NOTHING;
+    for clipped in &w.output().shapes {
+        open(&clipped.shape, r.shrink(0.5), &mut ink);
+    }
+    ink
+}
+
+/// The magnifier after the box is drawn at the size of the other magnifiers of the window, whose icon has a box of 14 to 16 points: its ink is at least 9 points each way.
+#[test]
+fn the_magnifier_of_the_search_row_is_as_large_as_the_windows_other_magnifiers() {
+    let mut w = new_page(WIDE);
+    w.rest();
+    let button = rect_of(&w, "backstage.template.search_button");
+    let ink = ink_inside(&w, button);
+    assert!(ink.is_positive() && ink.width() >= 9.0 && ink.height() >= 9.0, "the magnifier's ink is {ink:?} in the button {button:?}");
+}
+
+/// Ruling of 2026-12-12: the magnifier starts the search. With no words it puts the keyboard in the box; with words it goes on to the first result, whose detail Enter
+/// opens.
+#[test]
+fn the_magnifier_goes_to_the_first_result_or_puts_the_keyboard_in_the_box() {
+    use crate::editing::{key, type_text};
+    use egui::{Key, Modifiers};
+
+    let mut w = new_page(WIDE);
+    w.rest();
+    press(&mut w, "backstage.template.search_button");
+    type_text(&mut w, "GaN SchE");
+    w.rest();
+    assert!(w.state().element("backstage.tile.template.gantt_chart").is_some(), "the words reached the box");
+    assert!(w.state().element("backstage.tile.blank").is_none());
+    press(&mut w, "backstage.template.search_button");
+    w.rest();
+    key(&mut w, Key::Enter, Modifiers::NONE);
+    w.rest();
+    assert!(w.state().element("backstage.detail.create").is_some(), "Enter opens the first result's detail");
+}
+
+/// Ruling of 2026-12-12: a search that finds nothing shows its words, and the magnifier then leaves the page as it is.
+#[test]
+fn the_magnifier_on_a_search_that_finds_nothing_changes_nothing() {
+    use crate::editing::type_text;
+
+    let mut w = new_page(WIDE);
+    w.rest();
+    press(&mut w, "backstage.template.search");
+    type_text(&mut w, "unicorn");
+    w.rest();
+    assert!(w.state().element("backstage.template.no_matches").is_some());
+    press(&mut w, "backstage.template.search_button");
+    w.rest();
+    assert!(w.state().element("backstage.template.no_matches").is_some());
+    assert!(w.state().element("backstage.detail.create").is_none());
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// Words left in the search box are on view on the Featured and Templates headings only. On Sample Diagrams, which a program can open with words still in the box,
+/// Escape closes the sample's pane and then leaves the File view: it does not spend itself on words no one sees.
+#[test]
+fn escape_on_sample_diagrams_leaves_the_file_view_with_words_left_in_the_search_box() {
+    use crate::editing::{key, type_text};
+    use egui::{Key, Modifiers};
+
+    let mut w = new_page(WIDE);
+    w.rest();
+    press(&mut w, "backstage.template.search");
+    type_text(&mut w, "gantt");
+    run_command(&mut w, "window.sampleDetail", json!({"sample": "OFFICE_NETWORK"}));
+    w.rest();
+    assert!(w.state().element("backstage.sample.detail").is_some());
+    assert!(w.state().element("backstage.template.search").is_none(), "no search box on Sample Diagrams");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(w.state().element("backstage.sample.detail").is_none(), "the first Escape closes the sample's pane");
+    assert_eq!(w.state().window_state()["backstage"], "New");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(w.state().window_state()["backstage"].is_null(), "the second Escape leaves the File view");
+}
+
+/// Escape steps back one thing at a time from the detail of a result: the detail, then the words of the search (the whole gallery is back), then the File view.
+#[test]
+fn escape_steps_back_from_a_results_detail_to_the_results_to_the_gallery_and_out() {
+    use crate::editing::{key, type_text};
+    use egui::{Key, Modifiers};
+
+    let mut w = new_page(WIDE);
+    w.rest();
+    press(&mut w, "backstage.template.search");
+    type_text(&mut w, "gantt");
+    press(&mut w, "backstage.tile.template.gantt_chart");
+    w.rest();
+    assert!(w.state().element("backstage.detail.create").is_some(), "a result's tile opens its detail");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(w.state().element("backstage.detail.create").is_none());
+    assert!(w.state().element("backstage.tile.template.gantt_chart").is_some(), "back to the results");
+    assert!(w.state().element("backstage.tile.blank").is_none(), "the search still holds its words");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(w.state().element("backstage.tile.blank").is_some(), "the words are cleared and the gallery is back");
+    assert_eq!(w.state().window_state()["backstage"], "New");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(w.state().window_state()["backstage"].is_null(), "the third Escape leaves the File view");
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+/// On the Templates heading the search looks through every category, whatever the Category box holds, and the box is not drawn while the search has words; Escape
+/// clears them and brings back the category chosen.
+#[test]
+fn the_search_on_the_templates_heading_looks_through_every_category() {
+    use crate::editing::{key, type_text};
+    use egui::{Key, Modifiers};
+
+    let mut w = new_page(WIDE);
+    press(&mut w, "backstage.heading.Templates");
+    w.rest();
+    press(&mut w, "backstage.template.category");
+    w.rest();
+    w.get_by_label("Business").click();
+    w.rest();
+    assert!(w.state().element("backstage.tile.template.gantt_chart").is_none(), "the Gantt chart is no Business template");
+    press(&mut w, "backstage.template.search");
+    type_text(&mut w, "gantt");
+    assert!(w.state().element("backstage.tile.template.gantt_chart").is_some(), "the search looks past the category");
+    assert!(w.state().element("backstage.template.category").is_none(), "no Category box over the results");
+    key(&mut w, Key::Escape, Modifiers::NONE);
+    assert!(w.state().element("backstage.template.category").is_some());
+    assert!(w.state().element("backstage.tile.template.gantt_chart").is_none(), "Business is still the category");
+    assert_eq!(w.state().window_state()["backstage"], "New");
+}
+
+/// The search row fits the window at every width: the box and its magnifier lie inside the window side by side, and the box is never under 80 points wide.
+#[test]
+fn the_search_row_stays_inside_the_window_at_every_width() {
+    for [width, height] in [[1280.0, 800.0], [700.0, 600.0], [480.0, 480.0], [320.0, 480.0]] {
+        let w = new_page([width, height]);
+        let search = rect_of(&w, "backstage.template.search");
+        let button = rect_of(&w, "backstage.template.search_button");
+        let heading = rect_of(&w, "backstage.heading.Featured");
+        assert!(search.width() >= 79.5, "{width}: the box is at least 80 points wide: {search:?}");
+        assert!(search.left() >= heading.left() - 0.5 && button.left() >= search.right() - 0.5, "{width}: box then button: {search:?} {button:?}");
+        assert!(button.right() <= width + 0.5, "{width}: the button runs off the window: {button:?}");
+        assert!((button.center().y - search.center().y).abs() < 1.0, "{width}: one row: {search:?} {button:?}");
+    }
+}
+
+/// Pictures of the search row when `TEMPLATE_SEARCH_SHOTS` names a folder, for a person to look at: empty, with words that find templates, with words that find
+/// none and with the New page's KeyTips, in a wide and a narrow window. Not a test of anything.
+#[test]
+fn pictures_of_the_template_search_row() {
+    use crate::editing::type_text;
+    use egui::Key;
+
+    let Some(dir) = std::env::var_os("TEMPLATE_SEARCH_SHOTS") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    for (size, tag) in [(WIDE, "wide"), ([480.0, 700.0], "narrow")] {
+        let textures = crate::stencils::Textures::default();
+        let session = diacraft_testkit::fixtures::landscape_session();
+        let app = diacraft_ui_egui::DiacraftApp::new(session, None).with_inline_pictures(diacraft_ui_egui::render_worker::bundled_drawer());
+        let mut w = crate::support::fast_window_with(app, size, textures.clone());
+        w.ctx.set_os(egui::os::OperatingSystem::Nix);
+        w.rest();
+        run_command(&mut w, "window.backstage", json!({"page": "New"}));
+        w.rest();
+        let shot = |w: &Window, what: &str| crate::stencils::save_png(&dir.join(format!("{tag}-{what}.png")), crate::stencils::paint(w, &textures));
+        shot(&w, "1-empty");
+        crate::editing::key(&mut w, Key::Escape, egui::Modifiers::NONE);
+        crate::keytips::alt_tap(&mut w);
+        crate::keytips::typed(&mut w, Key::F, "f");
+        crate::keytips::typed(&mut w, Key::N, "n");
+        shot(&w, "2-keytips");
+        crate::keytips::typed(&mut w, Key::S, "s");
+        type_text(&mut w, "flow");
+        shot(&w, "3-typed");
+        type_text(&mut w, " unicorn");
+        shot(&w, "4-none");
+    }
 }
 
 #[test]
@@ -337,21 +577,21 @@ fn a_template_tile_asks_about_unsaved_changes_first() {
     assert_eq!(rows(&mut w), ["Basic Shapes"]);
 }
 
-/// Sample Diagrams is a heading that can be opened, and says there are none: the engine has no samples. Personal has nothing behind it and is quiet.
+/// Sample Diagrams is a heading that can be opened and shows the samples (their tiles are tested in `help_samples.rs`). Personal has nothing behind it and is quiet.
 #[test]
-fn sample_diagrams_says_there_are_none_and_personal_is_quiet() {
+fn sample_diagrams_shows_the_samples_and_personal_is_quiet() {
     let mut w = new_page(WIDE);
     assert!(w.state().element("backstage.tile.blank").is_some());
     let at = rect_of(&w, "backstage.heading.Sample Diagrams").center();
     click(&mut w, at);
     w.rest();
-    w.get_by_label("No sample diagrams are built yet.");
+    assert!(w.state().element("backstage.tile.sample.order_process").is_some());
     assert!(w.state().element("backstage.tile.blank").is_none(), "the Templates tiles are not on this heading");
     // Personal does nothing.
     let at = rect_of(&w, "backstage.heading.Personal").center();
     click(&mut w, at);
     w.rest();
-    w.get_by_label("No sample diagrams are built yet.");
+    assert!(w.state().element("backstage.tile.sample.order_process").is_some());
     // And Templates brings the tiles back.
     let at = rect_of(&w, "backstage.heading.Templates").center();
     click(&mut w, at);
@@ -572,6 +812,220 @@ fn save_discard_and_cancel_keep_the_template_and_effective_units_from_new() {
             assert_eq!(info["pages"][0]["name"], "Original page");
         } else {
             assert!(requests.lock().unwrap().is_empty() && !saved.exists());
+        }
+    }
+}
+
+// ---- the detail's units, and the variants of the cross-functional flowchart -------
+
+const CFF: &str = "cross_functional_flowchart";
+
+/// The four variants in the order the detail lists them: (id, name).
+const KINDS: [(&str, &str); 4] = [
+    ("cross_functional", "Cross-Functional Flowchart"),
+    ("horizontal", "Horizontal Cross-Functional Flowchart"),
+    ("shared_process", "Shared Process Cross-Functional Flowchart"),
+    ("vertical", "Vertical Cross-Functional Flowchart"),
+];
+
+fn open_detail(w: &mut Window, id: &str) {
+    run_command(w, "window.templateDetail", json!({"template": id}));
+    w.rest();
+}
+
+/// The units radio of the open detail that is marked.
+fn marked_units(w: &Window) -> &'static str {
+    let on = |label: &str| w.get_by_label(label).accesskit_node().toggled() == Some(Toggled::True);
+    match (on("Metric Units"), on("US Units")) {
+        (true, false) => "metric",
+        (false, true) => "us",
+        other => panic!("one radio is marked, not {other:?}"),
+    }
+}
+
+/// The units of the system, and the other.
+fn system_and_other() -> (&'static str, &'static str) {
+    let system = diacraft_engine::template::system_units().word();
+    (system, if system == "metric" { "us" } else { "metric" })
+}
+
+#[test]
+fn a_detail_opens_on_the_units_of_the_last_drawing_made_from_a_template() {
+    let (system, other) = system_and_other();
+    let mut w = new_page(WIDE);
+    open_detail(&mut w, "basic_flowchart");
+    assert_eq!(marked_units(&w), system, "before any drawing, the system's");
+    // A choice that no Create follows is not kept.
+    press(&mut w, &format!("backstage.detail.units.{other}"));
+    w.rest();
+    press(&mut w, "backstage.detail.close");
+    w.rest();
+    open_detail(&mut w, CFF);
+    assert_eq!(marked_units(&w), system, "closed without Create");
+    // A Create in the other units is kept, for every template.
+    open_detail(&mut w, "basic_flowchart");
+    press(&mut w, &format!("backstage.detail.units.{other}"));
+    w.rest();
+    press(&mut w, "backstage.detail.create");
+    w.rest();
+    assert!(w.state().window_state()["backstage"].is_null(), "the drawing was made");
+    for id in [CFF, "blank_drawing", "organization_chart"] {
+        open_detail(&mut w, id);
+        assert_eq!(marked_units(&w), other, "{id} opens on the units of the last drawing");
+    }
+    // A tile of the gallery opens on them too.
+    run_command(&mut w, "window.templateDetail", json!({"close": true}));
+    press(&mut w, "backstage.heading.Featured");
+    w.rest();
+    press(&mut w, "backstage.tile.template.basic_flowchart");
+    w.rest();
+    assert_eq!(marked_units(&w), other);
+}
+
+#[test]
+fn a_cancelled_create_keeps_the_units_the_detail_opened_on_before() {
+    use std::sync::{Arc, Mutex};
+    let (system, other) = system_and_other();
+    let dir = crate::support::TempDir::new("detail-units-cancel");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut w = crate::saving::window_with_save(&dir.file("original.diacraft"), &requests);
+    w.state_mut().execute("page.rename", &json!({"id":1,"name":"Unsaved"})).unwrap();
+    open_detail(&mut w, "basic_flowchart");
+    press(&mut w, &format!("backstage.detail.units.{other}"));
+    w.rest();
+    press(&mut w, "backstage.detail.create");
+    w.rest();
+    press(&mut w, "prompt.cancel");
+    w.rest();
+    press(&mut w, "backstage.detail.close");
+    w.rest();
+    open_detail(&mut w, CFF);
+    assert_eq!(marked_units(&w), system, "nothing was made");
+}
+
+fn tile_is_marked(w: &Window, name: &str) -> bool {
+    w.get_by_role_and_label(Role::Button, name).accesskit_node().toggled() == Some(Toggled::True)
+}
+
+/// The title of the open detail is `name`.
+fn titled(w: &Window, name: &str) -> bool {
+    w.query_all_by_label(name).any(|node| node.accesskit_node().role() == Role::Label)
+}
+
+#[test]
+fn the_detail_of_the_cross_functional_flowchart_lists_its_four_variants_and_a_press_marks_one_and_renames_the_detail() {
+    let mut w = new_page(WIDE);
+    open_detail(&mut w, CFF);
+    let rects: Vec<Rect> = KINDS.iter().map(|(id, _)| rect_of(&w, &format!("backstage.detail.variant.{id}"))).collect();
+    for pair in rects.windows(2) {
+        assert!(pair[0].right() <= pair[1].left() && (pair[0].top() - pair[1].top()).abs() < 0.5, "one row, in the order listed: {rects:?}");
+    }
+    assert!(rects[0].top() >= rect_of(&w, "backstage.detail.picture").bottom(), "under the picture");
+    assert!(rects[0].bottom() <= rect_of(&w, "backstage.detail.create").top(), "over Create");
+    assert!(titled(&w, KINDS[0].1), "the first when it opens");
+    for (_, name) in KINDS {
+        assert_eq!(tile_is_marked(&w, name), name == KINDS[0].1, "{name}");
+    }
+    for (id, name) in [KINDS[3], KINDS[1], KINDS[2]] {
+        press(&mut w, &format!("backstage.detail.variant.{id}"));
+        w.rest();
+        assert!(tile_is_marked(&w, name), "{name} is marked");
+        assert!(!tile_is_marked(&w, KINDS[0].1));
+        assert!(titled(&w, name), "{name} is the detail's title");
+    }
+    // The detail opened again starts on the first; a template with no variants has no tiles.
+    open_detail(&mut w, CFF);
+    assert!(tile_is_marked(&w, KINDS[0].1) && titled(&w, KINDS[0].1));
+    open_detail(&mut w, "basic_flowchart");
+    assert!(w.state().element("backstage.detail.variant.vertical").is_none());
+    assert_eq!(w.state().ui_panics(), 0);
+}
+
+#[test]
+fn create_makes_the_marked_variant_and_the_plain_one_when_the_first_is_marked() {
+    for (id, orientation, lanes) in [("vertical", "vertical", 4), ("horizontal", "horizontal", 3), ("cross_functional", "horizontal", 3)] {
+        let mut w = new_page(WIDE);
+        open_detail(&mut w, CFF);
+        press(&mut w, &format!("backstage.detail.variant.{id}"));
+        w.rest();
+        press(&mut w, "backstage.detail.create");
+        w.rest();
+        assert!(w.state().window_state()["backstage"].is_null(), "{id}: made at once, with no question");
+        assert!(!w.state().is_modal_open(), "{id}");
+        let info = w.state_mut().execute("swimlane.info", &json!({})).unwrap();
+        let structure = &info["structures"][0];
+        assert_eq!(structure["orientation"], orientation, "{id}");
+        assert_eq!(structure["lanes"].as_array().unwrap().len(), lanes, "{id}");
+        assert_eq!(structure["phases"].as_array().unwrap().len(), if id == "cross_functional" { 3 } else { 1 }, "{id}");
+        assert_eq!(w.state().ui_panics(), 0, "{id}");
+    }
+}
+
+#[test]
+fn a_variant_survives_the_question_about_unsaved_changes() {
+    use std::sync::{Arc, Mutex};
+    let dir = crate::support::TempDir::new("variant-after-question");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut w = crate::saving::window_with_save(&dir.file("original.diacraft"), &requests);
+    w.state_mut().execute("page.rename", &json!({"id":1,"name":"Unsaved"})).unwrap();
+    open_detail(&mut w, CFF);
+    press(&mut w, "backstage.detail.variant.vertical");
+    w.rest();
+    press(&mut w, "backstage.detail.create");
+    w.rest();
+    press(&mut w, "prompt.cancel");
+    w.rest();
+    assert!(tile_is_marked(&w, KINDS[3].1), "Cancel leaves the detail as it was");
+    press(&mut w, "backstage.detail.create");
+    w.rest();
+    press(&mut w, "prompt.dont_save");
+    w.rest();
+    let info = w.state_mut().execute("swimlane.info", &json!({})).unwrap();
+    assert_eq!(info["structures"][0]["orientation"], "vertical");
+}
+
+#[test]
+fn the_variants_fit_narrow_and_wide_windows() {
+    for [width, height] in [[1280.0, 900.0], [700.0, 700.0], [480.0, 700.0], [320.0, 700.0]] {
+        let mut w = new_page([width, height]);
+        open_detail(&mut w, CFF);
+        let mut rects: Vec<(String, Rect)> =
+            KINDS.iter().map(|(id, _)| ((*id).to_owned(), rect_of(&w, &format!("backstage.detail.variant.{id}")))).collect();
+        rects.push(("create".to_owned(), rect_of(&w, "backstage.detail.create")));
+        rects.push(("picture".to_owned(), rect_of(&w, "backstage.detail.picture")));
+        for (name, r) in &rects {
+            assert!(r.left() >= 0.0 && r.right() <= width + 0.5, "{name} runs off the side of a {width} wide window: {r:?}");
+        }
+        for (i, (a_name, a)) in rects.iter().enumerate() {
+            for (b_name, b) in rects.iter().skip(i + 1) {
+                assert!(!a.shrink(0.5).intersects(*b), "{a_name} overlaps {b_name} at {width}: {a:?} {b:?}");
+            }
+        }
+    }
+}
+
+/// Pictures of the detail with each variant marked and of each drawing it makes, when `CFF_EVIDENCE` names a folder: for a person to look at.
+#[test]
+fn pictures_of_the_variants_for_evidence() {
+    let Some(dir) = std::env::var_os("CFF_EVIDENCE") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let textures = crate::stencils::Textures::default();
+    for (size, tag) in [(WIDE, "wide"), ([560.0, 800.0], "narrow")] {
+        let mut session = diacraft_engine::Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        let mut w = crate::support::fast_window_with(diacraft_ui_egui::DiacraftApp::new(session, None), size, textures.clone());
+        w.rest();
+        open_detail(&mut w, CFF);
+        crate::stencils::save_png(&dir.join(format!("detail-{tag}.png")), crate::stencils::paint(&w, &textures));
+        press(&mut w, "backstage.detail.variant.shared_process");
+        w.rest();
+        crate::stencils::save_png(&dir.join(format!("detail-{tag}-shared.png")), crate::stencils::paint(&w, &textures));
+    }
+    for (id, _) in KINDS.iter().skip(1) {
+        for units in ["us", "metric"] {
+            let mut session = diacraft_engine::Session::new();
+            session.execute("file.new", &json!({"template": CFF, "units": units, "variant": id})).unwrap();
+            session.execute("file.export", &json!({"path": dir.join(format!("drawing-{id}-{units}.png")), "dpi": 110})).unwrap();
         }
     }
 }

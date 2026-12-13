@@ -1,9 +1,9 @@
 //! The import card in the window (the draw.io import design's section 6): what the open of a draw.io file did beside the drawing, told in a card over it.
 //!
-//! **The words are the engine's.** An open of a draw.io file answers with an `imported` field (`{name, notes: [{class, count, cases}], routed, left_unrouted}`), and
+//! **The words are the engine's.** An import answers with an `imported` field (`{name, notes: [{class, count, cases}], routed, left_unrouted}`), and
 //! [`diacraft_engine::import::words`] says it: the first sentence says the file was opened as a new drawing and what saving does, then one sentence for each thing that was left out, drawn
 //! plainly or routed again, with its count. The window keeps no copy of the sentences and never reads a class of warning: it reads the field with `Imported::from_json` and shows what `words`
-//! gives, as it shows the save note with `across::words` (`save_note.rs`). A result with no `imported` field, which is every other file's, has no card.
+//! gives, as it shows the save note with `across::words` (`save_note.rs`). A result with no `imported` field, which is every non-import file's, has no card.
 //!
 //! **A card over the drawing, as the save note is** (`save_note.rs`): it is drawn over the drawing area under the banner, in the room the area has (it scrolls when the window is too short
 //! for the words, and wraps to the width), with a button that closes it. It is no modal: the window keeps taking keys and the pointer, and a key the drawing knows reaches the drawing. **One
@@ -20,6 +20,7 @@ use egui::{Align2, Color32, Context, CornerRadius, FontId, Frame, Id, Margin, Or
 use serde_json::{Value, json};
 
 use crate::app::DiacraftApp;
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets;
 
@@ -52,7 +53,7 @@ pub(crate) struct Imports {
     folder: Option<PathBuf>,
 }
 
-/// The `imported` field of a result of `file.open`, or `None` for a result that has none (every file that is no draw.io diagram) or one that is not the engine's.
+/// The `imported` field of a result of `file.open`, or `None` for a result that has none (every file that is not an import) or one that is not the engine's.
 fn imported_of(result: &Value) -> Option<Imported> {
     result.get("imported").and_then(Imported::from_json)
 }
@@ -188,7 +189,7 @@ impl DiacraftApp {
                             let ink = Stroke::new(1.4, t.text);
                             ui.painter().line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], ink);
                             ui.painter().line_segment([c + vec2(-4.0, 4.0), c + vec2(4.0, -4.0)], ink);
-                            if resp.on_hover_text("Close").clicked() {
+                            if resp.screen_tip("Close").clicked() {
                                 dismissed = true;
                             }
                             self.note("import-note.dismiss", rect, true);
@@ -219,7 +220,7 @@ mod tests {
     #[test]
     fn the_card_is_the_engines_words_for_the_imported_field() {
         let notes = json!([
-            { "class": "drawio_shape_approximated", "count": 12, "cases": ["aws4.resourceIcon 8", "kubernetes.icon 4"] },
+            { "class": "drawio_shape_approximated", "count": 12, "cases": ["mxgraph.aws4.resourceIcon 8", "mxgraph.kubernetes.icon 4"], "libraries": [["mxgraph.aws4", 8], ["mxgraph.kubernetes", 4]] },
             { "class": "drawio_picture_not_embedded", "count": 3, "cases": [] },
         ]);
         let said = parts_of(&result("flow.drawio", notes.clone(), 40));
@@ -227,7 +228,10 @@ mod tests {
         assert_eq!(said, words(&imported));
         assert_eq!(said.len(), 4, "the first, two classes and the routing: {said:?}");
         assert_eq!(said[0], "flow.drawio was opened as a new drawing. Save asks before it replaces flow.drawio.");
-        assert!(said[1].starts_with("12 shapes from shape libraries DiaCraft does not have are shown as rectangles"), "{}", said[1]);
+        assert_eq!(
+            said[1],
+            "12 shapes from shape libraries DiaCraft does not draw are shown as rectangles: 8 of mxgraph.aws4 and 4 of mxgraph.kubernetes."
+        );
         assert!(said[3].starts_with("40 right-angle connectors were routed by DiaCraft"), "{}", said[3]);
         // The status bar's list is the sentences after the first, and its count is theirs.
         assert_eq!(sentences_of(&result("flow.drawio", json!([]), 0)), Some(0));

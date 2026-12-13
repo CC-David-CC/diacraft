@@ -3,6 +3,7 @@
 
 use super::super::kit::{Cv, P};
 use super::super::parts;
+use crate::stencil::maths::SameMaths;
 
 pub(in crate::stencil) fn circuit_terminal(c: &mut Cv) {
     let (o, r) = (c.mid(), c.w.min(c.h) * 0.45);
@@ -223,7 +224,7 @@ fn shell(c: &mut Cv, round: bool, n: usize) {
     }
     for k in 0..c.ee.facts.points.len() {
         let p = c.pt(k);
-        let d = (p.0 - o.0).hypot(p.1 - o.1);
+        let d = (p.0 - o.0).same_hypot(p.1 - o.1);
         if d > r {
             let to = (o.0 + (p.0 - o.0) / d * r, o.1 + (p.1 - o.1) / d * r);
             c.line(&[p, to]);

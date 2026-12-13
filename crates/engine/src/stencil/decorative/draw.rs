@@ -5,6 +5,7 @@
 use std::f64::consts::PI;
 
 use super::super::family_general::figure::{E, Member, Path, Pen, UserValue, Z, f, h, w};
+use crate::stencil::maths::SameMaths;
 use diacraft_doc::Cell;
 
 /// Draws the Decorative Shapes master `id` (the ids of `facts.rs`).
@@ -131,8 +132,11 @@ fn sun(p: &mut Pen) {
         let tip = PI / 4.0 * f64::from(k);
         let valley = tip + PI / 8.0;
         let round = |v: f64| (v * 1.0e4).round() / 1.0e4;
-        outline.push((w(round(0.5 + 0.5 * tip.cos())), h(round(0.5 + 0.5 * tip.sin()))));
-        outline.push((f(format!("Width*0.5+Width*User.Disc*{}", n9(valley.cos()))), f(format!("Height*0.5+Height*User.Disc*{}", n9(valley.sin())))));
+        outline.push((w(round(0.5 + 0.5 * tip.same_cos())), h(round(0.5 + 0.5 * tip.same_sin()))));
+        outline.push((
+            f(format!("Width*0.5+Width*User.Disc*{}", n9(valley.same_cos()))),
+            f(format!("Height*0.5+Height*User.Disc*{}", n9(valley.same_sin()))),
+        ));
     }
     p.path(Path::polygon(outline));
     p.path(Path::ellipse((w(0.5), h(0.5)), f("Width*User.Disc*0.92"), f("Height*User.Disc*0.92")).open());

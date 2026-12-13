@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use diacraft_container::xml::El;
 use diacraft_doc::{Kept, RawAttrs, RawElement, RawNode};
+use diacraft_sort::SharedSort as _;
 
 use super::Reader;
 use super::names::{Names, Ns};
@@ -336,6 +337,8 @@ pub(crate) struct OdfStyle {
     pub text_templates: Vec<super::held::TextTemplate>,
     /// The mirrors its `style:graphic-properties` `style:mirror` says (a picture's), as (`FlipX`, `FlipY`): `None` when it sets none.
     pub mirror: Option<(bool, bool)>,
+    /// Its `style:graphic-properties` `draw:secondary-fill-color`, the colour of an extrusion's sides (`shape-effects.md`), as written.
+    pub secondary: Option<Box<str>>,
     /// Whether a reference found the style (a shape, a paragraph or a run of the drawing named it, or a style whose parent it is): an automatic style that none found is **unused** and
     /// is held whole once the part is read ([`StyleSet::hold_unused`]).
     pub named: std::cell::Cell<bool>,
@@ -1072,6 +1075,7 @@ impl StyleSet {
             remainder_at: None,
             spelled: Vec::new(),
             mirror: None,
+            secondary: None,
         };
         let mut tabs: Option<Vec<Tab>> = None;
         let (mut graphic_el, mut paragraph_el, mut text_el): (Option<&'t El>, Option<&'t El>, Option<&'t El>) = (None, None, None);
@@ -1083,6 +1087,7 @@ impl StyleSet {
                     graphic_el.get_or_insert(child);
                     style.props[0] = props_of(r, names, child, GRAPHIC, Some(&mut style.dia), (is_sheet || automatic).then_some(&mut collect));
                     style.mirror = style.mirror.or_else(|| names.attrs(child).peek(Ns::Style, "mirror").map(mirrors_said));
+                    style.secondary = style.secondary.take().or_else(|| names.attrs(child).peek(Ns::Draw, "secondary-fill-color").map(Box::from));
                     if is_sheet || automatic {
                         collect.children.extend(child.elements().map(|inner| (child, inner)));
                     }
@@ -1152,6 +1157,7 @@ impl StyleSet {
             + style.parent.as_ref().map_or(0, String::len)
             + style.props.iter().flatten().map(|(_, v)| v.text.len()).sum::<usize>()
             + style.dia.tier2.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>()
+            + style.secondary.as_ref().map_or(0, |s| s.len())
             + style.spelled.iter().map(|s| s.name.len() + s.value.len()).sum::<usize>();
         r.take_items(cost)?;
         r.take_bytes(bytes)?;
@@ -1664,6 +1670,20 @@ impl StyleSet {
         (false, false)
     }
 
+    /// The `draw:secondary-fill-color` the graphic style at `at` gives, from it or the nearest parent that says one. The walk is at most [`MAX_CHAIN`] styles.
+    pub(crate) fn secondary_of(&self, r: &mut Reader, at: usize) -> Option<String> {
+        let mut next = Some(at);
+        for _ in 0..MAX_CHAIN {
+            let at = next?;
+            r.style_step();
+            if let Some(colour) = self.list.get(at).and_then(|s| s.secondary.as_deref()) {
+                return Some(colour.to_owned());
+            }
+            next = self.parent(r, at);
+        }
+        None
+    }
+
     /// The default style of `family`.
     pub(crate) fn default_of(&self, family: Family) -> Option<usize> {
         self.defaults.get(&family).copied()
@@ -1870,7 +1890,7 @@ impl Resolved {
             entries.extend(layer.entries.iter().map(|(key, found)| (*key, far(at, *found))));
         }
         // A stable sort keeps the nearest first among equal keys, and the rest go.
-        entries.sort_by_key(|e| e.0);
+        entries.shared_sort_by_key(|e| e.0);
         entries.dedup_by(|a, b| a.0 == b.0);
         let tabs = layers.iter().enumerate().find_map(|(at, l)| l.tabs.map(|f| far(at, f)));
         Resolved { entries, tabs }
@@ -2064,7 +2084,7 @@ fn build(set: &StyleSet, style: usize, base: Option<&Resolved>) -> Resolved {
             tabs = Some(Found { style, depth: 0 });
         }
     }
-    entries.sort_by_key(|e| e.0);
+    entries.shared_sort_by_key(|e| e.0);
     entries.dedup_by(|a, b| a.0 == b.0);
     if let Some(base) = base {
         let deeper = |f: Found| (f.depth + 1 < MAX_CHAIN).then_some(Found { style: f.style, depth: f.depth + 1 });
@@ -2076,7 +2096,7 @@ fn build(set: &StyleSet, style: usize, base: Option<&Resolved>) -> Resolved {
                 entries.push((*key, found));
             }
         }
-        entries.sort_by_key(|e| e.0);
+        entries.shared_sort_by_key(|e| e.0);
         if tabs.is_none() {
             tabs = base.tabs.and_then(deeper);
         }

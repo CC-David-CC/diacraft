@@ -216,6 +216,11 @@ pub(crate) struct Op {
     pub val: Val,
 }
 
+/// `draw:secondary-fill-color`, the colour of an extrusion's sides.
+pub(crate) fn secondary_colour(colour: String) -> Op {
+    Op { prop: GRAPHIC, ns: Ns::Draw, local: crate::extrusion::SECONDARY, val: Val::Text(colour) }
+}
+
 fn op(ns: Ns, local: &'static str, val: Val) -> Op {
     Op { prop: GRAPHIC, ns, local, val }
 }
@@ -313,11 +318,14 @@ pub(crate) fn ops_for(cell: &'static str, new: Option<&CellVal>, edit: &StyleEdi
             vec![op(Ns::Draw, "opacity", Val::Text(complement_percent(v)?)), op(Ns::Draw, "opacity-name", Val::Remove)]
         }
         ("FillForegndTrans", None) => vec![op(Ns::Draw, "opacity", Val::Remove), op(Ns::Draw, "opacity-name", Val::Remove)],
-        // The reader sets it with `FillForegndTrans`, and no attribute is its own.
+        // The reader sets it with `FillForegndTrans` only where the fill is a hatch over its ground (the owner's ruling (a)), and no attribute is its own.
         ("FillBkgndTrans", _) => {
             let with = edit.changes.iter().any(|(name, v)| *name == "FillForegndTrans" && v.as_ref().map(|v| v.number) == new.map(|v| v.number));
             if !with {
                 return Err("a change of FillBkgndTrans that FillForegndTrans does not share (no attribute is its own)");
+            }
+            if !matches!(edit.fx, Some(super::fx::Fill::Hatch(..))) {
+                return Err("a FillBkgndTrans beside a fill that is no hatch over its ground (the reader gives the ground no share of the opacity)");
             }
             Vec::new()
         }
@@ -472,6 +480,7 @@ mod tests {
     use diacraft_doc::Value;
 
     use super::*;
+    use crate::write::fx::{Fill, HatchKey};
 
     fn val(text: &str) -> CellVal {
         CellVal { text: text.to_owned(), number: text.parse().ok(), unit: None }
@@ -536,18 +545,25 @@ mod tests {
         assert_eq!(got("FillForegndTrans", Some("0.25")).unwrap(), [(Draw, "opacity", text("75%")), (Draw, "opacity-name", Val::Remove)]);
         assert_eq!(got("FillForegndTrans", None).unwrap(), [(Draw, "opacity", Val::Remove), (Draw, "opacity-name", Val::Remove)]);
         assert_eq!(got("FillForegnd", Some("#336699")).unwrap(), [(Draw, "fill-color", text("#336699"))]);
-        // `FillBkgndTrans` has no attribute: it passes only beside a `FillForegndTrans` change to the same value.
-        let beside = |name: &'static str, v: Option<&str>| StyleEdit {
+    }
+
+    /// `FillBkgndTrans` has no attribute: it passes only beside a `FillForegndTrans` change to the same value, and only where the fill is a hatch over its ground, the one fill whose ground the
+    /// reader gives the opacity (the owner's ruling (a)).
+    #[test]
+    fn a_fill_backgrounds_transparency_is_written_only_beside_the_marks_of_a_hatch() {
+        let beside_fill = |name: &'static str, v: Option<&str>, fx: Option<Fill>| StyleEdit {
             changes: vec![(name, v.map(val))],
             margins: Vec::new(),
             fill_kind: None,
             shadow_visible: None,
-            fx: None,
+            fx,
             fx_off: None,
             line: Vec::new(),
             diamonds: Vec::new(),
             parent: None,
         };
+        let hatch = Some(Fill::Hatch(HatchKey { pattern: 4, rgb: 0x00a0_2010 }, 0x00ff_f0c0));
+        let beside = |name: &'static str, v: Option<&str>| beside_fill(name, v, hatch);
         let bkgnd = |v: Option<&str>, edit: &StyleEdit| ops_for("FillBkgndTrans", v.map(val).as_ref(), edit);
         assert!(bkgnd(Some("0.5"), &beside("FillForegndTrans", Some("0.5"))).unwrap().is_empty());
         assert!(bkgnd(Some("0.25"), &beside("FillForegndTrans", Some("0.5"))).is_err(), "another value");
@@ -555,6 +571,11 @@ mod tests {
         assert!(bkgnd(Some("0.5"), &StyleEdit::default()).is_err(), "no change beside it");
         assert!(bkgnd(None, &beside("FillForegndTrans", None)).unwrap().is_empty(), "gone with it");
         assert!(bkgnd(None, &beside("FillForegndTrans", Some("0.5"))).is_err(), "gone where it is not");
+        // A fill that is no hatch over its ground (a solid, an empty one, a gradient, a stipple) gives the ground no share of the opacity: the cell is carried.
+        for fx in [None, Some(Fill::Stipple(0x00ff_0000))] {
+            assert!(bkgnd(Some("0.5"), &beside_fill("FillForegndTrans", Some("0.5"), fx)).is_err(), "{fx:?}");
+            assert!(bkgnd(None, &beside_fill("FillForegndTrans", None, fx)).is_err(), "{fx:?}, gone");
+        }
     }
 
     #[test]

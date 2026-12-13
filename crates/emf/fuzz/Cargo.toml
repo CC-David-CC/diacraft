@@ -31,8 +31,8 @@ kurbo = "0.13"
 # with it.
 # The fonts the tests read (`diacraft-fonts`) take the root's patched `epaint_default_fonts`, which an independent workspace must repeat too.
 [patch.crates-io]
-epaint_default_fonts = { git = "https://github.com/intergrado/egui.git", rev = "d08f107c062296cf7ea6b4a7c3dbdcc9e987ef9f" }
-linesweeper = { git = "https://github.com/intergrado/craft-libs", rev = "533839399341547b29ababfb8ef030298b133914" }
+epaint_default_fonts = { git = "https://github.com/intergrado/egui.git", rev = "f363305334d54b39a8064fe6b80d7e4d08be7e67" }
+linesweeper = { git = "https://github.com/intergrado/craft-libs", rev = "23305eb4a8f1ed5c0c8b9092d4b84efc04971d89" }
 
 # The input and the properties of the target, which the writer's tests include (`crates/emf/tests/it/fuzz.rs` includes `src/lib.rs`).
 [lib]

@@ -66,13 +66,13 @@ fn stencil_of(name: &str) -> String {
     if name == "Raised Bed" {
         return "garden-planning".to_owned();
     }
-    let holds = |row: &&diacraft_engine::stencil::bundled::Bundled| {
+    let holds = |row: &&diacraft_engine::stencil::bundled_rows::Bundled| {
         let mut session = diacraft_engine::Session::new();
         session.execute("stencil.open", &json!({"id": row.id})).unwrap();
         let list = diacraft_ui_egui::stencils::parse(&session.execute("stencil.list", &json!({})).unwrap());
         list.iter().any(|s| s.id == row.id && s.masters.iter().any(|m| m.name == name))
     };
-    let found = diacraft_engine::stencil::bundled::BUNDLED.iter().find(holds);
+    let found = diacraft_engine::stencil::bundled_rows::rows().iter().find(holds);
     found.unwrap_or_else(|| panic!("no bundled stencil holds {name}")).id.to_owned()
 }
 
@@ -637,7 +637,7 @@ fn frame(w: &mut Window) {
 fn measure_a_page_of_400_crops() {
     let mut session = diacraft_testkit::fixtures::landscape_session();
     // The bundled stencils of crops: every one of the table but the clipart, which has few masters.
-    let rows: Vec<_> = diacraft_engine::stencil::bundled::BUNDLED.iter().filter(|row| row.masters > 20).collect();
+    let rows: Vec<_> = diacraft_engine::stencil::bundled_rows::rows().iter().filter(|row| row.masters > 20).collect();
     for row in &rows {
         session.execute("stencil.open", &json!({"id": row.id})).unwrap();
     }

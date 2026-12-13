@@ -25,6 +25,7 @@ use super::pairs::{VSlot, pair_columns};
 use super::scroll::{self, SIXTEENTHS, Scroll};
 use super::view::{Sel, View, Work};
 use super::{LIST_ID, SheetTab};
+use crate::help::ScreenTips as _;
 use crate::theme::{self, Tokens, size};
 use crate::widgets::{self, text_width};
 
@@ -708,7 +709,7 @@ fn cell_box(ui: &Ui, fr: &Frame<'_>, painter: &egui::Painter, at: &At<'_>, rects
         acts.out.menu = Some((resp.interact_pointer_pos().unwrap_or(rect.left_bottom()), sel.clone()));
         acts.out.pressed = true;
     }
-    resp.on_hover_ui(|ui| {
+    resp.screen_tip_ui(|ui| {
         ui.set_max_width(420.0);
         ui.add(egui::Label::new(cell::tooltip(c)).wrap());
     });

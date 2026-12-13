@@ -1,6 +1,6 @@
 //! Shapes: drop an instance of a master, move, resize, delete. (The text of a shape is `text_edit`.)
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use diacraft_calc::{Budget, CellAddress, EvalCtx, Value as Calc};
@@ -8,6 +8,7 @@ use diacraft_doc::{
     Cell, CellAddr, CellEdit, Document, FormulaSlot, MAX_SHAPE_DEPTH, MAX_SHAPES_PER_PAGE, Owner, Shape, ShapeList, ShapeRef, ShapeType, SheetRef,
     Value,
 };
+use diacraft_sort::SharedSort as _;
 
 use super::drop_scale::{self, Follow, Scaling, Writes};
 use super::jumps;
@@ -17,6 +18,7 @@ use super::route::P;
 use super::scan;
 use super::settle::settle;
 use super::{Problem, Which, checked, page_mut, require_page, require_shape, shape_mut, walkglue, write_cells, write_length};
+use crate::stencil::link_frame::Frame;
 use crate::stencil::{self, MasterSpec};
 
 /// What a drop made.
@@ -111,9 +113,11 @@ pub(crate) fn drop_shape_from(
 ) -> Result<DropInfo, Problem> {
     let mut info = place_shape(doc, page, spec, at, above, follow)?;
     if follow == Follow::Page {
-        let passed = super::layers::join_named(doc, page, info.id, spec.layers_in(stencil))?;
+        let passed = super::layers::join_named(doc, page, info.id, &spec.layers_in(stencil))?;
         stencil::join_page_data(doc, page, spec.page_data());
         super::page_sized::stand(doc, page, &mut info)?;
+        // A component of a process diagram takes its tag's number.
+        super::component_tags::arrive(doc, page, &[info.id])?;
         if !passed.is_empty() {
             let passed = passed.join("; ");
             info.note = Some(info.note.map_or_else(|| passed.clone(), |note| format!("{note}; {passed}")));
@@ -168,10 +172,10 @@ fn place_shape(doc: &mut Document, page: u32, spec: &MasterSpec, (x, y): (f64, f
         sheet.cells.insert(diacraft_doc::CellName::new(cell), Cell::constant(Value::from_text(&stencil::number_text(value))).with_unit("IN"));
     }
     // A position of the Organization Chart Shapes keeps the text that shows its name and title (the shown form of a field lives in the text that holds it) and its marker.
-    if let Some((text, marker)) = stencil::orgchart::dressing(spec) {
+    if let Some((text, marker)) = stencil::hooks::dressing(spec) {
         sheet.sections.push(Arc::new(marker));
         shape.text = Some(Arc::new(text));
-    } else if let Some(text) = stencil::dropped_text(spec) {
+    } else if let Some(text) = stencil::hooks::dropped_text(spec) {
         // A master whose text holds fields (the `Dress`): the shown form of a field lives in the text that holds it.
         shape.text = Some(Arc::new(text));
     } else {
@@ -203,6 +207,17 @@ fn master_text(doc: &Document, master: u32) -> Option<Arc<diacraft_doc::Text>> {
 /// The cells of a connector's frame and text block that a link whose master holds them itself takes from its master.
 const LINK_FRAME: [&str; 13] =
     ["PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY", "Angle", "TxtPinX", "TxtPinY", "TxtLocPinX", "TxtLocPinY", "TxtWidth", "TxtHeight"];
+
+/// The five routed dynamic connector masters whose drop keeps the master's fill cell (the owner's ruling of 2026-12-07, Q-CONNFILL (a)): an instance of one takes `FillPattern` from its master and
+/// holds no cell of its own. The masters keep `FillPattern` 1 and their identities; a routed connector's geometry holds `NoFill` 1, so the page draws the same. Every other master keeps the drop
+/// rule's No Fill.
+const KEEPS_THE_MASTERS_FILL: [&str; 5] = [
+    "brainstorming.dynamic-connector",
+    "marketing.dynamic-connector",
+    "gantt.dynamic-connector",
+    "pert.dynamic-connector",
+    "timeline.dynamic-connector",
+];
 
 /// What a one-dimensional master's own cells say of a drop (ours), for a master whose ends span a vector that is not a plain line to the right (slanted,
 /// upright or leftward) or whose frame reads its ends: the vector from its begin to its end, and whether the frame reads them. `None` for any other, which drops level, its length apart, with
@@ -260,8 +275,8 @@ fn drop_connector(doc: &mut Document, page: u32, spec: &MasterSpec, (x, y): (f64
     shape.master = Some(master);
     super::names::set_name(shape, Arc::clone(&name));
     // A master whose text holds fields (a relationship's description over its technology: C4) or that carries a placeholder text (a message's `message()`: UML sequence) keeps a text of its own on the line, as a
-    // dropped shape's is (`stencil::dropped_text`): the shown form of a field lives in the text that holds it, and an `.odg` holds no master to take a text from.
-    if let Some(text) = stencil::dropped_text(spec) {
+    // dropped shape's is (`stencil::hooks::dropped_text`): the shown form of a field lives in the text that holds it, and an `.odg` holds no master to take a text from.
+    if let Some(text) = stencil::hooks::dropped_text(spec) {
         shape.text = Some(Arc::new(text));
     } else if own_text.is_some() {
         shape.text = own_text;
@@ -277,14 +292,38 @@ fn drop_connector(doc: &mut Document, page: u32, spec: &MasterSpec, (x, y): (f64
     // drawn along a line (a wall, a dimension) none, so the connector tool's own cell is taken off.
     counted.remove_cell(&diacraft_doc::CellAddr::direct("ShapeSplittable"));
     // The fill of a fresh drop is the stock rule's, whatever the drawing's copy of the master holds (a person may have given it another). A link with a declared closed filled body holds a solid
-    // fill of its own. Every other holds the connector tool's No Fill (`connector_shape`): inherited where the master says it too (`ConnectorLook` writes
-    // `FillPattern` 0 on every one-dimensional master), and else as the cell of its own the tool wrote.
+    // fill of its own. **The five routed dynamic connectors keep their master's fill cell** (`KEEPS_THE_MASTERS_FILL`): the instance holds no `FillPattern` of its own and reads
+    // the master's. Every other holds the connector tool's No Fill (`connector_shape`): inherited where the master says it too (`ConnectorLook` writes `FillPattern` 0 on every
+    // one-dimensional master), and else as the cell of its own the tool wrote.
     let fill = diacraft_doc::CellAddr::direct("FillPattern");
     if stencil::drops_filled(spec) {
         let solid = diacraft_doc::Cell::constant(diacraft_doc::Value::from_text("1"));
         counted.set_cell(&fill, solid).map_err(|e| Problem::failed(e.to_string()))?;
-    } else if master_says_no_fill {
+    } else if master_says_no_fill || KEEPS_THE_MASTERS_FILL.contains(&spec.id) {
         counted.remove_cell(&fill);
+    }
+    // A master the frame table lists drops with what its row needs besides (`stencil/link_frame.rs`). A routed one in the frame of its run or rise, or level, reads the master's frame, in which the
+    // route made below lies: it holds no frame cell of its own. A turned line's thickness is the instance's `Height`, and a rise's width its `Width`: each follows the drop's ratio as a figure's
+    // does, and is written here, before the route, which is laid in the frame in drawing units before the drop writes its factor. A level line and a raised figure hold their height only where
+    // the drop has a ratio, and read the master's otherwise.
+    let row = stencil::link_frame::of(spec.id).map(|link| link.frame);
+    let routed_row = row.filter(|_| !spec.is_fixed_1d());
+    let by_ratio = |mm: f64| scaling.factor().and_then(|_| scaling.scale(mm / 25.4));
+    let height_cell = diacraft_doc::CellAddr::direct("Height");
+    if matches!(routed_row, Some(Frame::Run | Frame::Level(_) | Frame::Rise(_))) {
+        for cell in LINK_FRAME {
+            counted.remove_cell(&diacraft_doc::CellAddr::direct(cell));
+        }
+    }
+    let own_length = match routed_row {
+        Some(Frame::Thick(mm)) => Some(("Height", by_ratio(mm).unwrap_or(mm / 25.4))),
+        Some(Frame::Rise(mm)) => Some(("Width", by_ratio(mm).unwrap_or(mm / 25.4))),
+        Some(Frame::Level(mm)) => by_ratio(mm).map(|inches| ("Height", inches)),
+        _ => None,
+    };
+    if let Some((name, inches)) = own_length {
+        let held = diacraft_doc::CellAddr::direct(name);
+        counted.set_cell(&held, drop_scale::exact_length(inches)).map_err(|e| Problem::failed(e.to_string()))?;
     }
     if spec.is_fixed_1d() {
         // No route marker, and no route section: the geometry is the master's. And no routable flag or dynamic glue: a figure no one routes is no connector to the VSDX
@@ -308,6 +347,11 @@ fn drop_connector(doc: &mut Document, page: u32, spec: &MasterSpec, (x, y): (f64
         if keeps_frame {
             for cell in LINK_FRAME {
                 counted.remove_cell(&diacraft_doc::CellAddr::direct(cell));
+            }
+            if let Some(Frame::Raised(mm)) = row
+                && let Some(inches) = by_ratio(mm)
+            {
+                counted.set_cell(&height_cell, drop_scale::exact_length(inches)).map_err(|e| Problem::failed(e.to_string()))?;
             }
         }
         // A master whose one shape is a group gives the line its members, whose formulas follow the line's (GEN-1D-2); a page with no room for them takes nothing.
@@ -345,7 +389,7 @@ fn drop_connector(doc: &mut Document, page: u32, spec: &MasterSpec, (x, y): (f64
 /// Writes on the new instance `id` of `spec` what differs for it in the stencil `stencil` (`stencil/family.rs`): the cells the membership gives the instance, worked out with the
 /// rest of the edit. → the size the instance has then, or `None` where nothing differs.
 pub(crate) fn apply_membership(doc: &mut Document, page: u32, id: u32, stencil: &str, spec: &MasterSpec) -> Result<Option<(f64, f64)>, Problem> {
-    let Some(change) = stencil::member_change(stencil, spec) else { return Ok(None) };
+    let Some(change) = stencil::hooks::member_change(stencil, spec) else { return Ok(None) };
     let units = stencil::Units::of_page(doc, page);
     let before = doc.clone();
     let at = require_shape(doc, page, id)?;
@@ -544,6 +588,7 @@ fn write_moves_counting(
             checked("dx", d.0)?;
             checked("dy", d.1)?;
         }
+        let carried = co_moved_labels(doc, page, paths)?;
         let reader = Reader::new(doc);
         for (k, (id, at, d)) in paths.iter().enumerate() {
             let sheet = SheetRef::Shape(at.clone());
@@ -553,6 +598,10 @@ fn write_moves_counting(
             // A move by nothing (a nudge of 0, an align that finds the shape in line) writes nothing: it would only put the numbers the cells hold in them again (and take a formula out
             // of them), and the shape is not counted among those moved.
             if dx == 0.0 && dy == 0.0 {
+                continue;
+            }
+            if carried.contains(&k) {
+                moved = moved.saturating_add(usize::from(k < named));
                 continue;
             }
             for (x_cell, y_cell) in moved_cells(doc, page, &reader, *id, &sheet) {
@@ -575,6 +624,205 @@ fn write_moves_counting(
         write_length(doc, &sheet, name, checked(name, value)?)?;
     }
     Ok((moved, true))
+}
+
+// Owner-local text pins already receive the owner's translation through PAR. Writing
+// them as well would detach the label. Generic formulas and explicit label-only moves
+// keep their existing write semantics.
+fn co_moved_labels(doc: &Document, page: u32, paths: &[(u32, ShapeRef, P)]) -> Result<HashSet<usize>, Problem> {
+    let mut work = Budget::DEFAULT_STEPS;
+    let mut candidates = Vec::new();
+    for (i, (_, at, _)) in paths.iter().enumerate() {
+        if let Some(shape) = doc.shape(at)
+            && let Some(owner) = local_label_owner(shape, &mut work)?
+        {
+            candidates.push((i, owner));
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let owner_ids: HashSet<u32> = candidates.iter().map(|(_, id)| *id).collect();
+    let mut wanted = owner_ids.clone();
+    let mut endpoints = BTreeMap::new();
+    let mut uncertain = HashSet::new();
+    if let Some(p) = doc.page(page) {
+        for connection in p.connects.iter() {
+            work = work.checked_sub(1).ok_or_else(|| Problem::failed("too many label movement references"))?;
+            if !owner_ids.contains(&connection.from_sheet) {
+                continue;
+            }
+            let end = match connection.from_cell.as_deref() {
+                Some("BeginX") => false,
+                Some("EndX") => true,
+                _ => {
+                    uncertain.insert(connection.from_sheet);
+                    continue;
+                }
+            };
+            wanted.insert(connection.to_sheet);
+            endpoints
+                .entry((connection.from_sheet, end))
+                .and_modify(|target| {
+                    if *target != Some(connection.to_sheet) {
+                        *target = None;
+                    }
+                })
+                .or_insert(Some(connection.to_sheet));
+        }
+    }
+    let owners = scan::find_named(doc, page, &wanted)?;
+    let mut moves = BTreeMap::new();
+    for (_, at, delta) in paths {
+        if *delta != (0., 0.) {
+            moves.entry(at.path.as_slice()).and_modify(|d| *d = None).or_insert(Some(*delta));
+        }
+    }
+    let depths: BTreeSet<usize> = moves.keys().map(|path| path.len()).collect();
+    let levels = u64::from(moves.len().max(1).ilog2()) + 1;
+    let mut total = |at: &ShapeRef| -> Result<Option<P>, Problem> {
+        if at.path.len() > MAX_SHAPE_DEPTH {
+            return Ok(None);
+        }
+        let mut delta = (0., 0.);
+        // Only prefixes at depths that actually moved can contribute a translation.
+        for &n in depths.range(..=at.path.len()) {
+            work = work.checked_sub(n as u64 * levels * 8).ok_or_else(|| Problem::failed("too many label movement references"))?;
+            let Some(prefix) = at.path.get(..n) else {
+                return Ok(None);
+            };
+            if let Some(d) = moves.get(prefix) {
+                let Some(d) = d else {
+                    return Ok(None);
+                };
+                delta.0 += d.0;
+                delta.1 += d.1;
+            }
+        }
+        Ok(Some(delta))
+    };
+    let mut carried = HashSet::new();
+    let reader = Reader::new(doc);
+    let same = |a: P, b: P| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+    for (i, owner_id) in candidates {
+        let Some(owner) = owners.get(&owner_id) else {
+            continue;
+        };
+        let Some((_, label, _)) = paths.get(i) else {
+            continue;
+        };
+        let (Some(owner_delta), Some(label_delta)) = (total(owner)?, total(label)?) else {
+            continue;
+        };
+        let follows = if reader.is_one_d(&SheetRef::Shape(owner.clone())) {
+            if uncertain.contains(&owner_id) {
+                continue;
+            }
+            let mut follows = true;
+            for end in [false, true] {
+                let delta = match endpoints.get(&(owner_id, end)) {
+                    None => Some(owner_delta),
+                    Some(Some(target)) => {
+                        if let Some(target) = owners.get(target) {
+                            total(target)?
+                        } else {
+                            None
+                        }
+                    }
+                    Some(None) => None,
+                };
+                follows &= delta.is_some_and(|d| same(d, label_delta));
+            }
+            follows
+        } else {
+            same(owner_delta, label_delta)
+        };
+        if follows {
+            carried.insert(i);
+        }
+    }
+    Ok(carried)
+}
+
+// Recognize only small, paired owner-local geometry points, not arbitrary scalar
+// references to an owner's pin. Every AST node is charged and the walk is iterative.
+fn local_label_owner(shape: &Shape, work: &mut u64) -> Result<Option<u32>, Problem> {
+    use diacraft_formula::{Expr, Qualifier};
+    if shape.text.is_none() {
+        return Ok(None);
+    }
+    let points = ["PinX", "PinY"].map(|key| {
+        let cell = shape.sheet.cells.get(key)?;
+        if cell.formula.text()?.len() > 2048 {
+            return None;
+        }
+        super::lift::parent_coordinate_point(&cell.formula, key)
+    });
+    let [Some(x), Some(y)] = points else {
+        return Ok(None);
+    };
+    let mut stack = vec![x];
+    let mut nodes = 0;
+    let mut owner = None;
+    while let Some(e) = stack.pop() {
+        *work = work.checked_sub(2).ok_or_else(|| Problem::failed("too many label movement references"))?;
+        nodes += 1;
+        if nodes > 128 {
+            return Ok(None);
+        }
+        match e {
+            Expr::Number(_) => {}
+            Expr::Unary(_, e) => stack.push(e),
+            Expr::Binary(_, a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            Expr::Call(c)
+                if c.qualifiers.is_empty()
+                    && ["PNT", "PNTX", "PNTY", "POINTALONGPATH", "ANGLEALONGPATH", "COS", "SIN"].iter().any(|name| c.is(name)) =>
+            {
+                if stack.len().saturating_add(c.args.len()) > 128 {
+                    return Ok(None);
+                }
+                for arg in &c.args {
+                    let Some(arg) = arg else {
+                        return Ok(None);
+                    };
+                    stack.push(arg);
+                }
+            }
+            Expr::Ref(r) => {
+                let [Qualifier::Path(q)] = r.qualifiers.as_slice() else {
+                    return Ok(None);
+                };
+                let [sheet, id] = q.as_slice() else {
+                    return Ok(None);
+                };
+                if !sheet.name.eq_ignore_ascii_case("Sheet") || sheet.index.is_some() || id.index.is_some() {
+                    return Ok(None);
+                }
+                let Ok(id) = id.name.parse::<u32>() else {
+                    return Ok(None);
+                };
+                let geometry = match r.path.as_slice() {
+                    [field] => field.index.is_none() && (field.name.eq_ignore_ascii_case("Width") || field.name.eq_ignore_ascii_case("Height")),
+                    [section, field] => {
+                        section.name.eq_ignore_ascii_case("Geometry1")
+                            && section.index.is_none()
+                            && field.name.eq_ignore_ascii_case("Path")
+                            && field.index.is_none()
+                    }
+                    _ => false,
+                };
+                if !geometry || id == shape.id || owner.is_some_and(|old| old != id) {
+                    return Ok(None);
+                }
+                owner = Some(id);
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(if x == y { owner } else { None })
 }
 
 /// The pairs of cells a move of the shape `id` (at `sheet`) writes, each moved by the distance on its axis: its pin, or for a one-dimensional shape the ends that are not glued
@@ -840,7 +1088,7 @@ pub(super) fn delete_paths(doc: &mut Document, page: u32, paths: Vec<Vec<u32>>, 
 
 /// [`delete_paths`] for a delete the person asks for (`shape.delete`, a cut, the shapes of a layer): **the callouts tied to the shapes that go go with them**, and a callout that goes is taken out of the
 /// `Relationships` of the shape it points at, which stays (`callouts.rs`). A shape operation deletes its originals with [`delete_paths`]: their callouts are left, tied to nothing, as
-/// says.
+/// `shape-operations.md` R14 says.
 pub(super) fn delete_paths_with_callouts(doc: &mut Document, page: u32, paths: Vec<Vec<u32>>, gone: &BTreeSet<u32>) -> Result<(), Problem> {
     delete_inner(doc, page, paths, gone, true)
 }
@@ -882,6 +1130,8 @@ fn delete_inner(doc: &mut Document, page: u32, mut paths: Vec<Vec<u32>>, gone: &
     if !doc.comments.is_empty() {
         doc.comments.remove_shapes(page, &named);
     }
+    // And their links to data, in this same step.
+    super::data_linking::forget_shapes(doc, page, &named);
     let unglued = unglue_connectors(doc, page, &named)?;
     // A shape held to a shape that goes (a guide, or whatever a file's alignment cells name) stays where it is, released, so that no formula names it
     // Its rows go below.
@@ -892,7 +1142,7 @@ fn delete_inner(doc: &mut Document, page: u32, mut paths: Vec<Vec<u32>>, gone: &
         p.connects = diacraft_doc::Connects::from_vec(kept);
     }
     // Later siblings and deeper shapes first, so that a removal does not move one still to be removed.
-    paths.sort_unstable_by(|a, b| b.cmp(a));
+    paths.shared_sort_by(|a, b| b.cmp(a));
     paths.dedup();
     for path in paths {
         remove_at(doc, page, &path);
@@ -905,7 +1155,7 @@ fn delete_inner(doc: &mut Document, page: u32, mut paths: Vec<Vec<u32>>, gone: &
 
 /// The `ID`s of `gone` (those of the shapes at `paths` and of everything inside them) whose first shape on the page, in document order, is one of them: what
 /// a `Connect` row or a reference that names the `ID` finds. On a page whose `ID`s are all different that is every one of `gone`.
-fn named_by(doc: &Document, page: u32, paths: &[Vec<u32>], gone: &BTreeSet<u32>) -> Result<BTreeSet<u32>, Problem> {
+pub(super) fn named_by(doc: &Document, page: u32, paths: &[Vec<u32>], gone: &BTreeSet<u32>) -> Result<BTreeSet<u32>, Problem> {
     let wanted: HashSet<u32> = gone.iter().copied().collect();
     let found = scan::scan(doc, page, &wanted)?;
     // A shape is one of those taken out when a path of theirs is the start of its own: its depth's worth of lookups, whatever the number of paths.
