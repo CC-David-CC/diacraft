@@ -34,8 +34,9 @@ reviews:
       mode: "off"
 
   # Pull requests to `main` (the default branch is always reviewed), as soon as they are not drafts.
+  # Owner, 2026-12-13: no automatic reviews on pull requests; maintainers review with the CodeRabbit CLI.
   auto_review:
-    enabled: true
+    enabled: false
     drafts: false
 
   # What is not worth a review. Every pattern starts with `!`, so this list can only take files out: one pattern without it would
