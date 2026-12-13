@@ -43,6 +43,7 @@ pub(crate) struct Key {
 pub(crate) struct Shown {
     pub texture: TextureHandle,
     pub key: Key,
+    clock_stale: bool,
 }
 
 enum Mode {
@@ -92,6 +93,13 @@ impl Preview {
         self.pending.is_some()
     }
 
+    /// Ask for fresh date or time fields without hiding the sheet while its replacement is drawn.
+    pub(crate) fn refresh_clock(&mut self) {
+        if let Some(shown) = &mut self.shown {
+            shown.clock_stale = true;
+        }
+    }
+
     /// Why the sheet has no picture, in words, if drawing it failed.
     pub(crate) fn lost(&self) -> Option<&str> {
         self.lost.as_deref()
@@ -124,7 +132,7 @@ impl Preview {
         (px_per_inch, color): (f64, PrintColor),
     ) {
         let key = Key { generation, revision, scope, sheet: number, ppi: px_per_inch.round().max(1.0) as u32, color };
-        if self.shown.as_ref().is_some_and(|s| s.key == key) || self.pending.is_some_and(|(_, k)| k == key) {
+        if self.shown.as_ref().is_some_and(|s| s.key == key && !s.clock_stale) || self.pending.is_some_and(|(_, k)| k == key) {
             return;
         }
         if self.worker.is_none() {
@@ -204,7 +212,7 @@ impl Preview {
         let Some(image) = done.image else { return };
         self.lost = None;
         let texture = ctx.load_texture(format!("print-sheet-{serial}"), image, TextureOptions::LINEAR);
-        self.shown = Some(Shown { texture, key });
+        self.shown = Some(Shown { texture, key, clock_stale: false });
         ctx.request_repaint();
     }
 }

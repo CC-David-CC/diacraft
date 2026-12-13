@@ -556,11 +556,13 @@ impl DiacraftApp {
         let origin = PrintOrigin::from_session(self.session());
         let clock_key = self.session().document().and_then(|doc| origin.preview_clock_key(doc));
         if let Some(p) = &self.ui.print.planned {
-            let fields_changed = p.source != origin.source || p.clock_key != clock_key;
-            if p.key == key && !fields_changed {
-                return p.plan.clone();
-            }
-            if fields_changed {
+            if p.key == key && p.source == origin.source {
+                // Let a slow sheet finish. After the preview polls it, plan once with the latest time.
+                if p.clock_key == clock_key || self.ui.print.preview.busy() {
+                    return p.plan.clone();
+                }
+                self.ui.print.preview.refresh_clock();
+            } else if p.source != origin.source || p.clock_key != clock_key {
                 self.ui.print.scope_serial = self.ui.print.scope_serial.wrapping_add(1);
             }
         }
@@ -1157,6 +1159,44 @@ fn send_to_printer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_ticks_keep_the_completed_sheet_visible_and_do_not_restart_a_pending_render() {
+        let ctx = Context::default();
+        let mut app = DiacraftApp::new(diacraft_engine::Session::new(), None);
+        app.ui.print.preview = Preview::inline_bundled();
+        app.execute("file.new", &json!({})).unwrap();
+        app.execute("file.set_print_header_footer", &json!({"header_left": "&t"})).unwrap();
+        let generation = app.ui.pictures.generation();
+        let revision = app.session.revision();
+        let doc = app.session.document().unwrap().clone();
+        let request = |app: &mut DiacraftApp, second| {
+            app.session.pin_clock(Some(second));
+            let plan = app.print_plan().unwrap();
+            let (_, sheet) = plan.sheet(0).unwrap();
+            let p = &mut app.ui.print;
+            p.preview.want(&ctx, &doc, (generation, revision, p.scope_serial), 0, sheet, (24.0, p.choices.color()));
+            p.preview.shown_for(generation, p.scope_serial, 0).map(|s| s.texture.id())
+        };
+
+        assert_eq!(request(&mut app, 0), None);
+        // The Print view polls before planning. The first picture arrives in a later second.
+        app.ui.print.preview.poll(&ctx);
+        let first = request(&mut app, 1).expect("show the first sheet while its time refreshes");
+        assert_eq!(app.ui.print.preview.requested, 2);
+        assert_eq!(request(&mut app, 2), Some(first));
+        assert_eq!(app.ui.print.preview.requested, 2, "let the pending picture finish");
+        app.ui.print.preview.poll(&ctx);
+        let second = request(&mut app, 3).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(app.ui.print.preview.requested, 3, "one request for the latest time");
+        app.ui.print.preview.poll(&ctx);
+        assert_ne!(request(&mut app, 3).unwrap(), second);
+        assert_eq!(app.ui.print.preview.requested, 3, "the current picture is reused");
+
+        app.ui.print.choices.range = PageRange::Current;
+        assert_eq!(request(&mut app, 3), None, "a different print scope cannot reuse the sheet");
+    }
 
     #[test]
     fn a_cancel_runs_the_hook_once_whenever_it_comes() {
