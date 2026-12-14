@@ -577,14 +577,16 @@ fn digest(text: &str) -> String {
 /// What the five guides and their index said on 2026-12-08, before they were generated from `help/topics/guides/`, as the digest of [`says`] of each page. One text is
 /// excepted: the contents entry of the formats guide's first section now reads as its heading does. Another is put back before the digest is taken: the index's line for the
 /// org charts page was reworded on 2026-12-09 (the wizard and the eleven families), after these digests were taken. A guide that is meant to say something else changes its
-/// digest here in the same change; the failure prints what the page says now.
+/// digest here in the same change; the failure prints what the page says now. The formats guide's changed on 2026-12-14 (the library shapes of a draw.io
+/// diagram, `.drawio` in the Save As cells and a section on scene JSON drawings), and all six again for the notice of the Excalidraw mark that every footer
+/// has since then, and the formats guide's words naming Excalidraw.
 const BEFORE: [(&str, &str); 6] = [
-    ("index", "b5bb4a46decdaf9c0af3c74fd70647162a8d929020b44f6d1b1a6f9fcdf413ec"),
-    ("getting-started", "491639df6511ec41ef1bb745ca6f688fd782fb2e4502bc290535a71e5055b376"),
-    ("file-formats", "77712271b9c90750ef0a3b7083798ece5d2ad5fb441d1c294e130f0ce9067b9e"),
-    ("native-format", "e6686e760fa5bfcc3784ede6196d49c1a4d903c15444886cb168d2547adf1352"),
-    ("command-line", "bd3434217ac0c6f988aba1738e3e186070c3f588bb5a031bc2a823f3b2646378"),
-    ("agents", "9d7dbf899ea6b9ab075c06ba08ab7f7716976aac75caa10ad6209f3105c33612"),
+    ("index", "e365765463c6687d2bdff9d3e14f81238edaeaef8b97cfe021f386b7d5ae684f"),
+    ("getting-started", "32c7e766368a9d80491b8c6b7a50c9ed1bc9173972bce95dbfb21abf047c1370"),
+    ("file-formats", "bc26fda41cb3f0410d7700e0beb4db9988d1947b1d8f90729ed1e1f1f32aeb9a"),
+    ("native-format", "5b300db821d1f5889ddb3ae3a7a83a6068811228708f27d89630e96b8b3e5223"),
+    ("command-line", "3a89996665f348dd3937178141651d5876580be9562411c99b968a0bb838abd4"),
+    ("agents", "c0fb6dccf19ee6ad192e67b648ad7c70bb2ec7f66fec722e9db83427cab50462"),
 ];
 
 #[test]

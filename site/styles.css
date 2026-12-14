@@ -345,10 +345,12 @@ a:hover > .arrow-out { translate: .14em -.14em; }
 .hero .actions { margin-top: 1.75rem; }
 .hero-note { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; color: var(--ink-muted); font: 400 var(--text-xs)/1.6 var(--font-mono); letter-spacing: .04em; }
 
-.flow { display: grid; min-width: 0; }
+.flow { display: grid; min-width: 0; container-type: inline-size; }
 .flow ul { display: grid; margin: 0; padding: 0; list-style: none; }
-/* Four equal columns whatever the types' widths, so that each type's connection point sits where its wire comes down. */
-.flow-in { grid-template-columns: repeat(4, minmax(0, 1fr)); justify-items: center; }
+/* Five equal columns whatever the types' widths, so that each type's connection point sits where its wire comes down. The types are set to the flow's width, so that the
+   longest, .excalidraw, fits its column from a phone to a wide screen. */
+.flow-in { grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; }
+.flow-in .node { padding-inline: clamp(.2rem, 1.2cqi, .8rem); font-size: clamp(.5rem, 2.1cqi, var(--text-s)); }
 .flow-out { grid-template-columns: repeat(2, 1fr); justify-items: center; }
 .node .label { flex-basis: 100%; text-align: center; color: var(--ink-muted); font-size: .64rem; letter-spacing: .1em; }
 .node code { font-size: 1em; font-weight: 600; }
@@ -360,15 +362,15 @@ a:hover > .arrow-out { translate: .14em -.14em; }
 .wire { position: relative; height: 2.9rem; color: var(--wire); }
 .wire::before, .wire::after { content: ""; position: absolute; }
 .wire i { position: absolute; bottom: .4rem; width: .7rem; height: .6rem; translate: -50% 0; background: currentColor; clip-path: polygon(0 0, 100% 0, 50% 100%); }
-/* Four types run down to one line and into the top of the window: the outer two turn into it, the inner two drop onto it (the two lines of the background, centred on their
-   columns), and one line runs on from its middle. */
+/* Five types run down to one line and into the top of the window: the outer two turn into it, the next two drop onto it (the two lines of the background, centred on their
+   columns), and the middle one runs straight on into the window. */
 .wire-in {
   background:
-    linear-gradient(currentColor, currentColor) calc(37.5% - var(--wire-width) / 8) 0 / var(--wire-width) 52% no-repeat,
-    linear-gradient(currentColor, currentColor) calc(62.5% + var(--wire-width) / 8) 0 / var(--wire-width) 52% no-repeat;
+    linear-gradient(currentColor, currentColor) calc(30% - var(--wire-width) / 5) 0 / var(--wire-width) 52% no-repeat,
+    linear-gradient(currentColor, currentColor) calc(70% + var(--wire-width) / 5) 0 / var(--wire-width) 52% no-repeat;
 }
-.wire-in::before { inset: 0 calc(100% / 8 - var(--wire-width) / 2) auto; height: 52%; border: var(--wire-width) solid currentColor; border-top: 0; border-radius: 0 0 .65rem .65rem; }
-.wire-in::after { inset: calc(52% - var(--wire-width)) auto .9rem calc(50% - var(--wire-width) / 2); width: var(--wire-width); background: currentColor; }
+.wire-in::before { inset: 0 calc(100% / 10 - var(--wire-width) / 2) auto; height: 52%; border: var(--wire-width) solid currentColor; border-top: 0; border-radius: 0 0 .65rem .65rem; }
+.wire-in::after { inset: 0 auto .9rem calc(50% - var(--wire-width) / 2); width: var(--wire-width); background: currentColor; }
 .wire-in i { left: 50%; }
 /* One line leaves the bottom of the window and branches to the two things it writes. */
 .wire-out::before { inset: 46% 25% .75rem; border: var(--wire-width) solid currentColor; border-bottom: 0; border-radius: .65rem .65rem 0 0; }
@@ -1042,10 +1044,6 @@ footer .ruler { border-top: 0; }
   .toc a { animation: row-on-screen linear both; animation-timeline: var(--section); animation-range: cover 0% cover 100%; }
   .toc a::after { animation: on-screen linear both; animation-timeline: var(--section); animation-range: cover 0% cover 100%; }
 }
-/* Under 24.25rem the four columns are narrower than the longest type at the small screens' size: the types are set smaller, so each fits its column. */
-@media (max-width: 24.25rem) {
-  .flow-in .node { padding-inline: .3rem; font-size: .62rem; }
-}
 @media (prefers-reduced-motion: no-preference) {
   .hero-copy > * { animation: rise .7s var(--ease) both; }
   .hero-copy > :nth-child(2) { animation-delay: .06s; }
@@ -1057,6 +1055,7 @@ footer .ruler { border-top: 0; }
   .flow-in li:nth-child(2) .node { animation-delay: .33s; }
   .flow-in li:nth-child(3) .node { animation-delay: .41s; }
   .flow-in li:nth-child(4) .node { animation-delay: .49s; }
+  .flow-in li:nth-child(5) .node { animation-delay: .57s; }
   .wire-in { animation: draw-down .55s cubic-bezier(.6, 0, .3, 1) .6s both; }
   .window::after { animation: select .45s var(--ease) 1.1s both; }
   .wire-out { animation: draw-down .55s cubic-bezier(.6, 0, .3, 1) 1.4s both; }

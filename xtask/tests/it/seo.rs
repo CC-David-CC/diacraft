@@ -234,7 +234,7 @@ fn a_video_says_what_its_page_says(document: &Value, html: &str, page: &str) {
     assert!(!document["name"].as_str().unwrap().is_empty() && !document["description"].as_str().unwrap().is_empty(), "{page}");
 }
 
-/// The home page's data: the application of the workspace's release, the site, and the tour of 0.2.3 on YouTube, published 26 November 2026, 6 minutes 53 seconds long.
+/// The home page's data: the application of the workspace's release, the site, and the overview of 0.2.6 on YouTube, published 9 December 2026, 4 minutes 52 seconds long (the owner, 2026-12-14, asked for the 0.2.6 overview in place of the tour of 0.2.3).
 fn the_home_pages_data_is_the_workspaces_and_the_tours(data: &[Value], version: &str) {
     let app = &data[0];
     assert_eq!(app["name"], "DiaCraft");
@@ -250,11 +250,11 @@ fn the_home_pages_data_is_the_workspaces_and_the_tours(data: &[Value], version: 
     assert_eq!(data[1]["name"], "DiaCraft");
     assert_eq!(data[1]["url"], "https://diacraft.dev/");
     let tour = &data[2];
-    assert_eq!(tour["url"], "https://youtu.be/eEROjf1YHEA");
-    assert_eq!(tour["embedUrl"], "https://www.youtube.com/embed/eEROjf1YHEA");
-    assert_eq!(tour["uploadDate"], "2026-11-26");
-    assert_eq!(tour["duration"], "PT6M53S");
-    assert!(tour["thumbnailUrl"].as_str().unwrap().starts_with("https://diacraft.dev/assets/hashed/tour."), "{}", tour["thumbnailUrl"]);
+    assert_eq!(tour["url"], "https://youtu.be/OIVUibWJjSk");
+    assert_eq!(tour["embedUrl"], "https://www.youtube.com/embed/OIVUibWJjSk");
+    assert_eq!(tour["uploadDate"], "2026-12-09");
+    assert_eq!(tour["duration"], "PT4M52S");
+    assert!(tour["thumbnailUrl"].as_str().unwrap().starts_with("https://diacraft.dev/assets/hashed/overview."), "{}", tour["thumbnailUrl"]);
 }
 
 /// The `href` of the `<link rel="...">` of a page.

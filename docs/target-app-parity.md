@@ -8,7 +8,7 @@ The authoritative assessment of how close DiaCraft is to its target. The target 
 
 | Number | Value | Kind |
 |---|---|---|
-| Feature breadth | 56% weighted (P0 99%, P1 72%, P2 30%) over 978 rows | measured (`cargo xtask parity` over the inventory rows, 2026-12-13); each D/P/M score remains an estimate supported by its recorded evidence |
+| Feature breadth | 57% weighted (P0 99%, P1 72%, P2 31%) over 978 rows | measured (`cargo xtask parity` over the inventory rows, 2026-12-14); each D/P/M score remains an estimate supported by its recorded evidence |
 | Ready for real work | 0% | estimated (a small diagram can be drawn and saved, but much of the target app is missing; the files DiaCraft writes are being tested by opening them in the reference app) |
 
 ## Target and how it was measured
@@ -31,6 +31,7 @@ Evidence, strongest first: public sample files as an oracle, Microsoft's publish
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-14 | minor | (the owner's answer Q3 (a), 2026-12-14): Open a picture as a new drawing (P2) moves from M to P, since an `.svg` or `.svgz` file opens as a new drawing, so the Feature breadth headline is 57% weighted (P0 99%, P1 72%, P2 31%), as `cargo xtask parity` measures it |
 | 2026-12-13 | trivial | The Engine and commands row says shapes made from dropped rows show a data graphic named after the data set; no score moves |
 | 2026-12-13 | minor | The Feature breadth headline reads 56% weighted (P0 99%, P1 72%, P2 30%), as `cargo xtask parity` measures it after the rows 0.2.7 changed, the 34 template rows and six more rows were read again ([parity checklist](parity-checklist.md), Revision history) |
 | 2026-12-13 | trivial | The Interface row says the drop of shapes on a page tab is DiaCraft's own addition (the reference app's drop there only goes to the page); no score moves |

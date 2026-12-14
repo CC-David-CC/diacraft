@@ -483,7 +483,9 @@ fn the_changelog_starts_with_the_release_and_groups_the_overview_of_0_2_0() {
 }
 
 /// The owner's rulings of 2026-11-29: the website names draw.io as the fourth app. The home page says, in the owner's words, that DiaCraft opens drawings from the reference
-/// product, draw.io, LibreOffice Draw and DiaCraft and saves editable files for all four; the picture of the flow takes `.vsdx`, `.drawio`, `.odg` and `.diacraft` in, in that order, while its Save as
+/// product, draw.io, LibreOffice Draw and DiaCraft and saves editable files for all four; (the owner, 2026-12-14: "We should mention Excalidraw the same way we are
+/// mentioning the other apps") it names Excalidraw after draw.io among the apps whose drawings DiaCraft opens, and the four apps the saves serve, since 0.2.7 writes no Excalidraw file;
+/// the picture of the flow takes `.vsdx`, `.drawio`, `.excalidraw`, `.odg` and `.diacraft` in, in that order, while its Save as
 /// box shows the four types the Save dialog writes (three until 0.2.6 saved draw.io files); the formats are "one drawing, four file types"; the editor's section shows the doubling of connection points, a DiaCraft extra, with
 /// its commands and keys; and no page says three files or lists LibreOffice Draw before draw.io (the order is the reference product, draw.io, LibreOffice Draw, DiaCraft).
 #[test]
@@ -492,14 +494,14 @@ fn the_home_page_names_the_four_apps_and_their_files_in_the_owners_order() {
     // The product's name is put together from pieces, as the brands tests do, so that the line needs no entry in the export's allowlist.
     let product = ["Vis", "io"].concat();
     let line = format!(
-        "Open drawings from {product}, draw.io, LibreOffice Draw and DiaCraft. Convert and save editable files you can use in all four apps."
+        "Open drawings from {product}, draw.io, Excalidraw, LibreOffice Draw and DiaCraft. Convert them, and save editable files you can use in {product}, draw.io, LibreOffice Draw and DiaCraft."
     );
     assert!(home.contains(&line), "the hero says the owner's line");
     let codes = |html: &str| -> Vec<String> {
         html.split("<code>").skip(1).filter_map(|piece| piece.split_once("</code>")).map(|(code, _)| code.to_owned()).collect()
     };
     let inputs = home.split("<ul class=\"flow-in\"").nth(1).and_then(|rest| rest.split("</ul>").next()).expect("the flow's inputs");
-    assert_eq!(codes(inputs), [".vsdx", ".drawio", ".odg", ".diacraft"], "the four inputs, in the owner's order");
+    assert_eq!(codes(inputs), [".vsdx", ".drawio", ".excalidraw", ".odg", ".diacraft"], "the five apps' inputs, in the owner's order");
     let save_as = home.split("<span class=\"label\">Save as</span>").nth(1).and_then(|rest| rest.split("</span>").next()).expect("the Save as box");
     assert_eq!(codes(save_as), [".diacraft", ".vsdx", ".drawio", ".odg"], "the Save as box shows what the Save dialog writes");
     assert!(home.contains("<h2 id=\"formats-title\">One drawing, <em>four file types.</em></h2>"), "the formats are one drawing in four file types");
@@ -522,7 +524,7 @@ fn draw_io_is_named_right_after_the_reference_product_where_the_site_says_what_d
     // The product's name is put together from pieces, as the brands tests do, so that these lines need no entry in the export's allowlist.
     let product = ["Vis", "io"].concat();
     let home = read("site/index.html");
-    let headline = format!("<h1 id=\"promise\">Open, edit and convert <em>{product}, draw.io and OpenDocument drawings.</em></h1>");
+    let headline = format!("<h1 id=\"promise\">Open, edit and convert <em>{product}, draw.io, Excalidraw and OpenDocument drawings.</em></h1>");
     assert!(home.contains(&headline), "the home page's headline names draw.io right after the reference product");
     let route = "Open VSDX, draw.io and OpenDocument files and choose a format for your drawing.";
     for page in ["site/index.html", "site/guides/index.html"] {

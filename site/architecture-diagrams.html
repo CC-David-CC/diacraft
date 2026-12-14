@@ -82,22 +82,22 @@
       <article class="prose">
         <section id="c4">
           <h2>C4 model diagrams</h2>
-          <p>Choose <strong>File → New → C4 Model Diagram</strong> for the C4 Model stencil beside the Basic Shapes. It has a Person, a Software System, a Container, a Component, a Database Container and a Queue Container, a Boundary, a Deployment Node and an Infrastructure Node, a Diagram Title, a Key and the Relationship line, so one template serves the system context, container, component and deployment views.</p>
+          <p>Choose <strong>File → New → C4 Model Diagram</strong> for the C4 Model stencil beside the Basic Shapes. Its people, software systems, containers, components, database and queue containers, boundaries, nodes, title, key and Relationship line serve the system context, container, component and deployment views in one template.</p>
           <ul>
             <li><strong>Text from Shape Data.</strong> Each element shows its name, a type line such as <code>[Container: PostgreSQL]</code> and its description, from fields you fill in the Shape Data window. A relationship shows its description over its technology.</li>
-            <li><strong>Colours from the theme.</strong> People, software systems, containers and components each have their own shade of the theme’s accent, and an element whose External field is set turns grey. The Key shows a sample of each kind in the same colours.</li>
-            <li><strong>Boundaries and nodes are containers.</strong> A shape dropped inside a Boundary or a Deployment Node joins it and moves with it, and deployment nodes nest. A boundary’s kind is enterprise, software system, container or group, and a node shows how many instances it has.</li>
+            <li><strong>Colours from the theme.</strong> Each kind has its own shade of the theme’s accent, an element whose External field is set turns grey, and the Key shows a sample of each.</li>
+            <li><strong>Boundaries and nodes are containers.</strong> A shape dropped inside a Boundary or a Deployment Node joins it and moves with it, and deployment nodes nest.</li>
           </ul>
         </section>
         <section id="uml-bpmn">
           <h2>UML and BPMN</h2>
-          <p>For the software inside a container, the UML Class, UML Use Case and UML Sequence templates open their stencils: classes with compartments that grow as you type, interfaces and packages; actors, use cases and subjects; lifelines, messages and combined fragments. For the business processes the systems serve, the BPMN Diagram template opens tasks, gateways, events, pools and lanes after BPMN 2.0.2. For the data, the crow’s foot and Chen database notations each have a template too. <a href="/features.html#stencils">Every stencil, on the Features page</a></p>
+          <p>For the software inside a container, the UML stencils have classes that grow as you type, interfaces and packages, use cases, lifelines and messages, activities, state machines, components and deployment nodes. For the business processes the systems serve, the BPMN Diagram template opens tasks, gateways, events, pools and lanes after BPMN 2.0.2. For the data, the crow’s foot and Chen database notations each have a template too. <a href="/features.html#stencils">Every stencil, on the Features page</a></p>
         </section>
         <section id="systems">
           <h2>Systems, applications and data stores</h2>
           <p>Draw each system or application as a shape. Basic Shapes has 58 figures, from the rectangle and the ellipse to the hexagon, stars, a cube and a gear. For a database, use the Database shape of Basic Flowchart or the Data Store of Gane-Sarson. For the infrastructure under them, use the network stencils.</p>
           <ul>
-            <li><strong>Make your own shapes</strong> with the Rectangle, Ellipse, Line, Arc, Freeform and Pencil tools, and combine shapes with Union, Combine, Fragment, Intersect and Subtract, join lines with Join, cut shapes where they cross with Trim, draw parallel copies of a path with Offset, and simplify a path with Fit Curve.</li>
+            <li><strong>Make your own shapes</strong> with the drawing tools, and combine, cut or simplify them with Union, Combine, Fragment, Intersect, Subtract, Join, Trim, Offset and Fit Curve.</li>
             <li><strong>Network and cloud.</strong> Network and Peripherals, Computers and Monitors and sixteen more classic network stencils have routers, switches, firewalls, servers, racks drawn to scale, desktops, laptops, phones and more. Eighteen cloud stencils draw kinds of cloud service, such as compute, databases, containers and AI, as icons that name no company’s products, and Icons for Kubernetes draws a cluster.</li>
             <li><strong>Insert a picture</strong> for a logo or an icon you have the rights to use.</li>
             <li><strong>Open a stencil file</strong> (<code>.vssx</code>, <code>.vssm</code> or <code>.diacraft-stencil</code>) from More Shapes → Open Stencil to drag its shapes onto the page.</li>
@@ -105,7 +105,7 @@
         </section>
         <section id="containers">
           <h2>Group systems in containers</h2>
-          <p>Select the shapes of a domain, a zone or a team and choose <strong>Insert → Container</strong>: one of 14 styles puts a frame with a heading round them. The members move, copy and delete with their container, and a shape you drop into it joins it. The Container Format tab sets the margins, fits the container to its contents or resizes it as they change, locks it, selects its contents, or disbands it.</p>
+          <p>Select the shapes of a domain, a zone or a team and choose <strong>Insert → Container</strong> to put a frame with a heading round them, in one of 14 styles. The members move, copy and delete with their container, a shape you drop into it joins it, and the Container Format tab sets its margins and fits it to its contents.</p>
           <figure class="sheet-fig sheet-fig-wide">
             <div class="sheet-scroll" tabindex="0" role="group" aria-label="Integration architecture drawn in DiaCraft">
               <img class="sheet-paper" src="/assets/hashed/sheet-integration.510e0bf5cf01.webp" alt="An integration architecture in three containers. Applications holds Web shop and Warehouse app, Integration layer holds API gateway and Message broker, and Systems of record holds ERP and an Orders database. Arrows run from Web shop to API gateway, labelled HTTPS; from Warehouse app to Message broker, labelled Stock events; from API gateway to Message broker, labelled Order events; from Message broker to ERP, labelled Orders, stock; and from ERP to Orders database, labelled SQL." width="1280" height="541" loading="lazy" />
@@ -136,17 +136,18 @@
         <section id="data">
           <h2>Data on each shape</h2>
           <p>Shape Data holds facts about a shape, such as its owner, its version or the protocol of a connection. Define the fields with <strong>Define Shape Data</strong>, each with a type, a format and a prompt, and fill them in the Shape Data window. <strong>Find</strong> searches shape data as well as text. Reviewers can leave comments and replies on the drawing.</p>
+          <p>To fill the fields from an inventory you already keep, import a CSV file or a workbook with <strong>Data → Quick Import</strong> and link its rows to the shapes. <strong>Refresh All</strong> reads the file again, and data graphics show a value on each shape as a bar, an icon or a colour.</p>
         </section>
         <section id="share">
           <h2>Lay it out and share it</h2>
-          <p><strong>Re-Layout Page</strong> arranges a page as a hierarchy, a compact tree, a radial or a circular layout, or as a flow. Export a page as SVG or PDF for your documentation, or as PNG for a slide, and save the drawing as <code>.vsdx</code>, <code>.odg</code> or <code>.diacraft</code>.</p>
+          <p><strong>Re-Layout Page</strong> arranges a page as a hierarchy, a compact tree, a radial or a circular layout, or as a flow. Export a page as SVG or PDF for your documentation, or as PNG for a slide, and save the drawing as <code>.vsdx</code>, <code>.drawio</code>, <code>.odg</code> or <code>.diacraft</code>.</p>
           <p>The command line tool converts and exports drawings in a script, and through its MCP server an AI agent can create a diagram from your description or edit the drawing open on your screen. <a href="/guides/agents.html">Draw with an AI agent</a></p>
         </section>
         <section id="limits">
           <h2>What it does not have yet</h2>
           <ul>
             <li><strong>Notations and icons.</strong> No ArchiMate stencil, and no icon set for integration patterns.</li>
-            <li><strong>External data.</strong> A shape cannot be linked to a spreadsheet or a database: its Shape Data is typed in.</li>
+            <li><strong>Databases.</strong> Shape Data comes from a text file or a workbook, or is typed in: a shape cannot be linked to a database.</li>
             <li><strong>An early release.</strong> Many controls of the window are shown but do not work yet.</li>
           </ul>
         </section>
@@ -199,7 +200,7 @@
         <div><p class="label">Guides</p><a href="/guides/">All guides</a><a href="/guides/getting-started.html">First diagram</a><a href="/guides/file-formats.html">File formats</a><a href="/guides/native-format.html">Native format</a><a href="/guides/command-line.html">Command line</a><a href="/guides/agents.html">AI agents</a></div>
         <div><p class="label">Project</p><a data-repo="" href="https://github.com/intergrado/diacraft" referrerpolicy="strict-origin">GitHub</a><a data-repo="/issues" href="https://github.com/intergrado/diacraft/issues" referrerpolicy="strict-origin">Issues</a><a href="/privacy.html">Privacy</a></div>
       </nav>
-      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd.</p>
+      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd. Excalidraw is a trademark of Excalidraw s.r.o.; DiaCraft is not affiliated with or endorsed by Excalidraw s.r.o.</p>
     </div>
   </footer>
 </body>

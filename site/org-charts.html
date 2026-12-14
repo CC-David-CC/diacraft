@@ -85,8 +85,8 @@
         </section>
         <section id="shapes">
           <h2>The position shapes</h2>
-          <p>The position shapes come in eleven families, each a stencil under More Shapes, Business, Organization Chart: Outline, Shaded, Compact, Round, Tab, Stack, Raised, Spacious, Side Bar, Split and Underline. Each family has the same positions by rank: <strong>Executive</strong>, <strong>Manager</strong>, <strong>Position</strong>, <strong>Assistant</strong>, <strong>Consultant</strong>, <strong>Vacancy</strong> and <strong>Staff</strong>; Compact has no Position. Each family but Compact also has a team frame, two shapes that drop several positions at once, two title blocks and three reporting lines, a dotted-line report among them. A position is a group of a card, its bands and its picture, and shows a name over a title. <strong>Change Style</strong> on the Org Chart tab moves the whole chart to another family.</p>
-          <p>Each position has five Shape Data fields: Name, Title, Department, Telephone and E-mail. Type a name or a title in the Shape Data window and the text on the shape follows. Until you do, a new position shows Name over its kind, such as Manager, and a vacancy says Vacant.</p>
+          <p>The position shapes come in eleven families, each a stencil under More Shapes, Business, Organization Chart: Outline, Shaded, Compact, Round, Tab, Stack, Raised, Spacious, Side Bar, Split and Underline. Each family has <strong>Executive</strong>, <strong>Manager</strong>, <strong>Position</strong>, <strong>Assistant</strong>, <strong>Consultant</strong>, <strong>Vacancy</strong> and <strong>Staff</strong> (Compact has no Position), and all but Compact add a team frame, title blocks and reporting lines, a dotted-line report among them. <strong>Change Style</strong> on the Org Chart tab moves the whole chart to another family.</p>
+          <p>Each position has five Shape Data fields: Name, Title, Department, Telephone and E-mail. Type a person’s name on the card, or a name or a title in the Shape Data window. Until you do, a new position shows Name over its kind, such as Manager, and a vacancy says Vacant.</p>
           <figure class="sheet-fig sheet-fig-wide">
             <div class="sheet-scroll" tabindex="0" role="group" aria-label="Org chart drawn in DiaCraft">
               <img class="sheet-paper" src="/assets/hashed/sheet-org-chart.d9cedc8d29a5.webp" alt="An organization chart of seven positions. Ana Ribeiro, Chief executive, is at the top. Under her are Sam Okafor, Head of operations, and Lena Fischer, Head of engineering. Under Sam, in a column to the right, are Priya Nair, Logistics lead, and Tom Byrne, Facilities lead. Under Lena, in the same way, are Mei Chen, Platform engineer, and a vacant Data engineer position. An arrow runs from each manager to each report." width="1279" height="877" loading="lazy" />
@@ -101,7 +101,7 @@
             <li><strong>Draw a reporting line.</strong> A connector glued from one position to another makes the first the manager of the second. Choose the Connector tool (Home → Tools, or Ctrl+3) and drag from the manager to the report.</li>
             <li><strong>Move a person to another manager.</strong> Delete the line from the old manager, draw one from the new manager, then choose Re-Layout. Dragging a person already on the page onto a new manager does not move them yet.</li>
             <li><strong>Show an open role.</strong> Drop a Vacancy where the position will be.</li>
-            <li><strong>Build the chart from a file.</strong> The Organization Chart Wizard, under Business in File → New, builds a chart from a CSV, TSV or XLSX file of employees; on a chart already open, Import on the Org Chart tab does the same. Choose the columns of each person’s ID, their manager’s ID, the name and an optional title, and the columns to keep as Shape Data. DiaCraft puts each executive’s chart on a page of its own and draws a line from each manager to each report, in one step that Undo takes back.</li>
+            <li><strong>Build the chart from a file.</strong> The Organization Chart Wizard (File → New, Business), or Import on the Org Chart tab, builds a chart from a CSV, TSV or XLSX file of employees. Choose the columns of each person’s ID, their manager’s ID, the name and the title, and the columns to keep as Shape Data. Each executive’s chart goes on a page of its own, in one step that Undo takes back.</li>
           </ul>
         </section>
         <section id="layout">
@@ -116,6 +116,7 @@
         <section id="share">
           <h2>Save and share the chart</h2>
           <p>A <code>.diacraft</code> or <code>.vsdx</code> file keeps the positions, their Shape Data, the reporting lines, the layout and the photos. An <code>.odg</code> file keeps the chart too, but not a position with a photo: DiaCraft says so and writes nothing, so delete the photo or save as <code>.diacraft</code> or <code>.vsdx</code>. A chart laid out again cannot yet be saved back into an <code>.odg</code> file you opened; Save As <code>.diacraft</code> keeps it.</p>
+          <p><strong>Compare</strong> on the Org Chart tab lists the positions that changed between two charts: their names, titles, managers and kinds.</p>
           <p>Export a page as PNG, SVG or PDF from File → Export, or print it with a preview of the sheets. The org chart commands are also open to the command line and, through its MCP server, to an AI agent. <a href="/guides/agents.html">Draw with an AI agent</a></p>
         </section>
         <section id="limits">
@@ -123,7 +124,7 @@
           <ul>
             <li><strong>Import from a file only.</strong> The wizard reads a CSV, TSV or XLSX file, not a database or a directory. It puts no pictures on the positions, and a chart cannot yet be refreshed from its data or its data exported.</li>
             <li><strong>No chart split across pages.</strong> The wizard gives each executive a page, but a chart cannot be split across pages by hand, and a person cannot be linked or copied to another page.</li>
-            <li><strong>Controls still to come.</strong> Fit to Page, Synchronize, the Move controls, Show/Hide Subordinates, Height, Width and Position Type, Multiple Pictures, and Export and Compare in the Organization Data group are on the Org Chart tab but do nothing yet. To change a position’s kind, choose Change Position Type on its right-click menu.</li>
+            <li><strong>Controls still to come.</strong> Fit to Page, Synchronize, the Move controls, Show/Hide Subordinates, Height, Width and Position Type, Multiple Pictures, and Export in the Organization Data group are on the Org Chart tab but do nothing yet. To change a position’s kind, choose Change Position Type on its right-click menu.</li>
             <li><strong>An early release.</strong> Many controls of the window are shown but do not work yet.</li>
           </ul>
         </section>
@@ -173,7 +174,7 @@
         <div><p class="label">Guides</p><a href="/guides/">All guides</a><a href="/guides/getting-started.html">First diagram</a><a href="/guides/file-formats.html">File formats</a><a href="/guides/native-format.html">Native format</a><a href="/guides/command-line.html">Command line</a><a href="/guides/agents.html">AI agents</a></div>
         <div><p class="label">Project</p><a data-repo="" href="https://github.com/intergrado/diacraft" referrerpolicy="strict-origin">GitHub</a><a data-repo="/issues" href="https://github.com/intergrado/diacraft/issues" referrerpolicy="strict-origin">Issues</a><a href="/privacy.html">Privacy</a></div>
       </nav>
-      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd.</p>
+      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd. Excalidraw is a trademark of Excalidraw s.r.o.; DiaCraft is not affiliated with or endorsed by Excalidraw s.r.o.</p>
     </div>
   </footer>
 </body>

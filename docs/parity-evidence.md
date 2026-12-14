@@ -532,7 +532,7 @@ The local template search in File, New uses the same case-insensitive word-prefi
 
 ## Backstage
 
-31 of 90 rows are scored D or P.
+32 of 90 rows are scored D or P.
 
 | Feature | Priority | Score | Evidence |
 |---|---|---|---|
@@ -546,6 +546,7 @@ The local template search in File, New uses the same case-insensitive word-prefi
 | AutoRecover on an interval | P1 | P | File, Options, Save: Save AutoRecover information every n minutes, a check box (ticked at first) and a box of 1 to 120 minutes (10 at first), kept with the settings (`window.recoveryInterval`, 0 for none, 0 to 120). The desktop app checkpoints a drawing with unsaved changes on that interval, off the UI thread, as a native copy in a private folder bounded in number and size, never into the drawing's file and with no undo step; a drawing that was not changed gets none. The browser takes none, and the rows of the Save page that are not this one are not built. |
 | Reopen after a crash | P1 | P | At start the desktop app lists the copies no running window owns and, when it finds some, opens the Recover drawings card; Open makes an unsaved drawing named `<name> (Recovered)` with no file in the place of a drawing that was not changed, Discard deletes the copy and Later keeps it, and File, Recover Drawings lists them again (`window.recover`). A copy that cannot be read can still be discarded, and a window that is still running keeps its own copy out of the list. The browser takes none. |
 | Export a page or selection to a graphic | P1 | P | `file.export` writes one page as PNG, SVG or PDF (File view Export, View, Export, Picture); the selection alone cannot be exported. |
+| Open a picture as a new drawing | P2 | P | `file.open` (File, Open, and the command line and MCP server through it) of an `.svg` or `.svgz` file that is no draw.io diagram starts a new drawing holding the file as one picture, placed as Insert, Pictures places one, named by the file's stem and with nothing to undo (`docs/editing-commands.md`), and Convert to Group turns that picture into shapes. **Part of the row:** no other type the grade lists (DWG, DXF, EMF, EMZ, GIF, JPG, PNG, TIFF, BMP, DIB, WMF) opens as a drawing; the picture types go in with Insert, Pictures. |
 | Export to PDF | P1 | P | `file.export` .pdf of one page (`page`, `text`); no all-pages PDF and no options. |
 | Export to PNG | P1 | P | `file.export` .png with `dpi` and `transparent`; the window sends neither; no interlace, colour depth or background colour. |
 | Export to SVG | P1 | P | `file.export` .svg (`text`: as text or as outlines); no .svgz. |
@@ -595,6 +596,7 @@ Draw's VSDX importer preserved the callout outlines, gauge fill, tag point and r
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-14 | minor | (the owner's answer Q3 (a)): Open a picture as a new drawing to P, with its evidence; Backstage has 32 of 90 rows scored D or P |
 | 2026-12-13 | minor | Page size presets and custom size: the Custom size boxes read the page's measurement unit (or a unit typed), not inches always; no score moves |
 | 2026-12-13 | minor | Apply a data set to shapes says a shape's field of another label under a set's row name stays and the set's field gets a row of its own; no score moves |
 | 2026-12-13 | trivial | Measure tool shapes to D: the length shown follows a glued shape that moves (gap F242 fixed); Dimension shapes stays P for what gap F161 says |

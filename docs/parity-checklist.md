@@ -30,13 +30,13 @@ The accepted stencil presentation is a compact chooser, fixed square icon cards 
 4. DiaCraft's own UML, BPMN, C4, network and database stencils, drawn by the project with no copied art: they give shapes to the rows under Diagram kinds: UML, Networks and cloud and Database diagrams and to the BPMN rows under Diagram kinds: Flowcharts. Nineteen of those rows are partial since the network, UML, BPMN and database stencils were built (UMLCLASS, UMLSEQ, BPMN and ERD: the two network templates, nine UML rows, four BPMN rows and four database rows), beside the Gane-Sarson row, which was P before; a stencil alone makes none of those rows done, and no row names C4.
 
 <!-- SUMMARY -->
-**Weighted breadth parity: 56%** over 978 features.
+**Weighted breadth parity: 57%** over 978 features.
 
 | Priority | Features | Done | Partial | Missing | Parity |
 |---|---|---|---|---|---|
 | P0 | 56 | 55 | 1 | 0 | 99% |
 | P1 | 296 | 167 | 92 | 37 | 72% |
-| P2 | 626 | 117 | 147 | 362 | 30% |
+| P2 | 626 | 117 | 148 | 361 | 31% |
 
 | Area | Parity |
 |---|---|
@@ -1416,7 +1416,7 @@ The [starter UI translations](localization-parity.md) cover the ribbon tab row i
 
 | Area | Feature | Priority | Status |
 |---|---|---|---|
-| Backstage | Open a picture as a new drawing | P2 | M |
+| Backstage | Open a picture as a new drawing | P2 | P |
 | Backstage | Paste a drawing into another document | P2 | M |
 | Backstage | Link a drawing into another document | P2 | M |
 | Backstage | Edit links to other files | P2 | M |
@@ -1512,6 +1512,7 @@ The [starter UI translations](localization-parity.md) cover the ribbon tab row i
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-14 | minor | (the owner's answer Q3 (a), 2026-12-14): Open a picture as a new drawing moves from M to P: an `.svg` or `.svgz` file opens as a new drawing holding it as one picture (of 2026-12-05); the other picture and vector types do not; the summary is counted again by `cargo xtask parity` |
 | 2026-12-13 | trivial | Measure tool shapes from P to D: its length follows a glued shape that moves (gap F242 fixed) |
 | 2026-12-13 | minor | Six rows read again with the built command line and their tests: Apply a theme to one page or all, Zoom and pan by Ctrl+Shift, Move, resize and format a picture and Swimlane orientation from P to D; Measure tool shapes (its length goes stale when a glued shape moves, gap F242) and Move connector text along the line (no handle on DiaCraft's own connectors) from M to P |
 | 2026-12-13 | minor | The 34 template rows still scored M although their templates and stencils ship (since 0.2.6) are read against their grades: 17 to D and 17 to P, each with an evidence line that names what is missing. Browse templates by category from D to P: no arrows step from one template's detail to the next |

@@ -100,6 +100,13 @@ pub const TRADEMARK: &str = "Visio is a trademark of the Microsoft group of comp
 /// not affiliated with or endorsed by their three owners. It is the one place the page names the company outside the footer, so it is an exact text of [`PRODUCT_USES`] for that page and no other.
 pub const COMPARE_NOTICE: &str = "Visio is a trademark of the Microsoft group of companies. draw.io is a registered trademark of draw.io Ltd. LibreOffice is a registered trademark of The Document Foundation. DiaCraft is not affiliated with or endorsed by Microsoft, draw.io Ltd or The Document Foundation.";
 
+/// The notice of the Excalidraw mark (the owner, 2026-12-14: "We should mention Excalidraw the same way we are mentioning the other apps"): the site names Excalidraw, whose
+/// drawings 0.2.7 opens, so every page's footer says, after [`TRADEMARK`] and in the same paragraph, whose mark the name is and that its owner does not make or endorse DiaCraft, and
+/// NOTICE says it on a line of its own. The owner is the company that runs Excalidraw (its own pages name Excalidraw s.r.o.), and the words are neutral, since Excalidraw's pages
+/// claim nothing more. The About box keeps [`TRADEMARK`] alone until the program names Excalidraw. The name is no vendor name of [`DENY`]: it is the program's file type, `.excalidraw`.
+pub const EXCALIDRAW_NOTICE: &str =
+    "Excalidraw is a trademark of Excalidraw s.r.o.; DiaCraft is not affiliated with or endorsed by Excalidraw s.r.o.";
+
 /// The Save dialog's kinds (the desktop's own dialog, the browser's chooser and the window's name card take their labels from it).
 const SAVE_KINDS: &str = "crates/ui-egui/src/save_kinds.rs";
 /// The desktop app's Open dialog.

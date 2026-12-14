@@ -64,8 +64,8 @@
         <div class="page-title">
           <p class="label label-wire crumb"><a href="/">DiaCraft</a><i aria-hidden="true">/</i><span>Visio files</span></p>
           <h1>A free Visio alternative <em>for Linux, Mac and Windows.</em></h1>
-          <p class="lead">DiaCraft is a free, open-source diagram editor. It opens Visio drawings, stencils and templates, lets you change them, and saves each one back as the type it came in. It also opens draw.io diagrams, saves them back as draw.io files and converts them to Visio, OpenDocument or DiaCraft files. It runs on Linux, macOS and Windows, and in a browser tab.</p>
-          <p class="sub">DiaCraft 0.2 is an early release. You can draw, format and connect shapes and save the result, but many controls of the window are shown and do not work yet, and the older <code>.vsd</code> and <code>.vdx</code> files do not open.</p>
+          <p class="lead">DiaCraft is a free, open-source diagram editor. It opens Visio drawings, stencils and templates, lets you change them, and saves each one back as the type it came in. It also opens draw.io diagrams, saves them back as draw.io files and converts them to Visio, OpenDocument or DiaCraft files, and opens Excalidraw drawings to convert them the same way. It runs on Linux, macOS and Windows, and in a browser tab.</p>
+          <p class="sub">DiaCraft 0.2 is an early release: many controls of the window do not work yet, and the older <code>.vsd</code> and <code>.vdx</code> files do not open.</p>
           <div class="actions"><a class="btn" href="/#download">Download DiaCraft <span class="arrow arrow-down" aria-hidden="true"></span></a><a data-app="" href="https://diacraft.app/" class="btn btn-ghost">Open DiaCraft in your browser <span class="arrow" aria-hidden="true"></span></a></div>
         </div>
         <div class="title-block">
@@ -73,7 +73,7 @@
             <div><dt>Price</dt><dd><b>Free</b>, no account</dd></div>
             <div><dt>Licence</dt><dd>MIT or Apache 2.0</dd></div>
             <div><dt>Systems</dt><dd>Linux · Windows · macOS · Browser</dd></div>
-            <div><dt>Opens</dt><dd><code>.vsdx</code> <code>.vsdm</code> <code>.vssx</code> <code>.vssm</code> <code>.vstx</code> <code>.vstm</code> <code>.drawio</code> <code>.odg</code> <code>.otg</code> <code>.fodg</code> <code>.diacraft</code></dd></div>
+            <div><dt>Opens</dt><dd><code>.vsdx</code> <code>.vsdm</code> <code>.vssx</code> <code>.vssm</code> <code>.vstx</code> <code>.vstm</code> <code>.drawio</code> <code>.odg</code> <code>.otg</code> <code>.fodg</code> <code>.diacraft</code> <code>.excalidraw</code></dd></div>
           </dl>
         </div>
       </div>
@@ -88,6 +88,7 @@
             <li><strong>Templates</strong> (<code>.vstx</code>, <code>.vstm</code>) start a new, untitled drawing.</li>
             <li><strong>Stencils</strong> (<code>.vssx</code>, <code>.vssm</code>) open from the Shapes window, under More Shapes → Open Stencil, so you can drag their shapes onto the page.</li>
             <li><strong>Macros</strong> in a <code>.vsdm</code>, <code>.vssm</code> or <code>.vstm</code> are kept in the file and never run.</li>
+            <li><strong>Data</strong> linked to shapes, and the data graphics that show it, are kept in a <code>.vsdx</code> file.</li>
           </ul>
           <p>The files DiaCraft writes are being tested by opening them in Visio, draw.io and LibreOffice Draw. If one does not open as you expect, <a data-repo="/issues" href="https://github.com/intergrado/diacraft/issues" referrerpolicy="strict-origin">an issue</a> that says what happened helps.</p>
           <p>If part of a page cannot be shown, or is drawn approximately, a mark in the status bar says so, and a click on it lists what, in plain words. <a href="/guides/file-formats.html">Read the file format guide</a></p>
@@ -105,7 +106,7 @@
         <section id="browser">
           <h2>Open .vsdx online, in a browser</h2>
           <p>The same editor runs in a browser tab at diacraft.app, with nothing to install. Open a <code>.vsdx</code> or <code>.drawio</code> file with File → Open, or drop it on the page. The file is read in the tab on your computer and is not uploaded anywhere. Save it as <code>.vsdx</code>, <code>.drawio</code>, <code>.odg</code> or <code>.diacraft</code>, or export a page as PNG, SVG or PDF.</p>
-          <p>The browser version opens smaller drawings than the desktop app, has only its two built-in fonts and cannot reach a printer. It has been run in current releases of Chrome and Firefox on Linux. <a href="/browser.html">What the browser version needs and what it keeps</a></p>
+          <p>The browser version opens smaller drawings than the desktop app, has only the few fonts built into it and cannot reach a printer. It has been run in current releases of Chrome and Firefox on Linux. <a href="/browser.html">What the browser version needs and what it keeps</a></p>
         </section>
         <section id="convert">
           <h2>Convert .vsdx to PDF, SVG or .odg</h2>
@@ -128,7 +129,8 @@
                 <tr><th scope="row">Source code</th><td>Open, under the MIT or Apache 2.0 licence</td></tr>
                 <tr><th scope="row">Systems</th><td>Linux, Windows and macOS, and a browser tab</td></tr>
                 <tr><th scope="row">Opens and saves</th><td>The six Visio types, draw.io <code>.drawio</code>, OpenDocument <code>.odg</code>, <code>.otg</code> and <code>.fodg</code>, and <code>.diacraft</code></td></tr>
-                <tr><th scope="row">Exports</th><td>A page as PNG, SVG or PDF, and printing with a preview</td></tr>
+                <tr><th scope="row">Opens too</th><td>Excalidraw <code>.excalidraw</code> drawings, as new drawings to save in one of the types above</td></tr>
+                <tr><th scope="row">Exports</th><td>A page as PNG, SVG or PDF, every page as a web page, and printing with a preview</td></tr>
                 <tr><th scope="row">Offline</th><td>Draw, save and export with no connection and no telemetry</td></tr>
                 <tr><th scope="row">Automation</th><td>A command line tool, and an MCP server for AI agents</td></tr>
               </tbody>
@@ -189,7 +191,7 @@
         <div><p class="label">Guides</p><a href="/guides/">All guides</a><a href="/guides/getting-started.html">First diagram</a><a href="/guides/file-formats.html">File formats</a><a href="/guides/native-format.html">Native format</a><a href="/guides/command-line.html">Command line</a><a href="/guides/agents.html">AI agents</a></div>
         <div><p class="label">Project</p><a data-repo="" href="https://github.com/intergrado/diacraft" referrerpolicy="strict-origin">GitHub</a><a data-repo="/issues" href="https://github.com/intergrado/diacraft/issues" referrerpolicy="strict-origin">Issues</a><a href="/privacy.html">Privacy</a></div>
       </nav>
-      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd.</p>
+      <p class="legal">Visio is a trademark of the Microsoft group of companies. OpenDocument Format (ODF) is an OASIS Standard. LibreOffice is a registered trademark of The Document Foundation. OpenOffice and Apache OpenOffice are registered trademarks of The Apache Software Foundation. ArchiMate is a registered trademark of The Open Group. UML and BPMN are trademarks of the Object Management Group. draw.io is a registered trademark of draw.io Ltd. DiaCraft is not affiliated with or endorsed by Microsoft, OASIS, The Document Foundation, The Apache Software Foundation, The Open Group, the Object Management Group or draw.io Ltd. Excalidraw is a trademark of Excalidraw s.r.o.; DiaCraft is not affiliated with or endorsed by Excalidraw s.r.o.</p>
     </div>
   </footer>
 </body>

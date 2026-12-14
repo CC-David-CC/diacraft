@@ -3,9 +3,9 @@
 //! `tests/`, which the scanner skips.
 
 use xtask::brands::{
-    BANNED_NAMES, COMPARED_NAMES, COMPARISON_FILES, DENY, Hit, IMPORT_KEY_FILE, Kind, LIBRARY_KEY_FILE, MARK_ABOVE, NAME_EXCEPTIONS, PRODUCT_USES,
-    PROVIDER_NAMES, SITE_PAGE_NAMES, TRADEMARK, WRONG_DOMAIN_EXCEPTIONS, allowed_in, denied_in, is_site_page, kind_of, run, scan, scan_names,
-    scan_text, scan_text_with, scan_wrong_domains, stale_uses,
+    BANNED_NAMES, COMPARED_NAMES, COMPARISON_FILES, DENY, EXCALIDRAW_NOTICE, Hit, IMPORT_KEY_FILE, Kind, LIBRARY_KEY_FILE, MARK_ABOVE,
+    NAME_EXCEPTIONS, PRODUCT_USES, PROVIDER_NAMES, SITE_PAGE_NAMES, TRADEMARK, WRONG_DOMAIN_EXCEPTIONS, allowed_in, denied_in, is_site_page, kind_of,
+    run, scan, scan_names, scan_text, scan_text_with, scan_wrong_domains, stale_uses,
 };
 
 fn hits(path: &str, text: &str) -> Vec<(usize, &'static str)> {
@@ -644,6 +644,28 @@ fn the_notice_keeps_its_first_sentence_and_names_the_owners_of_the_other_marks()
     assert!(hits(RUST, &format!("const T: &str = \"{others}\";\n")).is_empty());
     // The first sentence of the notice alone is not the allowed text: the use is the whole notice, in the files it is listed for.
     assert_eq!(hits(ABOUT, "const T: &str = \"Visio is a trademark of the Microsoft group of companies.\";\n"), [(1, "microsoft"), (1, "visio")]);
+}
+
+/// The notice of the Excalidraw mark (the owner, 2026-12-14: the site names Excalidraw as it names the other apps): every page of the site, the help's pages too, has it in the
+/// footer's one paragraph right after the trademark line, and NOTICE has it on a line of its own. It names no vendor of the deny list, so it needs no entry of `PRODUCT_USES`, and the About box,
+/// which keeps the trademark line alone, is not held here.
+#[test]
+fn every_page_and_notice_say_whose_mark_excalidraw_is() {
+    assert_eq!(EXCALIDRAW_NOTICE, "Excalidraw is a trademark of Excalidraw s.r.o.; DiaCraft is not affiliated with or endorsed by Excalidraw s.r.o.");
+    assert!(EXCALIDRAW_NOTICE.is_ascii() && !EXCALIDRAW_NOTICE.contains('\n'));
+    assert!(hits(RUST, &format!("const N: &str = \"{EXCALIDRAW_NOTICE}\";\n")).is_empty(), "the name of the mark is no hit");
+    let root = xtask::root();
+    let footer = format!("<p class=\"legal\">{TRADEMARK} {EXCALIDRAW_NOTICE}</p>");
+    let files = xtask::repo_files(&root).unwrap();
+    let pages: Vec<&String> = files.iter().filter(|f| is_site_page(f)).collect();
+    assert!(pages.len() > xtask::brands::SITE_PAGES.len(), "the pages and the help's pages: {}", pages.len());
+    for page in pages {
+        let text = std::fs::read_to_string(root.join(page)).unwrap();
+        assert_eq!(text.matches(&footer).count(), 1, "{page}: the footer's paragraph is the trademark line and the Excalidraw notice");
+    }
+    let notice = std::fs::read_to_string(root.join("NOTICE")).unwrap();
+    assert!(notice.lines().any(|line| line == EXCALIDRAW_NOTICE), "NOTICE has the Excalidraw notice on a line of its own");
+    assert!(notice.lines().any(|line| line == TRADEMARK), "and the trademark line on its own, as before");
 }
 
 /// The website's text files are scanned as text, and its pictures are not.

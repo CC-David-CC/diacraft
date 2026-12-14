@@ -56,6 +56,7 @@ first issue` marks the small ones. Each says what is missing, what done looks li
 - Every new asset needs a row in `ATTRIBUTION.md`, and every copied or adapted piece of code a row in `docs/provenance.md` and its
   licence notice in `NOTICE`.
 - Update the docs your change touches (`AGENTS.md`, "Progress docs").
+- Install the secret-scan hook once with `git config core.hooksPath .githooks`: it runs `gitleaks` on the commits a push would send and stops the push on a finding. The same scan with `gitleaks git` covers the whole history before a public export.
 - Security problems: see [`SECURITY.md`](SECURITY.md).
 
 ## Licence
