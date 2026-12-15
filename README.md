@@ -18,6 +18,34 @@ The built-in catalogue contains **nine stencils and 86 masters**: Basic Shapes, 
 
 To try what exists: `cargo run --release -p diacraft`. The web build (`apps/diacraft-web`) runs the same window in a browser tab: `cargo xtask site --web` builds it with [trunk](https://trunkrs.dev/) into a folder of its own, the root of the app's own site, beside the folder of the website's pages (the module is 17.35 MiB, in three parts of at most 8 MiB where Cloudflare Pages allows a file 25 MiB, and the splash picture, the cover and the licence list are fetched when they are shown), and the site's "Open DiaCraft in your browser" page says what it leaves out. It opens, saves and exports files on the reader's computer (the file chooser or a drop, a download or a write to the file the reader chose) and sends nothing anywhere; it refuses in words a drawing too large for the browser's memory, and has no printer, only a PDF ([`docs/website.md`](docs/website.md), "The web app").
 
+## Drawing in WebOS
+
+Open **Diagramming → DiaCraft** on [ksu.codes](https://ksu.codes/). Drag a
+rectangle from the Shapes panel onto the blank page. Add another shape, then
+try Undo and Redo in the top ribbon. On a desktop keyboard use Ctrl+Z and
+Ctrl+Y. On a narrow screen, zoom in if the drawing looks too small.
+
+Choose **Save** to keep an editable `.diacraft` drawing. Choose **Export SVG**
+for a separate copy of the picture. Guests should download their files
+from Files before reloading the desktop. Signed-in users can reopen the
+saved drawing from another browser. The desktop window title shows the file
+name. The embedded editor does not expose WebOS window commands yet.
+
+### Chromium compatibility on ksu.codes
+
+| Tested workflow | NVIDIA RTX PRO 6000 | SwiftShader software |
+| --- | --- | --- |
+| Guest desktop, 1366 px wide | Passed | Passed |
+| Guest tablet emulation, 820 px wide | Passed | Passed |
+| Guest phone emulation, 390 px wide | Passed | Passed |
+| Signed-in desktop, save and reopen in a fresh browser | Passed | Passed |
+
+Both rendering paths completed the workflow. These checks cover Chromium on
+Linux. Physical touchscreens, mobile sign-in and other graphics drivers
+remain unverified.
+
+Verified on 2026-12-15 with [source 37dd1e3a](https://github.com/CC-David-CC/diacraft/commit/37dd1e3a5850ca652a6ca7bc4f7c41bce2d330a7).
+
 ## Install
 
 From the first release (0.2), each version has downloads for Linux, Windows and macOS on the project's GitHub releases page, with a `SHA256SUMS.txt` file to check them against: an installer and an archive for each system, for Intel/AMD (x86_64) and for ARM64 where there is one. Each holds the app (`diacraft`) and the command line tool (`diacraft-cli`), the licences (DiaCraft's own, and those of the libraries it is built from), and an archive has a `README.txt` that says how to start them. **The downloads are not signed in 0.2**, so Windows and macOS ask you to confirm the first time you open the app ([how](docs/releasing.md#opening-an-unsigned-download)).
