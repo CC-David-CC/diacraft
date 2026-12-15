@@ -104,3 +104,12 @@ fn the_handler_listens_for_the_event_that_fires() {
     // The browser asks when the event is cancelled (the standard way) and when `returnValue` is set (what the browsers before it need).
     assert!(page.contains("prevent_default()") && page.contains("set_return_value("));
 }
+
+#[test]
+fn workspace_opens_one_clean_editable_drawing_without_a_splash() -> diacraft_engine::Result<()> {
+    let app = diacraft_browser::page::workspace_app()?;
+    assert!(app.splash_kind().is_none());
+    assert!(app.session().document_id().is_some());
+    assert!(!app.session().is_dirty());
+    Ok(())
+}

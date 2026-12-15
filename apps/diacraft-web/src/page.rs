@@ -21,8 +21,20 @@ const MAX_REASON_CHARS: usize = 300;
 /// and the theme are the desktop's. The shell never installs a font of its own. **It starts with the splash popup**, with the same git release and year as
 /// the desktop app's: this crate's build script says them (`build.rs`), and the engine answers them in `app.version` too.
 pub fn new_app() -> DiacraftApp {
+    window().with_start_splash()
+}
+
+/// WebOS provides its own start screen. Use the same command as File → Blank drawing
+/// so that the initial canvas, stencils and undo history match a manually created drawing.
+pub fn workspace_app() -> diacraft_engine::Result<DiacraftApp> {
+    let mut app = window();
+    app.execute("file.new", &serde_json::json!({}))?;
+    Ok(app)
+}
+
+fn window() -> DiacraftApp {
     diacraft_engine::build_info::set(diacraft_engine::build_info::BuildInfo::new(env!("DIACRAFT_BUILD_GIT"), env!("DIACRAFT_BUILD_YEAR")));
-    DiacraftApp::new(Session::new(), None).with_start_splash()
+    DiacraftApp::new(Session::new(), None)
 }
 
 /// [`new_app`] with a host for files (`FileHost`): the browser's own way of choosing a file, taking one dropped on the page and handing one over, so that the window opens, saves, exports and

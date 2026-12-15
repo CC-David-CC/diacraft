@@ -438,11 +438,17 @@ pub fn take_workspace_action() -> String {
     WORKSPACE_ACTION.with(|request| request.replace("").to_owned())
 }
 
+pub(crate) fn in_workspace() -> bool {
+    window().is_some_and(|w| Reflect::get(&w, &"diacraftWorkspace".into()).ok().and_then(|v| v.as_bool()) == Some(true))
+}
+
 impl FileHost for WebFiles {
     fn workspace_action(&self, action: &'static str) -> bool {
-        let enabled = window().is_some_and(|w| Reflect::get(&w, &"diacraftWorkspace".into()).ok().and_then(|v| v.as_bool()) == Some(true));
-        if enabled { WORKSPACE_ACTION.with(|request| request.set(action)); }
-        enabled
+        if !in_workspace() {
+            return false;
+        }
+        WORKSPACE_ACTION.with(|request| request.set(action));
+        true
     }
 
     fn choose(&self, ctx: &egui::Context, want: Want) -> Receiver<Option<PathBuf>> {

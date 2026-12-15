@@ -93,7 +93,9 @@ pub fn start() {
         return;
     };
     // The splash picture is the first thing the window shows: it is fetched while the graphics start, and not when the first frame asks for it.
-    crate::web_assets::begin(diacraft_ui_egui::Asset::Splash);
+    if !crate::web_files::in_workspace() {
+        crate::web_assets::begin(diacraft_ui_egui::Asset::Splash);
+    }
     wasm_bindgen_futures::spawn_local(run(canvas));
 }
 
@@ -112,6 +114,13 @@ async fn run(canvas: HtmlCanvasElement) {
                 crate::web_files::install(&cc.egui_ctx);
                 // The keys a browser would act on are taken from now on, and the window is told when the browser offers a window of its own or goes to full screen.
                 let page_host = crate::web_page::WebPage::install(&cc.egui_ctx);
+                if crate::web_files::in_workspace() {
+                    let app = page::workspace_app()?
+                        .with_file_host(std::sync::Arc::new(crate::web_files::WebFiles))
+                        .with_asset_host(std::sync::Arc::new(crate::web_assets::WebAssets))
+                        .with_page_host(std::sync::Arc::new(page_host));
+                    return Ok(Box::new(app));
+                }
                 Ok(Box::new(page::new_app_in_browser(
                     std::sync::Arc::new(crate::web_files::WebFiles),
                     std::sync::Arc::new(crate::web_assets::WebAssets),
