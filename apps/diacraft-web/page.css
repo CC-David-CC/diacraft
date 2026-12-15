@@ -5,6 +5,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 /* The page's one landmark (what a screen reader jumps to): it is the size of the page, so that the canvas in it is. */
 main { display: block; width: 100%; height: 100%; }
 #diacraft_canvas { display: block; width: 100%; height: 100%; }
+#diacraft_canvas.workspace-drawing { touch-action: none; }
 #diacraft_loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 12px; color: #cdcdcd; font: 14px system-ui, sans-serif; pointer-events: none; }
 #diacraft_loading p { margin: 0; max-width: 32em; padding: 0 16px; text-align: center; overflow-wrap: anywhere; }

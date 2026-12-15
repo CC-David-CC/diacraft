@@ -103,10 +103,18 @@ pub fn start() {
 /// there), or once it has failed to start and the page says why.
 async fn run(canvas: HtmlCanvasElement) {
     let runner = RUNNER.with(Clone::clone);
+    let mut options = eframe::WebOptions::default();
+    if crate::web_files::in_workspace() {
+        // The canvas owns the drag through CSS. Chromium makes the document touchmove listener
+        // passive, so it cannot cancel scrolling when eframe forwards the movement.
+        canvas.set_class_name("workspace-drawing");
+        let default_policy = options.should_prevent_default;
+        options.should_prevent_default = Box::new(move |event| !matches!(event, egui::Event::PointerMoved(_)) && default_policy(event));
+    }
     let started = runner
         .start(
             canvas,
-            eframe::WebOptions::default(),
+            options,
             Box::new(|cc| {
                 // The canvas's pixels are held to the page's size times the device pixel ratio before every frame.
                 crate::web_canvas::install(&cc.egui_ctx);
